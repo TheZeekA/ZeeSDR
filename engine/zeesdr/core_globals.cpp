@@ -4,6 +4,7 @@
 #include <core.h>
 #include <signal_path/signal_path.h>
 #include <utils/flog.h>
+#include <zeesdr/events/event_bus.h>
 #include <zeesdr/view/vfo_registry.h>
 
 namespace core {
@@ -12,11 +13,14 @@ namespace core {
     ModuleComManager modComManager;
     CommandArgsParser args;
 
-    // Upstream also forwarded to the server and reset gui::waterfall/mainWindow zoom.
+    // Called by source modules when their sample rate changes. Upstream also forwarded to the server and reset
+    // gui::waterfall/mainWindow zoom; ZeeSDR announces it as ZSE_EVT_SAMPLE_RATE_CHANGED instead.
     void setInputSampleRate(double samplerate) {
         sigpath::iqFrontEnd.setSampleRate(samplerate);
         double effectiveSr = sigpath::iqFrontEnd.getEffectiveSamplerate();
         zeesdr::vfos().viewBandwidthHz = effectiveSr;
         flog::info("New DSP samplerate: {0} (source samplerate is {1})", effectiveSr, samplerate);
+        zeesdr::events().emit(ZSE_EVT_SAMPLE_RATE_CHANGED, "core",
+                              json{{"sampleRate", samplerate}, {"effectiveSampleRate", effectiveSr}}.dump());
     }
 };

@@ -8,11 +8,14 @@
 #include <atomic>
 #include <mutex>
 #include <string>
+#include <cmath>
 #include <thread>
 #include <vector>
 #include <core.h>
 #include <signal_path/signal_path.h>
 #include <utils/flog.h>
+#include <zeesdr/core_settings.h>
+#include <zeesdr/events/event_bus.h>
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/view/vfo_registry.h>
 
@@ -70,6 +73,56 @@ void releaseFFTBuffer(void* ctx) {
 // offset is 0 and this equals the displayed centre; when offsets land, subtract the offset here.
 void onRetune(double freq, void*) { vfos().viewCenterHz.store(freq); }
 EventHandler<double> retuneHandler(onRetune, nullptr);
+
+// Paths: every std::string path inside the engine (config path, core::args["root"], conf["modulesDirectory"], module
+// paths) is UTF-8. path::string() would use the ANSI code page and mangle or reject non-ASCII characters.
+std::string u8str(const std::filesystem::path& p) {
+    std::u8string s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+// Empty path if s is not valid UTF-8.
+std::filesystem::path fromU8(const std::string& s) {
+    try {
+        return std::filesystem::path(std::u8string(s.begin(), s.end()));
+    }
+    catch (const std::exception&) {
+        flog::warn("Ignoring path that is not valid UTF-8");
+        return {};
+    }
+}
+
+// ---- Source selection/running state (Engine::selectSource etc.) ----
+// SourceManager has no getter for its selection, so it is mirrored here. sourceMtx (recursive) guards the two
+// fields and is never held while calling into SourceManager or a source, except in onSourceUnregister (which
+// SourceManager calls while removing the source).
+std::recursive_mutex sourceMtx;
+std::string selectedSourceName;
+bool sourceIsRunning = false;
+
+// reportSourceStartFailed() capture, armed only while Engine::startSource runs the source's start handler.
+std::mutex startFailMtx;
+bool startInProgress = false;
+bool startFailed = false;
+std::string startFailMessage;
+
+// The selected source is going away: SourceManager deselects it (upstream sources stop in deselect).
+void onSourceUnregister(std::string name, void*) {
+    bool wasRunning = false;
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        if (name != selectedSourceName) { return; }
+        wasRunning = sourceIsRunning;
+        sourceIsRunning = false;
+        selectedSourceName.clear();
+    }
+    if (wasRunning) { events().emit(ZSE_EVT_SOURCE_STOPPED, name, "{}"); }
+}
+EventHandler<std::string> sourceUnregisterHandler(onSourceUnregister, nullptr);
+
+bool engineRunning() {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    return engineState == EngineState::Running;
+}
 
 bool isValidFFTSize(long long s) { return s >= 1024 && s <= 524288 && (s & (s - 1)) == 0; }
 
@@ -210,10 +263,10 @@ int validFFTSize(const json& v) {
     return ok ? (int)s : 65536;
 }
 
-// displaymenu keeps the FFT rate >= 1.
+// displaymenu keeps the FFT rate >= 1; the "fft.rate" setting also caps it at 200.
 double validFFTRate(const json& v) {
     if (!v.is_number()) { return 20.0; }
-    return (std::max)(1.0, v.get<double>());
+    return std::clamp(v.get<double>(), 1.0, 200.0);
 }
 
 int validFFTWindow(const json& v) {
@@ -232,14 +285,14 @@ void loadModules(const std::filesystem::path& modulesDir) {
     }
     for (auto const& entry : modules) {
         if (!entry.is_string()) { continue; }
-        std::filesystem::path p = entry.get<std::string>();
+        std::filesystem::path p = fromU8(entry.get<std::string>());
         if (p.is_relative()) { p = modulesDir / p; }
         if (!std::filesystem::is_regular_file(p)) {
-            flog::warn("Module {0} not found, skipping", p.string());
+            flog::warn("Module {0} not found, skipping", u8str(p));
             continue;
         }
-        flog::info("Loading {0}", p.string());
-        core::moduleManager.loadModule(p.string());
+        flog::info("Loading {0}", u8str(p));
+        core::moduleManager.loadModule(u8str(p));
     }
 
     for (auto const& [name, inst] : modList.items()) {
@@ -270,14 +323,14 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     // Check root directory
     std::error_code ec;
     if (!std::filesystem::exists(configDir, ec)) {
-        flog::warn("Config directory {0} does not exist, creating it", configDir.string());
+        flog::warn("Config directory {0} does not exist, creating it", u8str(configDir));
         if (!std::filesystem::create_directories(configDir, ec)) {
-            flog::error("Could not create config directory {0}", configDir.string());
+            flog::error("Could not create config directory {0}", u8str(configDir));
             return ERR_CONFIG_DIR;
         }
     }
     if (!std::filesystem::is_directory(configDir, ec)) {
-        flog::error("{0} is not a directory", configDir.string());
+        flog::error("{0} is not a directory", u8str(configDir));
         return ERR_CONFIG_DIR;
     }
     engineState = EngineState::Running;
@@ -288,27 +341,30 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     // Command line args (upstream sdrpp_main defines + parses them). Modules read core::args["root"],
     // ["server"] etc.; an undefined arg throws. Defaults from defineAll(), root = the config directory.
     core::args.defineAll();
-    core::args.define('r', "root", "Root directory, where all config files are stored", absConfig.string());
+    core::args.define('r', "root", "Root directory, where all config files are stored", u8str(absConfig));
 
     // Load config
     flog::info("Loading config");
     json defConfig = defaultConfig();
-    core::configManager.setPath((configDir / "config.json").string());
+    core::configManager.setPath(u8str(absConfig / "config.json"));
     core::configManager.load(defConfig);
     core::configManager.enableAutoSave();
     core::configManager.acquire();
     repairConfig(defConfig);
-    core::configManager.conf["modulesDirectory"] = absModules.string();
+    core::configManager.conf["modulesDirectory"] = u8str(absModules);
     int fftSize = validFFTSize(core::configManager.conf["fftSize"]);
     double fftRate = validFFTRate(core::configManager.conf["fftRate"]);
     int fftWindow = validFFTWindow(core::configManager.conf["fftWindow"]);
     double frequency = core::configManager.conf["frequency"];
     core::configManager.release(true);
+    // Owner "core" settings fft.size / fft.rate / fft.window reflect the loaded values
+    core_settings::fftChanged(fftSize, fftRate, fftWindow);
 
     // IQ front end (upstream MainWindow::init), 8 MHz until a source sets its rate. FFT frames go to fftRing().
     vfos().viewBandwidthHz = 8000000;
     vfos().viewCenterHz = frequency;
     sigpath::sourceManager.onRetune.bindHandler(&retuneHandler);
+    sigpath::sourceManager.onSourceUnregister.bindHandler(&sourceUnregisterHandler);
     const uint32_t ringGen = fftRing().reallocate((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
     fftFeed.bins.store((uint32_t)fftSize, std::memory_order_release);
     sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, &fftFeed);
@@ -330,7 +386,10 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     std::vector<std::string> sources = sigpath::sourceManager.getSourceNames();
     if (!sources.empty()) {
         bool known = std::find(sources.begin(), sources.end(), selectedSource) != sources.end();
-        sigpath::sourceManager.selectSource(known ? selectedSource : sources.front());
+        const std::string pick = known ? selectedSource : sources.front();
+        sigpath::sourceManager.selectSource(pick);
+        std::lock_guard<std::recursive_mutex> slk(sourceMtx);
+        selectedSourceName = pick;
     }
     sigpath::iqFrontEnd.setDCBlocking(iqCorrection);
     sigpath::iqFrontEnd.setInvertIQ(invertIQ);
@@ -367,9 +426,136 @@ int Engine::setFFTSize(int size) {
     return OK;
 }
 
+int Engine::setFFTRate(double fps) {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
+    if (!std::isfinite(fps) || fps < 1.0 || fps > 200.0) { return ERR_INVALID_ARG; }
+    sigpath::iqFrontEnd.setFFTRate(fps);
+    return OK;
+}
+
+int Engine::setFFTWindow(int window) {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
+    if (window < 0 || window > 2) { return ERR_INVALID_ARG; }
+    sigpath::iqFrontEnd.setFFTWindow(fftWindowFromConfig(window));
+    return OK;
+}
+
+int Engine::selectSource(const std::string& name) {
+    if (!engineRunning()) { return ERR_NOT_RUNNING; }
+    std::vector<std::string> sources = sigpath::sourceManager.getSourceNames();
+    if (std::find(sources.begin(), sources.end(), name) == sources.end()) { return ERR_UNKNOWN_SOURCE; }
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        if (sourceIsRunning) { return ERR_SOURCE_RUNNING; }  // SDR++ disables the source list while playing
+    }
+    sigpath::sourceManager.selectSource(name);
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        selectedSourceName = name;
+    }
+    core::configManager.acquire();
+    core::configManager.conf["source"] = name;
+    core::configManager.release(true);
+    return OK;
+}
+
+std::string Engine::selectedSource() {
+    std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+    return selectedSourceName;
+}
+
+int Engine::startSource(std::string& error) {
+    if (!engineRunning()) { return ERR_NOT_RUNNING; }
+    std::string name;
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        if (selectedSourceName.empty()) { return ERR_NO_SOURCE; }
+        if (sourceIsRunning) { return OK; }
+        name = selectedSourceName;
+    }
+    {
+        std::lock_guard<std::mutex> lk(startFailMtx);
+        startInProgress = true;
+        startFailed = false;
+        startFailMessage.clear();
+    }
+    sigpath::sourceManager.start();  // runs the source's start handler on this thread
+    bool failed;
+    {
+        std::lock_guard<std::mutex> lk(startFailMtx);
+        startInProgress = false;
+        failed = startFailed;
+        error = startFailMessage;
+    }
+    if (failed) { return ERR_SOURCE_FAILED; }
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        sourceIsRunning = true;
+    }
+    events().emit(ZSE_EVT_SOURCE_STARTED, name, "{}");
+    return OK;
+}
+
+int Engine::stopSource() {
+    if (!engineRunning()) { return ERR_NOT_RUNNING; }
+    std::string name;
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        if (!sourceIsRunning) { return OK; }
+        name = selectedSourceName;
+    }
+    sigpath::sourceManager.stop();
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        sourceIsRunning = false;
+    }
+    events().emit(ZSE_EVT_SOURCE_STOPPED, name, "{}");
+    return OK;
+}
+
+int Engine::tune(double hz) {
+    if (!engineRunning()) { return ERR_NOT_RUNNING; }
+    if (!std::isfinite(hz) || hz < 0) { return ERR_INVALID_ARG; }
+    if (selectedSource().empty()) {
+        vfos().viewCenterHz.store(hz);  // the source is tuned to conf["frequency"] when the engine next starts
+    }
+    else {
+        sigpath::sourceManager.tune(hz);  // onRetune moves the view centre
+    }
+    core::configManager.acquire();
+    core::configManager.conf["frequency"] = hz;
+    core::configManager.release(true);
+    return OK;
+}
+
+void reportSourceStartFailed(const std::string& source, const std::string& message) {
+    std::lock_guard<std::mutex> lk(startFailMtx);
+    flog::error("Source '{0}' failed to start: {1}", source, message);
+    if (!startInProgress) { return; }
+    startFailed = true;
+    startFailMessage = source + ": " + message;
+}
+
 void Engine::shutdown() {
     std::lock_guard<std::mutex> lk(engineMtx);
     if (engineState != EngineState::Running) { return; }
+
+    // Stop the source first (upstream sources also stop when their instance is deleted)
+    std::string runningSource;
+    {
+        std::lock_guard<std::recursive_mutex> slk(sourceMtx);
+        if (sourceIsRunning) { runningSource = selectedSourceName; }
+    }
+    if (!runningSource.empty()) {
+        sigpath::sourceManager.stop();
+        {
+            std::lock_guard<std::recursive_mutex> slk(sourceMtx);
+            sourceIsRunning = false;
+        }
+        events().emit(ZSE_EVT_SOURCE_STOPPED, runningSource, "{}");
+    }
 
     // Delete instances first so their streams/VFOs unregister, then end each module (upstream only ends them).
     std::vector<std::string> instances;
@@ -378,6 +564,7 @@ void Engine::shutdown() {
     for (auto& [name, mod] : core::moduleManager.modules) { mod.end(); }
 
     sigpath::sourceManager.onRetune.unbindHandler(&retuneHandler);
+    sigpath::sourceManager.onSourceUnregister.unbindHandler(&sourceUnregisterHandler);
     sigpath::iqFrontEnd.stop();
 
     core::configManager.disableAutoSave();

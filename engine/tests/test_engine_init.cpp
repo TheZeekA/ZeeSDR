@@ -190,7 +190,10 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
         auto& reg = zeesdr::settings();
         EXPECT_EQ(reg.get("core", "stream.T.volume").value(), 1.0);
         EXPECT_EQ(reg.get("core", "stream.T.muted").value(), false);
-        auto schema = reg.schema("core")["settings"];
+        nlohmann::json schema = nlohmann::json::array();  // the stream's settings (owner "core" also has fft.*)
+        const nlohmann::json full = reg.schema("core");
+        for (auto& s : full["settings"])
+            if (s["key"].get<std::string>().rfind("stream.T.", 0) == 0) schema.push_back(s);
         ASSERT_EQ(schema.size(), 2u);
         for (auto& s : schema) {
             EXPECT_EQ(s["tier"], "simple");

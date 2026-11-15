@@ -147,6 +147,20 @@ void SettingsRegistry::replaceDescriptors(const std::string& owner, std::vector<
     onSchemaChanged.emit(owner);
 }
 
+std::vector<SettingDescriptor> SettingsRegistry::descriptors(const std::string& owner) const {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    std::vector<SettingDescriptor> out;
+    auto it = owners_.find(owner);
+    if (it == owners_.end()) return out;
+    for (auto& e : it->second.entries) out.push_back(e.desc);
+    return out;
+}
+
+bool SettingsRegistry::hasOwner(const std::string& owner) const {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    return owners_.count(owner) != 0;
+}
+
 nlohmann::json SettingsRegistry::schema(const std::string& owner) const {
     std::lock_guard<std::recursive_mutex> lk(mtx_);
     nlohmann::json out;
