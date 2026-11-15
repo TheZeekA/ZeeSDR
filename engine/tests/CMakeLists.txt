@@ -48,9 +48,20 @@ foreach(m IN LISTS ZEESDR_MODULE_TARGETS)
 endforeach()
 gtest_discover_tests(zeesdr_module_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_module_tests>)
 
+# zeesdr-cli (tools/zeesdr-cli) run as a child process.
+add_executable(zeesdr_cli_tests test_cli.cpp)
+target_link_libraries(zeesdr_cli_tests PRIVATE zeesdr_core zeesdr_test_support GTest::gtest GTest::gtest_main)
+target_compile_definitions(zeesdr_cli_tests PRIVATE ZEESDR_CLI_EXE="$<TARGET_FILE:zeesdr-cli>"
+                           ZEESDR_TEST_MODULES_DIR="${ZEESDR_MODULES_DIR}")
+add_dependencies(zeesdr_cli_tests zeesdr-cli)
+foreach(m IN LISTS ZEESDR_MODULE_TARGETS)
+    add_dependencies(zeesdr_cli_tests ${m})
+endforeach()
+gtest_discover_tests(zeesdr_cli_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_cli_tests>)
+
 if(MSVC)
     target_compile_options(zeesdr_test_support PRIVATE /utf-8)
-    foreach(t zeesdr_tests zeesdr_abi_tests zeesdr_abi_lifecycle_tests zeesdr_module_tests)
+    foreach(t zeesdr_tests zeesdr_abi_tests zeesdr_abi_lifecycle_tests zeesdr_module_tests zeesdr_cli_tests)
         target_compile_options(${t} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
     endforeach()
 endif()
