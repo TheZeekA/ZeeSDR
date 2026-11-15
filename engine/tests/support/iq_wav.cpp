@@ -75,6 +75,20 @@ std::vector<std::complex<float>> makeFmTone(uint32_t sr, double toneHz, double d
     return out;
 }
 
+std::vector<std::complex<float>> makeFmMultiTone(uint32_t sr, const std::vector<std::pair<double, double>>& toneHzAmp,
+                                                 double deviationHz, double seconds, double carrierOffsetHz) {
+    std::vector<std::complex<float>> out(sampleCount(sr, seconds));
+    for (size_t n = 0; n < out.size(); n++) {
+        const double t = static_cast<double>(n) / sr;
+        double phase = kTwoPi * carrierOffsetHz * t;
+        for (const auto& [hz, amp] : toneHzAmp) {
+            if (hz > 0) phase += amp * deviationHz / hz * std::sin(kTwoPi * hz * t);  // integral of the deviation
+        }
+        out[n] = std::polar(0.5f, static_cast<float>(std::fmod(phase, kTwoPi)));
+    }
+    return out;
+}
+
 std::vector<std::complex<float>> makeAmTone(uint32_t sr, double toneHz, double seconds, double carrierOffsetHz) {
     std::vector<std::complex<float>> out(sampleCount(sr, seconds));
     for (size_t n = 0; n < out.size(); n++) {

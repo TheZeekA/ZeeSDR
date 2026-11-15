@@ -6,6 +6,7 @@
 #include <complex>
 #include <cstdint>
 #include <filesystem>
+#include <utility>
 #include <vector>
 
 namespace zeesdr::test {
@@ -20,6 +21,10 @@ void writeIqWav(const std::filesystem::path& path, const std::vector<std::comple
 // Baseband IQ of a carrier at carrierOffsetHz from the centre (amplitude 0.5), modulated by a sine tone.
 std::vector<std::complex<float>> makeFmTone(uint32_t sr, double toneHz, double deviationHz, double seconds,
                                             double carrierOffsetHz);
+// FM carrier (amplitude 0.5) modulated by the sum of tones {Hz, amplitude}: the instantaneous deviation is
+// deviationHz * sum(amp * cos(2 pi f t)), so a tone of amplitude a deviates by a * deviationHz.
+std::vector<std::complex<float>> makeFmMultiTone(uint32_t sr, const std::vector<std::pair<double, double>>& toneHzAmp,
+                                                 double deviationHz, double seconds, double carrierOffsetHz);
 std::vector<std::complex<float>> makeAmTone(uint32_t sr, double toneHz, double seconds, double carrierOffsetHz);
 // Upper sideband of a suppressed carrier: a single tone at carrierOffsetHz + toneHz.
 std::vector<std::complex<float>> makeUsbTone(uint32_t sr, double toneHz, double seconds, double carrierOffsetHz);

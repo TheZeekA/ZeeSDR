@@ -12,10 +12,12 @@
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/settings/visible_when.h>
+#include <zeesdr/telemetry/telemetry.h>
 #include <zeesdr/view/vfo_registry.h>
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <thread>
 
@@ -313,6 +315,14 @@ TEST(Radio, SchemaLintClean) {
         {"rdsIncremental", T::Bool, A, nullptr},
         {"rdsAdvanced", T::Bool, A, nullptr},
         {"rdsRegion", T::Enum, A, nullptr},
+        // Read-only readouts (values arrive as telemetry)
+        {"signalDbfs", T::Float, S, ""},
+        {"snrDb", T::Float, S, ""},
+        {"squelchOpen", T::Bool, S, nullptr},
+        {"ctcssDetected", T::String, A, nullptr},
+        {"rdsPI", T::String, A, "mode=='WFM' && rds"},
+        {"rdsPS", T::String, A, "mode=='WFM' && rds"},
+        {"rdsRT", T::String, A, "mode=='WFM' && rds"},
     };
     for (const auto& e : expected) {
         const zeesdr::SettingDescriptor* d = findDesc(descs, e.key);
@@ -493,4 +503,172 @@ TEST(Radio, NonUtf8InstanceNameIsRejected) {
     }
     ASSERT_TRUE(j.is_object());
     EXPECT_FALSE(j["moduleInstances"].contains("Utf8 Check"));
+}
+
+// ---- Radio telemetry (squelch, CTCSS, RDS readouts; signal meter from the engine) ----------------------------------
+
+namespace {
+
+constexpr auto kTelemetryWait = 10s;  // DSP-timing based: generous deadlines
+
+// Plays `iq` (looped by file_source, centre 100 MHz) through the Radio into the Capture sink until zse_stop. The Radio
+// owner's telemetry is cleared first, so every readout is emitted afresh (Telemetry dedupes values equal to the last
+// one, and earlier tests in the same process leave values behind). `tune` runs once the recording is open; by default
+// the VFO offset is kCarrierOffset.
+void startPlayback(const std::string& tag, const std::vector<std::complex<float>>& iq, uint32_t rate = kIqRate,
+                   const std::function<void()>& tune = {}) {
+    const fs::path wav = moduletest::root() / (tag + "_100000000Hz.wav");
+    zeesdr::test::writeIqWav(wav, iq, rate, true);
+    EXPECT_EQ(setCore(kSinkKey, js(zeesdr::test::kCaptureProvider)), ZSE_OK) << zse_last_error();
+    if (!tune) EXPECT_EQ(zse_vfo_set_offset(kRadio, kCarrierOffset), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_select_source("File"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_set_value("source.File", "float32", "true"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_set_value("source.File", "path", js(u8(wav)).c_str()), ZSE_OK) << zse_last_error();
+    if (tune) tune();
+    zeesdr::telemetry().clearOwner(kRadio);
+    zeesdr::test::takeCapturedAudio(kRadio);
+    EXPECT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+}
+
+// The value of the first TELEMETRY event for Radio `key` matching pred, among the events recorded from index `from` on
+// (nullopt after the deadline).
+std::optional<nlohmann::json> waitTelemetry(Recorder& rec, const std::string& key,
+                                            const std::function<bool(const nlohmann::json&)>& pred, size_t from = 0) {
+    const auto deadline = std::chrono::steady_clock::now() + kTelemetryWait;
+    do {
+        auto evs = rec.snapshot();
+        for (size_t i = from; i < evs.size(); i++) {
+            const auto& e = evs[i];
+            if (e.type != ZSE_EVT_TELEMETRY || e.owner != kRadio || e.payload.value("key", std::string()) != key) continue;
+            if (pred(e.payload["value"])) return e.payload["value"];
+        }
+        std::this_thread::sleep_for(20ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    return std::nullopt;
+}
+
+nlohmann::json radioTelemetrySnapshot() {
+    return fetchJson([](char* b, size_t c, size_t* n) { return zse_get_telemetry(kRadio, b, c, n); });
+}
+
+}  // namespace
+
+TEST(Radio, TelemetrySignalAndSnr) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("WFM");
+    ASSERT_EQ(setRadio("bandwidth", "150000"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("stereo", "false"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_vfo_set_offset(kRadio, 0), ZSE_OK) << zse_last_error();
+    // As WfmOffCarrierViaTuneVfo: carrier 200 kHz above the centre of a 1.024 MS/s file, so the spectrum around the
+    // VFO is empty and the meter's noise floor is the recording's
+    constexpr uint32_t rate = 1024000;
+    constexpr double carrier = 200e3;
+    Recorder rec;
+    startPlayback("tm_wfm", zeesdr::test::makeFmTone(rate, 1000, 75000, 1.0, carrier), rate,
+                  [&] { EXPECT_EQ(zse_tune_vfo(kRadio, 100e6 + carrier), ZSE_OK) << zse_last_error(); });
+    auto sig = waitTelemetry(rec, "signalDbfs", [](const nlohmann::json& v) { return v.is_number(); });
+    ASSERT_TRUE(sig.has_value()) << "no signalDbfs telemetry for Radio";
+    auto snr = waitTelemetry(rec, "snrDb", [](const nlohmann::json& v) { return v.is_number() && v.get<double>() > 20; });
+    EXPECT_TRUE(snr.has_value()) << "no snrDb > 20 dB; snapshot " << radioTelemetrySnapshot().dump();
+}
+
+TEST(Radio, SquelchOpenTracksLevel) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("NFM");
+    ASSERT_EQ(setRadio("bandwidth", "12500"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchEnabled", "true"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchMode", js("power")), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchLevel", "-100.0"), ZSE_OK) << zse_last_error();
+    Recorder rec;
+    startPlayback("tm_sq", zeesdr::test::makeFmTone(kIqRate, 1000, 5000, 1.0, kCarrierOffset));
+    auto open = waitTelemetry(rec, "squelchOpen", [](const nlohmann::json& v) { return v == true; });
+    ASSERT_TRUE(open.has_value()) << "squelch did not open at -100 dB; snapshot " << radioTelemetrySnapshot().dump();
+
+    // The carrier is about -3 dB: a 0 dB level shuts the squelch
+    const size_t from = rec.snapshot().size();
+    ASSERT_EQ(setRadio("squelchLevel", "0.0"), ZSE_OK) << zse_last_error();
+    auto closed = waitTelemetry(rec, "squelchOpen", [](const nlohmann::json& v) { return v == false; }, from);
+    EXPECT_TRUE(closed.has_value()) << "squelch did not close at 0 dB; snapshot " << radioTelemetrySnapshot().dump();
+    zse_stop();
+    ASSERT_EQ(setRadio("squelchLevel", "-100.0"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchEnabled", "false"), ZSE_OK) << zse_last_error();
+}
+
+// The readout is named ctcssDetected: "ctcssTone" is already the (required tone) setting of the same owner.
+TEST(Radio, CtcssToneDetected) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("NFM");
+    ASSERT_EQ(setRadio("bandwidth", "12500"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchEnabled", "true"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchMode", js("ctcss_decode")), ZSE_OK) << zse_last_error();
+    Recorder rec;
+    startPlayback("tm_ctcss",
+                  zeesdr::test::makeFmMultiTone(kIqRate, {{1000.0, 0.85}, {100.0, 0.15}}, 5000, 1.0, kCarrierOffset));
+    auto tone = waitTelemetry(rec, "ctcssDetected", [](const nlohmann::json& v) { return v == "100.0"; });
+    EXPECT_TRUE(tone.has_value()) << "no 100.0 Hz CTCSS tone detected; snapshot " << radioTelemetrySnapshot().dump();
+    zse_stop();
+    ASSERT_EQ(setRadio("squelchMode", js("power")), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchEnabled", "false"), ZSE_OK) << zse_last_error();
+}
+
+TEST(Radio, RdsKeysAbsentWithoutRds) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("WFM");
+    ASSERT_EQ(setRadio("bandwidth", "150000"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("rds", "false"), ZSE_OK) << zse_last_error();
+    Recorder rec;
+    startPlayback("tm_nords", zeesdr::test::makeFmTone(kIqRate, 1000, 75000, 1.0, kCarrierOffset));
+    // The radio's telemetry tick is running (squelch off: always open) ...
+    auto open = waitTelemetry(rec, "squelchOpen", [](const nlohmann::json& v) { return v == true; });
+    ASSERT_TRUE(open.has_value()) << "no squelchOpen telemetry; snapshot " << radioTelemetrySnapshot().dump();
+    std::this_thread::sleep_for(500ms);  // ... for several ticks
+    nlohmann::json snap = radioTelemetrySnapshot();
+    EXPECT_EQ(snap.value("squelchOpen", nlohmann::json()), true) << snap.dump();
+    for (const char* key : {"rdsPI", "rdsPS", "rdsRT", "ctcssDetected"}) EXPECT_FALSE(snap.contains(key)) << snap.dump();
+}
+
+TEST(Radio, TelemetryDescriptorsLintClean) {
+    REQUIRE_ENGINE();
+    auto descs = zeesdr::settings().descriptors(kRadio);
+    for (const auto& e : zeesdr::lintOwner(kRadio, descs)) ADD_FAILURE() << e.key << ": " << e.message;
+    nlohmann::json schema = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_schema(kRadio, b, c, n); });
+    std::set<std::string> readOnly;
+    for (const auto& s : schema["settings"]) {
+        if (s.value("readOnly", false)) {
+            readOnly.insert(s.value("key", std::string()));
+            EXPECT_EQ(s.value("group", std::string()), "Signal") << s.dump();
+            EXPECT_TRUE(s["value"].is_null()) << "a readout's value travels as telemetry: " << s.dump();
+        }
+    }
+    EXPECT_EQ(readOnly, (std::set<std::string>{"signalDbfs", "snrDb", "squelchOpen", "ctcssDetected", "rdsPI", "rdsPS",
+                                                "rdsRT"}))
+        << schema.dump();
+    const zeesdr::SettingDescriptor* sig = findDesc(descs, "signalDbfs");
+    ASSERT_NE(sig, nullptr);
+    EXPECT_TRUE(sig->readOnly);
+    EXPECT_EQ(sig->unit, "dBFS");
+    const zeesdr::SettingDescriptor* ctcss = findDesc(descs, "ctcssDetected");
+    ASSERT_NE(ctcss, nullptr);
+    EXPECT_NE(ctcss->visibleWhen.find("squelchMode=='ctcss_decode'"), std::string::npos) << ctcss->visibleWhen;
+    // Rejected as a setting: the engine owns signalDbfs, the radio its other readouts
+    EXPECT_EQ(setRadio("squelchOpen", "true"), ZSE_ERR_REJECTED);
+}
+
+// The merged agcAttack/agcDecay descriptor carries one default; the help names each mode's own.
+TEST(Radio, AgcHelpNamesCwDefault) {
+    REQUIRE_ENGINE();
+    auto descs = zeesdr::settings().descriptors(kRadio);
+    for (const char* key : {"agcAttack", "agcDecay"}) {
+        const zeesdr::SettingDescriptor* d = findDesc(descs, key);
+        ASSERT_NE(d, nullptr) << key;
+        EXPECT_NE(d->help.detail.find("CW"), std::string::npos) << key << ": " << d->help.detail;
+        EXPECT_NE(d->help.detail.find("100"), std::string::npos) << key << ": " << d->help.detail;
+    }
+    const zeesdr::SettingDescriptor* adv = findDesc(descs, "rdsAdvanced");
+    ASSERT_NE(adv, nullptr);
+    EXPECT_NE(adv->help.detail.find("strong"), std::string::npos) << adv->help.detail;
 }
