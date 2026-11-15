@@ -210,10 +210,9 @@ TEST(EngineAbi, CallbackMayCallSetValue) {
     REQUIRE_ENGINE();
     TestOwner owner("abi.reentrant");
     std::atomic<int> nestedStatus{-1};
-    Recorder rec;
-    rec.onEvent = [&](const Ev& e) {
+    Recorder rec([&](const Ev& e) {
         if (isSetting(e, "abi.reentrant", "gain")) nestedStatus = zse_set_value("abi.reentrant", "other", "3");
-    };
+    });
     const auto t0 = std::chrono::steady_clock::now();
     ASSERT_EQ(zse_set_value("abi.reentrant", "gain", "1"), ZSE_OK);
     Ev e = rec.waitFor([](const Ev& e) { return isSetting(e, "abi.reentrant", "other"); }, 1s);
@@ -228,13 +227,12 @@ TEST(EngineAbi, CallbackCannotShutdownOrInit) {
     TestOwner owner("abi.shutdown");
     std::atomic<int> shutdownStatus{-1}, initStatus{-1};
     std::string message;
-    Recorder rec;
-    rec.onEvent = [&](const Ev& e) {
+    Recorder rec([&](const Ev& e) {
         if (!isSetting(e, "abi.shutdown", "gain")) return;
         shutdownStatus = zse_shutdown();
         message = zse_last_error();
         initStatus = zse_init("x", "y");
-    };
+    });
     ASSERT_EQ(zse_set_value("abi.shutdown", "gain", "1"), ZSE_OK);
     ASSERT_EQ(rec.waitFor([](const Ev& e) { return isSetting(e, "abi.shutdown", "gain"); }).type, ZSE_EVT_SETTING_CHANGED);
     EXPECT_EQ(shutdownStatus.load(), ZSE_ERR_INVALID_ARG);
@@ -269,6 +267,43 @@ TEST(EngineAbi, ClearingCallbackWaitsForInFlightCallback) {
     ASSERT_TRUE(ctx.entered.load());
     EXPECT_EQ(zse_set_event_callback(nullptr, nullptr), ZSE_OK);
     EXPECT_TRUE(ctx.finished.load());
+}
+
+// A module may store strings that are not valid UTF-8 (e.g. a USB device name) with setFromModule. The emitting
+// (module) thread must survive, the event arrives with U+FFFD in place of the bad bytes, and JSON getters still work.
+TEST(EngineAbi, InvalidUtf8FromModuleIsReplaced) {
+    REQUIRE_ENGINE();
+    TestOwner owner("abi.utf8");
+    Recorder rec;
+    const std::string bad = "dev\xFF\xFE" "ice";
+    std::thread([&] { zeesdr::settings().setFromModule("abi.utf8", "gain", bad); }).join();  // a "module thread"
+    Ev e = rec.waitFor([](const Ev& e) { return isSetting(e, "abi.utf8", "gain"); });
+    ASSERT_EQ(e.type, ZSE_EVT_SETTING_CHANGED);
+    const std::string replaced = "dev\xEF\xBF\xBD\xEF\xBF\xBDice";  // U+FFFD per invalid byte
+    EXPECT_EQ(e.payload["value"], replaced);
+
+    nlohmann::json schema = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_schema("abi.utf8", b, c, n); });
+    EXPECT_EQ(schema["settings"][0]["value"], replaced);
+    EXPECT_EQ(getValue("abi.utf8", "gain"), "\"" + replaced + "\"");
+}
+
+TEST(EngineAbi, SetValueRejectsDeepJson) {
+    REQUIRE_ENGINE();
+    TestOwner owner("abi.deep");
+    const std::string hostile(100000, '[');
+    EXPECT_EQ(zse_set_value("abi.deep", "gain", hostile.c_str()), ZSE_ERR_INVALID_ARG);
+    EXPECT_LT(std::strlen(zse_last_error()), 300u);
+    // 32 levels parse (then fail the type check); 33 are refused before parsing; brackets in strings don't count
+    const std::string ok32 = std::string(32, '[') + std::string(32, ']');
+    const std::string deep33 = std::string(33, '[') + std::string(33, ']');
+    EXPECT_EQ(zse_set_value("abi.deep", "gain", ok32.c_str()), ZSE_ERR_TYPE_MISMATCH);
+    EXPECT_EQ(zse_set_value("abi.deep", "gain", deep33.c_str()), ZSE_ERR_INVALID_ARG);
+    const std::string inString = "\"" + std::string(100, '[') + "\\\"\"";
+    EXPECT_EQ(zse_set_value("abi.deep", "gain", inString.c_str()), ZSE_ERR_TYPE_MISMATCH);
+    // Long values are truncated in the message
+    const std::string longStr = "\"" + std::string(5000, 'a') + "\"";
+    EXPECT_EQ(zse_set_value("abi.deep", "gain", longStr.c_str()), ZSE_ERR_TYPE_MISMATCH);
+    EXPECT_LT(std::strlen(zse_last_error()), 300u);
 }
 
 TEST(EngineAbi, ErrorsSetLastError) {

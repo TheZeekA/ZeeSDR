@@ -60,19 +60,70 @@ zse_status ok() {
 
 std::string quoted(const std::string& s) { return "'" + s + "'"; }
 
+// Strict UTF-8 (RFC 3629): rejects overlong forms, surrogates (U+D800..DFFF), code points above U+10FFFF and
+// lead bytes C0, C1, F5..FF.
 bool validUtf8(const std::string& s) {
     size_t i = 0;
     while (i < s.size()) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 0;
-        if (len == 0 || i + len > s.size()) return false;
-        for (size_t k = 1; k < len; k++)
-            if ((static_cast<unsigned char>(s[i + k]) >> 6) != 0x2) return false;
-        if (len == 2 && c < 0xC2) return false;  // overlong
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t len;
+        unsigned char lo = 0x80, hi = 0xBF;  // allowed range of the second byte
+        if (c < 0x80) len = 1;
+        else if (c >= 0xC2 && c <= 0xDF) len = 2;
+        else if (c >= 0xE0 && c <= 0xEF) {
+            len = 3;
+            if (c == 0xE0) lo = 0xA0;  // overlong
+            if (c == 0xED) hi = 0x9F;  // surrogates
+        }
+        else if (c >= 0xF0 && c <= 0xF4) {
+            len = 4;
+            if (c == 0xF0) lo = 0x90;  // overlong
+            if (c == 0xF4) hi = 0x8F;  // > U+10FFFF
+        }
+        else return false;
+        if (i + len > s.size()) return false;
+        for (size_t k = 1; k < len; k++) {
+            const unsigned char b = static_cast<unsigned char>(s[i + k]);
+            if (k == 1 ? (b < lo || b > hi) : (b >> 6) != 0x2) return false;
+        }
         i += len;
     }
     return true;
 }
+
+// JSON text for the ABI. Strings that are not valid UTF-8 (e.g. device names a module stored with setFromModule)
+// get U+FFFD instead of making dump() throw.
+std::string dumpSafe(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
+
+// At most maxBytes of s for error messages, cut at a UTF-8 character boundary.
+std::string truncated(const std::string& s, size_t maxBytes = 128) {
+    if (s.size() <= maxBytes) return s;
+    size_t n = maxBytes;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) n--;
+    return s.substr(0, n) + "...";
+}
+
+// True if JSON text nests arrays/objects deeper than maxDepth (brackets inside strings are ignored). Checked before
+// parsing so a hostile value cannot exhaust the parser's stack/memory.
+bool nestsDeeperThan(const char* text, int maxDepth) {
+    int depth = 0;
+    bool inString = false, escaped = false;
+    for (const char* p = text; *p; p++) {
+        const char c = *p;
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (c == '\\') escaped = true;
+            else if (c == '"') inString = false;
+        }
+        else if (c == '"') inString = true;
+        else if (c == '[' || c == '{') {
+            if (++depth > maxDepth) return true;
+        }
+        else if (c == ']' || c == '}') depth--;
+    }
+    return false;
+}
+constexpr int kMaxJsonDepth = 32;
 
 std::filesystem::path pathFromUtf8(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
 std::string utf8(const std::filesystem::path& p) {
@@ -119,22 +170,44 @@ json vfoJson(const zeesdr::VfoState& v, bool selected) {
 }
 
 // ---- Engine signals -> EventBus (handlers run on whatever thread emits; emit only queues) ----
+// The emitting thread may be a module worker thread, so a handler must never throw: failures are logged and the
+// event is dropped.
+template <class F>
+void noThrow(const char* what, F&& f) {
+    try {
+        f();
+    }
+    catch (const std::exception& e) {
+        flog::error("Dropping {0} event: {1}", what, e.what());
+    }
+    catch (...) {
+        flog::error("Dropping {0} event: unknown error", what);
+    }
+}
+
 void subscribe() {
     if (subs.active) return;
     subs.active = true;
-    subs.value = zeesdr::settings().onValueChanged.subscribe([](const std::pair<std::string, std::string>& ok) {
-        auto v = zeesdr::settings().get(ok.first, ok.second);
-        zeesdr::events().emit(ZSE_EVT_SETTING_CHANGED, ok.first, json{{"key", ok.second}, {"value", v ? *v : json()}}.dump());
+    subs.value = zeesdr::settings().onValueChanged.subscribe([](const std::pair<std::string, std::string>& ownerKey) {
+        noThrow("SETTING_CHANGED", [&] {
+            auto v = zeesdr::settings().get(ownerKey.first, ownerKey.second);
+            zeesdr::events().emit(ZSE_EVT_SETTING_CHANGED, ownerKey.first,
+                                  dumpSafe(json{{"key", ownerKey.second}, {"value", v ? *v : json()}}));
+        });
     });
-    subs.schema = zeesdr::settings().onSchemaChanged.subscribe(
-        [](const std::string& owner) { zeesdr::events().emit(ZSE_EVT_SCHEMA_CHANGED, owner, "{}"); });
+    subs.schema = zeesdr::settings().onSchemaChanged.subscribe([](const std::string& owner) {
+        noThrow("SCHEMA_CHANGED", [&] { zeesdr::events().emit(ZSE_EVT_SCHEMA_CHANGED, owner, "{}"); });
+    });
     subs.vfo = zeesdr::vfos().onChanged.subscribe([](const std::string& name) {
-        auto st = zeesdr::vfos().get(name);
-        json p = st ? vfoJson(*st, zeesdr::vfos().selected() == name) : json{{"name", name}, {"removed", true}};
-        zeesdr::events().emit(ZSE_EVT_VFO_CHANGED, name, p.dump());
+        noThrow("VFO_CHANGED", [&] {
+            auto st = zeesdr::vfos().get(name);
+            json p = st ? vfoJson(*st, zeesdr::vfos().selected() == name) : json{{"name", name}, {"removed", true}};
+            zeesdr::events().emit(ZSE_EVT_VFO_CHANGED, name, dumpSafe(p));
+        });
     });
-    subs.fft = zeesdr::fftRing().onGenerationChanged.subscribe(
-        [](const uint32_t& gen) { zeesdr::events().emit(ZSE_EVT_FFT_RING_CHANGED, "core", json{{"generation", gen}}.dump()); });
+    subs.fft = zeesdr::fftRing().onGenerationChanged.subscribe([](const uint32_t& gen) {
+        noThrow("FFT_RING_CHANGED", [&] { zeesdr::events().emit(ZSE_EVT_FFT_RING_CHANGED, "core", dumpSafe(json{{"generation", gen}})); });
+    });
 }
 
 void unsubscribe() {
@@ -146,7 +219,8 @@ void unsubscribe() {
     subs = Subscriptions{};
 }
 
-zse_status mapSet(zeesdr::SetResult r, const std::string& owner, const std::string& key, const std::string& value) {
+zse_status mapSet(zeesdr::SetResult r, const std::string& owner, const std::string& key, const std::string& fullValue) {
+    const std::string value = truncated(fullValue);
     const std::string where = quoted(owner) + "/" + quoted(key);
     switch (r) {
         case zeesdr::SetResult::Ok: return ok();
@@ -171,12 +245,26 @@ void saveInstances() {
     core::configManager.release(true);
 }
 
+// Exception barrier for the calls that do not go through call() (no apiMutex / state check).
+template <class F>
+zse_status guarded(const char* fn, F&& body) {
+    try {
+        return body();
+    }
+    catch (const std::exception& e) {
+        return fail(ZSE_ERR_INTERNAL, std::string(fn) + ": internal error: " + e.what());
+    }
+    catch (...) {
+        return fail(ZSE_ERR_INTERNAL, std::string(fn) + ": internal error");
+    }
+}
+
 }  // namespace
 
 extern "C" {
 
 zse_status zse_init(const char* config_dir, const char* modules_dir) {
-    try {
+    zse_status s = guarded("zse_init", [&]() -> zse_status {
         if (zeesdr::events().onDispatcherThread())
             return fail(ZSE_ERR_INVALID_ARG, "zse_init cannot be called from the event callback");
         if (argMissing(config_dir) || argMissing(modules_dir))
@@ -204,14 +292,21 @@ zse_status zse_init(const char* config_dir, const char* modules_dir) {
         }
         abiState = AbiState::Running;
         return ok();
+    });
+    if (s == ZSE_ERR_INTERNAL) {
+        // An exception escaped (e.g. from Engine::init): drop the engine signal subscriptions again
+        try {
+            std::lock_guard<std::recursive_mutex> lk(apiMutex);
+            if (abiState.load() != AbiState::Running) unsubscribe();
+        }
+        catch (...) {
+        }
     }
-    catch (const std::exception& e) {
-        return fail(ZSE_ERR_INTERNAL, std::string("zse_init: internal error: ") + e.what());
-    }
+    return s;
 }
 
 zse_status zse_shutdown(void) {
-    try {
+    return guarded("zse_shutdown", [&]() -> zse_status {
         if (zeesdr::events().onDispatcherThread())
             return fail(ZSE_ERR_INVALID_ARG, "zse_shutdown cannot be called from the event callback: shutdown waits "
                                              "for the callback thread to finish. Call it from another thread.");
@@ -227,22 +322,16 @@ zse_status zse_shutdown(void) {
         }
         zeesdr::events().stop();  // drain, then join; without apiMutex
         return ok();
-    }
-    catch (const std::exception& e) {
-        return fail(ZSE_ERR_INTERNAL, std::string("zse_shutdown: internal error: ") + e.what());
-    }
+    });
 }
 
 const char* zse_last_error(void) { return lastError.c_str(); }
 
 zse_status zse_set_event_callback(zse_event_cb cb, void* user) {
-    try {
+    return guarded("zse_set_event_callback", [&]() -> zse_status {
         zeesdr::events().setCallback(cb, user);  // not under apiMutex: may wait for an in-flight callback
         return ok();
-    }
-    catch (const std::exception& e) {
-        return fail(ZSE_ERR_INTERNAL, std::string("zse_set_event_callback: internal error: ") + e.what());
-    }
+    });
 }
 
 zse_status zse_list_modules(char* buf, size_t cap, size_t* needed) {
@@ -268,7 +357,7 @@ zse_status zse_list_modules(char* buf, size_t cap, size_t* needed) {
         }
         json out = json::array();
         for (auto& [name, m] : byName) out.push_back(m);
-        return writeOut(out.dump(), buf, cap, needed);
+        return writeOut(dumpSafe(out), buf, cap, needed);
     });
 }
 
@@ -303,7 +392,7 @@ zse_status zse_delete_instance(const char* instance) {
 }
 
 zse_status zse_list_sources(char* buf, size_t cap, size_t* needed) {
-    return call("zse_list_sources", [&] { return writeOut(json(sigpath::sourceManager.getSourceNames()).dump(), buf, cap, needed); });
+    return call("zse_list_sources", [&] { return writeOut(dumpSafe(json(sigpath::sourceManager.getSourceNames())), buf, cap, needed); });
 }
 
 zse_status zse_select_source(const char* name) {
@@ -347,14 +436,14 @@ zse_status zse_tune(double hz) {
 }
 
 zse_status zse_list_owners(char* buf, size_t cap, size_t* needed) {
-    return call("zse_list_owners", [&] { return writeOut(json(zeesdr::settings().owners()).dump(), buf, cap, needed); });
+    return call("zse_list_owners", [&] { return writeOut(dumpSafe(json(zeesdr::settings().owners())), buf, cap, needed); });
 }
 
 zse_status zse_get_schema(const char* owner, char* buf, size_t cap, size_t* needed) {
     return call("zse_get_schema", [&] {
         if (argMissing(owner)) return fail(ZSE_ERR_INVALID_ARG, "zse_get_schema: owner must not be NULL");
         if (!zeesdr::settings().hasOwner(owner)) return fail(ZSE_ERR_NOT_FOUND, "unknown settings owner " + quoted(owner));
-        return writeOut(zeesdr::settings().schema(owner).dump(), buf, cap, needed);
+        return writeOut(dumpSafe(zeesdr::settings().schema(owner)), buf, cap, needed);
     });
 }
 
@@ -364,7 +453,7 @@ zse_status zse_get_value(const char* owner, const char* key, char* buf, size_t c
         if (!zeesdr::settings().hasOwner(owner)) return fail(ZSE_ERR_NOT_FOUND, "unknown settings owner " + quoted(owner));
         auto v = zeesdr::settings().get(owner, key);
         if (!v) return fail(ZSE_ERR_NOT_FOUND, "owner " + quoted(owner) + " has no setting " + quoted(key));
-        return writeOut(v->dump(), buf, cap, needed);
+        return writeOut(dumpSafe(*v), buf, cap, needed);
     });
 }
 
@@ -372,9 +461,12 @@ zse_status zse_set_value(const char* owner, const char* key, const char* json_va
     return call("zse_set_value", [&] {
         if (argMissing(owner) || argMissing(key) || argMissing(json_value))
             return fail(ZSE_ERR_INVALID_ARG, "zse_set_value: owner, key and json_value must not be NULL");
+        if (nestsDeeperThan(json_value, kMaxJsonDepth))
+            return fail(ZSE_ERR_INVALID_ARG, "zse_set_value: json_value nests deeper than " + std::to_string(kMaxJsonDepth) + " levels");
         json v = json::parse(json_value, nullptr, false);
-        if (v.is_discarded()) return fail(ZSE_ERR_INVALID_ARG, "zse_set_value: json_value is not valid JSON: " + std::string(json_value));
-        return mapSet(zeesdr::settings().set(owner, key, v), owner, key, v.dump());
+        if (v.is_discarded())
+            return fail(ZSE_ERR_INVALID_ARG, "zse_set_value: json_value is not valid JSON: " + truncated(json_value));
+        return mapSet(zeesdr::settings().set(owner, key, v), owner, key, dumpSafe(v));
     });
 }
 
@@ -397,7 +489,7 @@ zse_status zse_list_vfos(char* buf, size_t cap, size_t* needed) {
         auto selected = zeesdr::vfos().selected();
         json out = json::array();
         for (const auto& v : zeesdr::vfos().list()) out.push_back(vfoJson(v, selected == v.name));
-        return writeOut(out.dump(), buf, cap, needed);
+        return writeOut(dumpSafe(out), buf, cap, needed);
     });
 }
 
@@ -424,10 +516,12 @@ zse_status zse_vfo_set_bandwidth(const char* vfo, double hz) {
 
 zse_status zse_fft_attach(const zse_fft_ring** out) {
     // No apiMutex: the renderer may attach from any thread at any time; the ring is never freed.
-    if (out == nullptr) return fail(ZSE_ERR_INVALID_ARG, "zse_fft_attach: out must not be NULL");
-    if (abiState.load() != AbiState::Running) return fail(ZSE_ERR_NOT_INITIALIZED, "zse_fft_attach: the engine is not running");
-    *out = zeesdr::fftRing().header();
-    return ok();
+    return guarded("zse_fft_attach", [&]() -> zse_status {
+        if (out == nullptr) return fail(ZSE_ERR_INVALID_ARG, "zse_fft_attach: out must not be NULL");
+        if (abiState.load() != AbiState::Running) return fail(ZSE_ERR_NOT_INITIALIZED, "zse_fft_attach: the engine is not running");
+        *out = zeesdr::fftRing().header();
+        return ok();
+    });
 }
 
 }  // extern "C"
