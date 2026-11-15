@@ -8,6 +8,7 @@
 #endif
 
 #include <cctype>
+#include <utils/flog.h>
 #include <cmath>
 
 namespace zeesdr {
@@ -105,10 +106,14 @@ nlohmann::json describe(const SettingDescriptor& d, const nlohmann::json& value)
 
 }  // namespace
 
-void SettingsRegistry::registerOwner(const std::string& owner, std::vector<SettingDescriptor> descs,
+bool SettingsRegistry::registerOwner(const std::string& owner, std::vector<SettingDescriptor> descs,
                                      ChangeHandler onChange) {
     {
         std::lock_guard<std::recursive_mutex> lk(mtx_);
+        if (owners_.count(owner)) {
+            flog::error("Settings owner '{0}' is already registered; refusing a second registration", owner);
+            return false;
+        }
         Owner o;
         o.handler = std::move(onChange);
         o.applyMutex = std::make_shared<std::recursive_mutex>();
@@ -119,6 +124,7 @@ void SettingsRegistry::registerOwner(const std::string& owner, std::vector<Setti
         owners_[owner] = std::move(o);
     }
     onSchemaChanged.emit(owner);
+    return true;
 }
 
 void SettingsRegistry::unregisterOwner(const std::string& owner) {
@@ -222,7 +228,7 @@ SetResult SettingsRegistry::set(const std::string& owner, const std::string& key
         {
             std::lock_guard<std::recursive_mutex> lk(mtx_);
             auto it = owners_.find(owner);
-            if (it == owners_.end()) return SetResult::UnknownOwner;
+            if (it == owners_.end() || it->second.applyMutex != apply) return SetResult::UnknownOwner;  // unregistered (and maybe re-registered) by the handler
             bool stored = false;
             for (auto& e : it->second.entries)
                 if (e.desc.key == key) {

@@ -5,6 +5,7 @@
 #include <string.h>
 #include <filesystem>
 #include <fstream>
+#include <algorithm>
 
 #define WAV_SIGNATURE       "RIFF"
 #define WAV_TYPE            "WAVE"
@@ -30,6 +31,11 @@ public:
         return hdr.bitDepth;
     }
 
+    // ZeeSDR: WAV format tag (1 = integer PCM, 3 = IEEE float)
+    uint16_t getSampleType() {
+        return hdr.sampleType;
+    }
+
     uint16_t getChannelCount() {
         return hdr.channelCount;
     }
@@ -50,6 +56,13 @@ public:
             file.clear();
             file.seekg(sizeof(WavHeader_t));
             file.read(&_data[read], size - read);
+            // ZeeSDR: a file shorter than one block (or with no samples) leaves the rest unread: zero it rather than
+            // play whatever the buffer held before
+            const size_t got = (size_t)read + (size_t)std::max<std::streamsize>(file.gcount(), 0);
+            if (got < size) {
+                memset(&_data[got], 0, size - got);
+                file.clear();
+            }
         }
         bytesRead += size;
     }

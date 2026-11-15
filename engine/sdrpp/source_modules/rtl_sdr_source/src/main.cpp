@@ -404,7 +404,8 @@ public:
             selectByKeyLocked(want);
             snap = snapshotLocked();
         }
-        zeesdr::settings().registerOwner(OWNER, makeDescriptors(snap), [this](const std::string& key, json& value) {
+        // Refused (logged by the registry) only if something else already registered "source.RTL-SDR"
+        ownerRegistered = zeesdr::settings().registerOwner(OWNER, makeDescriptors(snap), [this](const std::string& key, json& value) {
             return onSettingChanged(key, value);
         });
         pushValues(snap, PUSH_ALL);
@@ -415,7 +416,7 @@ public:
     ~RTLSDRSourceModule() {
         stop(this);
         sigpath::sourceManager.unregisterSource(SOURCE_NAME);
-        zeesdr::settings().unregisterOwner(OWNER); // not under mtx: waits for in-flight handlers, which take it
+        if (ownerRegistered) { zeesdr::settings().unregisterOwner(OWNER); } // not under mtx: waits for in-flight handlers, which take it
     }
 
     void postInit() {}
@@ -456,12 +457,14 @@ private:
     // Replaces the registered schema (gain range, device list; current values that stay valid are kept) and then
     // pushes the values selected by what.
     void publish(const Snapshot& s, int what) {
+        if (!ownerRegistered) { return; } // never another owner's schema or values
         zeesdr::settings().replaceDescriptors(OWNER, makeDescriptors(s));
         pushValues(s, what);
     }
 
     // The device value is always one of the options (makeDescriptors lists the selected key even when it is missing).
     void pushValues(const Snapshot& s, int what) {
+        if (!ownerRegistered) { return; }
         auto& reg = zeesdr::settings();
         if (what & PUSH_DEVICE) {
             reg.setFromModule(OWNER, "device", !s.selectedKey.empty() ? s.selectedKey : (s.devs.empty() ? std::string() : s.devs[0].key));
@@ -549,7 +552,7 @@ private:
         }
         sampleRate = sampleRates[srId];
         directSamplingMode = 0;
-        if (num("directSampling", v)) { directSamplingMode = std::clamp((int)v, 0, 2); }
+        if (num("directSampling", v)) { directSamplingMode = (int)std::clamp(v, 0.0, 2.0); } // clamp before the cast: (int)1e30 is undefined
         ppm = 0;
         if (num("ppm", v)) { ppm = (int)std::clamp(v, -1000000.0, 1000000.0); }
         biasT = false;
@@ -562,11 +565,11 @@ private:
         flag("tunerAgc", tunerAgc);
         gainId = nearestGainId(gainList, 300);
         if (num("gainDb", v)) {
-            gainId = nearestGainId(gainList, (int)std::lround(v * 10.0)); // snapped to this device's table
+            gainId = nearestGainId(gainList, (int)std::lround(std::clamp(v, -1000.0, 1000.0) * 10.0)); // snapped to this device's table (clamped first: lround of a huge value is undefined)
         }
         else if (num("gain", v) && v == std::floor(v)) {
             // config written by upstream SDR++: "gain" is an index into the gain table
-            gainId = std::clamp((int)v, 0, (int)gainList.size() - 1);
+            gainId = (int)std::clamp(v, 0.0, (double)gainList.size() - 1.0); // clamp before the cast
         }
 
         d["sampleRate"] = sampleRate;
@@ -729,7 +732,7 @@ private:
     bool onGain(json& value) {
         const double db = value.get<double>();
         std::lock_guard<std::mutex> lck(mtx);
-        gainId = nearestGainId(gainList, (int)std::lround(db * 10.0));
+        gainId = nearestGainId(gainList, (int)std::lround(std::clamp(db, -1000.0, 1000.0) * 10.0));
         value = gainList[gainId] / 10.0;
         if (running && !tunerAgc) { rtlsdr_set_tuner_gain(openDev, gainList[gainId]); }
         saveDeviceConfig("gainDb", value);
@@ -957,6 +960,7 @@ private:
     }
 
     std::string name;
+    bool ownerRegistered = false; // ZeeSDR: registerOwner(OWNER) succeeded
     rtlsdr_dev_t* openDev = NULL;
     bool enabled = true;
     dsp::stream<dsp::complex_t> stream;

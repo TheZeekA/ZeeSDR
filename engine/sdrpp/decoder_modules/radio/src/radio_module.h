@@ -135,7 +135,8 @@ public:
 
         // Register the menu
         // ZeeSDR: gui::menu.registerEntry -> settings owner (same name as the instance)
-        zeesdr::settings().registerOwner(name, makeDescriptors(),
+        // Refused (logged by the registry) if another owner already has this name; the radio then runs without settings
+        ownerRegistered = zeesdr::settings().registerOwner(name, makeDescriptors(),
             [this](const std::string& key, nlohmann::json& value) { return onSettingChanged(key, value); });
         publishValues();
         subscribeCallbacks();
@@ -147,7 +148,7 @@ public:
     ~RadioModule() {
         core::modComManager.unregisterInterface(name);
         // ZeeSDR: settings owner and callbacks go first, before the state they use (replaces gui::menu.removeEntry)
-        zeesdr::settings().unregisterOwner(name);
+        if (ownerRegistered) { zeesdr::settings().unregisterOwner(name); } // never another owner's registration
         unsubscribeCallbacks();
         stream.stop();
         if (enabled) {
@@ -188,6 +189,7 @@ public:
     }
 
     std::string name;
+    bool ownerRegistered = false; // ZeeSDR: registerOwner(name) succeeded
 
     enum DemodID {
         RADIO_DEMOD_NFM,
@@ -680,8 +682,13 @@ private:
     }
 
     // Reflects the current state into the registry (no handler call)
+    // ZeeSDR: a value of this radio's settings owner (only if the registration succeeded: never another owner's)
+    void publishValue(const char* key, const nlohmann::json& v) {
+        if (ownerRegistered) { zeesdr::settings().setFromModule(name, key, v); }
+    }
+
     void publishValues() {
-        auto put = [&](const char* key, const nlohmann::json& v) { zeesdr::settings().setFromModule(name, key, v); };
+        auto put = [&](const char* key, const nlohmann::json& v) { publishValue(key, v); };
         put("mode", modeKey(selectedDemodID));
         put("bandwidth", (int64_t)std::llround(bandwidth));
         put("snapInterval", snapInterval);
@@ -820,7 +827,7 @@ private:
         if (!st || st->bandwidthHz == (double)bandwidth) { return; }
         InternalUpdate iu(this);
         setBandwidth(st->bandwidthHz);
-        zeesdr::settings().setFromModule(name, "bandwidth", (int64_t)std::llround(bandwidth));
+        publishValue("bandwidth", (int64_t)std::llround(bandwidth));
     }
 
     // Callbacks from zeesdr::vfos() and the registry may still be in flight after unsubscribing; the guard makes
@@ -845,7 +852,7 @@ private:
             std::lock_guard<std::recursive_mutex> lk(g->mtx);
             if (!g->self) { return; }
             std::optional<nlohmann::json> v = zeesdr::settings().get("core", volKey);
-            if (v) { zeesdr::settings().setFromModule(g->self->name, "volume", *v); }
+            if (v) { g->self->publishValue("volume", *v); }
         });
     }
 
@@ -1266,7 +1273,7 @@ private:
         InternalUpdate iu(_this);
         _this->setAudioSampleRate(sampleRate);
         // ZeeSDR: RAW's bandwidth follows the audio sample rate
-        zeesdr::settings().setFromModule(_this->name, "bandwidth", (int64_t)std::llround(_this->bandwidth));
+        _this->publishValue("bandwidth", (int64_t)std::llround(_this->bandwidth));
     }
 
     static void ifChainOutputChangeHandler(dsp::stream<dsp::complex_t>* output, void* ctx) {

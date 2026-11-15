@@ -4,6 +4,7 @@
 // The engine is shared by all module tests (module_env.h).
 #include "module_env.h"
 #include "support/iq_wav.h"
+#include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
@@ -185,12 +186,13 @@ void putLe(std::string& s, T v) {
 }
 
 // 44-byte WAV header + 4096 zero bytes of data
-std::string wavBytes(uint16_t channels, uint32_t sampleRate, uint16_t bits) {
+// format 0: 3 (IEEE float) for 32-bit, 1 (PCM) otherwise
+std::string wavBytes(uint16_t channels, uint32_t sampleRate, uint16_t bits, uint16_t format = 0) {
     std::string s = "RIFF";
     putLe<uint32_t>(s, 36 + 4096);
     s += "WAVEfmt ";
     putLe<uint32_t>(s, 16);
-    putLe<uint16_t>(s, bits == 32 ? 3 : 1);
+    putLe<uint16_t>(s, format != 0 ? format : (bits == 32 ? 3 : 1));
     putLe<uint16_t>(s, channels);
     putLe<uint32_t>(s, sampleRate);
     putLe<uint32_t>(s, static_cast<uint32_t>(uint64_t(sampleRate) * channels * bits / 8));
@@ -240,7 +242,10 @@ INSTANTIATE_TEST_SUITE_P(
                       BadWav{"rate0", wavBytes(2, 0, 16), "sample rate"},
                       BadWav{"rate200MHz", wavBytes(2, 200000000, 16), "sample rate"},
                       BadWav{"mono", wavBytes(1, 250000, 16), "channel"},
-                      BadWav{"bits8", wavBytes(2, 250000, 8), "bit"}),
+                      BadWav{"bits8", wavBytes(2, 250000, 8), "bit"},
+                      BadWav{"int32", wavBytes(2, 250000, 32, 1), "32-bit whole-number"},
+                      BadWav{"float16", wavBytes(2, 250000, 16, 3), "16-bit samples are compressed"},
+                      BadWav{"adpcm16", wavBytes(2, 250000, 16, 2), "16-bit samples are compressed"}),
     [](const ::testing::TestParamInfo<BadWav>& i) { return std::string(i.param.name); });
 
 TEST(FileSource, PathChangeWhilePlayingIsRejected) {
@@ -303,4 +308,37 @@ TEST(FileSource, RejectsWrongTypes) {
     REQUIRE_ENGINE();
     EXPECT_EQ(setValue("path", "42"), ZSE_ERR_TYPE_MISMATCH);
     EXPECT_EQ(setValue("float32", "\"yes\""), ZSE_ERR_TYPE_MISMATCH);
+}
+
+// A float recording containing NaN and infinity still plays, and the non-finite samples never reach the spectrum.
+TEST(FileSource, NonFiniteFloatSamplesAreZeroed) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    const fs::path wav = FileSourceEnv::root / "nan_100000000Hz.wav";
+    auto iq = zeesdr::test::makeFmTone(250000, 1000, 5000, 1.0, 20000);
+    for (size_t i = 0; i < iq.size(); i += 7) iq[i] = {NAN, INFINITY};
+    for (size_t i = 3; i < iq.size(); i += 11) iq[i] = {-INFINITY, NAN};
+    zeesdr::test::writeIqWav(wav, iq, 250000, true);
+
+    ASSERT_EQ(playAndGetFrameCenter(wav, true, 2000ms), 100e6);
+    const zse_fft_ring* ring = nullptr;
+    ASSERT_EQ(zse_fft_attach(&ring), ZSE_OK);
+    // Several frames computed from the file: every bin is a finite, plausible dB value. (volk's power spectrum maps a
+    // NaN or infinite input to a huge finite value, about +385 dB, rather than NaN, so check the magnitude too.)
+    std::vector<float> bins;
+    zse_fft_slot_header hdr{};
+    int checked = 0;
+    int64_t last = -1;
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (checked < 5 && std::chrono::steady_clock::now() < deadline) {
+        const int64_t seq = load(ring->write_seq);
+        if (seq > last && zeesdr::FftRing::readFrom(ring, seq, bins, hdr)) {
+            last = seq;
+            checked++;
+            const auto bad = std::find_if(bins.begin(), bins.end(), [](float v) { return !std::isfinite(v) || v > 50.0f; });
+            EXPECT_EQ(bad, bins.end()) << "frame " << seq << " bin " << (bad - bins.begin()) << " = " << (bad == bins.end() ? 0.0f : *bad) << " dB";
+        }
+        std::this_thread::sleep_for(20ms);
+    }
+    EXPECT_GE(checked, 5);
 }
