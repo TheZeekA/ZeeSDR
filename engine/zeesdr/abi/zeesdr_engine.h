@@ -176,12 +176,13 @@ ZSE_API zse_status zse_get_center_frequency(double* hz, int* locked);
  * NULL or "" returns ZSE_ERR_REJECTED while the centre is fixed.
  * ZSE_ERR_NOT_FOUND: no such VFO. ZSE_ERR_INVALID_ARG: hz not finite or < 0, or the centre would go below 0 Hz.
  * Emits ZSE_EVT_VFO_CHANGED, ZSE_EVT_FREQUENCY_CHANGED (retune) and ZSE_EVT_VIEW_CHANGED (view moved) as they apply.
- * VFO offsets are saved in config.json and restored (clamped into the band) when a VFO of that name is created again;
- * a sample rate change clamps every VFO into the new band (ZSE_EVT_VFO_CHANGED). */
+ * VFO offsets set by tuning are saved in config.json and restored (clamped into the band) when a VFO of that name is
+ * created again; a sample rate change clamps every VFO into the new band (ZSE_EVT_VFO_CHANGED). Engine clamps are not
+ * saved: a position clamped during a temporary rate drop is still the one restored next time (e.g. after a restart). */
 ZSE_API zse_status zse_tune_vfo(const char* vfo, double hz);
 /* ABI v2: renderer zoom window, as a centre offset from the centre frequency and a width (Hz). Default: the full band.
- * Clamped into the band (a span >= the band selects the full band). Engine tuning keeps the VFO inside it; a sample
- * rate change resets it to the full band (ZSE_EVT_VIEW_CHANGED).
+ * Clamped into the band (a span >= the band selects the full band). Engine tuning keeps the VFO inside it; a change
+ * of the effective sample rate resets it to the full band (ZSE_EVT_VIEW_CHANGED; the same rate again keeps it).
  * ZSE_ERR_INVALID_ARG unless both are finite and span_hz > 0. Does not emit ZSE_EVT_VIEW_CHANGED. */
 ZSE_API zse_status zse_set_view(double offset_hz, double span_hz);
 /* ABI v2: the effective view window ({0, band} when none is set). ZSE_ERR_INVALID_ARG if a pointer is NULL. */
