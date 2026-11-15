@@ -4,6 +4,8 @@
 // decision can be unit-tested without hardware (engine/tests/test_rtl_sdr.cpp).
 #pragma once
 #include <atomic>
+#include <chrono>
+#include <thread>
 #include <optional>
 #include <string>
 #include <json.hpp>
@@ -31,6 +33,7 @@ class ReadEndGate {
 public:
     void arm() { stopping_.store(false); }
     void beginStop() { stopping_.store(true); }
+    bool stopRequested() const { return stopping_.load(); }  // worker: checked before it starts reading
     std::optional<DeviceLossReport> readEnded(int ret) const {
         if (stopping_.load()) { return std::nullopt; }
         return DeviceLossReport{deviceLostMessage(), nlohmann::json{{"code", ret}}};
@@ -39,5 +42,21 @@ public:
 private:
     std::atomic<bool> stopping_{false};
 };
+
+// librtlsdr's rtlsdr_cancel_async only acts while the read is RUNNING (it returns -2 and does nothing before
+// rtlsdr_read_async has set that state, e.g. while the worker is still in rtlsdr_reset_buffer), so a stop right
+// after a start could cancel too early and then wait forever for the read. The stop handler calls cancel() until
+// done() (the worker has left the read) or `timeout` passes, sleeping `poll` in between. Returns done().
+template <class Cancel, class Done>
+bool cancelUntilDone(Cancel&& cancel, Done&& done, std::chrono::milliseconds poll, std::chrono::milliseconds timeout) {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (!done()) {
+        cancel();
+        if (done()) { return true; }
+        if (std::chrono::steady_clock::now() >= end) { return false; }
+        std::this_thread::sleep_for(poll);
+    }
+    return true;
+}
 
 }  // namespace zeesdr
