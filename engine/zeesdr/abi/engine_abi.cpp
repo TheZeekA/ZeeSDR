@@ -4,7 +4,9 @@
 // Locking:
 //  - apiMutex (recursive): held for the whole body of every zse_* call except zse_fft_attach, zse_last_error, zse_abi_version and
 //    zse_set_event_callback. Nothing that runs under it waits for the event dispatcher thread, so a callback
-//    blocked on apiMutex can never deadlock with the thread holding it.
+//    blocked on apiMutex can never deadlock with the thread holding it. It is Engine::apiMutex(): the engine task
+//    thread (device-lost stop) takes it too, by polling try_lock, and Engine::shutdown joins that thread, so
+//    zse_shutdown may call Engine::shutdown with apiMutex held.
 //  - shutdownMtx: serialises zse_shutdown calls, including the dispatcher drain, which runs WITHOUT apiMutex (the
 //    callback may be blocked on apiMutex at that moment; it then gets ZSE_ERR_NOT_INITIALIZED).
 //  - zse_set_event_callback waits for an in-flight callback, so it must not hold apiMutex (that callback may be
@@ -39,7 +41,8 @@ namespace {
 
 enum class AbiState { Never, Running, ShutDown };
 
-std::recursive_mutex apiMutex;
+// The API mutex is Engine::apiMutex(), so the engine task thread can serialise with these calls.
+std::recursive_mutex& apiMutex() { return Engine::apiMutex(); }
 std::mutex shutdownMtx;
 std::atomic<AbiState> abiState{AbiState::Never};
 thread_local std::string lastError;
@@ -147,7 +150,7 @@ zse_status writeOut(const std::string& s, char* buf, size_t cap, size_t* needed)
 template <class F>
 zse_status call(const char* fn, F&& body) {
     try {
-        std::lock_guard<std::recursive_mutex> lk(apiMutex);
+        std::lock_guard<std::recursive_mutex> lk(apiMutex());
         AbiState st = abiState.load();
         if (st != AbiState::Running)
             return fail(ZSE_ERR_NOT_INITIALIZED, std::string(fn) + ": the engine is " +
@@ -272,7 +275,7 @@ zse_status zse_init(const char* config_dir, const char* modules_dir) {
             return fail(ZSE_ERR_INVALID_ARG, "zse_init cannot be called from the event callback");
         if (argMissing(config_dir) || argMissing(modules_dir))
             return fail(ZSE_ERR_INVALID_ARG, "zse_init: config_dir and modules_dir must not be NULL");
-        std::lock_guard<std::recursive_mutex> lk(apiMutex);
+        std::lock_guard<std::recursive_mutex> lk(apiMutex());
         if (abiState.load() != AbiState::Never)
             return fail(ZSE_ERR_ALREADY_INITIALIZED, "zse_init: the engine was already initialised in this process "
                                                      "(one init per process; restart the process to restart the engine)");
@@ -299,7 +302,7 @@ zse_status zse_init(const char* config_dir, const char* modules_dir) {
     if (s == ZSE_ERR_INTERNAL) {
         // An exception escaped (e.g. from Engine::init): drop the engine signal subscriptions again
         try {
-            std::lock_guard<std::recursive_mutex> lk(apiMutex);
+            std::lock_guard<std::recursive_mutex> lk(apiMutex());
             if (abiState.load() != AbiState::Running) unsubscribe();
         }
         catch (...) {
@@ -315,7 +318,7 @@ zse_status zse_shutdown(void) {
                                              "for the callback thread to finish. Call it from another thread.");
         std::lock_guard<std::mutex> sd(shutdownMtx);
         {
-            std::lock_guard<std::recursive_mutex> lk(apiMutex);
+            std::lock_guard<std::recursive_mutex> lk(apiMutex());
             AbiState st = abiState.load();
             if (st == AbiState::Never) return fail(ZSE_ERR_NOT_INITIALIZED, "zse_shutdown: the engine is not initialised");
             if (st == AbiState::ShutDown) return ok();
@@ -431,6 +434,21 @@ zse_status zse_start(void) {
 
 zse_status zse_stop(void) {
     return call("zse_stop", [&] { return Engine::stopSource() == Engine::OK ? ok() : fail(ZSE_ERR_INTERNAL, "zse_stop failed"); });
+}
+
+zse_status zse_get_selected_source(char* buf, size_t cap, size_t* needed) {
+    return call("zse_get_selected_source", [&] {
+        const std::string name = Engine::selectedSource();
+        return writeOut(dumpSafe(name.empty() ? json() : json(name)), buf, cap, needed);
+    });
+}
+
+zse_status zse_is_running(int* running) {
+    return call("zse_is_running", [&] {
+        if (running == nullptr) return fail(ZSE_ERR_INVALID_ARG, "zse_is_running: running must not be NULL");
+        *running = Engine::isSourceRunning() ? 1 : 0;
+        return ok();
+    });
 }
 
 zse_status zse_tune(double hz) {

@@ -6,6 +6,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -113,12 +117,28 @@ std::filesystem::path fromU8(const std::string& s) {
 std::recursive_mutex sourceMtx;
 std::string selectedSourceName;
 bool sourceIsRunning = false;
+// Device-lost bookkeeping (also guarded by sourceMtx). Every start attempt is a new run: Engine::startSource bumps
+// sourceRunId before the start handler runs (sourceStarting while it runs), so a loss reported by a worker the start
+// handler spawned is accepted, and a task for an older run can tell that its run has ended.
+uint64_t sourceRunId = 0;
+bool sourceStarting = false;
+uint64_t lostReportedRun = 0;  // run whose loss was already reported (runs start at 1)
 
 // reportSourceStartFailed() capture, armed only while Engine::startSource runs the source's start handler.
 std::mutex startFailMtx;
 bool startInProgress = false;
 bool startFailed = false;
 std::string startFailMessage;
+
+// Every ZSE_EVT_SOURCE_STOPPED goes through here: {} for a stop, {"reason": reason} otherwise ("lost").
+void emitSourceStopped(const std::string& name, const char* reason = nullptr) {
+    if (reason != nullptr) {
+        events().emit(ZSE_EVT_SOURCE_STOPPED, name, nlohmann::json{{"reason", reason}});
+    }
+    else {
+        events().emit(ZSE_EVT_SOURCE_STOPPED, name, "{}");
+    }
+}
 
 // The selected source is going away: SourceManager deselects it (upstream sources stop in deselect).
 void onSourceUnregister(std::string name, void*) {
@@ -130,13 +150,115 @@ void onSourceUnregister(std::string name, void*) {
         sourceIsRunning = false;
         selectedSourceName.clear();
     }
-    if (wasRunning) { events().emit(ZSE_EVT_SOURCE_STOPPED, name, "{}"); }
+    if (wasRunning) { emitSourceStopped(name); }
 }
 EventHandler<std::string> sourceUnregisterHandler(onSourceUnregister, nullptr);
 
 bool engineRunning() {
     std::lock_guard<std::mutex> lk(engineMtx);
     return engineState == EngineState::Running;
+}
+
+// ---- Engine task thread ----
+// Runs work that must not happen on the thread asking for it: a device-lost report usually comes from the source's
+// worker, and the source's stop handler joins that worker. Started by Engine::init, stopped and joined by
+// Engine::shutdown BEFORE it takes engineMtx. Each task runs with Engine::apiMutex() held, so it serialises with the
+// C ABI. The mutex is taken by polling try_lock every 10 ms until it is acquired or `stop_` is set: zse_shutdown holds
+// apiMutex while it calls Engine::shutdown, which then joins this thread. The wait never touches engineMtx (P2).
+// Leaked on purpose: a joinable std::thread destroyed at DLL unload (process exit without shutdown) would terminate.
+class TaskThread {
+public:
+    void start() {
+        std::lock_guard<std::mutex> jl(joinMtx_);
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            stop_ = false;
+        }
+        if (!th_.joinable()) { th_ = std::thread([this] { run(); }); }
+    }
+    void post(std::function<void()> fn) {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (stop_) { return; }
+            q_.push_back(std::move(fn));
+        }
+        cv_.notify_one();
+    }
+    // Pending and in-wait tasks are dropped. Idempotent; safe to call when never started.
+    void stopAndJoin() {
+        std::lock_guard<std::mutex> jl(joinMtx_);
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        if (th_.joinable()) { th_.join(); }
+        std::lock_guard<std::mutex> lk(m_);
+        q_.clear();
+    }
+
+private:
+    void run() {
+        for (;;) {
+            std::function<void()> fn;
+            {
+                std::unique_lock<std::mutex> lk(m_);
+                cv_.wait(lk, [&] { return stop_.load() || !q_.empty(); });
+                if (stop_) { return; }
+                fn = std::move(q_.front());
+                q_.pop_front();
+            }
+            bool locked = false;
+            while (!stop_) {
+                if (Engine::apiMutex().try_lock()) {
+                    locked = true;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            if (!locked) { return; }  // shutdown: the source is stopped there anyway
+            std::lock_guard<std::recursive_mutex> api(Engine::apiMutex(), std::adopt_lock);
+            try {
+                fn();
+            }
+            catch (const std::exception& e) {
+                flog::error("Engine task failed: {0}", e.what());
+            }
+            catch (...) {
+                flog::error("Engine task failed");
+            }
+        }
+    }
+
+    std::mutex joinMtx_;  // serialises start/stopAndJoin (std::thread::join from two threads is undefined)
+    std::mutex m_;        // guards q_; stop_ is written under it so the condition variable cannot miss it
+    std::condition_variable cv_;
+    std::deque<std::function<void()>> q_;
+    std::atomic<bool> stop_{false};
+    std::thread th_;
+};
+TaskThread& tasks() {
+    static TaskThread* t = new TaskThread;
+    return *t;
+}
+
+// Device-lost task (engine task thread, apiMutex held): stop the source if run `run` of `name` is still the current one.
+void handleSourceLost(const std::string& name, uint64_t run) {
+    if (!engineRunning()) { return; }
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        if (name != selectedSourceName || !sourceIsRunning || sourceRunId != run) {
+            flog::info("Source '{0}': device-lost report is stale (stopped or restarted since), ignoring it", name);
+            return;
+        }
+    }
+    // Directly, not Engine::stopSource: that one emits a plain SOURCE_STOPPED {}
+    sigpath::sourceManager.stop();
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        sourceIsRunning = false;
+    }
+    emitSourceStopped(name, "lost");
 }
 
 bool isValidFFTSize(long long s) { return s >= 1024 && s <= 524288 && (s & (s - 1)) == 0; }
@@ -577,6 +699,7 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
         throw;
     }
 
+    tasks().start();  // under engineMtx (engineMtx -> task locks; shutdown never holds a task lock while taking engineMtx)
     flog::info("Ready.");
     lk.unlock();
     if (ringGen) { fftRing().onGenerationChanged.emit(ringGen); }  // outside engineMtx
@@ -661,6 +784,8 @@ int Engine::startSource(std::string& error) {
         if (selectedSourceName.empty()) { return ERR_NO_SOURCE; }
         if (sourceIsRunning) { return OK; }
         name = selectedSourceName;
+        ++sourceRunId;          // a new run: device-lost reports for older runs are stale from here on
+        sourceStarting = true;  // a worker spawned by the start handler may report a loss before we return
     }
     {
         std::lock_guard<std::mutex> lk(startFailMtx);
@@ -676,11 +801,12 @@ int Engine::startSource(std::string& error) {
         failed = startFailed;
         error = startFailMessage;
     }
-    if (failed) { return ERR_SOURCE_FAILED; }
     {
         std::lock_guard<std::recursive_mutex> lk(sourceMtx);
-        sourceIsRunning = true;
+        sourceStarting = false;
+        sourceIsRunning = !failed;
     }
+    if (failed) { return ERR_SOURCE_FAILED; }
     events().emit(ZSE_EVT_SOURCE_STARTED, name, "{}");
     return OK;
 }
@@ -698,8 +824,18 @@ int Engine::stopSource() {
         std::lock_guard<std::recursive_mutex> lk(sourceMtx);
         sourceIsRunning = false;
     }
-    events().emit(ZSE_EVT_SOURCE_STOPPED, name, "{}");
+    emitSourceStopped(name);
     return OK;
+}
+
+bool Engine::isSourceRunning() {
+    std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+    return sourceIsRunning;
+}
+
+std::recursive_mutex& Engine::apiMutex() {
+    static std::recursive_mutex m;
+    return m;
 }
 
 int Engine::tune(double hz) {
@@ -726,12 +862,34 @@ void reportSourceStartFailed(const std::string& source, const std::string& messa
     startFailMessage = source + ": " + message;
 }
 
+void reportSourceLost(const std::string& source, const std::string& message, const nlohmann::json& extra) {
+    uint64_t run = 0;
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        if (source != selectedSourceName || !(sourceIsRunning || sourceStarting)) {
+            flog::info("Source '{0}' reported a lost device but is not the running source, ignoring it", source);
+            return;
+        }
+        if (lostReportedRun == sourceRunId) { return; }  // this run's loss is already being handled
+        run = sourceRunId;
+        lostReportedRun = run;
+    }
+    flog::info("Source '{0}' lost its device: {1}", source, message);
+    nlohmann::json payload = extra.is_object() ? extra : nlohmann::json::object();
+    payload["message"] = message;
+    events().emit(ZSE_EVT_DEVICE_LOST, source, payload);
+    tasks().post([source, run] { handleSourceLost(source, run); });
+}
+
 void reportSourceAvailability(const std::string& source, bool hasDevice) {
     std::lock_guard<std::mutex> lk(availabilityMtx);
     sourceAvailability[source] = hasDevice;
 }
 
 void Engine::shutdown() {
+    // Before engineMtx (P2): a task waiting for apiMutex (held by zse_shutdown) gives up, and a running task, which
+    // may take engineMtx, finishes first.
+    tasks().stopAndJoin();
     std::lock_guard<std::mutex> lk(engineMtx);
     if (engineState != EngineState::Running) { return; }
     {
@@ -751,7 +909,7 @@ void Engine::shutdown() {
             std::lock_guard<std::recursive_mutex> slk(sourceMtx);
             sourceIsRunning = false;
         }
-        events().emit(ZSE_EVT_SOURCE_STOPPED, runningSource, "{}");
+        emitSourceStopped(runningSource);
     }
 
     // Delete instances first so their streams/VFOs unregister, then end each module (upstream only ends them).

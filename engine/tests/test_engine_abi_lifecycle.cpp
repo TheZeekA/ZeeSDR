@@ -4,6 +4,8 @@
 // of the process runs and the rest skip.
 #include "abi_test_util.h"
 #include <core.h>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <set>
 
@@ -28,6 +30,9 @@ TEST(AbiLifecycle, InitShutdown) {
     EXPECT_EQ(zse_list_sources(nullptr, 0, &needed), ZSE_ERR_NOT_INITIALIZED);
     EXPECT_NE(std::string(zse_last_error()), "");
     EXPECT_EQ(zse_start(), ZSE_ERR_NOT_INITIALIZED);
+    int isRunning = -1;
+    EXPECT_EQ(zse_is_running(&isRunning), ZSE_ERR_NOT_INITIALIZED);
+    EXPECT_EQ(zse_get_selected_source(nullptr, 0, &needed), ZSE_ERR_NOT_INITIALIZED);
     EXPECT_EQ(zse_set_value("core", "fft.size", "\"4096\""), ZSE_ERR_NOT_INITIALIZED);
     const zse_fft_ring* ring = nullptr;
     EXPECT_EQ(zse_fft_attach(&ring), ZSE_ERR_NOT_INITIALIZED);
@@ -223,4 +228,41 @@ TEST(AbiLifecycle, RefusedInstanceIsReported) {
 TEST(AbiLifecycle, UnregisteredSavedSourceIsKeptOnDisk) {
     REQUIRE_FRESH_PROCESS();
     EXPECT_EQ(sourceAfterInit("gone", R"({"source": "Unplugged"})", false), "Unplugged");
+}
+
+// Engine::shutdown (holding the API mutex, as zse_shutdown does) while a device-lost task waits for that mutex must
+// not hang: the task thread is stopped and joined, and shutdown stops the source itself.
+TEST(SourceLost, ShutdownWhileTaskPendingDoesNotHang) {
+    REQUIRE_FRESH_PROCESS();
+    const fs::path root = unicodeTempDir("lostshutdown");
+    fs::create_directories(root / "modules");
+    ASSERT_EQ(zse_init(u8(root / "config").c_str(), u8(root / "modules").c_str()), ZSE_OK) << zse_last_error();
+    {
+        FakeLost src("FakeLost");
+        ASSERT_EQ(zse_select_source("FakeLost"), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+
+        std::atomic<bool> done{false};
+        std::thread watchdog([&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!done && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (!done) {
+                std::fprintf(stderr, "Engine::shutdown did not return within 5 s\n");
+                std::fflush(stderr);
+                std::_Exit(3);
+            }
+        });
+        {
+            std::lock_guard<std::recursive_mutex> lk(zeesdr::Engine::apiMutex());
+            zeesdr::reportSourceLost("FakeLost", "unplugged");
+            zeesdr::Engine::shutdown();
+            done = true;
+        }
+        watchdog.join();
+        EXPECT_FALSE(zeesdr::Engine::isSourceRunning());
+        EXPECT_EQ(src.stops.load(), 1);  // by shutdown; the abandoned lost task did nothing
+    }
+    EXPECT_EQ(zse_shutdown(), ZSE_OK);
+    std::error_code ec;
+    fs::remove_all(root, ec);
 }

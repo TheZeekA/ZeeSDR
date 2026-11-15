@@ -17,6 +17,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include <json.hpp>
 
@@ -193,6 +194,60 @@ struct FakeSource {
     ~FakeSource() {
         zse_stop();
         sigpath::sourceManager.unregisterSource(name);
+    }
+};
+
+// A source whose start handler spawns a worker thread and whose stop handler joins it, like a hardware source. While
+// `loseNextRun` is set, the next worker calls zeesdr::reportSourceLost(name, "unplugged") and returns (clearing it).
+// A stop handler running on the worker itself could not join it: that is recorded in `stoppedOnWorker` instead.
+struct FakeLost {
+    std::string name;
+    dsp::stream<dsp::complex_t> stream;
+    SourceManager::SourceHandler handler{};
+    std::atomic<bool> loseNextRun{false};
+    std::atomic<bool> stopRequested{false};
+    std::atomic<bool> stoppedOnWorker{false};
+    std::atomic<int> starts{0}, stops{0};
+    std::thread worker;
+
+    explicit FakeLost(std::string n) : name(std::move(n)) {
+        handler.stream = &stream;
+        handler.ctx = this;
+        handler.menuHandler = handler.selectHandler = handler.deselectHandler = [](void*) {};
+        handler.tuneHandler = [](double, void*) {};
+        handler.startHandler = [](void* ctx) {
+            auto* self = static_cast<FakeLost*>(ctx);
+            self->starts++;
+            self->stopRequested = false;
+            self->worker = std::thread([self] {
+                while (!self->stopRequested) {
+                    if (self->loseNextRun.exchange(false)) {
+                        zeesdr::reportSourceLost(self->name, "unplugged");
+                        return;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            });
+        };
+        handler.stopHandler = [](void* ctx) {
+            auto* self = static_cast<FakeLost*>(ctx);
+            self->stops++;
+            self->stopRequested = true;
+            if (!self->worker.joinable()) return;
+            if (self->worker.get_id() == std::this_thread::get_id()) {
+                self->stoppedOnWorker = true;
+                self->worker.detach();
+                return;
+            }
+            self->worker.join();
+        };
+        sigpath::sourceManager.registerSource(name, &handler);
+    }
+    ~FakeLost() {
+        zse_stop();
+        sigpath::sourceManager.unregisterSource(name);
+        stopRequested = true;
+        if (worker.joinable()) worker.join();
     }
 };
 

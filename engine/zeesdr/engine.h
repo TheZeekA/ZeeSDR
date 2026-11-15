@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <filesystem>
+#include <mutex>
 #include <string>
+#include <json.hpp>
 #include <zeesdr/api.h>
 
 namespace zeesdr {
@@ -50,14 +52,15 @@ public:
     // SDR++'s SourceManager has no "selected source" getter and its start() returns nothing, so the engine tracks
     // the selection and running state here. selectSource stores conf["source"], tune stores conf["frequency"].
     // startSource/stopSource emit ZSE_EVT_SOURCE_STARTED / ZSE_EVT_SOURCE_STOPPED (owner = source name).
-    // Callers serialise these calls (the C ABI holds its API mutex); they all return ERR_NOT_RUNNING when the
-    // engine is not running.
+    // Callers serialise these calls by holding apiMutex() (the C ABI does for every call); they all return
+    // ERR_NOT_RUNNING when the engine is not running.
     static int selectSource(const std::string& name);  // ERR_UNKNOWN_SOURCE; ERR_SOURCE_RUNNING while started
     static std::string selectedSource();                // "" if none
     // ERR_NO_SOURCE: nothing selected. ERR_SOURCE_FAILED: the source's start handler called
     // zeesdr::reportSourceStartFailed(); `error` receives its message. OK (no-op) if already running.
     static int startSource(std::string& error);
     static int stopSource();                            // OK (no-op) if not running
+    static bool isSourceRunning();                      // started, and not stopped or lost since
     // ERR_INVALID_ARG unless finite and >= 0. ERR_CENTER_LOCKED (nothing changes, config not written) while the
     // selected source has set vfos().centerFrequencyLocked (a recording plays at the frequency it was made at).
     static int tune(double hz);
@@ -70,8 +73,14 @@ public:
         ERR_CENTER_LOCKED = -9,
     };
 
+    // Process-wide call lock (recursive). The C ABI holds it for the whole body of every serialised zse_* call; the
+    // engine task thread (device-lost handling) takes it too, so engine-initiated source changes serialise with
+    // those calls. Module worker/DSP threads must never wait for it.
+    static std::recursive_mutex& apiMutex();
+
     // Stops the source, deletes module instances, ends modules, stops the IQ front end and saves the config.
-    // Idempotent.
+    // Idempotent. First stops and joins the engine task thread (a pending device-lost task is abandoned: the source
+    // is stopped here anyway), so it may be called with apiMutex() held, as zse_shutdown does.
     static void shutdown();
 };
 
@@ -80,6 +89,16 @@ public:
 // then reports ERR_SOURCE_FAILED (C ABI: ZSE_ERR_DEVICE, `message` in zse_last_error) and emits no
 // ZSE_EVT_SOURCE_STARTED. Called outside a start, it only logs. `source` is the name the source registered with.
 ZEESDR_API void reportSourceStartFailed(const std::string& source, const std::string& message);
+
+// Called by a source from any thread (typically its worker) when the running device is gone. Emits
+// ZSE_EVT_DEVICE_LOST {"message": message} plus the keys of `extra` (an object, e.g. {"code": -4}) immediately; then
+// the engine task thread -- never the caller's thread, because stop handlers join workers -- takes
+// Engine::apiMutex(), stops the source, clears the running state and emits ZSE_EVT_SOURCE_STOPPED {"reason":"lost"}.
+// Ignored (no events) if `source` is not the selected source with a start in progress or running, or if this run
+// was already reported. The stop is skipped if the run has ended (stopped or restarted) by the time the task runs.
+// Never waits for Engine::apiMutex(). A report from inside the start handler is accepted (DEVICE_LOST then precedes
+// ZSE_EVT_SOURCE_STARTED); if that start fails, nothing is stopped.
+ZEESDR_API void reportSourceLost(const std::string& source, const std::string& message, const nlohmann::json& extra = {});
 
 // Sources call this when they know whether a usable device is present (RTL-SDR after enumeration). Used only to
 // pick the source on a fresh config ("source" == "") or when the saved source is not registered: the first source

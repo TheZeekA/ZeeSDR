@@ -152,6 +152,11 @@ ZSE_API zse_status zse_vfo_set_bandwidth(const char* vfo, double hz);
 ZSE_API zse_status zse_fft_attach(const zse_fft_ring** out);
 /* ABI v2: version of this DLL's ABI (ZSE_ABI_VERSION). Callable any time; does not touch the last error. */
 ZSE_API uint32_t zse_abi_version(void);
+/* ABI v2: JSON string with the selected source name (e.g. "RTL-SDR"), or null when none is selected. */
+ZSE_API zse_status zse_get_selected_source(char* buf, size_t cap, size_t* needed);
+/* ABI v2: *running = 1 while the selected source is started (zse_start), else 0 -- also after
+ * ZSE_EVT_SOURCE_STOPPED {"reason": "lost"}. ZSE_ERR_INVALID_ARG if running is NULL. */
+ZSE_API zse_status zse_is_running(int* running);
 
 #ifdef __cplusplus
 }
