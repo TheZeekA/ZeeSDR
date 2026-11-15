@@ -34,17 +34,22 @@ enum class SetResult { Ok, UnknownOwner, UnknownKey, TypeMismatch, OutOfRange, R
 //    threads must never block on a UI handler), does NOT validate, and does not call the handler. Unknown owner/key
 //    is silently ignored. It stores under the map lock only, then emits onValueChanged.
 //  - Numeric types: min == max means unbounded.
-//  - registerOwner (including re-registering an existing owner, which replaces it) emits onSchemaChanged.
+//  - registerOwner registers an owner name once: while the name is registered, a second registerOwner is refused
+//    (returns false, logs, changes nothing, emits nothing), so a module instance can never take over another
+//    owner's settings. Only a caller whose registerOwner returned true may unregisterOwner that name (a module whose
+//    registration was refused must not unregister the other owner's). A successful registerOwner emits
+//    onSchemaChanged.
 //  - A handler must not set() on a DIFFERENT owner: per-owner locks could then deadlock (ABBA). Same-owner is fine.
-//  - Re-registering an owner while a set() on it is in flight is unsupported (the in-flight set() holds the old
-//    applyMutex, so it is no longer serialised against sets on the new registration).
+//  - If a handler unregisters its own owner and registers the name again, its set() returns UnknownOwner and stores
+//    nothing in the new registration (outside a handler, unregisterOwner waits for in-flight sets anyway).
 class ZEESDR_API SettingsRegistry {
 public:
     using ChangeHandler = std::function<bool(const std::string& key, nlohmann::json& value)>;  // false = Rejected; may rewrite value (coercion)
 
     SettingsRegistry() = default;
 
-    void registerOwner(const std::string& owner, std::vector<SettingDescriptor> descs, ChangeHandler onChange);
+    // False (nothing changes) if `owner` is already registered.
+    bool registerOwner(const std::string& owner, std::vector<SettingDescriptor> descs, ChangeHandler onChange);
     void unregisterOwner(const std::string& owner);
     void replaceDescriptors(const std::string& owner, std::vector<SettingDescriptor> descs);  // fires onSchemaChanged
     nlohmann::json schema(const std::string& owner) const;  // {"owner":..,"settings":[...]} incl. current values

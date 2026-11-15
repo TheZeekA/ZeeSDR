@@ -248,8 +248,8 @@ void publishSchema(State& s) {
         descs = buildDescriptors(s.streams, s.providers);
     }
     if (!s.registered) {
-        s.registered = true;
-        settings().registerOwner(kOwner, std::move(descs), onSet);
+        // Refused only if something else took the name "core" (the registry logs it); retried at the next publication
+        s.registered = settings().registerOwner(kOwner, std::move(descs), onSet);
     }
     else {
         settings().replaceDescriptors(kOwner, std::move(descs));

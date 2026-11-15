@@ -242,12 +242,24 @@ TEST(SettingsRegistry, ReplaceDescriptors_KeepsValidValueResetsInvalid_FiresSche
     EXPECT_EQ(events[0], "t");
 }
 
-TEST(SettingsRegistry, ReRegisterFiresSchemaChanged) {
-    SettingsRegistry reg; Rec rec;
+// An owner name can be registered once: a second registration (e.g. an instance named like another module's owner)
+// is refused and leaves the first owner, its handler and its values untouched.
+TEST(SettingsRegistry, DuplicateRegistrationIsRefused) {
+    SettingsRegistry reg; Rec first, second;
     int n = 0;
     reg.onSchemaChanged.subscribe([&](const std::string&) { ++n; });
-    reg.registerOwner("t", {gainDesc()}, recorder(rec));
-    reg.registerOwner("t", {gainDesc()}, recorder(rec));
+    EXPECT_TRUE(reg.registerOwner("t", {gainDesc()}, recorder(first)));
+    ASSERT_EQ(reg.set("t", "gain", 12.0), SetResult::Ok);
+    EXPECT_FALSE(reg.registerOwner("t", {simpleDesc("other", SettingType::Bool, false)}, recorder(second)));
+    EXPECT_EQ(n, 1);
+    EXPECT_EQ(reg.get("t", "gain").value(), 12.0);
+    EXPECT_FALSE(reg.get("t", "other").has_value());
+    ASSERT_EQ(reg.set("t", "gain", 13.0), SetResult::Ok);
+    EXPECT_EQ(first.calls.size(), 2u);
+    EXPECT_TRUE(second.calls.empty());
+    // After unregistering, the name is free again
+    reg.unregisterOwner("t");
+    EXPECT_TRUE(reg.registerOwner("t", {gainDesc()}, recorder(second)));
     EXPECT_EQ(n, 2);
 }
 

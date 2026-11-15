@@ -129,7 +129,8 @@ public:
             refresh();
             if (devId < 0) { _stream->setSampleRate(sampleRate); }
         }
-        zeesdr::settings().registerOwner(owner, makeDescriptors(), [this](const std::string& key, json& value) {
+        // Refused (logged by the registry) only if something else already registered this owner name
+        ownerRegistered = zeesdr::settings().registerOwner(owner, makeDescriptors(), [this](const std::string& key, json& value) {
             return onSettingChanged(key, value);
         });
         publishValues();
@@ -137,7 +138,7 @@ public:
 
     ~AudioSink() {
         // ZeeSDR: no setting may reach a half-destroyed sink
-        zeesdr::settings().unregisterOwner(owner);
+        if (ownerRegistered) { zeesdr::settings().unregisterOwner(owner); } // never another owner's registration
         // Stop the sink (must not throw out of a destructor)
         try {
             stop();
@@ -379,6 +380,7 @@ private:
 
     // Reflects the module's own state in the registry (no handler call).
     void publishValues() {
+        if (!ownerRegistered) { return; } // never write into another owner's values
         std::string key, rate;
         {
             std::lock_guard<std::recursive_mutex> lck(mtx);
@@ -390,6 +392,7 @@ private:
     }
 
     void publishSchema() {
+        if (!ownerRegistered) { return; }
         zeesdr::settings().replaceDescriptors(owner, makeDescriptors());
         publishValues();
     }
@@ -532,6 +535,7 @@ private:
     std::string curDeviceKey;  // ZeeSDR: key of the device in use (rates are stored per device key); "" for none
     std::string _streamName;
     std::string owner;         // ZeeSDR: settings owner "sink.<stream>.Audio"
+    bool ownerRegistered = false; // ZeeSDR: registerOwner(owner) succeeded
     std::recursive_mutex mtx;  // ZeeSDR: settings handler, stream callbacks and destructor run on different threads
 
     int devId = -1;

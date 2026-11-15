@@ -94,15 +94,18 @@ public:
         config.release();
 
         // ZeeSDR: settings replace menuHandler. Register, then reflect the persisted values.
-        zeesdr::settings().registerOwner(OWNER, makeDescriptors(), [this](const std::string& key, json& value) {
+        // Refused (logged by the registry) only if something else already registered "source.File"
+        ownerRegistered = zeesdr::settings().registerOwner(OWNER, makeDescriptors(), [this](const std::string& key, json& value) {
             return onSettingChanged(key, value);
         });
         {
             std::lock_guard<std::mutex> lck(mtx);
             openFile(path);
         }
-        zeesdr::settings().setFromModule(OWNER, "path", path);
-        zeesdr::settings().setFromModule(OWNER, "float32", float32Mode.load());
+        if (ownerRegistered) {
+            zeesdr::settings().setFromModule(OWNER, "path", path);
+            zeesdr::settings().setFromModule(OWNER, "float32", float32Mode.load());
+        }
 
         handler.ctx = this;
         handler.selectHandler = menuSelected;
@@ -119,7 +122,7 @@ public:
         if (core::args["server"].b()) { return; }
         stop(this);
         sigpath::sourceManager.unregisterSource(SOURCE_NAME);
-        zeesdr::settings().unregisterOwner(OWNER);
+        if (ownerRegistered) { zeesdr::settings().unregisterOwner(OWNER); } // never another owner's registration
         std::lock_guard<std::mutex> lck(mtx);
         if (reader != NULL) {
             reader->close();
@@ -275,6 +278,14 @@ private:
             if (reader->getBitDepth() != 16 && reader->getBitDepth() != 32) {
                 throw std::runtime_error("This recording uses " + std::to_string(reader->getBitDepth()) + "-bit samples; only 16-bit and 32-bit float recordings can be played: " + path);
             }
+            // ZeeSDR: 16-bit must be integer PCM (format 1) and 32-bit must be IEEE float (format 3); the workers read
+            // exactly those, so a 32-bit integer or a compressed file would play as loud noise
+            if (reader->getBitDepth() == 16 && reader->getSampleType() != 1) {
+                throw std::runtime_error("This recording's 16-bit samples are compressed or in an unusual format; only uncompressed 16-bit and 32-bit floating-point recordings can be played: " + path);
+            }
+            if (reader->getBitDepth() == 32 && reader->getSampleType() != 3) {
+                throw std::runtime_error("This recording uses 32-bit whole-number samples; only 16-bit and 32-bit floating-point recordings can be played: " + path);
+            }
             if (reader->getSampleRate() < MIN_SAMPLE_RATE || reader->getSampleRate() > MAX_SAMPLE_RATE) {
                 throw std::runtime_error("The recording's sample rate (" + std::to_string(reader->getSampleRate()) + " Hz) is outside what can be played (1 kHz to 100 MHz). The file may be damaged: " + path);
             }
@@ -300,7 +311,7 @@ private:
         FileSourceModule* _this = (FileSourceModule*)ctx;
         double sampleRate = std::max(_this->reader->getSampleRate(), (uint32_t)1);
         int blockSize = std::min((int)(sampleRate / 200.0f), (int)STREAM_BUFFER_SIZE);
-        int16_t* inBuf = new int16_t[blockSize * 2];
+        int16_t* inBuf = new int16_t[blockSize * 2](); // ZeeSDR: zero-initialised
 
         while (true) {
             _this->reader->readSamples(inBuf, blockSize * 2 * sizeof(int16_t));
@@ -315,10 +326,15 @@ private:
         FileSourceModule* _this = (FileSourceModule*)ctx;
         double sampleRate = std::max(_this->reader->getSampleRate(), (uint32_t)1);
         int blockSize = std::min((int)(sampleRate / 200.0f), (int)STREAM_BUFFER_SIZE);
-        dsp::complex_t* inBuf = new dsp::complex_t[blockSize];
+        dsp::complex_t* inBuf = new dsp::complex_t[blockSize]();
 
         while (true) {
             _this->reader->readSamples(_this->stream.writeBuf, blockSize * sizeof(dsp::complex_t));
+            // ZeeSDR: the file is untrusted input; a NaN or infinity would poison every filter and the FFT downstream
+            float* f = (float*)_this->stream.writeBuf;
+            for (int i = 0; i < blockSize * 2; i++) {
+                if (!std::isfinite(f[i])) { f[i] = 0.0f; }
+            }
             if (!_this->stream.swap(blockSize)) { break; };
         }
 
@@ -335,6 +351,7 @@ private:
     }
 
     std::string name;
+    bool ownerRegistered = false; // ZeeSDR: registerOwner(OWNER) succeeded
     dsp::stream<dsp::complex_t> stream;
     SourceManager::SourceHandler handler;
     WavReader* reader = NULL;
