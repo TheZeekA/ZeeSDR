@@ -164,10 +164,21 @@ namespace {
 
 constexpr const char* kTuneVfo = "TuneTest";
 
-// A band of `hz` (core::setInputSampleRate, as a source does on select); the engine's 8 MHz default is restored after.
+// A band of `hz` (core::setInputSampleRate, as a source does on select); the engine's 8 MHz default is restored after
+// (which also clamps the remaining VFOs into it and resets the view to the full band).
 struct Band {
     explicit Band(double hz) { core::setInputSampleRate(hz); }
     ~Band() { core::setInputSampleRate(8e6); }
+};
+
+// Puts core tuning.mode back to "normal" (the default) at scope end, also when an assertion fails.
+struct NormalTuningMode {
+    ~NormalTuningMode() { EXPECT_EQ(zse_set_value("core", "tuning.mode", "\"normal\""), ZSE_OK) << zse_last_error(); }
+};
+
+// Puts the view back to the full band at scope end (declare after the Band guard).
+struct FullView {
+    ~FullView() { zse_set_view(0, 1e12); }
 };
 
 // A VFO created the way modules create theirs; deleted at the end of the test.
@@ -256,9 +267,10 @@ TEST(TuneVfo, NormalModeRetunesSourceAndEmitsFrequencyChanged) {
     EXPECT_EQ(src.tunes.load(), tunes);
     EXPECT_EQ(vfoOffset(), 140e3);
 
-    // Snapped to the VFO's snap interval (5 kHz, VFOManager's default)
-    ASSERT_EQ(zse_tune_vfo(kTuneVfo, 102.5012e6), ZSE_OK) << zse_last_error();
-    EXPECT_EQ(vfoOffset(), 140e3);
+    // Snapped to the VFO's snap interval (5 kHz, VFOManager's default): 102.3612 MHz -> 102.360 MHz = the centre
+    ASSERT_EQ(zse_tune_vfo(kTuneVfo, 102.3612e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(vfoOffset(), 0);
+    EXPECT_EQ(src.tunes.load(), tunes);
 
     // NULL / "" retunes the centre
     ASSERT_EQ(zse_tune_vfo(nullptr, 100e6), ZSE_OK) << zse_last_error();
@@ -273,6 +285,7 @@ TEST(TuneVfo, CenterModeViaCoreSetting) {
     ASSERT_EQ(zse_select_source("TuneFake"), ZSE_OK) << zse_last_error();
     ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();
     Band band(2.4e6);
+    NormalTuningMode normalMode;
     TestVfo vfo(1, 300e3);
     ASSERT_NE(vfo.vfo, nullptr);
 
@@ -302,6 +315,7 @@ TEST(TuneVfo, LockedCenterInSpanMovesVfo) {
     REQUIRE_ABI_ENGINE();
     ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();  // nothing selected: the view centre only
     Band band(2.4e6);
+    NormalTuningMode normalMode;
     TestVfo vfo;
     ASSERT_NE(vfo.vfo, nullptr);
     Recorder rec;
@@ -338,6 +352,7 @@ TEST(TuneVfo, LockedCenterOutOfSpanRejected) {
     Recorder rec;
     ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();
     Band band(2.4e6);
+    FullView fullView;
     TestVfo vfo(1, 200e3);
     ASSERT_NE(vfo.vfo, nullptr);
     FakeSource src("LockedFake");
@@ -364,7 +379,6 @@ TEST(TuneVfo, LockedCenterOutOfSpanRejected) {
         EXPECT_NE(e.type, ZSE_EVT_VIEW_CHANGED) << e.payload.dump();
         EXPECT_NE(e.type, ZSE_EVT_FREQUENCY_CHANGED) << e.payload.dump();
     }
-    ASSERT_EQ(zse_set_view(0, 1e12), ZSE_OK);  // back to the full band
 }
 
 TEST(TuneVfo, UnknownVfoAndBadArgs) {
@@ -394,6 +408,7 @@ TEST(View, SetGetAndEngineMoveEmitsViewChanged) {
     REQUIRE_ABI_ENGINE();
     ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();  // nothing selected: the view centre only
     Band band(2.4e6);
+    FullView fullView;
     EXPECT_EQ(view(), (std::pair<double, double>(0, 2.4e6)));  // default: the full band
     TestVfo vfo;
     ASSERT_NE(vfo.vfo, nullptr);
@@ -423,7 +438,7 @@ TEST(View, SetGetAndEngineMoveEmitsViewChanged) {
     // Recentring resets the view offset
     ASSERT_EQ(zse_tune_vfo("", 100e6), ZSE_OK) << zse_last_error();
     EXPECT_EQ(view(), (std::pair<double, double>(0, 600e3)));
-    ASSERT_EQ(zse_set_view(0, 2.4e6), ZSE_OK);
+    // the FullView guard puts the view back to the full band
 }
 
 // ---- VFO offset persistence (conf["vfoOffsets"]) and re-clamp on a sample rate change ----
