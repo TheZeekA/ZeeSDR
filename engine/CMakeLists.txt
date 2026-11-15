@@ -77,6 +77,7 @@ if(OPT_BUILD_AUDIO_SINK)
     zeesdr_module(audio_sink)
 endif()
 
+add_subdirectory(../tools/zeesdr-cli ${CMAKE_BINARY_DIR}/tools/zeesdr-cli)
 add_subdirectory(tests)
 
 # Guard: zeesdr_support holds process-wide singletons and must only be linked into zeesdr_core.
