@@ -6,10 +6,10 @@ file(GLOB SRC "src/*.cpp")
 include(${SDRPP_MODULE_CMAKE})
 
 if (MSVC)
-    # Lib path
-    target_link_directories(rtl_sdr_source PRIVATE "C:/Program Files/PothosSDR/bin/")
+    # ZeeSDR: librtlsdr from the rtlsdr-blog overlay port (engine/vcpkg-ports); the imported target brings headers, the
+    # import library and (via zeesdr_module()) rtlsdr.dll + libusb next to the module. Was a hardcoded PothosSDR path.
 
-    target_link_libraries(rtl_sdr_source PRIVATE rtlsdr)
+    target_link_libraries(rtl_sdr_source PRIVATE rtlsdr::rtlsdr)
 elseif (ANDROID)
     target_link_libraries(rtl_sdr_source PUBLIC
         /sdr-kit/${ANDROID_ABI}/lib/libusb1.0.so
