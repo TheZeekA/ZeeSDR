@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <chrono>
 #include <thread>
 #include <vector>
 
@@ -194,6 +195,9 @@ TEST(FftRing, ConcurrentReaderWriter) {
     // No ASSERT inside the loop: returning early would destroy the joinable reader thread
     int refused = 0;
     for (int i = 0; i < kFrames; i++) refused += writeFrame(ring, kBins, (float)i) ? 0 : 1;
+    // On a loaded runner the writer can finish before the reader is first scheduled; give it a bounded
+    // window to observe the (now stable) final frame so good > 0 is deterministic.
+    for (int i = 0; i < 2000 && good.load() == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     done.store(true, std::memory_order_release);
     reader.join();
 
