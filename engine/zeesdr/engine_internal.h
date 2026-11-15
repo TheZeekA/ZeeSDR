@@ -32,10 +32,11 @@ void emitFrequencyChanged();
 void bindVfoOffsets();
 void unbindVfoOffsets();
 
-// core::setInputSampleRate, after vfos().viewBandwidthHz was set to `effectiveSr`: clamps every VFO into the new band
-// (persisted through the subscriber), resets the view to the full band and emits ZSE_EVT_VIEW_CHANGED. Runs on the
-// thread that set the rate, the API thread (source select/setting handlers; Engine::init with engineMtx held), so it
-// takes neither engineMtx nor the API mutex, and holds at most one of the config lock / VfoRegistry locks at a time.
-void onSampleRateChanged(double effectiveSr);
+// core::setInputSampleRate, after vfos().viewBandwidthHz was changed from `previousSr` to `effectiveSr`: clamps every
+// VFO into the band on every call (applied live, not saved to conf["vfoOffsets"]); only if the rate actually changed,
+// resets the view to the full band and emits ZSE_EVT_VIEW_CHANGED (an unchanged rate keeps the user's zoom). Runs on
+// the thread that set the rate, the API thread (source select/setting handlers; Engine::init with engineMtx held), so
+// it takes neither engineMtx nor the API mutex, and holds at most one of the config lock / VfoRegistry locks at a time.
+void onSampleRateChanged(double previousSr, double effectiveSr);
 
 }  // namespace zeesdr::detail

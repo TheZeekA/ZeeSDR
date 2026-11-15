@@ -9,7 +9,7 @@
 #include <cmath>
 #include <mutex>
 #include <optional>
-#include <set>
+#include <map>
 #include <string>
 #include <signal_path/signal_path.h>
 #include <utils/flog.h>
@@ -57,15 +57,30 @@ void applyVfoOffset(const std::string& name, double generalOffsetHz) {
 }
 
 // ---- VFO offset persistence ----
+// Only user/ABI moves are saved: conf["vfoOffsets"] holds the position the user chose. Clamps made by the engine (the
+// restore clamp and the re-clamp after a sample rate change) are applied live but not saved, so a saved position
+// survives a temporary rate drop; the next restore clamps it again if it still does not fit.
+//
 // Locks: restoredMtx, the config lock (ConfigLock) and the VfoRegistry/Signal locks are never nested here: each is
 // taken and released on its own, and no VFO call (which emits vfos().onChanged) is made while one is held.
 //
-// Names whose stored offset was restored (or found absent) by onVfoCreated. Only their offsets are persisted: a VFO's
-// constructor publishes its creation offset before onVfoCreated fires, which must not overwrite the stored one.
-// Cleared for a name when its VFO is removed.
+// Restored VFOs (handled by onVfoCreated, whether or not an offset was stored) -> the last offset the persist subscriber
+// saw. Only these names are persisted: a VFO's constructor publishes its creation offset before onVfoCreated fires,
+// which must not overwrite the stored one. A change is saved only when the offset moved since it was last seen (so a
+// bandwidth or selection change does not save an engine-clamped offset). Erased when the VFO is removed.
 std::mutex restoredMtx;
-std::set<std::string> restored;
+std::map<std::string, double> restored;
 uint64_t vfoOffsetsSub = 0;  // vfos().onChanged persist subscription, 0 = not subscribed
+
+// > 0 while the engine itself moves VFOs on this thread (restore clamp, re-clamp): their onChanged is not persisted.
+// onChanged runs synchronously on the thread that made the change, so a thread-local flag covers exactly those moves.
+thread_local int enginePlacing = 0;
+struct EnginePlacement {
+    EnginePlacement() { ++enginePlacing; }
+    ~EnginePlacement() { --enginePlacing; }
+    EnginePlacement(const EnginePlacement&) = delete;
+    EnginePlacement& operator=(const EnginePlacement&) = delete;
+};
 
 // conf["vfoOffsets"][name] if it is a finite number.
 std::optional<double> storedVfoOffset(const std::string& name) {
@@ -82,20 +97,21 @@ std::optional<double> storedVfoOffset(const std::string& name) {
 
 // sigpath::vfoManager.onVfoCreated: runs on the thread creating the VFO (a module's constructor or settings handler,
 // the API thread), after the VFO was published to vfos(). Restores the stored offset, always clamped into the band
-// (upstream only clamped after start-up; ZeeSDR never restores a VFO outside the band).
+// (upstream only clamped after start-up; ZeeSDR never restores a VFO outside the band). The clamp is not saved.
 void onVfoCreated(VFOManager::VFO* vfo, void*) {
     if (vfo == nullptr) return;
     try {
         const std::string name = vfo->getName();
         const std::optional<double> stored = storedVfoOffset(name);
-        {
-            std::lock_guard<std::mutex> lk(restoredMtx);
-            restored.insert(name);
-        }
-        if (!stored) return;
         const std::optional<VfoState> st = vfos().get(name);
         if (!st) return;
-        vfo->setOffset(tuning::clampOffsetIntoBand(*st, *stored, bandSpan()));  // persisted if the clamp changed it
+        {
+            std::lock_guard<std::mutex> lk(restoredMtx);
+            restored[name] = st->offsetHz;
+        }
+        if (!stored) return;
+        EnginePlacement placing;
+        vfo->setOffset(tuning::clampOffsetIntoBand(*st, *stored, bandSpan()));
     }
     catch (const std::exception& e) {
         flog::error("Could not restore the offset of VFO '{0}': {1}", vfo->getName(), e.what());
@@ -103,8 +119,9 @@ void onVfoCreated(VFOManager::VFO* vfo, void*) {
 }
 EventHandler<VFOManager::VFO*> vfoCreatedHandler(onVfoCreated, nullptr);
 
-// vfos().onChanged: conf["vfoOffsets"][name] = offset when it differs, for restored names; a removal forgets the name
-// (the stored offset stays for the next VFO of that name). Runs on the thread that changed the VFO.
+// vfos().onChanged: conf["vfoOffsets"][name] = offset when a restored VFO was moved by anything but the engine's own
+// placement; a removal forgets the name (the stored offset stays for the next VFO of that name). Runs on the thread
+// that changed the VFO.
 void persistVfoOffset(const std::string& name) {
     try {
         const std::optional<VfoState> st = vfos().get(name);
@@ -114,7 +131,10 @@ void persistVfoOffset(const std::string& name) {
                 restored.erase(name);
                 return;
             }
-            if (restored.count(name) == 0) return;
+            auto r = restored.find(name);
+            if (r == restored.end() || r->second == st->offsetHz) return;  // not restored, or the offset did not move
+            r->second = st->offsetHz;
+            if (enginePlacing > 0) return;  // engine clamp: applied live, not saved
         }
         if (!std::isfinite(st->offsetHz)) return;
         detail::ConfigLock cfg;
@@ -145,22 +165,29 @@ void detail::unbindVfoOffsets() {
     restored.clear();
 }
 
-void detail::onSampleRateChanged(double effectiveSr) {
-    // Every VFO back inside the new band (the same clamp as tuning and restore); VFO_CHANGED and the persisted offset
-    // follow through vfos().onChanged. list() returns a copy: no registry lock is held while offsets are applied.
-    for (const VfoState& st : vfos().list()) {
-        const double clamped = tuning::clampOffsetIntoBand(st, st.offsetHz, effectiveSr);
-        if (std::isfinite(st.offsetHz) && clamped != st.offsetHz) applyVfoOffset(st.name, clamped);
+void detail::onSampleRateChanged(double previousSr, double effectiveSr) {
+    // Every VFO back inside the band, on every call (a no-op when nothing moves), with the same clamp as tuning and
+    // restore. VFO_CHANGED follows through vfos().onChanged; the clamped offset is not saved (EnginePlacement). list()
+    // returns a copy: no registry lock is held while offsets are applied.
+    {
+        EnginePlacement placing;
+        for (const VfoState& st : vfos().list()) {
+            const double clamped = tuning::clampOffsetIntoBand(st, st.offsetHz, effectiveSr);
+            if (std::isfinite(st.offsetHz) && clamped != st.offsetHz) applyVfoOffset(st.name, clamped);
+        }
     }
-    // Upstream reset the waterfall zoom on a sample rate change: the view is the full (new) band
+    // Upstream reset the waterfall zoom on a sample rate change. Only on an actual change: a source re-selected or
+    // refreshed at the same rate keeps the user's zoom (and emits no VIEW_CHANGED).
+    if (previousSr == effectiveSr) return;
     vfos().viewSpanHz.store(0);
     vfos().viewOffsetHz.store(0);
     emitViewChanged();
 }
 
 // Two separate atomic loads, not a snapshot: centre and lock flag are written on the API thread (onRetune from
-// sourceManager.tune, setCenterLocked from source select/deselect; both under the API mutex), so a caller on another
-// thread may see a centre and lock flag from different moments. The event that follows the second write is correct.
+// sourceManager.tune, setCenterLocked from source select/deselect; production callers hold apiMutex, tests call
+// setInputSampleRate directly), so a caller on another thread may see a centre and lock flag from different moments.
+// The event that follows the second write is correct.
 void detail::emitFrequencyChanged() {
     events().emit(ZSE_EVT_FREQUENCY_CHANGED, "core",
                   nlohmann::json{{"hz", vfos().viewCenterHz.load()}, {"locked", vfos().centerFrequencyLocked.load()}});
@@ -174,9 +201,9 @@ void detail::setCenterFrequency(double hz) {
 double Engine::centerFrequency() { return vfos().viewCenterHz.load(); }
 
 // viewOffsetHz and viewSpanHz (and the band) are separate atomic loads, not a snapshot. Every writer (storeView from
-// Engine::setView / tuneVfo, onSampleRateChanged from core::setInputSampleRate) runs on the API thread under the API
-// mutex, so a reader on the API thread sees a consistent pair; a reader elsewhere must accept a mixed pair (the result
-// is still clamped into the band).
+// Engine::setView / tuneVfo, onSampleRateChanged from core::setInputSampleRate) runs on the API thread (production
+// callers hold apiMutex; tests call setInputSampleRate directly), so a reader on the API thread sees a consistent pair;
+// a reader elsewhere must accept a mixed pair (the result is still clamped into the band).
 Engine::View Engine::view() {
     const double band = bandSpan();
     const double span = vfos().viewSpanHz.load();

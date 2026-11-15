@@ -181,8 +181,25 @@ struct FullView {
     ~FullView() { zse_set_view(0, 1e12); }
 };
 
-// A VFO created the way modules create theirs; deleted at the end of the test.
+// Removes the named conf["vfoOffsets"] keys on entry and at scope end (declare before the VFOs and the Band guard), so
+// an offset saved by one test is not restored into the next test's VFO of the same name.
+struct VfoOffsetKeys {
+    std::vector<std::string> names;
+    explicit VfoOffsetKeys(std::vector<std::string> n) : names(std::move(n)) { erase(); }
+    ~VfoOffsetKeys() { erase(); }
+    void erase() {
+        core::configManager.acquire();
+        nlohmann::json& all = core::configManager.conf["vfoOffsets"];
+        if (all.is_object())
+            for (const auto& n : names) all.erase(n);
+        core::configManager.release(true);
+    }
+};
+
+// A VFO created the way modules create theirs; deleted at the end of the test. Its saved offset is removed before
+// and after, so the engine's restore never carries a previous test's tuning into this one.
 struct TestVfo {
+    VfoOffsetKeys keys{std::vector<std::string>{kTuneVfo}};  // constructed before (destroyed after) the VFO
     VFOManager::VFO* vfo = nullptr;
     explicit TestVfo(int reference = 1 /* REF_CENTER */, double offset = 0, double bw = 200e3) {
         vfo = sigpath::vfoManager.createVFO(kTuneVfo, reference, offset, bw, bw, bw, bw, false);
@@ -478,20 +495,6 @@ void setStoredOffset(const std::string& name, const nlohmann::json& v) {
     core::configManager.release(true);
 }
 
-// Removes the named conf["vfoOffsets"] keys at scope end (declare before the VFOs and the Band guard).
-struct VfoOffsetKeys {
-    std::vector<std::string> names;
-    explicit VfoOffsetKeys(std::vector<std::string> n) : names(std::move(n)) { erase(); }
-    ~VfoOffsetKeys() { erase(); }
-    void erase() {
-        core::configManager.acquire();
-        nlohmann::json& all = core::configManager.conf["vfoOffsets"];
-        if (all.is_object())
-            for (const auto& n : names) all.erase(n);
-        core::configManager.release(true);
-    }
-};
-
 }  // namespace
 
 // The offset a VFO was tuned to is persisted and restored when a VFO of the same name is created again.
@@ -522,21 +525,26 @@ TEST(VfoOffsets, RestoredOnRecreate) {
 }
 
 // A stored offset outside the band is clamped so the passband stays inside it (also for an upper-referenced VFO,
-// whose reference point is its upper edge).
+// whose reference point is its upper edge). The clamp is the engine's, not the user's: the saved value is kept.
 TEST(VfoOffsets, RestoreClampsIntoBand) {
     REQUIRE_ABI_ENGINE();
     VfoOffsetKeys keys({"T1", "T2"});
+    ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();  // nothing selected: the view centre only
     Band band(2.4e6);
     setStoredOffset("T1", 9e9);
     setStoredOffset("T2", 9e9);
     NamedVfo t1("T1");  // centre-referenced, 200 kHz: 1.2 MHz - 100 kHz
     ASSERT_NE(t1.vfo, nullptr);
     EXPECT_EQ(t1.offset(), 1.1e6);
-    EXPECT_EQ(storedOffset("T1"), nlohmann::json(1.1e6));
+    EXPECT_EQ(storedOffset("T1"), nlohmann::json(9e9));
     NamedVfo t2("T2", 2 /* REF_UPPER */, 0, 10e3);  // the upper edge on the band edge
     ASSERT_NE(t2.vfo, nullptr);
     EXPECT_EQ(t2.offset(), 1.2e6);
-    EXPECT_EQ(storedOffset("T2"), nlohmann::json(1.2e6));
+    EXPECT_EQ(storedOffset("T2"), nlohmann::json(9e9));
+    // Tuning it is the user's choice: saved
+    t2.vfo->setSnapInterval(1000);
+    ASSERT_EQ(zse_tune_vfo("T2", 100.3e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(storedOffset("T2"), nlohmann::json(300e3));
 }
 
 TEST(VfoOffsets, NonNumericIgnored) {
@@ -550,7 +558,9 @@ TEST(VfoOffsets, NonNumericIgnored) {
     EXPECT_EQ(storedOffset("T2"), nlohmann::json("x"));
 }
 
-// Review Focus 3: the sample rate drops while a VFO sits near the band edge (RTL-SDR 2.4 MS/s -> 250 kS/s).
+// Review Focus 3: the sample rate drops while a VFO sits near the band edge (RTL-SDR 2.4 MS/s -> 250 kS/s). The VFO is
+// clamped live (VFO_CHANGED) and the view reset (VIEW_CHANGED), but the saved position is kept for when the rate is
+// back up (controller ruling: re-clamps are not persisted).
 TEST(VfoOffsets, ReclampOnSampleRateDrop) {
     REQUIRE_ABI_ENGINE();
     VfoOffsetKeys keys({"T1"});
@@ -560,19 +570,63 @@ TEST(VfoOffsets, ReclampOnSampleRateDrop) {
     ASSERT_NE(t1.vfo, nullptr);
     ASSERT_EQ(zse_tune_vfo("T1", 101e6), ZSE_OK) << zse_last_error();
     ASSERT_EQ(t1.offset(), 1.0e6);
+    ASSERT_EQ(storedOffset("T1"), nlohmann::json(1.0e6));
     ASSERT_EQ(zse_set_view(900e3, 600e3), ZSE_OK) << zse_last_error();
     Recorder rec;
 
     core::setInputSampleRate(250000);
     EXPECT_EQ(t1.offset(), 125000 - 100e3);
-    EXPECT_EQ(storedOffset("T1"), nlohmann::json(25000.0));
+    EXPECT_EQ(storedOffset("T1"), nlohmann::json(1.0e6)) << "the re-clamp must not overwrite the saved position";
     EXPECT_EQ(view(), (std::pair<double, double>(0, 250000)));
-    auto vfoEv = rec.waitFor([](const Recorder::Event& e) {
-        return e.type == ZSE_EVT_VFO_CHANGED && e.owner == "T1" && e.payload.value("offsetHz", 0.0) == 25000.0;
-    });
-    EXPECT_EQ(vfoEv.type, ZSE_EVT_VFO_CHANGED) << "no VFO_CHANGED with the re-clamped offset";
     auto viewEv = rec.waitFor([](const Recorder::Event& e) { return e.type == ZSE_EVT_VIEW_CHANGED; });
     ASSERT_EQ(viewEv.type, ZSE_EVT_VIEW_CHANGED) << "no VIEW_CHANGED";
     EXPECT_EQ(viewEv.owner, "core");
     EXPECT_EQ(viewEv.payload, (nlohmann::json{{"offsetHz", 0.0}, {"spanHz", 250000.0}}));
+
+    // Order: SAMPLE_RATE_CHANGED, then VFO_CHANGED (re-clamped offset), then VIEW_CHANGED
+    int rateAt = -1, vfoAt = -1, viewAt = -1;
+    const auto events = rec.snapshot();
+    for (int i = 0; i < (int)events.size(); i++) {
+        const auto& e = events[i];
+        if (rateAt < 0 && e.type == ZSE_EVT_SAMPLE_RATE_CHANGED && e.payload.value("effectiveSampleRate", 0.0) == 250000.0) rateAt = i;
+        if (vfoAt < 0 && e.type == ZSE_EVT_VFO_CHANGED && e.owner == "T1" && e.payload.value("offsetHz", 0.0) == 25000.0) vfoAt = i;
+        if (viewAt < 0 && e.type == ZSE_EVT_VIEW_CHANGED) viewAt = i;
+    }
+    ASSERT_GE(rateAt, 0) << "no SAMPLE_RATE_CHANGED";
+    ASSERT_GE(vfoAt, 0) << "no VFO_CHANGED with the re-clamped offset";
+    EXPECT_LT(rateAt, vfoAt);
+    EXPECT_LT(vfoAt, viewAt);
+
+    // Changes that do not move the VFO do not save the clamped offset either; a user move does
+    t1.vfo->setBandwidth(150e3);
+    zeesdr::vfos().select("T1");
+    EXPECT_EQ(storedOffset("T1"), nlohmann::json(1.0e6));
+    ASSERT_EQ(zse_tune_vfo("T1", 100e6 - 30e3), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(t1.offset(), -30e3);
+    EXPECT_EQ(storedOffset("T1"), nlohmann::json(-30e3));
+}
+
+// Ruling: a source re-selected or refreshed at the same rate keeps the user's zoom (no VIEW_CHANGED); VFOs that fit
+// stay where they are.
+TEST(VfoOffsets, SameRateKeepsZoom) {
+    REQUIRE_ABI_ENGINE();
+    VfoOffsetKeys keys({"T1"});
+    ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();
+    Band band(2.4e6);
+    NamedVfo t1("T1", 1, 400e3);
+    ASSERT_NE(t1.vfo, nullptr);
+    ASSERT_EQ(zse_set_view(500e3, 600e3), ZSE_OK) << zse_last_error();
+    Recorder rec;
+
+    core::setInputSampleRate(2.4e6);
+    // Events are queued in order: once SAMPLE_RATE_CHANGED has arrived, a VIEW_CHANGED from the same call would have too
+    auto rateEv = rec.waitFor([](const Recorder::Event& e) { return e.type == ZSE_EVT_SAMPLE_RATE_CHANGED; });
+    ASSERT_EQ(rateEv.type, ZSE_EVT_SAMPLE_RATE_CHANGED);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_EQ(view(), (std::pair<double, double>(500e3, 600e3)));
+    EXPECT_EQ(t1.offset(), 400e3);
+    for (const auto& e : rec.snapshot()) {
+        EXPECT_NE(e.type, ZSE_EVT_VIEW_CHANGED) << e.payload.dump();
+        EXPECT_NE(e.type, ZSE_EVT_VFO_CHANGED) << e.payload.dump();
+    }
 }
