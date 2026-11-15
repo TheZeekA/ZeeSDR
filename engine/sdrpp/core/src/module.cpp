@@ -4,22 +4,24 @@
 
 ModuleManager::Module_t ModuleManager::loadModule(std::string path) {
     Module_t mod;
+    // ZeeSDR: path is UTF-8; convert explicitly (the narrow overloads and LoadLibraryA use the ANSI code page)
+    const std::filesystem::path fsPath(std::u8string(path.begin(), path.end()));
 
     // On android, the path has to be relative, don't make it absolute
 #ifndef __ANDROID__
-    if (!std::filesystem::exists(path)) {
+    if (!std::filesystem::exists(fsPath)) {
         flog::error("{0} does not exist", path);
         mod.handle = NULL;
         return mod;
     }
-    if (!std::filesystem::is_regular_file(path)) {
+    if (!std::filesystem::is_regular_file(fsPath)) {
         flog::error("{0} isn't a loadable module", path);
         mod.handle = NULL;
         return mod;
     }
 #endif
 #ifdef _WIN32
-    mod.handle = LoadLibraryA(path.c_str());
+    mod.handle = LoadLibraryW(fsPath.c_str());
     if (mod.handle == NULL) {
         flog::error("Couldn't load {0}. Error code: {1}", path, (int)GetLastError());
         mod.handle = NULL;

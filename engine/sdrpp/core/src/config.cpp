@@ -4,6 +4,11 @@
 
 #include <filesystem>
 
+// ZeeSDR: config paths are UTF-8 std::strings (core::args["root"] is UTF-8). Convert explicitly: the narrow
+// std::filesystem / fstream overloads use the ANSI code page and fail on non-ASCII paths.
+static std::filesystem::path zsdrPath(const std::string& utf8) { return std::filesystem::path(std::u8string(utf8.begin(), utf8.end())); }
+static std::string zsdrUtf8(const std::filesystem::path& p) { std::u8string s = p.u8string(); return std::string(s.begin(), s.end()); }
+
 ConfigManager::ConfigManager() {
 }
 
@@ -12,7 +17,7 @@ ConfigManager::~ConfigManager() {
 }
 
 void ConfigManager::setPath(std::string file) {
-    path = std::filesystem::absolute(file).string();
+    path = zsdrUtf8(std::filesystem::absolute(zsdrPath(file)));
 }
 
 void ConfigManager::load(json def, bool lock) {
@@ -21,18 +26,18 @@ void ConfigManager::load(json def, bool lock) {
         flog::error("Config manager tried to load file with no path specified");
         return;
     }
-    if (!std::filesystem::exists(path)) {
+    if (!std::filesystem::exists(zsdrPath(path))) {
         flog::warn("Config file '{0}' does not exist, creating it", path);
         conf = def;
         save(false);
     }
-    if (!std::filesystem::is_regular_file(path)) {
+    if (!std::filesystem::is_regular_file(zsdrPath(path))) {
         flog::error("Config file '{0}' isn't a file", path);
         return;
     }
 
     try {
-        std::ifstream file(path.c_str());
+        std::ifstream file(zsdrPath(path));
         file >> conf;
         file.close();
     }
@@ -46,7 +51,7 @@ void ConfigManager::load(json def, bool lock) {
 
 void ConfigManager::save(bool lock) {
     if (lock) { mtx.lock(); }
-    std::ofstream file(path.c_str());
+    std::ofstream file(zsdrPath(path));
     file << conf.dump(4);
     file.close();
     if (lock) { mtx.unlock(); }
