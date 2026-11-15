@@ -18,7 +18,7 @@ gtest_discover_tests(zeesdr_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_tes
 
 # C ABI against one live engine per process (global gtest environment: zse_init once, zse_shutdown at the end).
 # abi_c_compile.c checks that zeesdr_engine.h compiles as C.
-add_executable(zeesdr_abi_tests test_engine_abi.cpp test_abi_c_compile.cpp abi_c_compile.c)
+add_executable(zeesdr_abi_tests test_engine_abi.cpp test_abi_events_v2.cpp test_abi_c_compile.cpp abi_c_compile.c)
 set_target_properties(zeesdr_abi_tests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_link_libraries(zeesdr_abi_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
 gtest_discover_tests(zeesdr_abi_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_tests>)

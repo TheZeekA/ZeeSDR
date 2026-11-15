@@ -201,9 +201,17 @@ const char* eventName(zse_event_type t) {
         case ZSE_EVT_FFT_RING_CHANGED: return "FFT_RING_CHANGED";
         case ZSE_EVT_LOG: return "LOG";
         case ZSE_EVT_EVENTS_DROPPED: return "EVENTS_DROPPED";
+        case ZSE_EVT_TELEMETRY: return "TELEMETRY";
+        case ZSE_EVT_VISIBILITY_CHANGED: return "VISIBILITY_CHANGED";
+        case ZSE_EVT_FREQUENCY_CHANGED: return "FREQUENCY_CHANGED";
+        case ZSE_EVT_VIEW_CHANGED: return "VIEW_CHANGED";
+        case ZSE_EVT_MODULES_CHANGED: return "MODULES_CHANGED";
     }
     return "UNKNOWN";
 }
+
+// Event numbers are contiguous from 1 (pinned by the ABI), so every type can be enumerated.
+constexpr int kEventCount = ZSE_EVT_MODULES_CHANGED;
 
 void onEvent(zse_event_type type, const char* owner, const char* payload, void*) {
     printLine(std::string("[") + eventName(type) + "] " + (owner ? owner : "") + " " + (payload ? payload : ""));
@@ -215,6 +223,13 @@ void onEvent(zse_event_type type, const char* owner, const char* payload, void*)
 int64_t load64(const volatile int64_t* p) { return InterlockedCompareExchange64(const_cast<volatile LONG64*>(p), 0, 0); }
 uint32_t load32(const volatile uint32_t* p) {
     return static_cast<uint32_t>(InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(const_cast<volatile uint32_t*>(p)), 0, 0));
+}
+
+// write_seq of the current ring (-1 = no frame yet, -2 = no ring).
+int64_t ringWriteSeq() {
+    const zse_fft_ring* r = nullptr;
+    if (zse_fft_attach(&r) != ZSE_OK || !r) return -2;
+    return load64(&r->write_seq);
 }
 
 // Peak dBFS of the newest stable frame. Re-attaches on every call, which also covers a generation change; a
@@ -253,7 +268,7 @@ bool latestPeakDbfs(double& peak, uint32_t& bins) {
 struct Options {
     std::string source, file, mode, configDir, modulesDir;
     bool haveFreq = false, haveBandwidth = false, haveSeconds = false, dumpSchema = false, help = false;
-    bool gainAuto = false, haveGain = false;
+    bool gainAuto = false, haveGain = false, listEventNames = false;
     double freq = 0, bandwidth = 0, gainDb = 0, seconds = 0;
     std::vector<std::string> sets;  // raw "owner.key=json"
 };
@@ -314,6 +329,7 @@ bool parseArgs(int argc, wchar_t** wargv, Options& o) {
         std::string err;
         if (f == "--help" || f == "-h") o.help = true;
         else if (f == "--dump-schema") o.dumpSchema = true;
+        else if (f == "--list-event-names") o.listEventNames = true;
         else if (f == "--source") { if (!value(o.source)) return bad("missing value after --source"); }
         else if (f == "--file") { if (!value(o.file)) return bad("missing value after --file"); }
         else if (f == "--mode") { if (!value(o.mode)) return bad("missing value after --mode"); }
@@ -509,6 +525,7 @@ int run(const Options& o) {
         started = true;
         const auto t0 = std::chrono::steady_clock::now();
         auto nextPeak = t0 + std::chrono::seconds(1);
+        int64_t lastPeakSeq = -1;  // write_seq at the previous peak line
         while (!g_stop) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             auto now = std::chrono::steady_clock::now();
@@ -518,8 +535,11 @@ int run(const Options& o) {
                 double peak;
                 uint32_t bins;
                 char line[96];
-                if (latestPeakDbfs(peak, bins)) std::snprintf(line, sizeof line, "peak %.1f dBFS (%u bins)", peak, bins);
+                const int64_t seq = ringWriteSeq();
+                if (seq >= 0 && seq == lastPeakSeq) std::snprintf(line, sizeof line, "peak n/a (no new FFT frame)");
+                else if (latestPeakDbfs(peak, bins)) std::snprintf(line, sizeof line, "peak %.1f dBFS (%u bins)", peak, bins);
                 else std::snprintf(line, sizeof line, "peak n/a (no FFT frame yet)");
+                if (seq >= 0) lastPeakSeq = seq;
                 printLine(line);
             }
         }
@@ -538,6 +558,10 @@ int wmain(int argc, wchar_t** argv) {
     if (!parseArgs(argc, argv, o)) return kExitBadArgs;
     if (o.help) {
         std::fputs(kHelp, stdout);
+        return kExitOk;
+    }
+    if (o.listEventNames) {
+        for (int t = 1; t <= kEventCount; ++t) std::printf("%s\n", eventName(static_cast<zse_event_type>(t)));
         return kExitOk;
     }
     // The engine logs to fd 1. Keep a private copy of the real stdout for this tool's output and point fd 1 (and so
