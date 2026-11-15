@@ -246,6 +246,10 @@ FM broadcast · Airband (AM) · Marine VHF · Ham 2m/70cm · HF Ham SSB ·
 Shortwave broadcast · PMR446/FRS · NOAA/Meteor weather satellites ·
 Pagers · ADS-B (info only, with pointer to dedicated tools) · Custom.
 Preset definitions are JSON in `presets/` so they can be added without code.
+Security note (Phase 0 review): a preset, and any future preset import, must never
+carry `File` settings (e.g. the file source path) or the config keys `modules` /
+`modulesDirectory`, so a shared preset cannot open arbitrary files or load DLLs.
+Whether `File` settings refuse UNC paths is decided in Phase 1.
 
 ### 6.6 First-run wizard
 1. Detect devices. If an RTL-SDR is present without a WinUSB driver,
