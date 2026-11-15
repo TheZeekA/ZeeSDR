@@ -109,4 +109,14 @@ private:
 // would overwrite their values and null them on every stop.
 ZEESDR_API Telemetry& telemetry();
 
+// Gate for readouts a module publishes from a DSP thread under an owner named after a VFO (the radio's squelchOpen,
+// rdsPS, ...). When the source stops, the engine clears every VFO owner's telemetry (all keys) before
+// SOURCE_STOPPED; without the gate, a block still in the DSP pipeline could republish a stale value afterwards.
+// Runs fn (which should only call telemetry().publish) and returns true while a source is streaming; returns false
+// without running fn when no source is running, or when the engine's meter lock is busy at that moment (it is
+// try-locked, so this never blocks: skip and retry on a later block). fn runs under the engine's meter lock: it must
+// not take any lock that a thread may hold while it waits for that thread, and must not join threads.
+// Lock order: the caller's own locks -> meter lock -> Telemetry -> EventBus.
+ZEESDR_API bool publishIfStreaming(const std::function<void()>& fn);
+
 }  // namespace zeesdr

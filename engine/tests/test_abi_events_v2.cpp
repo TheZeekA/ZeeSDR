@@ -143,7 +143,7 @@ TEST(EngineAbiTelemetry, OwnersWithoutTelemetryGiveEmptyObject) {
 }
 
 // Review focus 5: a stopped source must not leave stale meters behind. Every SOURCE_STOPPED (user stop, device lost)
-// publishes null for signalDbfs/snrDb of every VFO; the snapshot becomes {}.
+// clears every VFO owner (null for signalDbfs/snrDb and any module readout); the snapshot becomes {}.
 TEST(EngineAbiTelemetry, SourceStopNullsVfoMeters) {
     REQUIRE_ABI_ENGINE();
     Recorder rec;
@@ -153,14 +153,16 @@ TEST(EngineAbiTelemetry, SourceStopNullsVfoMeters) {
     ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
     zeesdr::telemetry().publish("MeterVfo", "signalDbfs", -42.0);
     zeesdr::telemetry().publish("MeterVfo", "snrDb", 30.0);
-    zeesdr::telemetry().publish("MeterVfo", "other", 7);  // not a meter key: left alone
+    zeesdr::telemetry().publish("MeterVfo", "other", 7);  // a module readout under the VFO owner: cleared too
     ASSERT_EQ(zse_stop(), ZSE_OK) << zse_last_error();
 
     for (const char* key : {"signalDbfs", "snrDb"}) {
         auto ev = rec.waitFor([&](const Recorder::Event& e) { return isNullTelemetry(e, "MeterVfo", key); });
         EXPECT_EQ(ev.type, ZSE_EVT_TELEMETRY) << "no null for " << key;
     }
-    EXPECT_EQ(getTelemetry("MeterVfo"), (nlohmann::json{{"other", 7}}));
+    auto other = rec.waitFor([](const Recorder::Event& e) { return isNullTelemetry(e, "MeterVfo", "other"); });
+    EXPECT_EQ(other.type, ZSE_EVT_TELEMETRY) << "no null for other";
+    EXPECT_EQ(getTelemetry("MeterVfo"), nlohmann::json::object());
     // The nulls are queued before SOURCE_STOPPED
     auto stopped = rec.waitFor([](const Recorder::Event& e) { return e.type == ZSE_EVT_SOURCE_STOPPED && e.owner == "MeterFake"; });
     ASSERT_EQ(stopped.type, ZSE_EVT_SOURCE_STOPPED);
@@ -172,6 +174,29 @@ TEST(EngineAbiTelemetry, SourceStopNullsVfoMeters) {
     }
     EXPECT_LT(nullAt, stopAt);
     zeesdr::telemetry().clearOwner("MeterVfo");
+}
+
+// Module DSP threads publish readouts only while a source streams (publishIfStreaming), so nothing reappears after
+// the clear that a stop performs.
+TEST(EngineAbiTelemetry, PublishIfStreamingGate) {
+    REQUIRE_ABI_ENGINE();
+    FakeSource src("GateFake");
+    int runs = 0;
+    auto fn = [&] { runs++; };
+    EXPECT_FALSE(zeesdr::publishIfStreaming(fn)) << "no source running";
+    ASSERT_EQ(zse_select_source("GateFake"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    bool ran = false;
+    for (int i = 0; i < 100 && !ran; i++) {  // try-locked: the FFT thread may hold the meter lock for a moment
+        ran = zeesdr::publishIfStreaming(fn);
+        if (!ran) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(ran);
+    ASSERT_EQ(zse_stop(), ZSE_OK) << zse_last_error();
+    const int before = runs;
+    EXPECT_FALSE(zeesdr::publishIfStreaming(fn)) << "source stopped";
+    EXPECT_EQ(runs, before);
+    EXPECT_EQ(runs, 1);
 }
 
 TEST(EngineAbiTelemetry, DeviceLostNullsVfoMeters) {

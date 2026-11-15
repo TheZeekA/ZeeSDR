@@ -53,8 +53,9 @@ namespace demod {
         virtual bool applySetting(const std::string& key, const nlohmann::json& value) { return false; }
         // ZeeSDR: demodulator-specific readouts (telemetry keys of the radio's owner, e.g. WFM's rdsPS); a key is
         // present only while its value is valid. Called from the radio's telemetry tick on a DSP thread, with the
-        // radio's telemetryMtx held (applySetting is called under it too, and the demodulator is never swapped or
-        // deleted while it is held). Must not block.
+        // radio's telemetryMtx held (the demodulator is never swapped or deleted while it is held), concurrently with
+        // applySetting and the demodulator's own DSP threads: read only atomics and internally locked state. Must not
+        // block.
         virtual nlohmann::json telemetry() { return nlohmann::json::object(); }
         virtual void setBandwidth(double bandwidth) = 0;
         virtual void setInput(dsp::stream<dsp::complex_t>* input) = 0;

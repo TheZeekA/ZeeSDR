@@ -323,6 +323,9 @@ TEST(Radio, SchemaLintClean) {
         {"rdsPI", T::String, A, "mode=='WFM' && rds"},
         {"rdsPS", T::String, A, "mode=='WFM' && rds"},
         {"rdsRT", T::String, A, "mode=='WFM' && rds"},
+        {"rdsProgramType", T::String, A, "mode=='WFM' && rds && rdsAdvanced"},
+        {"rdsCoverage", T::String, A, "mode=='WFM' && rds && rdsAdvanced"},
+        {"rdsCallsign", T::String, A, "mode=='WFM' && rds && rdsAdvanced && rdsRegion=='na'"},
     };
     for (const auto& e : expected) {
         const zeesdr::SettingDescriptor* d = findDesc(descs, e.key);
@@ -551,6 +554,23 @@ nlohmann::json radioTelemetrySnapshot() {
     return fetchJson([](char* b, size_t c, size_t* n) { return zse_get_telemetry(kRadio, b, c, n); });
 }
 
+// Stops playback and puts the NFM squelch settings back (power squelch at -100 dB, 67 Hz tone, off), also when an
+// assertion ends the test early. Declare it after setting the mode to NFM.
+struct RestoreNfmSquelch {
+    ~RestoreNfmSquelch() {
+        zse_stop();
+        EXPECT_EQ(setRadio("squelchMode", js("power")), ZSE_OK) << zse_last_error();
+        EXPECT_EQ(setRadio("squelchLevel", "-100.0"), ZSE_OK) << zse_last_error();
+        EXPECT_EQ(setRadio("ctcssTone", js("67.0")), ZSE_OK) << zse_last_error();
+        EXPECT_EQ(setRadio("squelchEnabled", "false"), ZSE_OK) << zse_last_error();
+    }
+};
+
+// NFM carrier at kCarrierOffset with a 1 kHz tone and a 100 Hz CTCSS tone.
+std::vector<std::complex<float>> nfmWithCtcss100() {
+    return zeesdr::test::makeFmMultiTone(kIqRate, {{1000.0, 0.85}, {100.0, 0.15}}, 5000, 1.0, kCarrierOffset);
+}
+
 }  // namespace
 
 TEST(Radio, TelemetrySignalAndSnr) {
@@ -577,6 +597,7 @@ TEST(Radio, SquelchOpenTracksLevel) {
     REQUIRE_ENGINE();
     StopOnExit stop;
     commonRadioSetup("NFM");
+    RestoreNfmSquelch restore;
     ASSERT_EQ(setRadio("bandwidth", "12500"), ZSE_OK) << zse_last_error();
     ASSERT_EQ(setRadio("squelchEnabled", "true"), ZSE_OK) << zse_last_error();
     ASSERT_EQ(setRadio("squelchMode", js("power")), ZSE_OK) << zse_last_error();
@@ -591,9 +612,6 @@ TEST(Radio, SquelchOpenTracksLevel) {
     ASSERT_EQ(setRadio("squelchLevel", "0.0"), ZSE_OK) << zse_last_error();
     auto closed = waitTelemetry(rec, "squelchOpen", [](const nlohmann::json& v) { return v == false; }, from);
     EXPECT_TRUE(closed.has_value()) << "squelch did not close at 0 dB; snapshot " << radioTelemetrySnapshot().dump();
-    zse_stop();
-    ASSERT_EQ(setRadio("squelchLevel", "-100.0"), ZSE_OK) << zse_last_error();
-    ASSERT_EQ(setRadio("squelchEnabled", "false"), ZSE_OK) << zse_last_error();
 }
 
 // The readout is named ctcssDetected: "ctcssTone" is already the (required tone) setting of the same owner.
@@ -601,17 +619,56 @@ TEST(Radio, CtcssToneDetected) {
     REQUIRE_ENGINE();
     StopOnExit stop;
     commonRadioSetup("NFM");
+    RestoreNfmSquelch restore;
     ASSERT_EQ(setRadio("bandwidth", "12500"), ZSE_OK) << zse_last_error();
     ASSERT_EQ(setRadio("squelchEnabled", "true"), ZSE_OK) << zse_last_error();
     ASSERT_EQ(setRadio("squelchMode", js("ctcss_decode")), ZSE_OK) << zse_last_error();
     Recorder rec;
-    startPlayback("tm_ctcss",
-                  zeesdr::test::makeFmMultiTone(kIqRate, {{1000.0, 0.85}, {100.0, 0.15}}, 5000, 1.0, kCarrierOffset));
+    startPlayback("tm_ctcss", nfmWithCtcss100());
     auto tone = waitTelemetry(rec, "ctcssDetected", [](const nlohmann::json& v) { return v == "100.0"; });
     EXPECT_TRUE(tone.has_value()) << "no 100.0 Hz CTCSS tone detected; snapshot " << radioTelemetrySnapshot().dump();
-    zse_stop();
-    ASSERT_EQ(setRadio("squelchMode", js("power")), ZSE_OK) << zse_last_error();
-    ASSERT_EQ(setRadio("squelchEnabled", "false"), ZSE_OK) << zse_last_error();
+}
+
+// CTCSS mute: the squelch lamp follows what the CTCSS squelch does to the audio (open only with the required tone).
+TEST(Radio, CtcssMuteSquelchFollowsRequiredTone) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("NFM");
+    RestoreNfmSquelch restore;
+    ASSERT_EQ(setRadio("bandwidth", "12500"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchEnabled", "true"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchMode", js("ctcss_mute")), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("ctcssTone", js("100.0")), ZSE_OK) << zse_last_error();
+    Recorder rec;
+    startPlayback("tm_ctcss_mute", nfmWithCtcss100());
+    auto open = waitTelemetry(rec, "squelchOpen", [](const nlohmann::json& v) { return v == true; });
+    ASSERT_TRUE(open.has_value()) << "required 100.0 Hz: squelch did not open; snapshot "
+                                  << radioTelemetrySnapshot().dump();
+
+    const size_t from = rec.snapshot().size();
+    ASSERT_EQ(setRadio("ctcssTone", js("88.5")), ZSE_OK) << zse_last_error();
+    auto closed = waitTelemetry(rec, "squelchOpen", [](const nlohmann::json& v) { return v == false; }, from);
+    ASSERT_TRUE(closed.has_value()) << "required 88.5 Hz: squelch did not close; snapshot "
+                                    << radioTelemetrySnapshot().dump();
+    std::this_thread::sleep_for(500ms);  // and it stays closed while the 100 Hz tone keeps coming
+    EXPECT_EQ(radioTelemetrySnapshot().value("squelchOpen", nlohmann::json()), false) << radioTelemetrySnapshot().dump();
+}
+
+// Review focus 5 for the radio's readouts: after Stop nothing stays on screen (the engine clears the VFO owner before
+// SOURCE_STOPPED, and the radio's DSP thread cannot republish afterwards).
+TEST(Radio, StopClearsRadioTelemetry) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("NFM");
+    ASSERT_EQ(setRadio("bandwidth", "12500"), ZSE_OK) << zse_last_error();
+    Recorder rec;
+    startPlayback("tm_stop", zeesdr::test::makeFmTone(kIqRate, 1000, 5000, 1.0, kCarrierOffset));
+    auto open = waitTelemetry(rec, "squelchOpen", [](const nlohmann::json& v) { return v == true; });
+    ASSERT_TRUE(open.has_value()) << "no squelchOpen telemetry; snapshot " << radioTelemetrySnapshot().dump();
+    ASSERT_EQ(zse_stop(), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(radioTelemetrySnapshot(), nlohmann::json::object());
+    std::this_thread::sleep_for(300ms);
+    EXPECT_EQ(radioTelemetrySnapshot(), nlohmann::json::object()) << "a readout was republished after the stop";
 }
 
 TEST(Radio, RdsKeysAbsentWithoutRds) {
@@ -628,7 +685,8 @@ TEST(Radio, RdsKeysAbsentWithoutRds) {
     std::this_thread::sleep_for(500ms);  // ... for several ticks
     nlohmann::json snap = radioTelemetrySnapshot();
     EXPECT_EQ(snap.value("squelchOpen", nlohmann::json()), true) << snap.dump();
-    for (const char* key : {"rdsPI", "rdsPS", "rdsRT", "ctcssDetected"}) EXPECT_FALSE(snap.contains(key)) << snap.dump();
+    for (const char* key : {"rdsPI", "rdsPS", "rdsRT", "rdsProgramType", "rdsCoverage", "rdsCallsign", "ctcssDetected"})
+        EXPECT_FALSE(snap.contains(key)) << snap.dump();
 }
 
 TEST(Radio, TelemetryDescriptorsLintClean) {
@@ -645,7 +703,7 @@ TEST(Radio, TelemetryDescriptorsLintClean) {
         }
     }
     EXPECT_EQ(readOnly, (std::set<std::string>{"signalDbfs", "snrDb", "squelchOpen", "ctcssDetected", "rdsPI", "rdsPS",
-                                                "rdsRT"}))
+                                                "rdsRT", "rdsProgramType", "rdsCoverage", "rdsCallsign"}))
         << schema.dump();
     const zeesdr::SettingDescriptor* sig = findDesc(descs, "signalDbfs");
     ASSERT_NE(sig, nullptr);

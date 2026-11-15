@@ -18,8 +18,8 @@
 #include "demod.h"
 #include "squelch_probe.h"  // ZeeSDR
 #include <algorithm>
-#include <atomic>
-#include <chrono>
+#include <atomic>  // ZeeSDR
+#include <chrono>  // ZeeSDR
 #include <cmath>
 #include <memory>
 #include <mutex>
@@ -178,8 +178,10 @@ public:
             vfo = sigpath::vfoManager.createVFO(name, zeesdr::VfoRef::Center, 0, 200000, 200000, 50000, 200000, false);
         }
         ifChain.setInput(vfo->output, [=](dsp::stream<dsp::complex_t>* out){ ifChainOutputChangeHandler(out, this); });
-        ifChain.start();
+        // ZeeSDR: demodulator selected before the IF chain starts (the constructor's order), so the telemetry tick never
+        // reports the previous, stopped demodulator's RDS values on re-enable
         selectDemodByID((DemodID)selectedDemodID);
+        ifChain.start();
         afChain.start();
         publishValues();  // ZeeSDR
     }
@@ -725,6 +727,14 @@ private:
                 "The station name sent by RDS, up to 8 characters.");
         readout("rdsRT", "RDS radio text", SettingType::String, "", Tier::Advanced, "mode=='WFM' && rds",
                 "The text the station sends by RDS, such as the song title or programme.");
+        const char* rdsAdv = "mode=='WFM' && rds && rdsAdvanced";
+        readout("rdsProgramType", "Programme type", SettingType::String, "", Tier::Advanced, rdsAdv,
+                "The kind of programme the station says it is playing, such as News, Pop Music or Sports.");
+        readout("rdsCoverage", "Coverage area", SettingType::String, "", Tier::Advanced, rdsAdv,
+                "How far the station reaches, as it announces it: Local, Regional, National or International.");
+        readout("rdsCallsign", "Call sign", SettingType::String, "", Tier::Advanced,
+                std::string(rdsAdv) + " && rdsRegion=='na'",
+                "The station's call sign (such as KABC), worked out from its RDS code; North America only.");
         return descs;
     }
 
@@ -820,7 +830,7 @@ private:
             if (id < 0) { return false; }
             // Upstream only offers the tone in CTCSS mute mode; it is remembered in the other modes too
             ctcssToneId = id;
-            if (squelchModes[squelchModeId] == SQUELCH_MODE_CTCSS_MUTE) { ctcss.setRequiredTone(ctcssTones[ctcssToneId]); }
+            if (squelchModes[squelchModeId] == SQUELCH_MODE_CTCSS_MUTE) { setRequiredTone(ctcssTones[ctcssToneId]); }
             config.acquire();
             config.conf[name][selectedDemod->getName()]["ctcssTone"] = ctcssTones.key(ctcssToneId);
             config.release(true);
@@ -862,8 +872,6 @@ private:
             return true;
         }
         // Demodulator-specific (formerly selectedDemod->showMenu()); false for other modes' settings
-        // ZeeSDR: under telemetryMtx, so the telemetry tick never reads demodulator state (WFM's rds flags) mid-change
-        std::lock_guard<std::mutex> tlck(telemetryMtx);
         return selectedDemod->applySetting(key, value);
     }
 
@@ -917,46 +925,68 @@ private:
     // Telemetry readouts of this radio (owner = instance name): squelchOpen, ctcssDetected and the demodulator's own
     // keys (kDemodTelemetryKeys). signalDbfs/snrDb under the same owner are the engine's VFO meter (reserved keys):
     // the radio only declares their readOnly descriptors.
-    static constexpr const char* kDemodTelemetryKeys[] = { "rdsPI", "rdsPS", "rdsRT" };
+    static constexpr const char* kDemodTelemetryKeys[] = { "rdsPI", "rdsPS", "rdsRT", "rdsProgramType", "rdsCoverage",
+                                                           "rdsCallsign" };
 
     // Runs on the squelch probe's worker thread (a DSP thread) once per IF block, publishes at most every 100 ms.
-    // Never takes radioMtx (disable() holds it while ifChain.stop() joins this very thread): it try-locks
-    // telemetryMtx, which selectDemod holds while swapping/deleting the demodulator and onSettingChanged while a
-    // demodulator applies a setting, and skips the tick when that is busy. The squelch mode is read from an atomic
-    // mirror; ctcss.getCurrentTone() is atomic; ctcssTones is never modified after construction.
+    // Never takes radioMtx (disable() holds it while ifChain.stop() joins this very thread). Locks, all try-locked so
+    // the tick never waits (it is skipped and retried on the next block instead):
+    //  - telemetryMtx: selectDemod holds it only while swapping the selectedDemod pointer (the old demodulator is
+    //    stopped and deleted after releasing it), so the demodulator used here cannot be deleted meanwhile.
+    //  - the engine's meter lock, via zeesdr::publishIfStreaming: values are published only while a source streams,
+    //    and the stop path clears this owner under that lock, so a late block cannot republish after the clear.
+    // Lock order: telemetryMtx -> meter lock -> Telemetry -> EventBus; neither of the first two is held while a thread
+    // is joined. The squelch mode and required CTCSS tone are read from atomic mirrors, ctcss.getCurrentTone() is
+    // atomic, ctcssTones is never modified after construction, and the demodulator's telemetry() reads only atomics
+    // and internally locked decoder state.
     void telemetryTick(bool open) {
         const auto now = std::chrono::steady_clock::now();
         if (now - lastTick < std::chrono::milliseconds(100)) { return; }
         std::unique_lock<std::mutex> lk(telemetryMtx, std::try_to_lock);
         if (!lk.owns_lock()) { return; }
-        lastTick = now;
         try {  // an exception escaping a DSP thread would end the process
-            publishTelemetry(open);
+            if (publishTelemetry(open)) { lastTick = now; }
         }
         catch (const std::exception& e) {
+            lastTick = now;
             flog::error("Radio '{0}': telemetry tick failed: {1}", name, e.what());
         }
     }
 
-    void publishTelemetry(bool open) {  // telemetryMtx held by telemetryTick
-        zeesdr::Telemetry& tm = zeesdr::telemetry();
+    // telemetryMtx held by telemetryTick. Returns false if nothing was published (no source streaming, or the meter lock
+    // was busy).
+    bool publishTelemetry(bool open) {
+        using namespace dsp::noise_reduction;
         const SquelchMode mode = tickSquelchMode.load();
-        tm.publish(name, "squelchOpen", mode == SQUELCH_MODE_OFF || open);
+        if (mode == SQUELCH_MODE_CTCSS_MUTE) {
+            // As CTCSSSquelch mutes (ctcss_squelch.h): open only while the required tone (or any tone) is detected
+            const CTCSSTone cur = ctcss.getCurrentTone();
+            const CTCSSTone req = tickRequiredTone.load();
+            open = open && (cur == req || (cur != CTCSS_TONE_NONE && req == CTCSS_TONE_ANY));
+        }
+        nlohmann::json values = nlohmann::json::object();
+        values["squelchOpen"] = (mode == SQUELCH_MODE_OFF || open);
 
         nlohmann::json tone;  // null: no tone detected, or not in a CTCSS squelch mode
         if (mode == SQUELCH_MODE_CTCSS_MUTE || mode == SQUELCH_MODE_CTCSS_DECODE) {
-            const dsp::noise_reduction::CTCSSTone t = ctcss.getCurrentTone();
-            if (t >= 0 && t < dsp::noise_reduction::_CTCSS_TONE_COUNT) {
-                const int id = ctcssTones.valueId(t);
-                if (id >= 0) { tone = ctcssKey(id); }
-            }
+            const CTCSSTone t = ctcss.getCurrentTone();
+            if (t >= 0 && t < _CTCSS_TONE_COUNT) { tone = ctcssKey(ctcssTones.valueId(t)); }
         }
-        tm.publish(name, "ctcssDetected", std::move(tone));
+        values["ctcssDetected"] = std::move(tone);
 
         const nlohmann::json demodTm = selectedDemod ? selectedDemod->telemetry() : nlohmann::json::object();
         for (const char* key : kDemodTelemetryKeys) {
-            tm.publish(name, key, demodTm.contains(key) ? demodTm[key] : nlohmann::json());  // missing -> null
+            values[key] = demodTm.contains(key) ? demodTm[key] : nlohmann::json();  // missing -> null
         }
+
+        return zeesdr::publishIfStreaming([&] {
+            for (auto& [key, v] : values.items()) { zeesdr::telemetry().publish(name, key, v); }
+        });
+    }
+
+    void setRequiredTone(dsp::noise_reduction::CTCSSTone tone) {  // CTCSS squelch block + the tick's mirror
+        ctcss.setRequiredTone(tone);
+        tickRequiredTone.store(tone);
     }
 
     // ======================= end ZeeSDR =======================
@@ -1007,15 +1037,18 @@ private:
     void selectDemod(demod::Demodulator* demod) {
         // Stopcurrently selected demodulator and select new
         afChain.setInput(&dummyAudioStream, [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
+        // ZeeSDR: the telemetry tick (probe thread, ifChain still running) reads selectedDemod and calls its telemetry()
+        // only while holding telemetryMtx: the pointer is swapped under it, so once it is released no tick can still be
+        // using the old demodulator, which is then stopped and deleted outside the lock (never join DSP threads under it)
+        demod::Demodulator* oldDemod;
         {
-            // ZeeSDR: the telemetry tick (probe thread, ifChain still running) calls selectedDemod->telemetry() under
-            // telemetryMtx: swap and delete only while holding it, so the tick never sees a deleted demodulator
             std::lock_guard<std::mutex> tlck(telemetryMtx);
-            if (selectedDemod) {
-                selectedDemod->stop();
-                delete selectedDemod;
-            }
+            oldDemod = selectedDemod;
             selectedDemod = demod;
+        }
+        if (oldDemod) {
+            oldDemod->stop();
+            delete oldDemod;
         }
 
         // Give the demodulator the most recent audio SR
@@ -1284,13 +1317,13 @@ private:
 
         case SQUELCH_MODE_CTCSS_MUTE:
             // Set the required tone and enable the CTCSS squelch block
-            ctcss.setRequiredTone(ctcssTones[ctcssToneId]);
+            setRequiredTone(ctcssTones[ctcssToneId]);  // ZeeSDR: + tick mirror
             afChain.enableBlock(&ctcss, [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
             break;
 
         case SQUELCH_MODE_CTCSS_DECODE:
             // Set the required tone to none and enable the CTCSS squelch block
-            ctcss.setRequiredTone(dsp::noise_reduction::CTCSS_TONE_NONE);
+            setRequiredTone(dsp::noise_reduction::CTCSS_TONE_NONE);  // ZeeSDR: + tick mirror
             afChain.enableBlock(&ctcss, [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
             break;
 
@@ -1329,7 +1362,7 @@ private:
 
         // Set the tone
         ctcssToneId = ctcssTones.valueId(tone);
-        ctcss.setRequiredTone(tone);
+        setRequiredTone(tone);  // ZeeSDR: + tick mirror
         if (!selectedDemod) { return; }
 
         // Save config
@@ -1531,7 +1564,8 @@ private:
     uint64_t vfoSub = 0, valueSub = 0;
     // Telemetry tick (see telemetryTick): the probe, the lock it try-locks, and the state it reads
     SquelchProbe squelchProbe;
-    std::mutex telemetryMtx;  // guards selectedDemod's swap/delete and applySetting against the tick (never radioMtx)
+    std::mutex telemetryMtx;  // guards the selectedDemod pointer swap against the tick (never radioMtx)
     std::atomic<SquelchMode> tickSquelchMode{ SQUELCH_MODE_OFF };  // mirrors squelchModes[squelchModeId]
+    std::atomic<dsp::noise_reduction::CTCSSTone> tickRequiredTone{ dsp::noise_reduction::CTCSS_TONE_ANY };  // = ctcss.rtone
     std::chrono::steady_clock::time_point lastTick{};               // probe thread only
 };
