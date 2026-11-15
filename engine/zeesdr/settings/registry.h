@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 #include <json.hpp>
+#include <zeesdr/api.h>
 #include <zeesdr/events/signal.h>
 #include <zeesdr/settings/descriptor.h>
 
@@ -32,7 +33,7 @@ enum class SetResult { Ok, UnknownOwner, UnknownKey, TypeMismatch, OutOfRange, R
 //  - A handler must not set() on a DIFFERENT owner: per-owner locks could then deadlock (ABBA). Same-owner is fine.
 //  - Re-registering an owner while a set() on it is in flight is unsupported (the in-flight set() holds the old
 //    applyMutex, so it is no longer serialised against sets on the new registration).
-class SettingsRegistry {
+class ZEESDR_API SettingsRegistry {
 public:
     using ChangeHandler = std::function<bool(const std::string& key, const nlohmann::json& value)>;  // false = Rejected
 
@@ -64,6 +65,6 @@ private:
     std::map<std::string, Owner> owners_;
 };
 
-SettingsRegistry& settings();  // process-wide instance
+ZEESDR_API SettingsRegistry& settings();  // process-wide instance
 
 } // namespace zeesdr

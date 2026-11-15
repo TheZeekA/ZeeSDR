@@ -2,6 +2,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <zeesdr/api.h>
 #include <zeesdr/settings/descriptor.h>
 
 namespace zeesdr {
@@ -11,6 +12,6 @@ struct LintError {
 };
 
 // Checks that every setting carries beginner-friendly help and valid visibility rules.
-std::vector<LintError> lintOwner(const std::string& owner, const std::vector<SettingDescriptor>& descs);
+ZEESDR_API std::vector<LintError> lintOwner(const std::string& owner, const std::vector<SettingDescriptor>& descs);
 
 }  // namespace zeesdr

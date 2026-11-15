@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <gtest/gtest.h>
+#include <signal_path/signal_path.h>
+#include <zeesdr/engine.h>
+#include <zeesdr/settings/registry.h>
+#include <zeesdr/view/vfo_registry.h>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <json.hpp>
+
+namespace fs = std::filesystem;
+
+namespace {
+fs::path uniqueTempDir(const char* tag) {
+    auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    return fs::temp_directory_path() / ("zeesdr_" + std::string(tag) + "_" + std::to_string(stamp));
+}
+}  // namespace
+
+// Single test: Engine is one-shot per process (SDR++ modules cannot be unloaded), so init/shutdown/re-init
+// are checked in order here.
+TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
+    const fs::path root = uniqueTempDir("engine");
+    const fs::path configDir = root / "config";   // does not exist yet: init must create it
+    const fs::path modulesDir = root / "modules";
+    fs::create_directories(modulesDir);           // empty: every default module is skipped
+
+    ASSERT_EQ(zeesdr::Engine::init(configDir, modulesDir), 0);
+
+    const fs::path configFile = configDir / "config.json";
+    ASSERT_TRUE(fs::is_regular_file(configFile));
+    EXPECT_DOUBLE_EQ(zeesdr::vfos().viewBandwidthHz, 8000000.0);
+    EXPECT_DOUBLE_EQ(zeesdr::vfos().viewCenterHz, 100000000.0);
+
+    // VFOManager mirrors VFOs into zeesdr::vfos() and applies UI edits back (replaces gui::waterfall)
+    {
+        constexpr int SDRPP_REF_LOWER = 0;  // ImGui::WaterfallVFO::REF_LOWER numbering
+        VFOManager::VFO* vfo = sigpath::vfoManager.createVFO("T", SDRPP_REF_LOWER, 1000, 10000, 48000, 1000, 20000, false);
+        ASSERT_NE(vfo, nullptr);
+        auto st = zeesdr::vfos().get("T");
+        ASSERT_TRUE(st.has_value());
+        EXPECT_EQ(st->offsetHz, 1000);
+        EXPECT_EQ(st->bandwidthHz, 10000);
+        EXPECT_EQ(st->reference, zeesdr::VFO_REF_LOWER);
+        EXPECT_EQ(st->maxBw, 20000);
+
+        vfo->getBandwidthChanged();          // clear the flag set on creation (as upstream)
+        zeesdr::vfos().setOffset("T", 5000); // UI drag
+        EXPECT_EQ(vfo->getOffset(), 5000);
+        zeesdr::vfos().setBandwidth("T", 12000);
+        EXPECT_EQ(vfo->getBandwidth(), 12000);
+        EXPECT_TRUE(vfo->getBandwidthChanged());  // module applies it, as with the waterfall
+
+        vfo->setOffset(-3000);  // module side
+        EXPECT_EQ(zeesdr::vfos().get("T")->offsetHz, -3000);
+        sigpath::vfoManager.deleteVFO(vfo);
+        EXPECT_FALSE(zeesdr::vfos().get("T").has_value());
+    }
+
+    // Stream volume/mute are settings of owner "core" (replaces the ImGui volume slider)
+    {
+        dsp::stream<dsp::stereo_t> audio;
+        EventHandler<float> srHandler([](float, void*) {}, nullptr);
+        SinkManager::Stream stream(&audio, &srHandler, 48000);
+        sigpath::sinkManager.registerStream("T", &stream);
+        auto& reg = zeesdr::settings();
+        EXPECT_EQ(reg.get("core", "stream.T.volume").value(), 1.0);
+        EXPECT_EQ(reg.get("core", "stream.T.muted").value(), false);
+        auto schema = reg.schema("core")["settings"];
+        ASSERT_EQ(schema.size(), 2u);
+        for (auto& s : schema) {
+            EXPECT_EQ(s["tier"], "simple");
+            for (const char* f : {"short", "detail", "effect", "whenToChange"}) EXPECT_FALSE(s["help"][f].get<std::string>().empty()) << f;
+        }
+        EXPECT_EQ(reg.set("core", "stream.T.volume", 0.25), zeesdr::SetResult::Ok);
+        EXPECT_FLOAT_EQ(stream.getVolume(), 0.25f);
+        EXPECT_EQ(reg.set("core", "stream.T.muted", true), zeesdr::SetResult::Ok);
+        EXPECT_EQ(reg.set("core", "stream.T.volume", 2.0), zeesdr::SetResult::OutOfRange);
+        sigpath::sinkManager.unregisterStream("T");
+        EXPECT_FALSE(reg.get("core", "stream.T.volume").has_value());
+    }
+
+    zeesdr::Engine::shutdown();
+    zeesdr::Engine::shutdown();  // idempotent
+
+    nlohmann::json conf;
+    {
+        std::ifstream f(configFile);
+        ASSERT_NO_THROW(f >> conf);
+    }
+    EXPECT_EQ(conf["modules"], nlohmann::json({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll"}));
+    // Migration step turns string instances into {module, enabled}
+    EXPECT_EQ(conf["moduleInstances"]["Radio"]["module"], "radio");
+    EXPECT_EQ(conf["moduleInstances"]["Radio"]["enabled"], true);
+    EXPECT_EQ(conf["moduleInstances"]["RTL-SDR Source"]["module"], "rtl_sdr_source");
+    EXPECT_EQ(fs::path(conf["modulesDirectory"].get<std::string>()), fs::absolute(modulesDir));
+
+    // Re-initialisation is not supported (documented in engine.h)
+    EXPECT_EQ(zeesdr::Engine::init(configDir, modulesDir), zeesdr::Engine::ERR_ALREADY_USED);
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+TEST(Engine, ConfigDirThatIsAFileIsRejected) {
+    // Runs before any successful init only when filtered alone; either way it must not return OK.
+    const fs::path root = uniqueTempDir("engine_file");
+    fs::create_directories(root);
+    const fs::path notADir = root / "file.txt";
+    { std::ofstream(notADir) << "x"; }
+    EXPECT_NE(zeesdr::Engine::init(notADir, root), 0);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
