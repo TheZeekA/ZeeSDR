@@ -218,3 +218,9 @@ TEST(AbiLifecycle, RefusedInstanceIsReported) {
     std::error_code ec;
     fs::remove_all(root, ec);
 }
+
+// A saved source that is merely not registered is overridden for the session only; the user's choice stays on disk.
+TEST(AbiLifecycle, UnregisteredSavedSourceIsKeptOnDisk) {
+    REQUIRE_FRESH_PROCESS();
+    EXPECT_EQ(sourceAfterInit("gone", R"({"source": "Unplugged"})", false), "Unplugged");
+}

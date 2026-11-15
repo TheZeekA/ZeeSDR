@@ -19,8 +19,27 @@
 #include <algorithm>
 #include <atomic>
 
-// ZeeSDR: set by a failed save(), so autoSaveWorker marks the config changed again and retries on its next pass
-static std::atomic<bool> zsdrSaveFailed{false};
+// ZeeSDR: retry state of failed saves, per manager (the header is unchanged). A failed save makes autoSaveWorker retry
+// with exponential back-off (1, 2, 4 ... capped at 60 s); only the first failure and the recovery are logged, so a
+// read-only disk does not flood the log. Accessed under the manager's mutex.
+#include <chrono>
+#include <map>
+#include <vector>
+namespace {
+struct SaveRetry {
+    int failures = 0;
+    std::chrono::steady_clock::time_point nextTry{};
+};
+std::mutex retryMtx;
+std::map<const ConfigManager*, SaveRetry> retryState;
+std::vector<long long> saveAttemptMs;  // test seam: steady-clock ms of every save attempt (capped)
+long long nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+}  // namespace
+// ZeeSDR: test seam, see test_config.cpp
+std::vector<long long> zsdrSaveAttemptTimesMs() {
+    std::lock_guard<std::mutex> lk(retryMtx);
+    return saveAttemptMs;
+}
 
 // ZeeSDR: config paths are UTF-8 std::strings (core::args["root"] is UTF-8). Convert explicitly: the narrow
 // std::filesystem / fstream overloads use the ANSI code page and fail on non-ASCII paths.
@@ -32,6 +51,8 @@ ConfigManager::ConfigManager() {
 
 ConfigManager::~ConfigManager() {
     disableAutoSave();
+    std::lock_guard<std::mutex> lk(retryMtx);
+    retryState.erase(this);
 }
 
 void ConfigManager::setPath(std::string file) {
@@ -82,10 +103,15 @@ void ConfigManager::save(bool lock) {
     std::unique_lock<std::mutex> lk(mtx, std::defer_lock);
     if (lock) { lk.lock(); }
     std::filesystem::path tmp;
-    if (path.empty()) {
-        flog::error("Could not save config: no valid path");
-        return;
+    {
+        std::lock_guard<std::mutex> rl(retryMtx);
+        if (saveAttemptMs.size() < 1000) { saveAttemptMs.push_back(nowMs()); }
     }
+    std::string failure;
+    if (path.empty()) {
+        failure = "no valid path";
+    }
+    else
     try {
         const std::string text = conf.dump(4, ' ', false, json::error_handler_t::replace);
         const std::filesystem::path target = zsdrPath(path);
@@ -120,14 +146,24 @@ void ConfigManager::save(bool lock) {
         }
         std::filesystem::rename(tmp, target);
 #endif
-        zsdrSaveFailed = false;
     }
     catch (const std::exception& e) {
-        zsdrSaveFailed = true;
-        flog::error("Could not save config '{}': {}", path, e.what());
+        failure = e.what();
         std::error_code ec;
         if (!tmp.empty()) { std::filesystem::remove(tmp, ec); }
     }
+
+    std::lock_guard<std::mutex> rl(retryMtx);
+    SaveRetry& st = retryState[this];
+    if (failure.empty()) {
+        if (st.failures > 0) { flog::info("Config '{}' saved again after {} failed attempt(s)", path, st.failures); }
+        st = SaveRetry{};
+        return;
+    }
+    if (st.failures == 0) { flog::error("Could not save config '{}': {}", path, failure); }
+    st.failures++;
+    const int shift = (std::min)(st.failures - 1, 6);
+    st.nextTry = std::chrono::steady_clock::now() + std::chrono::seconds((std::min)(60, 1 << shift));
 }
 
 void ConfigManager::enableAutoSave() {
@@ -167,10 +203,18 @@ void ConfigManager::autoSaveWorker() {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1000));
                 continue;
             }
-            if (changed) {
+            bool backingOff = false;
+            {
+                std::lock_guard<std::mutex> rl(retryMtx);
+                auto it = retryState.find(this);
+                backingOff = it != retryState.end() && it->second.failures > 0 && std::chrono::steady_clock::now() < it->second.nextTry;
+            }
+            if (changed && !backingOff) {
                 changed = false;
                 save(false);
-                if (zsdrSaveFailed) { changed = true; }
+                std::lock_guard<std::mutex> rl(retryMtx);
+                auto it = retryState.find(this);
+                if (it != retryState.end() && it->second.failures > 0) { changed = true; }
             }
         }
         catch (...) {

@@ -148,3 +148,10 @@ Put the rest in `Tier::Advanced`. Fill `related` with keys of the same owner tha
 - [ ] File paths handled as UTF-8.
 - [ ] File/device data validated before it reaches the DSP, with a broken-input test for each check.
 - [ ] Every upstream edit logged in `docs/upstream-sync.md`.
+
+## Reporting device availability
+
+A source that can tell whether a usable device is present (RTL-SDR after enumeration) must call
+`zeesdr::reportSourceAvailability(name, hasDevice)` synchronously in its constructor, before `registerSource` returns
+control to the engine: `Engine::init` picks the default source on a fresh config right after the modules load, and a
+report made later (another thread, a deferred scan) is too late. The report is forgotten at shutdown.

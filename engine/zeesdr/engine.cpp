@@ -500,9 +500,11 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
         std::string pick = selectedSource;
         if (!known) {
             pick = defaultSource(sources);
-            ConfigLock cfg;  // ZeeSDR: persist the pick so a fresh config records it
-            cfg.conf()["source"] = pick;
-            cfg.modified = true;
+            if (selectedSource.empty()) {  // fresh config: record the pick. A saved but unregistered source is only overridden for this session.
+                ConfigLock cfg;
+                cfg.conf()["source"] = pick;
+                cfg.modified = true;
+            }
         }
         sigpath::sourceManager.selectSource(pick);
         std::lock_guard<std::recursive_mutex> slk(sourceMtx);
@@ -732,6 +734,10 @@ void reportSourceAvailability(const std::string& source, bool hasDevice) {
 void Engine::shutdown() {
     std::lock_guard<std::mutex> lk(engineMtx);
     if (engineState != EngineState::Running) { return; }
+    {
+        std::lock_guard<std::mutex> alk(availabilityMtx);
+        sourceAvailability.clear();
+    }
 
     // Stop the source first (upstream sources also stop when their instance is deleted)
     std::string runningSource;
