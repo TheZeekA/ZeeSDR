@@ -361,3 +361,39 @@ TEST(FileSource, PathHasWavExtensionFilter) {
     }
     EXPECT_TRUE(found) << schema.dump();
 }
+
+// Per-VFO signal meter: while a recording with a carrier plays, the Radio VFO's signalDbfs/snrDb telemetry arrives;
+// after zse_stop both keys go null and the snapshot is empty.
+TEST(FileSource, RadioVfoMeterTelemetry) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    ASSERT_TRUE(zeesdr::vfos().get("Radio").has_value()) << "the default config creates a Radio instance with a VFO";
+    const fs::path wav = FileSourceEnv::root / "meter_100000000Hz.wav";
+    zeesdr::test::writeIqWav(wav, zeesdr::test::makeFmTone(1024000, 1000, 5000, 3.0, 100000), 1024000, false);
+    ASSERT_EQ(zse_select_source("File"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setValue("float32", "false"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setValue("path", jsonString(u8(wav))), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_vfo_set_offset("Radio", 100000), ZSE_OK) << zse_last_error();
+
+    Recorder rec;
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    auto isMeter = [](const Recorder::Event& e, const char* key) {
+        return e.type == ZSE_EVT_TELEMETRY && e.owner == "Radio" && e.payload.value("key", std::string()) == key;
+    };
+    auto sig = rec.waitFor([&](const Recorder::Event& e) { return isMeter(e, "signalDbfs") && e.payload["value"].is_number(); });
+    ASSERT_EQ(sig.type, ZSE_EVT_TELEMETRY) << "no signalDbfs telemetry for the Radio VFO";
+    auto snr = rec.waitFor([&](const Recorder::Event& e) { return isMeter(e, "snrDb") && e.payload["value"].is_number(); });
+    ASSERT_EQ(snr.type, ZSE_EVT_TELEMETRY) << "no snrDb telemetry for the Radio VFO";
+    EXPECT_GT(snr.payload["value"].get<double>(), 10.0) << "the carrier sits inside the VFO passband";
+    const double v = sig.payload["value"].get<double>();
+    EXPECT_EQ(std::round(v * 10) / 10, v) << "rounded to 0.1";
+
+    ASSERT_EQ(zse_stop(), ZSE_OK) << zse_last_error();
+    for (const char* key : {"signalDbfs", "snrDb"}) {
+        auto ev = rec.waitFor([&](const Recorder::Event& e) { return isMeter(e, key) && e.payload["value"].is_null(); });
+        EXPECT_EQ(ev.type, ZSE_EVT_TELEMETRY) << "no null for " << key << " after stop";
+    }
+    nlohmann::json snap = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_telemetry("Radio", b, c, n); });
+    EXPECT_FALSE(snap.contains("signalDbfs")) << snap.dump();
+    EXPECT_FALSE(snap.contains("snrDb")) << snap.dump();
+}
