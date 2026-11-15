@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# ---- zeesdr_support: settings registry, visibleWhen, lint ----------------------------------------
+# ---- zeesdr_support: settings registry, visibleWhen, lint, FFT ring ------------------------------
 # OBJECT library compiled into zeesdr_core.dll, so there is exactly one copy of each singleton
 # (settings(), vfos(), core::*) per process. Only zeesdr_core may link it: engine/CMakeLists.txt fails the
 # configure otherwise, and settings/registry.cpp #errors without ZEESDR_BUILDING_CORE.
@@ -8,6 +8,7 @@ add_library(zeesdr_support OBJECT
     settings/lint.cpp
     settings/registry.cpp
     settings/visible_when.cpp
+    fft/fft_ring.cpp
 )
 target_include_directories(zeesdr_support PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..

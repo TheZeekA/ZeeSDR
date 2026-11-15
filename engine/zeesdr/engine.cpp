@@ -5,12 +5,14 @@
 #include <zeesdr/engine.h>
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
 #include <core.h>
 #include <signal_path/signal_path.h>
 #include <utils/flog.h>
+#include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/view/vfo_registry.h>
 
 namespace zeesdr {
@@ -23,9 +25,28 @@ EngineState engineState = EngineState::Never;
 
 dsp::stream<dsp::complex_t> dummyStream;  // IQ front end input until a source is selected
 
-// FFT output is not consumed yet (Task 7 wires the FFT ring); a null buffer makes the front end skip the copy.
-float* acquireFFTBuffer(void*) { return nullptr; }
-void releaseFFTBuffer(void*) {}
+// IQ front end FFT callbacks -> zeesdr::fftRing(). They run on the front end's FFT thread; IQFrontEnd::handler
+// writes exactly its _fftSize floats into a non-null buffer and always calls release (also after a null acquire).
+// `bins` mirrors the front end's _fftSize (upstream has no getter); while Engine::setFFTSize swaps the size,
+// `paused` makes acquire return null so no frame is labelled with the wrong bin count.
+// Frame metadata: center_hz = vfos().viewCenterHz (the engine's view centre, which replaces gui::waterfall's
+// centre frequency), sample_rate = iqFrontEnd.getEffectiveSamplerate() (rate after decimation, i.e. the FFT span).
+struct FftFeed {
+    std::atomic<uint32_t> bins{0};
+    std::atomic<bool> paused{false};
+};
+FftFeed fftFeed;
+
+float* acquireFFTBuffer(void* ctx) {
+    auto* feed = static_cast<FftFeed*>(ctx);
+    if (feed->paused.load(std::memory_order_acquire)) { return nullptr; }
+    // Plain doubles written by the control thread (as upstream reads them); atomic_ref keeps this side tear-free.
+    const double centerHz = std::atomic_ref<double>(vfos().viewCenterHz).load(std::memory_order_relaxed);
+    return fftRing().beginWrite(feed->bins.load(std::memory_order_acquire), centerHz, sigpath::iqFrontEnd.getEffectiveSamplerate());
+}
+void releaseFFTBuffer(void*) { fftRing().endWrite(); }  // no-op when acquire returned null
+
+bool isValidFFTSize(long long s) { return s >= 1024 && s <= 524288 && (s & (s - 1)) == 0; }
 
 const char* const kDefaultModules[] = {"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll"};
 
@@ -159,7 +180,7 @@ IQFrontEnd::FFTWindow fftWindowFromConfig(int w) {
 int validFFTSize(const json& v) {
     if (!v.is_number_integer()) { return 65536; }
     long long s = v.get<long long>();
-    bool ok = s >= 1024 && s <= 524288 && (s & (s - 1)) == 0;
+    bool ok = isValidFFTSize(s);
     if (!ok) { flog::warn("Invalid fftSize {0} in config, using 65536", s); }
     return ok ? (int)s : 65536;
 }
@@ -259,11 +280,13 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     double frequency = core::configManager.conf["frequency"];
     core::configManager.release(true);
 
-    // IQ front end (upstream MainWindow::init), 8 MHz until a source sets its rate
-    sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, nullptr);
-    sigpath::iqFrontEnd.start();
+    // IQ front end (upstream MainWindow::init), 8 MHz until a source sets its rate. FFT frames go to fftRing().
     vfos().viewBandwidthHz = 8000000;
-    vfos().viewCenterHz = frequency;
+    std::atomic_ref<double>(vfos().viewCenterHz).store(frequency, std::memory_order_relaxed);  // read by the FFT thread
+    fftRing().resize((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
+    fftFeed.bins.store((uint32_t)fftSize, std::memory_order_release);
+    sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, &fftFeed);
+    sigpath::iqFrontEnd.start();
 
     flog::info("Loading modules");
     loadModules(absModules);
@@ -291,6 +314,22 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     sigpath::sourceManager.tune(frequency);
 
     flog::info("Ready.");
+    return OK;
+}
+
+int Engine::setFFTSize(int size) {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
+    if (!isValidFFTSize(size)) { return ERR_INVALID_ARG; }
+
+    // Order matters: (1) stop labelling frames, (2) make the ring big enough for both sizes (waits for a frame in
+    // progress), (3) setFFTSize joins and restarts the FFT thread, so after it returns every frame has `size`
+    // floats, (4) publish the new bin count, (5) resume.
+    fftFeed.paused.store(true, std::memory_order_release);
+    if ((uint32_t)size > fftRing().header()->max_bins) { fftRing().resize((uint32_t)size); }
+    sigpath::iqFrontEnd.setFFTSize(size);
+    fftFeed.bins.store((uint32_t)size, std::memory_order_release);
+    fftFeed.paused.store(false, std::memory_order_release);
     return OK;
 }
 

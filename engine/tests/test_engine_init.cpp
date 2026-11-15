@@ -3,6 +3,7 @@
 #include <core.h>
 #include <signal_path/signal_path.h>
 #include <zeesdr/engine.h>
+#include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
 #include <chrono>
@@ -38,6 +39,19 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
     ASSERT_TRUE(fs::is_regular_file(configFile));
     EXPECT_DOUBLE_EQ(zeesdr::vfos().viewBandwidthHz, 8000000.0);
     EXPECT_DOUBLE_EQ(zeesdr::vfos().viewCenterHz, 100000000.0);
+
+    // FFT output goes to the process-wide ring, sized for the configured fftSize (default 65536)
+    {
+        const zse_fft_ring* h = zeesdr::fftRing().header();
+        EXPECT_EQ(h->max_bins, 65536u);
+        const uint32_t gen = h->generation;
+        EXPECT_EQ(zeesdr::Engine::setFFTSize(1000), zeesdr::Engine::ERR_INVALID_ARG);  // not a power of two
+        EXPECT_EQ(zeesdr::Engine::setFFTSize(131072), zeesdr::Engine::OK);           // grows: reallocates
+        EXPECT_EQ(zeesdr::fftRing().header()->max_bins, 131072u);
+        EXPECT_EQ(zeesdr::fftRing().header()->generation, gen + 1);
+        EXPECT_EQ(zeesdr::Engine::setFFTSize(4096), zeesdr::Engine::OK);             // fits: no reallocation
+        EXPECT_EQ(zeesdr::fftRing().header()->generation, gen + 1);
+    }
 
     // core::args is defined as in sdrpp_main (modules read root/server); root is the config directory
     EXPECT_EQ(fs::path(core::args["root"].s()), fs::absolute(configDir));
@@ -94,6 +108,7 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
 
     zeesdr::Engine::shutdown();
     zeesdr::Engine::shutdown();  // idempotent
+    EXPECT_EQ(zeesdr::Engine::setFFTSize(4096), zeesdr::Engine::ERR_NOT_RUNNING);
 
     nlohmann::json conf;
     {

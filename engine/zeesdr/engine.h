@@ -19,6 +19,8 @@ public:
         OK = 0,
         ERR_CONFIG_DIR = -1,       // configDir missing and could not be created, or not a directory
         ERR_ALREADY_USED = -2,     // init() already called in this process (see below)
+        ERR_INVALID_ARG = -3,      // argument out of range
+        ERR_NOT_RUNNING = -4,      // engine not initialised, or shut down
     };
 
     // configDir: holds config.json (created if missing). modulesDir: relative entries of the "modules" config
@@ -26,6 +28,12 @@ public:
     // One init per process: SDR++ cannot unload modules or re-initialise the IQ front end, so a second
     // init() (also after shutdown()) returns ERR_ALREADY_USED.
     static int init(const std::filesystem::path& configDir, const std::filesystem::path& modulesDir);
+
+    // Changes the IQ front end FFT size (power of two, 1024..524288, as SDR++'s display menu offers). Always use
+    // this instead of sigpath::iqFrontEnd.setFFTSize: it grows zeesdr::fftRing() first when the new size exceeds
+    // max_bins (bumping its generation) and keeps the bin count written to the ring in step with the front end.
+    // The ring is never shrunk. Does not write the config. Must not be called from the FFT thread.
+    static int setFFTSize(int size);
 
     // Deletes module instances, ends modules, stops the IQ front end and saves the config. Idempotent.
     static void shutdown();
