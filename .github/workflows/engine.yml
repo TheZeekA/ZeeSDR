@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: engine
+
+on:
+  push:
+    branches: [main, phase0]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Must match engine/vcpkg.json "builtin-baseline".
+  VCPKG_COMMIT: 4702e381dbbd9b54d3f7e1eb565cd8981c1814cd
+  VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite
+  VCPKG_DEFAULT_TRIPLET: x64-windows
+
+jobs:
+  build-test:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      # TODO: pin third-party actions to commit SHAs.
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+          doNotCache: true
+
+      - name: vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: .vcpkg-bincache
+          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**') }}
+          restore-keys: vcpkg-bin-${{ runner.os }}-
+
+      - name: Configure
+        shell: pwsh
+        run: cmake --preset windows-x64-release -S engine
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build/windows-x64-release
+
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build/windows-x64-release --output-on-failure
+
+      - name: Check no ImGui in engine
+        shell: pwsh
+        run: scripts/check-no-imgui.ps1 -BuildDir build/windows-x64-release
+
+      - name: Stage artifact
+        shell: pwsh
+        run: |
+          $bin = 'build/windows-x64-release/bin'
+          $out = 'stage'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item "$bin/zeesdr-cli.exe" $out
+          Get-ChildItem "$bin/*.dll" | Where-Object { $_.Name -notmatch '^gtest' } | Copy-Item -Destination $out
+          Copy-Item "$bin/modules" "$out/modules" -Recurse
+          Get-ChildItem $out -Recurse | Select-Object -ExpandProperty FullName
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zeesdr-engine-${{ github.sha }}
+          path: stage
+          if-no-files-found: error
