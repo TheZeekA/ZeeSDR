@@ -158,6 +158,9 @@ void detail::onSampleRateChanged(double effectiveSr) {
     emitViewChanged();
 }
 
+// Two separate atomic loads, not a snapshot: centre and lock flag are written on the API thread (onRetune from
+// sourceManager.tune, setCenterLocked from source select/deselect; both under the API mutex), so a caller on another
+// thread may see a centre and lock flag from different moments. The event that follows the second write is correct.
 void detail::emitFrequencyChanged() {
     events().emit(ZSE_EVT_FREQUENCY_CHANGED, "core",
                   nlohmann::json{{"hz", vfos().viewCenterHz.load()}, {"locked", vfos().centerFrequencyLocked.load()}});
@@ -170,6 +173,10 @@ void detail::setCenterFrequency(double hz) {
 
 double Engine::centerFrequency() { return vfos().viewCenterHz.load(); }
 
+// viewOffsetHz and viewSpanHz (and the band) are separate atomic loads, not a snapshot. Every writer (storeView from
+// Engine::setView / tuneVfo, onSampleRateChanged from core::setInputSampleRate) runs on the API thread under the API
+// mutex, so a reader on the API thread sees a consistent pair; a reader elsewhere must accept a mixed pair (the result
+// is still clamped into the band).
 Engine::View Engine::view() {
     const double band = bandSpan();
     const double span = vfos().viewSpanHz.load();

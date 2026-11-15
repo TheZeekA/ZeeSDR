@@ -185,7 +185,9 @@ TEST(Radio, WfmOffCarrierViaTuneVfo) {
     auto r = playAndMeasure("wfm_off", zeesdr::test::makeFmTone(rate, 1000, 75000, 1.0, carrier), rate, [&] {
         EXPECT_EQ(zse_get_center_frequency(&centerAtTune, &lockedAtTune), ZSE_OK) << zse_last_error();
         EXPECT_EQ(zse_tune_vfo(kRadio, 100e6 + carrier), ZSE_OK) << zse_last_error();
-        offsetAfterTune = zeesdr::vfos().get(kRadio)->offsetHz;
+        const std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(kRadio);
+        ASSERT_TRUE(st.has_value()) << "VFO " << kRadio << " is gone";
+        offsetAfterTune = st->offsetHz;
     });
     EXPECT_EQ(centerAtTune, 100e6);
     EXPECT_EQ(lockedAtTune, 1);
