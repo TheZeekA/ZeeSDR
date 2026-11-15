@@ -81,6 +81,12 @@ public:
 // ZSE_EVT_SOURCE_STARTED. Called outside a start, it only logs. `source` is the name the source registered with.
 ZEESDR_API void reportSourceStartFailed(const std::string& source, const std::string& message);
 
+// Sources call this when they know whether a usable device is present (RTL-SDR after enumeration). Used only to
+// pick the source on a fresh config ("source" == "") or when the saved source is not registered: the first source
+// reported available (alphabetical, as SourceManager lists them) wins, else "File" if registered, else the first
+// source. Thread-safe; may be called before Engine::init.
+ZEESDR_API void reportSourceAvailability(const std::string& source, bool hasDevice);
+
 // Why `name` cannot be used as a module instance name, or "" if it can. Instance names become settings owners (a radio
 // instance's owner is its name), so they must not collide with owners the engine or other modules use: "core",
 // names starting with "source.", "sink." or "stream.", and every currently registered owner are refused. Used by

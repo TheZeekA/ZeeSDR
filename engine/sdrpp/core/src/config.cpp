@@ -16,6 +16,12 @@
 #include <windows.h>
 #endif
 
+#include <algorithm>
+#include <atomic>
+
+// ZeeSDR: set by a failed save(), so autoSaveWorker marks the config changed again and retries on its next pass
+static std::atomic<bool> zsdrSaveFailed{false};
+
 // ZeeSDR: config paths are UTF-8 std::strings (core::args["root"] is UTF-8). Convert explicitly: the narrow
 // std::filesystem / fstream overloads use the ANSI code page and fail on non-ASCII paths.
 static std::filesystem::path zsdrPath(const std::string& utf8) { return std::filesystem::path(std::u8string(utf8.begin(), utf8.end())); }
@@ -29,7 +35,14 @@ ConfigManager::~ConfigManager() {
 }
 
 void ConfigManager::setPath(std::string file) {
-    path = zsdrUtf8(std::filesystem::absolute(zsdrPath(file)));
+    // ZeeSDR: std::filesystem::absolute throws on over-long or invalid paths; leave the path empty instead
+    try {
+        path = zsdrUtf8(std::filesystem::absolute(zsdrPath(file)));
+    }
+    catch (const std::exception& e) {
+        flog::error("Invalid config path: {}", e.what());
+        path.clear();
+    }
 }
 
 void ConfigManager::load(json def, bool lock) {
@@ -69,26 +82,48 @@ void ConfigManager::save(bool lock) {
     std::unique_lock<std::mutex> lk(mtx, std::defer_lock);
     if (lock) { lk.lock(); }
     std::filesystem::path tmp;
+    if (path.empty()) {
+        flog::error("Could not save config: no valid path");
+        return;
+    }
     try {
         const std::string text = conf.dump(4, ' ', false, json::error_handler_t::replace);
         const std::filesystem::path target = zsdrPath(path);
         tmp = target;
         tmp += ".tmp";
+#ifdef _WIN32
+        // ZeeSDR: write + FlushFileBuffers so the data is on disk before it replaces the config
+        {
+            HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h == INVALID_HANDLE_VALUE) { throw std::runtime_error("could not create " + zsdrUtf8(tmp) + " (error " + std::to_string(GetLastError()) + ")"); }
+            bool ok = true;
+            size_t off = 0;
+            while (ok && off < text.size()) {
+                DWORD n = 0;
+                ok = WriteFile(h, text.data() + off, (DWORD)(std::min<size_t>)(text.size() - off, 1u << 20), &n, nullptr) && n > 0;
+                off += n;
+            }
+            ok = ok && FlushFileBuffers(h);
+            const DWORD err = GetLastError();
+            CloseHandle(h);
+            if (!ok) { throw std::runtime_error("could not write " + zsdrUtf8(tmp) + " (error " + std::to_string(err) + ")"); }
+        }
+        if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            throw std::runtime_error("could not replace the config file (error " + std::to_string(GetLastError()) + ")");
+        }
+#else
         {
             std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
             file << text;
             file.flush();
             if (!file) { throw std::runtime_error("could not write " + zsdrUtf8(tmp)); }
         }
-#ifdef _WIN32
-        if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            throw std::runtime_error("could not replace the config file (error " + std::to_string(GetLastError()) + ")");
-        }
-#else
         std::filesystem::rename(tmp, target);
 #endif
+        zsdrSaveFailed = false;
     }
     catch (const std::exception& e) {
+        zsdrSaveFailed = true;
         flog::error("Could not save config '{}': {}", path, e.what());
         std::error_code ec;
         if (!tmp.empty()) { std::filesystem::remove(tmp, ec); }
@@ -135,6 +170,7 @@ void ConfigManager::autoSaveWorker() {
             if (changed) {
                 changed = false;
                 save(false);
+                if (zsdrSaveFailed) { changed = true; }
             }
         }
         catch (...) {

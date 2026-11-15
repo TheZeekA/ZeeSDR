@@ -168,3 +168,53 @@ TEST(AbiLifecycle, NonObjectConfigIsReset) {
     std::error_code ec;
     fs::remove_all(root, ec);
 }
+
+namespace {
+// Fake sources File and RTL-SDR (optionally reported as having a device), engine initialised on `configText`;
+// returns the source stored in config.json after shutdown.
+std::string sourceAfterInit(const char* tag, const std::string& configText, bool rtlAvailable) {
+    abitest::FakeSource file("File"), rtl("RTL-SDR");
+    if (rtlAvailable) zeesdr::reportSourceAvailability("RTL-SDR", true);
+    zse_status r;
+    const fs::path root = initWithConfigText(tag, configText, r);
+    EXPECT_EQ(r, ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_shutdown(), ZSE_OK);
+    std::string source = readConfig(root)["source"].get<std::string>();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return source;
+}
+}  // namespace
+
+TEST(AbiLifecycle, FreshConfigPrefersAvailableHardware) {
+    REQUIRE_FRESH_PROCESS();
+    EXPECT_EQ(sourceAfterInit("hw", "{}", true), "RTL-SDR");
+}
+
+TEST(AbiLifecycle, FreshConfigFallsBackToFile) {
+    REQUIRE_FRESH_PROCESS();
+    EXPECT_EQ(sourceAfterInit("nohw", "{}", false), "File");
+}
+
+TEST(AbiLifecycle, SavedSourceWins) {
+    REQUIRE_FRESH_PROCESS();
+    EXPECT_EQ(sourceAfterInit("saved", R"({"source": "File"})", true), "File");
+}
+
+// A config instance whose name collides with an engine owner is refused, and the user is told through a LOG event.
+TEST(AbiLifecycle, RefusedInstanceIsReported) {
+    REQUIRE_FRESH_PROCESS();
+    Recorder rec;  // before init
+    zse_status r;
+    const fs::path root = initWithConfigText("refused", R"({"moduleInstances": {"core": {"module": "radio", "enabled": true}}})", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    auto ev = rec.waitFor([](const Recorder::Event& e) {
+        if (e.type != ZSE_EVT_LOG) return false;
+        const std::string m = e.payload.value("message", std::string());
+        return m.find("'core'") != std::string::npos && m.find("was not created") != std::string::npos;
+    });
+    EXPECT_EQ(ev.type, ZSE_EVT_LOG);
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
