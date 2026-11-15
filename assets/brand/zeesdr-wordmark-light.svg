@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 400" width="1400" height="400">
+  <title>ZeeSDR wordmark (light)</title>
+  <defs>
+    <linearGradient id="sdr" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22D3EE"/><stop offset="0.5" stop-color="#8B5CF6"/><stop offset="1" stop-color="#F472B6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1400" height="400" fill="#FFFFFF"/>
+  <image href="zeesdr-icon.svg" x="60" y="60" width="280" height="280"/>
+  <text x="390" y="250" font-family="Segoe UI Variable Display, Segoe UI, Inter, sans-serif" font-weight="600" font-size="190" letter-spacing="-4" fill="#0B1020">Zee<tspan fill="url(#sdr)">SDR</tspan></text>
+  <text x="396" y="320" font-family="Segoe UI Variable Text, Segoe UI, Inter, sans-serif" font-size="40" letter-spacing="6" fill="#475569">SEE EVERY SIGNAL</text>
+</svg>

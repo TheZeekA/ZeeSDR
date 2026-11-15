@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>ZeeSDR small glyph (16–24 px)</title>
+  <defs>
+    <linearGradient id="f" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22D3EE"/><stop offset="0.5" stop-color="#8B5CF6"/><stop offset="1" stop-color="#F472B6"/>
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="7" fill="#141B33"/>
+  <polygon points="20,10 26,10 12,24 6,24" fill="url(#f)"/>
+  <rect x="6" y="22" width="20" height="4" rx="1" fill="#F472B6"/>
+  <path d="M6 10 H15 L18 5 L21 10 H26" fill="none" stroke="#22D3EE" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
