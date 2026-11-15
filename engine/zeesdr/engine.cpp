@@ -14,16 +14,18 @@
 #include <core.h>
 #include <signal_path/signal_path.h>
 #include <utils/flog.h>
+#include <zeesdr/config_repair.h>
 #include <zeesdr/core_settings.h>
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/fft/fft_ring.h>
+#include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
 
 namespace zeesdr {
 
 namespace {
 
-enum class EngineState { Never, Running, ShutDown };
+enum class EngineState { Never, Running, Failed, ShutDown };  // Failed: init threw after an irreversible step
 std::mutex engineMtx;
 EngineState engineState = EngineState::Never;
 
@@ -214,38 +216,80 @@ json defaultConfig() {
     return defConfig;
 }
 
-// Same repair/migration steps as sdrpp_main(). Call with the config acquired.
-void repairConfig(const json& defConfig) {
-    // Fix missing elements in config
+// True if v may stand where defConfig has def: same JSON type, or both numbers (int/unsigned/float).
+bool sameKind(const json& v, const json& def) {
+    if (def.is_number()) { return v.is_number(); }
+    return v.type() == def.type();
+}
+
+// Same repair/migration steps as sdrpp_main(), plus type checks so a hand-edited or corrupt config can never make a
+// later read throw (see config_repair.h).
+bool repairConfigImpl(json& conf, const json& defConfig) {
+    bool changed = false;
+    if (!conf.is_object()) {
+        flog::warn("Config is not a JSON object, resetting it to defaults");
+        conf = defConfig;
+        changed = true;
+    }
+
+    // Fix missing elements in config; replace values of the wrong type
     for (auto const& item : defConfig.items()) {
-        if (!core::configManager.conf.contains(item.key())) {
+        if (!conf.contains(item.key())) {
             flog::info("Missing key in config {0}, repairing", item.key());
-            core::configManager.conf[item.key()] = defConfig[item.key()];
+            conf[item.key()] = item.value();
+            changed = true;
+        }
+        else if (!sameKind(conf[item.key()], item.value())) {
+            flog::warn("Config key {0} has the wrong type, using the default", item.key());
+            conf[item.key()] = item.value();
+            changed = true;
         }
     }
 
     // Remove unused elements
-    auto items = core::configManager.conf.items();
-    auto newConf = core::configManager.conf;
-    bool configCorrected = false;
-    for (auto const& item : items) {
-        if (!defConfig.contains(item.key())) {
-            flog::info("Unused key in config {0}, repairing", item.key());
-            newConf.erase(item.key());
-            configCorrected = true;
-        }
+    std::vector<std::string> unused;
+    for (auto const& item : conf.items()) {
+        if (!defConfig.contains(item.key())) { unused.push_back(item.key()); }
     }
-    if (configCorrected) { core::configManager.conf = newConf; }
+    for (const auto& key : unused) {
+        flog::info("Unused key in config {0}, repairing", key);
+        conf.erase(key);
+        changed = true;
+    }
 
-    // Update to new module representation in config if needed
-    for (auto [_name, inst] : core::configManager.conf["moduleInstances"].items()) {
-        if (!inst.is_string()) { continue; }
-        std::string mod = inst;
-        json newMod;
-        newMod["module"] = mod;
-        newMod["enabled"] = true;
-        core::configManager.conf["moduleInstances"][_name] = newMod;
+    // Module instances: update upstream's legacy string form, drop entries that cannot name a module
+    json instances = json::object();
+    for (auto const& item : conf["moduleInstances"].items()) {
+        const json& inst = item.value();
+        json fixed;
+        if (inst.is_string()) {
+            fixed = {{"module", inst.get<std::string>()}, {"enabled", true}};
+        }
+        else if (inst.is_object() && inst.contains("module") && inst["module"].is_string()) {
+            fixed = inst;
+            if (!fixed.contains("enabled") || !fixed["enabled"].is_boolean()) { fixed["enabled"] = true; }
+        }
+        else {
+            flog::warn("Module instance {0} in config is not valid, removing it", item.key());
+            changed = true;
+            continue;
+        }
+        if (fixed != inst) { changed = true; }
+        instances[item.key()] = std::move(fixed);
     }
+    conf["moduleInstances"] = std::move(instances);
+
+    // Streams: SinkManager indexes into each entry, so each must be an object (it type-checks the fields)
+    std::vector<std::string> badStreams;
+    for (auto const& item : conf["streams"].items()) {
+        if (!item.value().is_object()) { badStreams.push_back(item.key()); }
+    }
+    for (const auto& key : badStreams) {
+        flog::warn("Stream {0} in config is not valid, removing it", key);
+        conf["streams"].erase(key);
+        changed = true;
+    }
+    return changed;
 }
 
 // Same list and fallbacks as upstream displaymenu::init: index 0..2 clamped (rectangular, blackman, nuttall).
@@ -273,11 +317,31 @@ int validFFTWindow(const json& v) {
     return v.is_number_integer() ? std::clamp(v.get<int>(), 0, 2) : 2;
 }
 
+// SDR++ decimation: powers of two up to 64; anything else (wrong type, out of range) means none.
+int validDecimation(const json& v) {
+    if (!v.is_number_integer()) { return 1; }
+    const long long d = v.get<long long>();
+    return (d >= 1 && d <= 64 && (d & (d - 1)) == 0) ? (int)d : 1;
+}
+
+// Holds core::configManager for a scope: no return or exception leaves it acquired.
+class ConfigLock {
+public:
+    ConfigLock() { core::configManager.acquire(); }
+    ~ConfigLock() { core::configManager.release(modified); }
+    ConfigLock(const ConfigLock&) = delete;
+    ConfigLock& operator=(const ConfigLock&) = delete;
+    json& conf() { return core::configManager.conf; }
+    bool modified = false;
+};
+
 void loadModules(const std::filesystem::path& modulesDir) {
-    core::configManager.acquire();
-    json modules = core::configManager.conf["modules"];
-    json modList = core::configManager.conf["moduleInstances"];
-    core::configManager.release();
+    json modules, modList;
+    {
+        ConfigLock cfg;
+        modules = cfg.conf()["modules"];
+        modList = cfg.conf()["moduleInstances"];
+    }
 
     if (!modules.is_array() || modules.empty()) {
         flog::warn("Config \"modules\" list is empty, no modules will be loaded");
@@ -295,12 +359,18 @@ void loadModules(const std::filesystem::path& modulesDir) {
         core::moduleManager.loadModule(u8str(p));
     }
 
+    if (!modList.is_object()) { modList = json::object(); }  // config::repair guarantees an object
     for (auto const& [name, inst] : modList.items()) {
         if (!inst.is_object() || !inst.contains("module") || !inst["module"].is_string()) { continue; }
         std::string mod = inst["module"];
-        bool enabled = inst.value("enabled", true);
+        bool enabled = !inst.contains("enabled") || !inst["enabled"].is_boolean() || inst["enabled"].get<bool>();
         if (core::moduleManager.modules.find(mod) == core::moduleManager.modules.end()) {
             flog::warn("Module '{0}' for instance '{1}' is not loaded, skipping", mod, name);
+            continue;
+        }
+        const std::string problem = instanceNameProblem(name);
+        if (!problem.empty()) {
+            flog::warn("Skipping module instance '{0}' from the config: {1}", name, problem);
             continue;
         }
         flog::info("Initializing {0} ({1})", name, mod);
@@ -311,7 +381,97 @@ void loadModules(const std::filesystem::path& modulesDir) {
     core::moduleManager.doPostInitAll();
 }
 
+// Engine::init after the config directory checks, with engineMtx held. `irreversible` is set before the first step
+// that cannot be undone (binding SDR++ handlers, starting the IQ front end, loading modules). Returns the FFT ring
+// generation to announce (0 = none).
+uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesystem::path& absModules, bool& irreversible) {
+    // Command line args (upstream sdrpp_main defines + parses them). Modules read core::args["root"],
+    // ["server"] etc.; an undefined arg throws. Defaults from defineAll(), root = the config directory.
+    core::args.defineAll();
+    core::args.define('r', "root", "Root directory, where all config files are stored", u8str(absConfig));
+
+    // Load config
+    flog::info("Loading config");
+    json defConfig = defaultConfig();
+    core::configManager.setPath(u8str(absConfig / "config.json"));
+    core::configManager.load(defConfig);
+    core::configManager.enableAutoSave();
+    int fftSize, fftWindow;
+    double fftRate, frequency;
+    {
+        ConfigLock cfg;
+        config::repair(cfg.conf(), defConfig);
+        cfg.conf()["modulesDirectory"] = u8str(absModules);
+        cfg.modified = true;
+        fftSize = validFFTSize(cfg.conf()["fftSize"]);
+        fftRate = validFFTRate(cfg.conf()["fftRate"]);
+        fftWindow = validFFTWindow(cfg.conf()["fftWindow"]);
+        frequency = cfg.conf()["frequency"].get<double>();  // a number after repair
+        if (!std::isfinite(frequency) || frequency < 0) { frequency = defConfig["frequency"].get<double>(); }
+    }
+    // Owner "core" settings fft.size / fft.rate / fft.window reflect the loaded values
+    core_settings::fftChanged(fftSize, fftRate, fftWindow);
+
+    // IQ front end (upstream MainWindow::init), 8 MHz until a source sets its rate. FFT frames go to fftRing().
+    irreversible = true;
+    vfos().viewBandwidthHz = 8000000;
+    vfos().viewCenterHz = frequency;
+    sigpath::sourceManager.onRetune.bindHandler(&retuneHandler);
+    sigpath::sourceManager.onSourceUnregister.bindHandler(&sourceUnregisterHandler);
+    const uint32_t ringGen = fftRing().reallocate((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
+    fftFeed.bins.store((uint32_t)fftSize, std::memory_order_release);
+    sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, &fftFeed);
+    sigpath::iqFrontEnd.start();
+
+    flog::info("Loading modules");
+    loadModules(absModules);
+
+    // Sinks (upstream sinkmenu::init)
+    std::string selectedSource;
+    bool iqCorrection, invertIQ;
+    int decimation;
+    {
+        ConfigLock cfg;
+        sigpath::sinkManager.loadSinksFromConfig();
+        selectedSource = cfg.conf()["source"].get<std::string>();  // types guaranteed by config::repair
+        iqCorrection = cfg.conf()["iqCorrection"].get<bool>();
+        invertIQ = cfg.conf()["invertIQ"].get<bool>();
+        decimation = validDecimation(cfg.conf()["decimation"]);
+    }
+
+    // Source and front end settings (upstream sourcemenu::init; frequency offsets are not ported yet)
+    std::vector<std::string> sources = sigpath::sourceManager.getSourceNames();
+    if (!sources.empty()) {
+        bool known = std::find(sources.begin(), sources.end(), selectedSource) != sources.end();
+        const std::string pick = known ? selectedSource : sources.front();
+        sigpath::sourceManager.selectSource(pick);
+        std::lock_guard<std::recursive_mutex> slk(sourceMtx);
+        selectedSourceName = pick;
+    }
+    sigpath::iqFrontEnd.setDCBlocking(iqCorrection);
+    sigpath::iqFrontEnd.setInvertIQ(invertIQ);
+    sigpath::iqFrontEnd.setDecimation(decimation);
+    // A source with a fixed centre (file source) has tuned itself on selection; retuning would mislabel the view
+    if (!vfos().centerFrequencyLocked.load()) { sigpath::sourceManager.tune(frequency); }
+    return ringGen;
+}
+
 }  // namespace
+
+namespace config {
+json defaultConfig() { return ::zeesdr::defaultConfig(); }
+bool repair(json& conf, const json& defConfig) { return repairConfigImpl(conf, defConfig); }
+}  // namespace config
+
+std::string instanceNameProblem(const std::string& name) {
+    if (name.empty()) { return "the name is empty"; }
+    if (name == core_settings::kOwner) { return "'core' is reserved for the engine's own settings"; }
+    for (const char* prefix : {"source.", "sink.", "stream."}) {
+        if (name.rfind(prefix, 0) == 0) { return std::string("names starting with '") + prefix + "' are reserved for engine settings"; }
+    }
+    if (settings().hasOwner(name)) { return "a settings owner named '" + name + "' already exists"; }
+    return "";
+}
 
 int Engine::init(const std::filesystem::path& configDir, const std::filesystem::path& modulesDir) {
     std::unique_lock<std::mutex> lk(engineMtx);
@@ -337,67 +497,21 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
 
     const std::filesystem::path absModules = std::filesystem::absolute(modulesDir, ec);
     const std::filesystem::path absConfig = std::filesystem::absolute(configDir, ec);
-
-    // Command line args (upstream sdrpp_main defines + parses them). Modules read core::args["root"],
-    // ["server"] etc.; an undefined arg throws. Defaults from defineAll(), root = the config directory.
-    core::args.defineAll();
-    core::args.define('r', "root", "Root directory, where all config files are stored", u8str(absConfig));
-
-    // Load config
-    flog::info("Loading config");
-    json defConfig = defaultConfig();
-    core::configManager.setPath(u8str(absConfig / "config.json"));
-    core::configManager.load(defConfig);
-    core::configManager.enableAutoSave();
-    core::configManager.acquire();
-    repairConfig(defConfig);
-    core::configManager.conf["modulesDirectory"] = u8str(absModules);
-    int fftSize = validFFTSize(core::configManager.conf["fftSize"]);
-    double fftRate = validFFTRate(core::configManager.conf["fftRate"]);
-    int fftWindow = validFFTWindow(core::configManager.conf["fftWindow"]);
-    double frequency = core::configManager.conf["frequency"];
-    core::configManager.release(true);
-    // Owner "core" settings fft.size / fft.rate / fft.window reflect the loaded values
-    core_settings::fftChanged(fftSize, fftRate, fftWindow);
-
-    // IQ front end (upstream MainWindow::init), 8 MHz until a source sets its rate. FFT frames go to fftRing().
-    vfos().viewBandwidthHz = 8000000;
-    vfos().viewCenterHz = frequency;
-    sigpath::sourceManager.onRetune.bindHandler(&retuneHandler);
-    sigpath::sourceManager.onSourceUnregister.bindHandler(&sourceUnregisterHandler);
-    const uint32_t ringGen = fftRing().reallocate((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
-    fftFeed.bins.store((uint32_t)fftSize, std::memory_order_release);
-    sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, &fftFeed);
-    sigpath::iqFrontEnd.start();
-
-    flog::info("Loading modules");
-    loadModules(absModules);
-
-    // Sinks (upstream sinkmenu::init)
-    core::configManager.acquire();
-    sigpath::sinkManager.loadSinksFromConfig();
-    std::string selectedSource = core::configManager.conf["source"];
-    bool iqCorrection = core::configManager.conf["iqCorrection"];
-    bool invertIQ = core::configManager.conf["invertIQ"];
-    int decimation = core::configManager.conf["decimation"];
-    core::configManager.release();
-
-    // Source and front end settings (upstream sourcemenu::init; frequency offsets are not ported yet)
-    std::vector<std::string> sources = sigpath::sourceManager.getSourceNames();
-    if (!sources.empty()) {
-        bool known = std::find(sources.begin(), sources.end(), selectedSource) != sources.end();
-        const std::string pick = known ? selectedSource : sources.front();
-        sigpath::sourceManager.selectSource(pick);
-        std::lock_guard<std::recursive_mutex> slk(sourceMtx);
-        selectedSourceName = pick;
+    bool irreversible = false;
+    uint32_t ringGen = 0;
+    try {
+        ringGen = initLocked(absConfig, absModules, irreversible);
     }
-    sigpath::iqFrontEnd.setDCBlocking(iqCorrection);
-    sigpath::iqFrontEnd.setInvertIQ(invertIQ);
-    // Upstream only offers powers of two up to 64 (anything else falls back to none)
-    bool validDecim = decimation >= 1 && decimation <= 64 && (decimation & (decimation - 1)) == 0;
-    sigpath::iqFrontEnd.setDecimation(validDecim ? decimation : 1);
-    // A source with a fixed centre (file source) has tuned itself on selection; retuning would mislabel the view
-    if (!vfos().centerFrequencyLocked.load()) { sigpath::sourceManager.tune(frequency); }
+    catch (...) {
+        if (irreversible) {
+            engineState = EngineState::Failed;  // modules / IQ front end cannot be undone: restart the process
+        }
+        else {
+            core::configManager.disableAutoSave();
+            engineState = EngineState::Never;  // nothing irreversible happened yet: init may be retried
+        }
+        throw;
+    }
 
     flog::info("Ready.");
     lk.unlock();
@@ -456,9 +570,17 @@ int Engine::selectSource(const std::string& name) {
         std::lock_guard<std::recursive_mutex> lk(sourceMtx);
         selectedSourceName = name;
     }
-    core::configManager.acquire();
-    core::configManager.conf["source"] = name;
-    core::configManager.release(true);
+    double frequency;
+    {
+        ConfigLock cfg;
+        cfg.conf()["source"] = name;
+        cfg.modified = true;
+        const json& f = cfg.conf()["frequency"];
+        frequency = f.is_number() ? f.get<double>() : 0.0;
+    }
+    // As Engine::init: a source without a fixed centre is tuned to the configured frequency (otherwise it keeps
+    // whatever it was tuned to before, and the view centre still shows the previous source's fixed frequency).
+    if (!vfos().centerFrequencyLocked.load() && std::isfinite(frequency) && frequency >= 0) { sigpath::sourceManager.tune(frequency); }
     return OK;
 }
 
@@ -526,9 +648,9 @@ int Engine::tune(double hz) {
     else {
         sigpath::sourceManager.tune(hz);  // onRetune moves the view centre
     }
-    core::configManager.acquire();
-    core::configManager.conf["frequency"] = hz;
-    core::configManager.release(true);
+    ConfigLock cfg;
+    cfg.conf()["frequency"] = hz;
+    cfg.modified = true;
     return OK;
 }
 

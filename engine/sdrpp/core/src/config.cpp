@@ -3,6 +3,18 @@
 #include <fstream>
 
 #include <filesystem>
+#include <stdexcept>
+
+// ZeeSDR: atomic config replacement (MoveFileExW)
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 // ZeeSDR: config paths are UTF-8 std::strings (core::args["root"] is UTF-8). Convert explicitly: the narrow
 // std::filesystem / fstream overloads use the ANSI code page and fail on non-ASCII paths.
@@ -21,7 +33,9 @@ void ConfigManager::setPath(std::string file) {
 }
 
 void ConfigManager::load(json def, bool lock) {
-    if (lock) { mtx.lock(); }
+    // ZeeSDR: scoped lock, so no early return or exception leaves the mutex held
+    std::unique_lock<std::mutex> lk(mtx, std::defer_lock);
+    if (lock) { lk.lock(); }
     if (path == "") {
         flog::error("Config manager tried to load file with no path specified");
         return;
@@ -46,15 +60,39 @@ void ConfigManager::load(json def, bool lock) {
         conf = def;
         save(false);
     }
-    if (lock) { mtx.unlock(); }
 }
 
+// ZeeSDR: the text is serialised first (invalid UTF-8 in strings is replaced by U+FFFD instead of throwing), written to
+// "<path>.tmp" and then moved over the config in one step, so a failed or interrupted save never truncates or
+// corrupts the existing file. Failures are logged; save() never throws.
 void ConfigManager::save(bool lock) {
-    if (lock) { mtx.lock(); }
-    std::ofstream file(zsdrPath(path));
-    file << conf.dump(4);
-    file.close();
-    if (lock) { mtx.unlock(); }
+    std::unique_lock<std::mutex> lk(mtx, std::defer_lock);
+    if (lock) { lk.lock(); }
+    std::filesystem::path tmp;
+    try {
+        const std::string text = conf.dump(4, ' ', false, json::error_handler_t::replace);
+        const std::filesystem::path target = zsdrPath(path);
+        tmp = target;
+        tmp += ".tmp";
+        {
+            std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+            file << text;
+            file.flush();
+            if (!file) { throw std::runtime_error("could not write " + zsdrUtf8(tmp)); }
+        }
+#ifdef _WIN32
+        if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            throw std::runtime_error("could not replace the config file (error " + std::to_string(GetLastError()) + ")");
+        }
+#else
+        std::filesystem::rename(tmp, target);
+#endif
+    }
+    catch (const std::exception& e) {
+        flog::error("Could not save config '{}': {}", path, e.what());
+        std::error_code ec;
+        if (!tmp.empty()) { std::filesystem::remove(tmp, ec); }
+    }
 }
 
 void ConfigManager::enableAutoSave() {
@@ -86,16 +124,22 @@ void ConfigManager::release(bool modified) {
 
 void ConfigManager::autoSaveWorker() {
     while (autoSaveEnabled) {
-        if (!mtx.try_lock()) {
-            flog::warn("ConfigManager locked, waiting...");
-            std::this_thread::sleep_for(std::chrono::milliseconds(1000));
-            continue;
+        // ZeeSDR: nothing may escape this thread (an exception here would terminate the process)
+        try {
+            std::unique_lock<std::mutex> lk(mtx, std::try_to_lock);
+            if (!lk.owns_lock()) {
+                flog::warn("ConfigManager locked, waiting...");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+                continue;
+            }
+            if (changed) {
+                changed = false;
+                save(false);
+            }
         }
-        if (changed) {
-            changed = false;
-            save(false);
+        catch (...) {
+            flog::error("Config auto-save failed");
         }
-        mtx.unlock();
 
         // Sleep but listen for wakeup call
         {

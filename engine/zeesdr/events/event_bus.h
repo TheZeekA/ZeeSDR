@@ -18,7 +18,9 @@ namespace zeesdr {
 //  - emit() may be called from any thread, with any locks held: it only takes the bus's own mutex briefly to
 //    enqueue. The callback is invoked on the dispatcher thread with no bus or engine lock held.
 //  - Events are dropped (not queued) while no callback is set or the dispatcher is not running, and once the
-//    queue holds kMaxQueued events (a warning is logged once per overflow episode).
+//    queue holds kMaxQueued events (a warning is logged once per overflow episode). Overflow drops are counted: as
+//    soon as the dispatcher has taken an event off the full queue, it queues one ZSE_EVT_EVENTS_DROPPED
+//    (owner "core", {"dropped": N}) behind the events already waiting.
 //  - setCallback(): replaces the callback. Unless called on the dispatcher thread, it waits until any invocation of
 //    the previous callback that had already started has returned. Callers must not hold a lock the callback could
 //    need while calling it (zse_set_event_callback releases the API mutex first).
@@ -57,6 +59,7 @@ private:
     zse_event_cb cb_ = nullptr;
     void* user_ = nullptr;
     bool running_ = false, stopping_ = false, overflowWarned_ = false;
+    uint64_t dropped_ = 0;  // events dropped because the queue was full, not yet reported
     uint64_t started_ = 0, finished_ = 0;  // callback invocations
     std::thread thread_;
     std::thread::id threadId_;

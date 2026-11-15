@@ -99,3 +99,72 @@ TEST(AbiLifecycle, InitWithUnicodePath) {
     std::error_code ec;
     fs::remove_all(root, ec);
 }
+
+namespace {
+// Writes config.json with `text` into a fresh config directory and initialises the engine on it (no modules).
+fs::path initWithConfigText(const char* tag, const std::string& text, zse_status& result) {
+    const fs::path root = unicodeTempDir(tag);
+    fs::create_directories(root / "config");
+    fs::create_directories(root / "modules");
+    {
+        std::ofstream f(root / "config" / "config.json", std::ios::binary);
+        f << text;
+    }
+    result = zse_init(u8(root / "config").c_str(), u8(root / "modules").c_str());
+    return root;
+}
+
+nlohmann::json readConfig(const fs::path& root) {
+    nlohmann::json conf;
+    std::ifstream f(root / "config" / "config.json");
+    f >> conf;
+    return conf;
+}
+}  // namespace
+
+// Wrong-typed values in config.json must never stop the engine from starting: they are replaced by defaults.
+TEST(AbiLifecycle, CorruptConfigIsRepaired) {
+    REQUIRE_FRESH_PROCESS();
+    zse_status r;
+    const fs::path root = initWithConfigText("corrupt", R"({
+        "frequency": "abc", "source": 7, "fftSize": "big", "decimation": 1e30,
+        "streams": {"Radio": {"sink": 5, "volume": "loud", "muted": "yes"}},
+        "moduleInstances": {"Radio": {"module": "radio", "enabled": "yes"}, "Bad": 3}
+    })", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_tune(101.1e6), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+
+    nlohmann::json conf = readConfig(root);
+    EXPECT_EQ(conf["frequency"], 101.1e6);
+    EXPECT_EQ(conf["source"], "");
+    EXPECT_EQ(conf["fftSize"], 65536);
+    EXPECT_EQ(conf["moduleInstances"]["Radio"]["enabled"], true);
+    EXPECT_FALSE(conf["moduleInstances"].contains("Bad"));
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+TEST(AbiLifecycle, ModuleInstancesNotAnObjectIsRepaired) {
+    REQUIRE_FRESH_PROCESS();
+    zse_status r;
+    const fs::path root = initWithConfigText("modinst", R"({"moduleInstances": "radio"})", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    EXPECT_EQ(readConfig(root)["moduleInstances"]["Radio"]["module"], "radio");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+TEST(AbiLifecycle, NonObjectConfigIsReset) {
+    REQUIRE_FRESH_PROCESS();
+    zse_status r;
+    const fs::path root = initWithConfigText("array", "[1]", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    nlohmann::json conf = readConfig(root);
+    ASSERT_TRUE(conf.is_object());
+    EXPECT_EQ(conf["fftSize"], 65536);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}

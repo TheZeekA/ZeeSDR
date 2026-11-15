@@ -200,6 +200,7 @@ const char* eventName(zse_event_type t) {
         case ZSE_EVT_VFO_CHANGED: return "VFO_CHANGED";
         case ZSE_EVT_FFT_RING_CHANGED: return "FFT_RING_CHANGED";
         case ZSE_EVT_LOG: return "LOG";
+        case ZSE_EVT_EVENTS_DROPPED: return "EVENTS_DROPPED";
     }
     return "UNKNOWN";
 }

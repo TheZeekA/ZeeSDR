@@ -2,8 +2,9 @@
 /*
  * ZeeSDR engine C ABI (zeesdr_core.dll). Must compile as C (tests/abi_c_compile.c checks this).
  *
- * Strings: every char* crossing this ABI is UTF-8 (paths included), NUL-terminated. JSON results and event
- * payloads are always valid UTF-8: invalid bytes in strings stored by a module are replaced by U+FFFD.
+ * Strings: every char* crossing this ABI is UTF-8 (paths included), NUL-terminated. A string argument that is not
+ * valid UTF-8 is refused with ZSE_ERR_INVALID_ARG. JSON results and event payloads are always valid UTF-8: invalid
+ * bytes in strings stored by a module are replaced by U+FFFD.
  * zse_set_value rejects JSON nested deeper than 32 levels with ZSE_ERR_INVALID_ARG.
  *
  * JSON-returning calls (buf, cap, needed):
@@ -48,6 +49,12 @@
  *   ZSE_EVT_VFO_CHANGED          owner = VFO name          VFO object as in zse_list_vfos, or {"name": "..", "removed": true}
  *   ZSE_EVT_FFT_RING_CHANGED     owner = "core"            {"generation": N}  (re-attach with zse_fft_attach)
  *   ZSE_EVT_LOG                  reserved, not emitted yet
+ *   ZSE_EVT_EVENTS_DROPPED       owner = "core"            {"dropped": N}
+ *                                The event queue (65536 events) overflowed because the callback fell behind, and N
+ *                                events were dropped. Delivered once, as soon as there is room again, after the
+ *                                events queued before the drop. State the UI mirrors from events (settings, schemas,
+ *                                VFOs, source state) may be stale: re-read it (zse_list_owners, zse_get_schema,
+ *                                zse_list_vfos, ...).
  */
 #ifndef ZEESDR_ENGINE_H
 #define ZEESDR_ENGINE_H
@@ -75,11 +82,14 @@ typedef enum { ZSE_OK=0, ZSE_ERR_NOT_INITIALIZED, ZSE_ERR_ALREADY_INITIALIZED, Z
                ZSE_ERR_BUFFER_TOO_SMALL, ZSE_ERR_DEVICE, ZSE_ERR_INTERNAL } zse_status;
 typedef enum { ZSE_EVT_SETTING_CHANGED=1, ZSE_EVT_SCHEMA_CHANGED, ZSE_EVT_SOURCE_STARTED, ZSE_EVT_SOURCE_STOPPED,
                ZSE_EVT_DEVICE_LOST, ZSE_EVT_OVERLOAD, ZSE_EVT_SAMPLE_RATE_CHANGED, ZSE_EVT_VFO_CHANGED,
-               ZSE_EVT_FFT_RING_CHANGED, ZSE_EVT_LOG } zse_event_type;
+               ZSE_EVT_FFT_RING_CHANGED, ZSE_EVT_LOG, ZSE_EVT_EVENTS_DROPPED } zse_event_type;
 typedef void (*zse_event_cb)(zse_event_type type, const char* owner, const char* payload_json, void* user);
 
 /* config_dir: holds config.json (created if missing). modules_dir: module DLLs listed in the config.
- * ZSE_ERR_INVALID_ARG: NULL/invalid UTF-8, or config_dir cannot be created / is not a directory (may retry). */
+ * ZSE_ERR_INVALID_ARG: NULL/invalid UTF-8, or config_dir cannot be created / is not a directory (may retry).
+ * A wrong-typed or corrupt config.json is repaired, never an error. ZSE_ERR_INTERNAL: start-up failed unexpectedly;
+ * zse_init may be retried if the failure came before modules were loaded, otherwise it returns
+ * ZSE_ERR_ALREADY_INITIALIZED (restart the process). */
 ZSE_API zse_status zse_init(const char* config_dir, const char* modules_dir);
 /* Stops the source, deletes module instances, saves the config, then drains and stops the event dispatcher. */
 ZSE_API zse_status zse_shutdown(void);
@@ -89,6 +99,8 @@ ZSE_API const char* zse_last_error(void);                       /* thread-local,
 ZSE_API zse_status zse_set_event_callback(zse_event_cb cb, void* user);
 /* JSON-returning calls: write into buf; if cap too small return ZSE_ERR_BUFFER_TOO_SMALL and set *needed */
 ZSE_API zse_status zse_list_modules(char* buf, size_t cap, size_t* needed);      /* [{"name","loaded","instances":[..]}] */
+/* ZSE_ERR_INVALID_ARG also for instance names that would collide with a settings owner: "core", names starting with
+ * "source.", "sink." or "stream.", and any existing owner (instance names become settings owners). */
 ZSE_API zse_status zse_create_instance(const char* module, const char* instance);
 ZSE_API zse_status zse_delete_instance(const char* instance);
 ZSE_API zse_status zse_list_sources(char* buf, size_t cap, size_t* needed);      /* ["File","RTL-SDR",...] */
@@ -104,6 +116,7 @@ ZSE_API zse_status zse_get_value(const char* owner, const char* key, char* buf, 
 ZSE_API zse_status zse_set_value(const char* owner, const char* key, const char* json_value);
 ZSE_API zse_status zse_invoke_action(const char* owner, const char* key);
 ZSE_API zse_status zse_list_vfos(char* buf, size_t cap, size_t* needed);
+/* hz must be finite; it is clamped to +-half the effective sample rate (the visible span). */
 ZSE_API zse_status zse_vfo_set_offset(const char* vfo, double hz);
 ZSE_API zse_status zse_vfo_set_bandwidth(const char* vfo, double hz);
 /* Current FFT ring header; stays readable for the life of the process. Re-attach on ZSE_EVT_FFT_RING_CHANGED. */

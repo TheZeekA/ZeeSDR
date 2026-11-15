@@ -206,3 +206,21 @@ TEST(FftRing, ConcurrentReaderWriter) {
     EXPECT_GT(good.load(), 0);
     EXPECT_EQ(writeSeq(ring.header()), kFrames - 1);
 }
+
+// zse_fft_slot never points outside the allocation, also for a negative seq (e.g. write_seq == -1 before the first
+// frame): the index is computed as an unsigned remainder.
+TEST(FftRing, SlotOfNegativeSeqStaysInsideTheRing) {
+    FftRing ring(1024);
+    const zse_fft_ring* h = ring.header();
+    const auto* base = reinterpret_cast<const unsigned char*>(h);
+    const unsigned char* end = base + ZSE_FFT_SLOTS_OFFSET + (size_t)h->slot_count * h->slot_stride_bytes;
+    for (int64_t seq : {int64_t(-1), int64_t(-31), int64_t(-32), int64_t(-33), INT64_MIN, int64_t(0), INT64_MAX}) {
+        const auto* s = reinterpret_cast<const unsigned char*>(zse_fft_slot(h, seq));
+        EXPECT_GE(s, base + ZSE_FFT_SLOTS_OFFSET) << seq;
+        EXPECT_LT(s, end) << seq;
+        EXPECT_EQ((size_t)(s - base - ZSE_FFT_SLOTS_OFFSET) % h->slot_stride_bytes, 0u) << seq;
+    }
+    std::vector<float> out;
+    zse_fft_slot_header hdr{};
+    EXPECT_FALSE(FftRing::readFrom(h, -1, out, hdr));
+}

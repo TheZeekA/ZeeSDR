@@ -76,10 +76,12 @@ _Static_assert(sizeof(zse_fft_ring) <= ZSE_FFT_SLOTS_OFFSET, "zse_fft_ring heade
 #define ZSE_FFT_INLINE static inline
 #endif
 
-/* Slot holding frame `seq` (any int64 >= 0; the slot index is seq % slot_count). */
+/* Slot holding frame `seq`: slot index = (uint64_t)seq % slot_count, so the result always lies inside the ring, even
+ * for a negative seq (write_seq is -1 before the first frame). There is no frame with a negative number: readers
+ * must not read one (check write_seq >= 0 first; FftRing::readFrom rejects seq < 0). */
 ZSE_FFT_INLINE const zse_fft_slot_header* zse_fft_slot(const zse_fft_ring* r, int64_t seq) {
     return (const zse_fft_slot_header*)((const unsigned char*)r + ZSE_FFT_SLOTS_OFFSET +
-                                        (size_t)(seq % r->slot_count) * r->slot_stride_bytes);
+                                        (size_t)((uint64_t)seq % r->slot_count) * r->slot_stride_bytes);
 }
 /* The dBFS floats following a slot header. */
 ZSE_FFT_INLINE const float* zse_fft_slot_data(const zse_fft_slot_header* s) {
