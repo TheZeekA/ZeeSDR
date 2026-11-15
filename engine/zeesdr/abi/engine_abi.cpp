@@ -191,11 +191,19 @@ void noThrow(const char* what, F&& f) {
     }
 }
 
+// SETTING_CHANGED and VISIBILITY_CHANGED re-read the current state and queue it as one step under these mutexes, so
+// the queue order equals the read order: the last event naming a key carries its final value / visibility even when
+// module threads change it concurrently. Leaves: inside, only the registry lock (a leaf) and EventBus::emit (its queue lock,
+// and on overflow the log forwarder) are taken, and neither path ever takes these mutexes.
+std::mutex settingReReadMtx;
+std::mutex visibilityReReadMtx;
+
 void subscribe() {
     if (subs.active) return;
     subs.active = true;
     subs.value = zeesdr::settings().onValueChanged.subscribe([](const std::pair<std::string, std::string>& ownerKey) {
         noThrow("SETTING_CHANGED", [&] {
+            std::lock_guard<std::mutex> lk(settingReReadMtx);
             auto v = zeesdr::settings().get(ownerKey.first, ownerKey.second);
             zeesdr::events().emit(ZSE_EVT_SETTING_CHANGED, ownerKey.first,
                                   dumpSafe(json{{"key", ownerKey.second}, {"value", v ? *v : json()}}));
@@ -204,11 +212,12 @@ void subscribe() {
     subs.schema = zeesdr::settings().onSchemaChanged.subscribe([](const std::string& owner) {
         noThrow("SCHEMA_CHANGED", [&] { zeesdr::events().emit(ZSE_EVT_SCHEMA_CHANGED, owner, "{}"); });
     });
-    // Like SETTING_CHANGED, each key carries its visibility when the event is queued (re-read here), so if concurrent
-    // changes deliver their events out of order, the last event naming a key still carries its final visibility.
+    // Like SETTING_CHANGED, each key carries its visibility when the event is queued (re-read and queued as one step
+    // under visibilityReReadMtx), so the last event naming a key carries its final visibility.
     // Keys removed meanwhile are left out; nothing is queued if none is left.
     subs.visibility = zeesdr::settings().onVisibilityChanged.subscribe([](const zeesdr::VisibilityChange& c) {
         noThrow("VISIBILITY_CHANGED", [&] {
+            std::lock_guard<std::mutex> lk(visibilityReReadMtx);
             json visible = json::object();
             for (const auto& [key, flipped] : c.visible) {
                 (void)flipped;

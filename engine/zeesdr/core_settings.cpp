@@ -262,6 +262,10 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
 bool onSet(const std::string& key, nlohmann::json& value) {
     if (key.rfind("fft.", 0) == 0) return onFftSet(key, value);
     if (key == kUiTier) {  // "simple" or "advanced" (validated against the options)
+        // Applied before the registry stores the value, like the other core handlers. Safe: after a handler returns
+        // true, set() can only fail to store if the owner was unregistered meanwhile (UnknownOwner) or a coerced
+        // value no longer validates; this handler does not coerce and owner "core" is never unregistered (it lives
+        // for the whole process), so config "uiTier", "@tier" and the stored value cannot diverge.
         persist("uiTier", value);
         settings().setContext("@tier", value);  // delivered after this set's SETTING_CHANGED (registry.h)
         return true;
