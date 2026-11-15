@@ -51,11 +51,21 @@ public:
     std::atomic<double> viewCenterHz{0}, viewBandwidthHz{0};
 
     // Replaces gui::waterfall.centerFrequencyLocked: set by a source whose centre frequency cannot be changed (the
-    // file source: a recording is played at the frequency it was made at). The source sets it on select and clears
-    // it on deselect. While it is set, Engine::tune returns ERR_CENTER_LOCKED (zse_tune: ZSE_ERR_REJECTED, nothing
-    // changes) and Engine::init skips its start-up retune, so the view stays on the source's centre. The UI should
-    // also not offer to retune the centre (e.g. by dragging the waterfall), as upstream.
+    // file source: a recording is played at the frequency it was made at). The source calls setCenterLocked(true) on
+    // select and setCenterLocked(false) on deselect; read the flag directly, but always WRITE it through
+    // setCenterLocked so ZSE_EVT_FREQUENCY_CHANGED {"locked"} follows. While it is set, Engine::tune returns
+    // ERR_CENTER_LOCKED (zse_tune: ZSE_ERR_REJECTED, nothing changes), Engine::tuneVfo only moves VFOs inside the band,
+    // and Engine::init skips its start-up retune, so the view stays on the source's centre. The UI should also not
+    // offer to retune the centre (e.g. by dragging the waterfall), as upstream.
     std::atomic<bool> centerFrequencyLocked{false};
+    // Stores centerFrequencyLocked; emits onCenterLockChanged(locked) (after storing, no lock held) only on a change.
+    void setCenterLocked(bool locked);
+    Signal<bool> onCenterLockChanged;
+
+    // Renderer zoom window (replaces gui::waterfall's view offset/bandwidth): centre offset from viewCenterHz and width
+    // in Hz. viewSpanHz 0 = the full band (also the default). Written only by Engine::setView / Engine::tuneVfo (API
+    // mutex held), which keep the window inside the band; read the effective window with Engine::view().
+    std::atomic<double> viewOffsetHz{0}, viewSpanHz{0};
 
 private:
     mutable std::mutex mtx_;

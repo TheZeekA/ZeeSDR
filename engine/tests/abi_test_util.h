@@ -171,8 +171,8 @@ struct FakeSource {
     std::string name;
     dsp::stream<dsp::complex_t> stream;
     SourceManager::SourceHandler handler{};
-    std::atomic<int> starts{0}, stops{0};
-    std::atomic<double> tuned{0};
+    std::atomic<int> starts{0}, stops{0}, tunes{0};
+    std::atomic<double> tuned{0};  // last frequency the tune handler got
     bool failStart = false;
 
     explicit FakeSource(std::string n, bool fail = false) : name(std::move(n)), failStart(fail) {
@@ -188,7 +188,11 @@ struct FakeSource {
             self->starts++;
         };
         handler.stopHandler = [](void* ctx) { static_cast<FakeSource*>(ctx)->stops++; };
-        handler.tuneHandler = [](double f, void* ctx) { static_cast<FakeSource*>(ctx)->tuned = f; };
+        handler.tuneHandler = [](double f, void* ctx) {
+            auto* self = static_cast<FakeSource*>(ctx);
+            self->tuned = f;
+            self->tunes++;
+        };
         sigpath::sourceManager.registerSource(name, &handler);
     }
     ~FakeSource() {

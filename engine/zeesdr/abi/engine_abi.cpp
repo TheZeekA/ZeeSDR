@@ -546,6 +546,54 @@ zse_status zse_vfo_set_bandwidth(const char* vfo, double hz) {
     });
 }
 
+zse_status zse_get_center_frequency(double* hz, int* locked) {
+    return call("zse_get_center_frequency", [&] {
+        if (hz == nullptr) return fail(ZSE_ERR_INVALID_ARG, "zse_get_center_frequency: hz must not be NULL");
+        *hz = Engine::centerFrequency();
+        if (locked != nullptr) *locked = zeesdr::vfos().centerFrequencyLocked.load() ? 1 : 0;
+        return ok();
+    });
+}
+
+zse_status zse_tune_vfo(const char* vfo, double hz) {
+    return call("zse_tune_vfo", [&] {
+        if (vfo != nullptr && !validUtf8(vfo)) return fail(ZSE_ERR_INVALID_ARG, "zse_tune_vfo: vfo must be a UTF-8 string or NULL");
+        const std::string name = vfo ? vfo : "";
+        switch (Engine::tuneVfo(name, hz)) {
+            case Engine::OK: return ok();
+            case Engine::ERR_INVALID_ARG:
+                return fail(ZSE_ERR_INVALID_ARG, std::isfinite(hz) && hz >= 0
+                                                     ? "zse_tune_vfo: tuning there would move the centre frequency below 0 Hz"
+                                                     : "zse_tune_vfo: frequency must be a finite number >= 0 Hz");
+            case Engine::ERR_UNKNOWN_VFO: return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(name));
+            case Engine::ERR_CENTER_LOCKED:
+                return fail(ZSE_ERR_REJECTED, name.empty()
+                    ? "the selected source plays at a fixed centre frequency (" + quoted(Engine::selectedSource()) + "); select another source to tune"
+                    : "the frequency is outside what the selected source (" + quoted(Engine::selectedSource()) +
+                          ") covers, and its centre frequency is fixed");
+            default: return fail(ZSE_ERR_INTERNAL, "zse_tune_vfo failed");
+        }
+    });
+}
+
+zse_status zse_set_view(double offset_hz, double span_hz) {
+    return call("zse_set_view", [&] {
+        if (Engine::setView(offset_hz, span_hz) != Engine::OK)
+            return fail(ZSE_ERR_INVALID_ARG, "zse_set_view: offset and span must be finite and the span > 0 Hz");
+        return ok();
+    });
+}
+
+zse_status zse_get_view(double* offset_hz, double* span_hz) {
+    return call("zse_get_view", [&] {
+        if (offset_hz == nullptr || span_hz == nullptr) return fail(ZSE_ERR_INVALID_ARG, "zse_get_view: offset_hz and span_hz must not be NULL");
+        const Engine::View v = Engine::view();
+        *offset_hz = v.offsetHz;
+        *span_hz = v.spanHz;
+        return ok();
+    });
+}
+
 zse_status zse_fft_attach(const zse_fft_ring** out) {
     // No apiMutex: the renderer may attach from any thread at any time; the ring is never freed.
     return guarded("zse_fft_attach", [&]() -> zse_status {

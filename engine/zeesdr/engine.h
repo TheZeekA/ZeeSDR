@@ -63,6 +63,7 @@ public:
     static bool isSourceRunning();                      // started, and not stopped or lost since
     // ERR_INVALID_ARG unless finite and >= 0. ERR_CENTER_LOCKED (nothing changes, config not written) while the
     // selected source has set vfos().centerFrequencyLocked (a recording plays at the frequency it was made at).
+    // Moves only the centre: VFO offsets and the view window are kept (Engine::tuneVfo("") also resets the view).
     static int tune(double hz);
 
     enum SourceResult : int {
@@ -72,6 +73,31 @@ public:
         ERR_SOURCE_FAILED = -8,
         ERR_CENTER_LOCKED = -9,
     };
+    enum : int { ERR_UNKNOWN_VFO = -10, ERR_UNKNOWN_INSTANCE = -11 };
+
+    // ---- Tuning and view (engine_vfo.cpp; replaces SDR++'s tuner and waterfall view state) ----
+    // Every change of the centre frequency (onRetune, also when a module retunes, and Engine::tune with no source
+    // selected) and every flip of vfos().centerFrequencyLocked emits ZSE_EVT_FREQUENCY_CHANGED {"hz","locked"}.
+    static double centerFrequency();  // vfos().viewCenterHz
+
+    // Renderer zoom window: centre offset from the centre frequency and width, Hz. ERR_INVALID_ARG unless both are
+    // finite and spanHz > 0; the window is clamped into the band (a span >= the band means the full band). Does not
+    // emit ZSE_EVT_VIEW_CHANGED (the caller is the renderer). ERR_NOT_RUNNING.
+    static int setView(double offsetHz, double spanHz);
+    struct View {
+        double offsetHz, spanHz;
+    };
+    static View view();  // effective window: {0, band} while none is set or it no longer fits the band
+
+    // Click-to-tune (port of SDR++'s tuner::tune): puts the reference point of VFO `vfo` on hz, snapped to the VFO's
+    // snapInterval. "" retunes the centre (Engine::tune, view offset reset to 0). core_settings::tuningMode() Normal:
+    // upstream normalTuning (moves the VFO and keeps it inside the view; retunes the centre when it would leave the
+    // band); Center: centre = target, VFO offset 0, view offset 0. With vfos().centerFrequencyLocked the VFO moves inside
+    // the band in either mode; a target outside the band returns ERR_CENTER_LOCKED and nothing changes (also for "").
+    // ERR_INVALID_ARG: hz not finite or < 0, or the centre would have to go below 0 Hz. ERR_UNKNOWN_VFO. Applies VFO
+    // offsets with sigpath::vfoManager.setOffset (VFO_CHANGED follows); emits ZSE_EVT_VIEW_CHANGED when it moves the
+    // view. Callers hold apiMutex() (the C ABI does).
+    static int tuneVfo(const std::string& vfo, double hz);
 
     // Process-wide call lock (recursive). The C ABI holds it for the whole body of every serialised zse_* call; the
     // engine task thread (device-lost handling) takes it too, so engine-initiated source changes serialise with
