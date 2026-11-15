@@ -159,10 +159,16 @@ namespace demod {
             adv.defaultValue = false;
             adv.tier = Tier::Advanced;
             adv.visibleWhen = "rds";
-            adv.help = { "Also decode the extra RDS details: programme code, country, programme type and signal quality.",
-                         "These details are mostly of interest when identifying distant stations.",
-                         "Adds a little CPU load.",
-                         "Turn it on when you want to identify a station; leave it off otherwise." };
+            // ZeeSDR: help rewritten for beginners (what the extra information is, and that it needs a strong station)
+            adv.help = { "Decode extra RDS details about the station, beyond its name and text.",
+                         "Besides the station name and text, RDS carries an identification code for the station, its "
+                         "country and coverage area, the kind of programme (news, pop music, ...) and how cleanly the "
+                         "RDS signal is received. These details only come through reliably from a strong, clear "
+                         "station; a weak or noisy one may give nothing or garbled values.",
+                         "The extra details are decoded while the station sends them. Uses a little more processing "
+                         "power; the sound is not affected.",
+                         "Turn it on when you want to know more about the station you are hearing or to identify a "
+                         "distant one; leave it off otherwise." };
             adv.related = { "rds", "rdsRegion" };
             d.push_back(adv);
 
@@ -228,6 +234,41 @@ namespace demod {
                 return true;
             }
             return false;
+        }
+
+        // ZeeSDR: RDS readouts (replace the waterfall overlay and info table): rdsPI (hex, "C201"), rdsPS (station
+        // name, 8 characters), rdsRT (radio text), each only while RDS is enabled and the decoder holds a valid
+        // value; PS/RT follow the rdsIncremental setting as the overlay did. Called with the radio's telemetryMtx
+        // held (see Demodulator::telemetry), which also guards _rds/_rdsIncremental against applySetting.
+        nlohmann::json telemetry() {
+            nlohmann::json t = nlohmann::json::object();
+            if (!_rds) { return t; }
+            if (rdsDecode.piCodeValid()) {
+                char pi[8];
+                snprintf(pi, sizeof(pi), "%04X", (unsigned)rdsDecode.getPICode());
+                t["rdsPI"] = pi;
+            }
+            if (rdsDecode.PSNameValid()) { t["rdsPS"] = rdsText(rdsDecode.getPSName(_rdsIncremental), false); }
+            if (rdsDecode.radioTextValid()) {
+                std::string rt = rdsText(rdsDecode.getRadioText(_rdsIncremental), true);
+                if (!rt.empty()) { t["rdsRT"] = rt; }
+            }
+            return t;
+        }
+
+        // ZeeSDR: RDS characters are raw bytes in the RDS character set, not UTF-8 (JSON needs valid UTF-8): keep
+        // printable ASCII, replace anything else with a space. Radio text ends at a carriage return (0x0D) and its
+        // trailing padding is trimmed; the station name keeps its fixed 8 characters.
+        static std::string rdsText(const std::string& raw, bool radioText) {
+            std::string s;
+            for (char c : raw) {
+                if (radioText && c == '\r') { break; }
+                s += (c >= 0x20 && c <= 0x7E) ? c : ' ';
+            }
+            if (radioText) {
+                while (!s.empty() && s.back() == ' ') { s.pop_back(); }
+            }
+            return s;
         }
 
         void setBandwidth(double bandwidth) {
