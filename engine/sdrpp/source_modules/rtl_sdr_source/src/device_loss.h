@@ -46,17 +46,24 @@ private:
 // librtlsdr's rtlsdr_cancel_async only acts while the read is RUNNING (it returns -2 and does nothing before
 // rtlsdr_read_async has set that state, e.g. while the worker is still in rtlsdr_reset_buffer), so a stop right
 // after a start could cancel too early and then wait forever for the read. The stop handler calls cancel() until
-// done() (the worker has left the read) or `timeout` passes, sleeping `poll` in between. Returns done().
-template <class Cancel, class Done>
-bool cancelUntilDone(Cancel&& cancel, Done&& done, std::chrono::milliseconds poll, std::chrono::milliseconds timeout) {
-    const auto end = std::chrono::steady_clock::now() + timeout;
+// done() (the worker has left or skipped the read), sleeping `poll` in between, with no deadline: a worker that only
+// reaches RUNNING late is still cancelled. onSlow() is called once when `slowAfter` has passed without done() (for a
+// log line). Returns whether onSlow() was called.
+template <class Cancel, class Done, class OnSlow>
+bool cancelUntilDone(Cancel&& cancel, Done&& done, std::chrono::milliseconds poll, std::chrono::milliseconds slowAfter,
+                     OnSlow&& onSlow) {
+    const auto slowAt = std::chrono::steady_clock::now() + slowAfter;
+    bool slow = false;
     while (!done()) {
         cancel();
-        if (done()) { return true; }
-        if (std::chrono::steady_clock::now() >= end) { return false; }
+        if (done()) { break; }
+        if (!slow && std::chrono::steady_clock::now() >= slowAt) {
+            slow = true;
+            onSlow();
+        }
         std::this_thread::sleep_for(poll);
     }
-    return true;
+    return slow;
 }
 
 }  // namespace zeesdr

@@ -865,13 +865,23 @@ private:
         }
         const zeesdr::StartChoice choice = zeesdr::chooseForStart(devs, selectedKey);
         if (choice.index < 0) { return choice.error; }
+        // ZeeSDR: the saved dongle is gone and exactly one other one is plugged in: try that one. The switch is saved
+        // (config "device") only once it has opened and accepted the sample rate; on failure the selection reverts
+        // to the saved dongle (still listed as "(not found)") with its own settings.
+        const std::string savedKey = selectedKey;
         if (choice.switched) {
-            // ZeeSDR: the saved dongle is gone and exactly one other one is plugged in: use it from now on
-            flog::info("RTLSDRSourceModule '{0}': the saved RTL-SDR ({1}) is not connected, using {2} instead", name, selectedKey, devs[choice.index].key);
-            config.acquire();
-            config.conf["device"] = devs[choice.index].key;
-            config.release(true);
+            flog::info("RTLSDRSourceModule '{0}': the saved RTL-SDR ({1}) is not connected, trying {2} instead", name, savedKey, devs[choice.index].key);
         }
+        auto fail = [&](std::string error) {
+            if (choice.switched) {
+                selectedKey = savedKey;
+                gainList = DEFAULT_GAINS;
+                gainTableFromDevice = false;
+                loadDeviceSettingsLocked();
+                ch.reloaded = ch.schema = ch.device = true;
+            }
+            return error;
+        };
         if (selectedKey != devs[choice.index].key) { ch.device = ch.schema = true; }
         selectedKey = devs[choice.index].key;
         devId = choice.index;
@@ -883,8 +893,8 @@ private:
         int oret = rtlsdr_open(&openDev, devId);
         if (oret < 0) {
             openDev = NULL;
-            return "Could not open the RTL-SDR (error " + std::to_string(oret) + "). It may be in use by another program (SDR#, SDR++, rtl_tcp): "
-                   "close it and press Start again. Otherwise unplug and replug it, and if this is the first time, install the WinUSB driver (Zadig).";
+            return fail("Could not open the RTL-SDR (error " + std::to_string(oret) + "). It may be in use by another program (SDR#, SDR++, rtl_tcp): "
+                   "close it and press Start again. Otherwise unplug and replug it, and if this is the first time, install the WinUSB driver (Zadig).");
         }
 
         // The device's own gain table is the truth
@@ -910,7 +920,14 @@ private:
         if (rtlsdr_set_sample_rate(openDev, sampleRate) < 0) {
             rtlsdr_close(openDev);
             openDev = NULL;
-            return "The RTL-SDR did not accept the sample rate " + std::to_string((long long)sampleRate) + " S/s. Choose a lower one in Sample rate.";
+            return fail("The RTL-SDR did not accept the sample rate " + std::to_string((long long)sampleRate) + " S/s. Choose a lower one in Sample rate.");
+        }
+        if (choice.switched) {
+            // ZeeSDR: opened and configured: the other dongle is the saved choice from now on
+            config.acquire();
+            config.conf["device"] = selectedKey;
+            config.release(true);
+            flog::info("RTLSDRSourceModule '{0}': using {1} from now on (the saved RTL-SDR {2} is not connected)", name, selectedKey, savedKey);
         }
         rtlsdr_set_center_freq(openDev, (uint32_t)std::clamp(freq, 0.0, 4294967295.0));
         rtlsdr_set_freq_correction(openDev, ppm);
@@ -949,11 +966,12 @@ private:
             _this->stream.stopWriter();
             // ZeeSDR: rtlsdr_cancel_async does nothing until rtlsdr_read_async is running (librtlsdr returns -2), so a
             // stop right after the start could cancel too early and then join a worker blocked in the read forever.
-            // Cancel again every 10 ms until the worker is done (it also skips the read once it sees beginStop).
-            if (!zeesdr::cancelUntilDone([_this] { rtlsdr_cancel_async(_this->openDev); }, [_this] { return _this->workerDone.load(); },
-                                         std::chrono::milliseconds(10), std::chrono::seconds(5))) {
-                flog::error("RTLSDRSourceModule '{0}': the RTL-SDR read did not stop within 5 s; waiting for it", _this->name);
-            }
+            // Cancel again every 10 ms until the worker is done (it also skips the read once it sees beginStop), with
+            // no deadline: one error line after 5 s, then keep cancelling, and join only once the worker is done.
+            zeesdr::cancelUntilDone([_this] { rtlsdr_cancel_async(_this->openDev); }, [_this] { return _this->workerDone.load(); },
+                                    std::chrono::milliseconds(10), std::chrono::seconds(5), [_this] {
+                                        flog::error("RTLSDRSourceModule '{0}': the RTL-SDR read has not stopped after 5 s; still cancelling", _this->name);
+                                    });
             if (_this->workerThread.joinable()) { _this->workerThread.join(); }
             _this->stream.clearWriteStop();
             rtlsdr_close(_this->openDev);
