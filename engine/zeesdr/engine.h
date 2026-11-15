@@ -6,6 +6,13 @@
 namespace zeesdr {
 
 // Headless replacement for SDR++'s sdrpp_main(): config defaults/migration, IQ front end, module loading.
+//
+// Engine lifecycle (one-shot per process):
+//   init() -> 0 ... shutdown()   Exactly one successful init() per process. shutdown() is idempotent.
+//   Any later init() -- while running or after shutdown() -- returns ERR_ALREADY_USED (-2) and does nothing,
+//   because SDR++ modules cannot be unloaded and the IQ front end cannot be re-initialised.
+//   A failed init() with ERR_CONFIG_DIR (-1) leaves the engine unused, so init() may be retried.
+//   To restart the engine, restart the process.
 class ZEESDR_API Engine {
 public:
     enum Result : int {

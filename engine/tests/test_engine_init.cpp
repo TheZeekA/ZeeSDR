@@ -35,14 +35,15 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
 
     // VFOManager mirrors VFOs into zeesdr::vfos() and applies UI edits back (replaces gui::waterfall)
     {
-        constexpr int SDRPP_REF_LOWER = 0;  // ImGui::WaterfallVFO::REF_LOWER numbering
+        constexpr int SDRPP_REF_LOWER = 0;  // ImGui::WaterfallVFO::REF_LOWER
         VFOManager::VFO* vfo = sigpath::vfoManager.createVFO("T", SDRPP_REF_LOWER, 1000, 10000, 48000, 1000, 20000, false);
         ASSERT_NE(vfo, nullptr);
         auto st = zeesdr::vfos().get("T");
         ASSERT_TRUE(st.has_value());
         EXPECT_EQ(st->offsetHz, 1000);
         EXPECT_EQ(st->bandwidthHz, 10000);
-        EXPECT_EQ(st->reference, zeesdr::VFO_REF_LOWER);
+        EXPECT_EQ(st->reference, zeesdr::VfoRef::Lower);  // same numbering, no conversion
+        EXPECT_EQ(SDRPP_REF_LOWER, zeesdr::VfoRef::Lower);
         EXPECT_EQ(st->maxBw, 20000);
 
         vfo->getBandwidthChanged();          // clear the flag set on creation (as upstream)

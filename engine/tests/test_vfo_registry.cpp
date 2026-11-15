@@ -15,7 +15,7 @@ VfoState vfo(const std::string& name, double offset = 0, double bw = 200000) {
     s.minBw = 1000;
     s.maxBw = 250000;
     s.snapInterval = 100000;
-    s.reference = VFO_REF_CENTER;
+    s.reference = VfoRef::Center;
     return s;
 }
 struct Recorder {

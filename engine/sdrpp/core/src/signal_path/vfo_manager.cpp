@@ -5,14 +5,8 @@
 // ZeeSDR: VFO geometry used to live in ImGui::WaterfallVFO (owned by gui::waterfall). It is now kept here
 // and mirrored to zeesdr::vfos(); UI edits come back through VFOManager::applyRegistryState().
 namespace {
-    // SDR++ reference numbering, as in ImGui::WaterfallVFO
-    enum { REF_LOWER, REF_CENTER, REF_UPPER, _REF_COUNT };
-
-    int toRegistryReference(int ref) {
-        if (ref == REF_LOWER) { return zeesdr::VFO_REF_LOWER; }
-        if (ref == REF_UPPER) { return zeesdr::VFO_REF_UPPER; }
-        return zeesdr::VFO_REF_CENTER;
-    }
+    // SDR++ reference numbering, as in ImGui::WaterfallVFO; identical to zeesdr::VfoRef
+    enum { REF_LOWER = zeesdr::VfoRef::Lower, REF_CENTER = zeesdr::VfoRef::Center, REF_UPPER = zeesdr::VfoRef::Upper, _REF_COUNT };
 }
 
 VFOManager::VFO::VFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked) {
@@ -90,7 +84,7 @@ void VFOManager::VFO::publish() {
     st.minBw = minBandwidth;
     st.maxBw = maxBandwidth;
     st.snapInterval = snapInterval;
-    st.reference = toRegistryReference(reference);
+    st.reference = reference;
     st.bandwidthLocked = bandwidthLocked;
     zeesdr::vfos().add(st);
 }
