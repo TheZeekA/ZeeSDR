@@ -104,3 +104,14 @@ TEST(Cli, FileRunPrintsPeakAndExitsZero) {
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+TEST(Cli, PrintsNewEventNames) {
+    RunResult r = runCli(L"--list-event-names");
+    EXPECT_EQ(r.exitCode, 0u) << r.out;
+    for (const char* n : {"TELEMETRY", "VISIBILITY_CHANGED", "FREQUENCY_CHANGED", "VIEW_CHANGED", "MODULES_CHANGED"}) {
+        std::string line = std::string(n) + "\n";
+        bool found = r.out.find("\n" + line) != std::string::npos || r.out.rfind(line, 0) == 0 ||
+                     r.out.find("\n" + std::string(n) + "\r\n") != std::string::npos;
+        EXPECT_TRUE(found) << n << " missing from: " << r.out;
+    }
+}

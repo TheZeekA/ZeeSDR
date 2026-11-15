@@ -26,4 +26,5 @@ std::string value(const char* owner, const char* key);
 
 }  // namespace moduletest
 
+#undef REQUIRE_ENGINE  // abi_test_util.h defines the C ABI variant
 #define REQUIRE_ENGINE() ASSERT_EQ(moduletest::initResult(), ZSE_OK) << "engine failed to initialise"

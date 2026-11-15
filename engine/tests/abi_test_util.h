@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Helpers shared by the C ABI test executables.
 #pragma once
+#ifndef NOMINMAX
+#define NOMINMAX  // core.h pulls in windows.h; keep std::min/max usable in every test TU
+#endif
 #include <gtest/gtest.h>
+#include <core.h>
+#include <signal_path/signal_path.h>
 #include <zeesdr/abi/zeesdr_engine.h>
+#include <zeesdr/engine.h>
+#include <zeesdr/settings/registry.h>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -91,5 +99,102 @@ private:
     std::condition_variable cv_;
     std::vector<Event> events_;
 };
+
+
+// One live engine per process: the executable registers ONE global environment of this type
+// (::testing::AddGlobalTestEnvironment(new abitest::AbiEnv)) so zse_init runs once.
+class AbiEnv : public ::testing::Environment {
+public:
+    static inline fs::path root;
+    static inline zse_status initResult = ZSE_ERR_INTERNAL;
+
+    void SetUp() override {
+        root = unicodeTempDir("abi");
+        fs::create_directories(root / "modules");
+        initResult = zse_init(u8(root / "config").c_str(), u8(root / "modules").c_str());
+        if (initResult != ZSE_OK) ADD_FAILURE() << "zse_init: " << zse_last_error();
+    }
+    void TearDown() override {
+        zse_set_event_callback(nullptr, nullptr);
+        EXPECT_EQ(zse_shutdown(), ZSE_OK);
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+};
+#define REQUIRE_ENGINE() ASSERT_EQ(AbiEnv::initResult, ZSE_OK) << "engine failed to initialise"
+
+inline zeesdr::SettingDescriptor floatSetting(const std::string& key, double min, double max) {
+    zeesdr::SettingDescriptor d;
+    d.key = key;
+    d.label = key;
+    d.type = zeesdr::SettingType::Float;
+    d.min = min;
+    d.max = max;
+    d.defaultValue = min;
+    d.help.shortText = "Test setting " + key;
+    return d;
+}
+
+// Registers a settings owner for the duration of a test.
+struct TestOwner {
+    std::string name;
+    std::vector<std::pair<std::string, nlohmann::json>> applied;  // handler calls
+    std::mutex m;
+    bool reject = false;
+
+    explicit TestOwner(std::string n) : name(std::move(n)) {
+        zeesdr::SettingDescriptor reset;
+        reset.key = "reset";
+        reset.label = "Reset";
+        reset.type = zeesdr::SettingType::Action;
+        reset.help.shortText = "Test action";
+        zeesdr::settings().registerOwner(name, {floatSetting("gain", 0, 50), floatSetting("other", 0, 10), reset},
+                                         [this](const std::string& key, nlohmann::json& v) {
+                                             std::lock_guard<std::mutex> lk(m);
+                                             applied.emplace_back(key, v);
+                                             return !reject;
+                                         });
+    }
+    ~TestOwner() { zeesdr::settings().unregisterOwner(name); }
+};
+
+inline std::string getValue(const char* owner, const char* key) {
+    char buf[256];
+    size_t needed = 0;
+    zse_status s = zse_get_value(owner, key, buf, sizeof buf, &needed);
+    return s == ZSE_OK ? std::string(buf) : "<status " + std::to_string(s) + ">";
+}
+
+// A source registered with SDR++'s SourceManager for the duration of a test.
+struct FakeSource {
+    std::string name;
+    dsp::stream<dsp::complex_t> stream;
+    SourceManager::SourceHandler handler{};
+    std::atomic<int> starts{0}, stops{0};
+    std::atomic<double> tuned{0};
+    bool failStart = false;
+
+    explicit FakeSource(std::string n, bool fail = false) : name(std::move(n)), failStart(fail) {
+        handler.stream = &stream;
+        handler.ctx = this;
+        handler.menuHandler = handler.selectHandler = handler.deselectHandler = [](void*) {};
+        handler.startHandler = [](void* ctx) {
+            auto* self = static_cast<FakeSource*>(ctx);
+            if (self->failStart) {
+                zeesdr::reportSourceStartFailed(self->name, "no device plugged in");
+                return;
+            }
+            self->starts++;
+        };
+        handler.stopHandler = [](void* ctx) { static_cast<FakeSource*>(ctx)->stops++; };
+        handler.tuneHandler = [](double f, void* ctx) { static_cast<FakeSource*>(ctx)->tuned = f; };
+        sigpath::sourceManager.registerSource(name, &handler);
+    }
+    ~FakeSource() {
+        zse_stop();
+        sigpath::sourceManager.unregisterSource(name);
+    }
+};
+
 
 }  // namespace abitest

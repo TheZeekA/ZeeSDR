@@ -2,7 +2,7 @@
 // The C ABI (zeesdr_engine.h): a thin, serialised, exception-safe layer over the C++ engine.
 //
 // Locking:
-//  - apiMutex (recursive): held for the whole body of every zse_* call except zse_fft_attach, zse_last_error and
+//  - apiMutex (recursive): held for the whole body of every zse_* call except zse_fft_attach, zse_last_error, zse_abi_version and
 //    zse_set_event_callback. Nothing that runs under it waits for the event dispatcher thread, so a callback
 //    blocked on apiMutex can never deadlock with the thread holding it.
 //  - shutdownMtx: serialises zse_shutdown calls, including the dispatcher drain, which runs WITHOUT apiMutex (the
@@ -329,6 +329,9 @@ zse_status zse_shutdown(void) {
 }
 
 const char* zse_last_error(void) { return lastError.c_str(); }
+
+// Pure constant: no state check, no API mutex, last error untouched (see the header).
+uint32_t zse_abi_version(void) { return ZSE_ABI_VERSION; }
 
 zse_status zse_set_event_callback(zse_event_cb cb, void* user) {
     return guarded("zse_set_event_callback", [&]() -> zse_status {

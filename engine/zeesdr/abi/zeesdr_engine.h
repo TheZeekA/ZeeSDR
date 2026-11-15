@@ -14,17 +14,16 @@
  *     buffer of at least *needed bytes (the result may grow between calls; loop until ZSE_OK).
  *   - On ZSE_OK the result is written NUL-terminated.
  *
- * Errors: every call except zse_last_error sets this thread's last error message: "" on ZSE_OK, otherwise a
+ * Errors: every call except zse_last_error and zse_abi_version sets this thread's last error message: "" on ZSE_OK, otherwise a
  * human-readable English description (naming the owner/key/module concerned). zse_last_error returns it; the
  * pointer stays valid until the next zse_* call on the same thread.
  *
- * Lifecycle: zse_init succeeds once per process. zse_shutdown is idempotent. zse_init after a successful
- * zse_init (also after zse_shutdown) returns ZSE_ERR_ALREADY_INITIALIZED: SDR++ modules cannot be unloaded, so
- * restarting the engine means restarting the process. Calls other than zse_init, zse_set_event_callback and
+ * Lifecycle: zse_init succeeds at most once per process; the retry rule is stated at zse_init. zse_shutdown is
+ * idempotent. Calls other than zse_init, zse_set_event_callback, zse_abi_version and
  * zse_last_error return ZSE_ERR_NOT_INITIALIZED before zse_init and after zse_shutdown (zse_shutdown itself returns
  * ZSE_ERR_NOT_INITIALIZED before zse_init and ZSE_OK after a shutdown).
  *
- * Threading: all functions may be called from any thread. Every call except zse_fft_attach, zse_last_error and
+ * Threading: all functions may be called from any thread. Every call except zse_fft_attach, zse_last_error, zse_abi_version and
  * zse_set_event_callback is serialised on one process-wide recursive API mutex. zse_set_event_callback is exempt
  * because it waits for an in-flight callback, which may itself be waiting for the API mutex.
  *
@@ -42,19 +41,43 @@
  *                                carry the same newer value. The last event always carries the final value.
  *   ZSE_EVT_SCHEMA_CHANGED       owner = settings owner    {}  (fetch it again with zse_get_schema)
  *   ZSE_EVT_SOURCE_STARTED       owner = source name       {}
- *   ZSE_EVT_SOURCE_STOPPED       owner = source name       {}
+ *   ZSE_EVT_SOURCE_STOPPED       owner = source name       {}  or {"reason": "lost"} when the device was lost
  *   ZSE_EVT_DEVICE_LOST          owner = source name       module-defined, at least {"message": "..."}
  *   ZSE_EVT_OVERLOAD             owner = source name       module-defined
  *   ZSE_EVT_SAMPLE_RATE_CHANGED  owner = "core"            {"sampleRate": <source Hz>, "effectiveSampleRate": <Hz after decimation>}
  *   ZSE_EVT_VFO_CHANGED          owner = VFO name          VFO object as in zse_list_vfos, or {"name": "..", "removed": true}
  *   ZSE_EVT_FFT_RING_CHANGED     owner = "core"            {"generation": N}  (re-attach with zse_fft_attach)
- *   ZSE_EVT_LOG                  reserved, not emitted yet
+ *   ZSE_EVT_LOG                  owner = "core"            {"level": "warning"|"error", "message": "..", "suppressed": N}
  *   ZSE_EVT_EVENTS_DROPPED       owner = "core"            {"dropped": N}
  *                                The event queue (65536 events) overflowed because the callback fell behind, and N
  *                                events were dropped. Delivered once, as soon as there is room again, after the
  *                                events queued before the drop. State the UI mirrors from events (settings, schemas,
  *                                VFOs, source state) may be stale: re-read it (zse_list_owners, zse_get_schema,
  *                                zse_list_vfos, ...).
+ *   ZSE_EVT_TELEMETRY            owner = telemetry owner   {"owner": "..", "key": "..", "value": <value or null>}
+ *   ZSE_EVT_VISIBILITY_CHANGED   owner = settings owner    {"visible": {"<key>": bool, ...}}  (only the flipped keys)
+ *   ZSE_EVT_FREQUENCY_CHANGED    owner = "core"            {"hz": <centre Hz>, "locked": bool}
+ *   ZSE_EVT_VIEW_CHANGED         owner = "core"            {"offsetHz": .., "spanHz": ..}
+ *   ZSE_EVT_MODULES_CHANGED      owner = "core"            {}
+ *
+ * Owner naming: "core" (engine: streams, FFT, UI tier, tuning mode); "source.<SourceName>" (name from
+ * zse_list_sources); "sink.<stream>.<Provider>" (e.g. "sink.Radio.Audio"); a module instance's name (e.g. "Radio");
+ * a VFO is named after the instance that owns it; telemetry owners use the same names. Instance names that would
+ * collide are refused (see zse_create_instance).
+ *
+ * Event callback contract (C#): set the callback before zse_init (events emitted while none is set are dropped,
+ * including init-time schemas and warnings). The callback runs on the engine dispatcher thread: copy the strings,
+ * post to the UI thread (DispatcherQueue.TryEnqueue) and return; never block synchronously on the UI thread
+ * (zse_set_event_callback waits for an in-flight callback, so blocking there can deadlock). Keep the delegate /
+ * function pointer alive for the process lifetime (or until replaced). Re-read state on SCHEMA_CHANGED (that
+ * owner), MODULES_CHANGED and EVENTS_DROPPED (everything).
+ *
+ * Config ownership: the engine repairs config.json and drops keys it does not know; the shell keeps its own
+ * settings (window layout, pinned settings, tips) in a separate file.
+ *
+ * ABI version: zse_abi_version() returns ZSE_ABI_VERSION of the DLL (2). It may be called at any time, also before
+ * zse_init and after zse_shutdown; it takes no lock and does not touch the last error. It is the one exception to
+ * the NOT_INITIALIZED / last-error / API-mutex rules above.
  */
 #ifndef ZEESDR_ENGINE_H
 #define ZEESDR_ENGINE_H
@@ -72,6 +95,7 @@
 #else
 #define ZSE_API __attribute__((visibility("default")))
 #endif
+#define ZSE_ABI_VERSION 2u
 
 #ifdef __cplusplus
 extern "C" {
@@ -82,14 +106,19 @@ typedef enum { ZSE_OK=0, ZSE_ERR_NOT_INITIALIZED, ZSE_ERR_ALREADY_INITIALIZED, Z
                ZSE_ERR_BUFFER_TOO_SMALL, ZSE_ERR_DEVICE, ZSE_ERR_INTERNAL } zse_status;
 typedef enum { ZSE_EVT_SETTING_CHANGED=1, ZSE_EVT_SCHEMA_CHANGED, ZSE_EVT_SOURCE_STARTED, ZSE_EVT_SOURCE_STOPPED,
                ZSE_EVT_DEVICE_LOST, ZSE_EVT_OVERLOAD, ZSE_EVT_SAMPLE_RATE_CHANGED, ZSE_EVT_VFO_CHANGED,
-               ZSE_EVT_FFT_RING_CHANGED, ZSE_EVT_LOG, ZSE_EVT_EVENTS_DROPPED } zse_event_type;
+               ZSE_EVT_FFT_RING_CHANGED, ZSE_EVT_LOG, ZSE_EVT_EVENTS_DROPPED,
+               /* ABI v2 (numbers are pinned; never renumber, only append) */
+               ZSE_EVT_TELEMETRY=12, ZSE_EVT_VISIBILITY_CHANGED=13, ZSE_EVT_FREQUENCY_CHANGED=14,
+               ZSE_EVT_VIEW_CHANGED=15, ZSE_EVT_MODULES_CHANGED=16 } zse_event_type;
 typedef void (*zse_event_cb)(zse_event_type type, const char* owner, const char* payload_json, void* user);
 
 /* config_dir: holds config.json (created if missing). modules_dir: module DLLs listed in the config.
- * ZSE_ERR_INVALID_ARG: NULL/invalid UTF-8, or config_dir cannot be created / is not a directory (may retry).
- * A wrong-typed or corrupt config.json is repaired, never an error. ZSE_ERR_INTERNAL: start-up failed unexpectedly;
- * zse_init may be retried if the failure came before modules were loaded, otherwise it returns
- * ZSE_ERR_ALREADY_INITIALIZED (restart the process). */
+ * zse_init succeeds at most once per process (SDR++ modules cannot be unloaded: restart the process to restart the
+ * engine). Retry rule: ZSE_ERR_INVALID_ARG (NULL/invalid UTF-8, or config_dir cannot be created / is not a
+ * directory) and ZSE_ERR_INTERNAL from a failure before any module was loaded leave the engine uninitialised, so
+ * zse_init may be called again. After a success, after zse_shutdown, or after an ZSE_ERR_INTERNAL failure past
+ * module loading, it returns ZSE_ERR_ALREADY_INITIALIZED.
+ * A wrong-typed or corrupt config.json is repaired, never an error. */
 ZSE_API zse_status zse_init(const char* config_dir, const char* modules_dir);
 /* Stops the source, deletes module instances, saves the config, then drains and stops the event dispatcher. */
 ZSE_API zse_status zse_shutdown(void);
@@ -121,6 +150,8 @@ ZSE_API zse_status zse_vfo_set_offset(const char* vfo, double hz);
 ZSE_API zse_status zse_vfo_set_bandwidth(const char* vfo, double hz);
 /* Current FFT ring header; stays readable for the life of the process. Re-attach on ZSE_EVT_FFT_RING_CHANGED. */
 ZSE_API zse_status zse_fft_attach(const zse_fft_ring** out);
+/* ABI v2: version of this DLL's ABI (ZSE_ABI_VERSION). Callable any time; does not touch the last error. */
+ZSE_API uint32_t zse_abi_version(void);
 
 #ifdef __cplusplus
 }
