@@ -2,6 +2,7 @@
 #include <zeesdr/core_settings.h>
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -105,6 +106,32 @@ void appendFftDescriptors(std::vector<SettingDescriptor>& descs) {
     descs.push_back(std::move(window));
 }
 
+// ---- Tuning mode ----
+const char* const kTuningMode = "tuning.mode";
+std::atomic<TuningMode> currentTuningMode{TuningMode::Normal};
+
+const char* tuningModeName(TuningMode m) { return m == TuningMode::Center ? "center" : "normal"; }
+
+void appendTuningDescriptors(std::vector<SettingDescriptor>& descs) {
+    SettingDescriptor mode;
+    mode.key = kTuningMode;
+    mode.group = "Tuning";
+    mode.label = "Tuning mode";
+    mode.type = SettingType::Enum;
+    mode.options = {{"normal", "Normal", "The marker moves across the band; the band follows only at its edges (default)"},
+                    {"center", "Center", "The band is recentred on every frequency you tune to"}};
+    mode.defaultValue = "normal";
+    mode.tier = Tier::Advanced;
+    mode.help = {"What moves when you click or type a frequency: the tuning marker, or the whole band",
+                 "The receiver shows a band of frequencies around a centre. Tuning puts the selected marker (VFO) on "
+                 "the frequency you chose.",
+                 "Normal moves only the marker while the frequency is inside the band, and retunes the centre when it "
+                 "is not. Center always retunes so the chosen frequency sits in the middle of the band.",
+                 "Leave it on Normal. Choose Center if you prefer the waterfall to stay centred on what you listen to. "
+                 "Recordings cannot be retuned: there the marker always moves."};
+    descs.push_back(std::move(mode));
+}
+
 void persist(const char* configKey, const nlohmann::json& v) {
     ::core::configManager.acquire();
     ::core::configManager.conf[configKey] = v;
@@ -147,6 +174,7 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
                                                 const std::vector<std::string>& providers) {
     std::vector<SettingDescriptor> descs;
     appendFftDescriptors(descs);
+    appendTuningDescriptors(descs);
     for (const auto& [name, apply] : streams) {
         SettingDescriptor vol;
         vol.key = kPrefix + name + kVolume;
@@ -208,6 +236,12 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
 // Registry change handler for owner "core".
 bool onSet(const std::string& key, nlohmann::json& value) {
     if (key.rfind("fft.", 0) == 0) return onFftSet(key, value);
+    if (key == kTuningMode) {  // value is "normal" or "center" (validated against the options)
+        const TuningMode m = value.get<std::string>() == "center" ? TuningMode::Center : TuningMode::Normal;
+        currentTuningMode.store(m);
+        persist("centerTuning", m == TuningMode::Center);
+        return true;
+    }
     if (key.rfind(kPrefix, 0) != 0) return false;
     std::string field;
     std::string name;
@@ -302,6 +336,18 @@ void fftChanged(int size, double rate, int window) {
     settings().setFromModule(kOwner, kFftSize, std::to_string(size));
     settings().setFromModule(kOwner, kFftRate, rate);
     settings().setFromModule(kOwner, kFftWindow, kWindowNames[window < 0 ? 0 : window > 2 ? 2 : window]);
+}
+
+TuningMode tuningMode() { return currentTuningMode.load(); }
+
+void tuningModeChanged(TuningMode mode) {
+    State& s = state();
+    {
+        std::lock_guard<std::recursive_mutex> pub(s.publishMtx);
+        if (!s.registered) publishSchema(s);
+    }
+    currentTuningMode.store(mode);
+    settings().setFromModule(kOwner, kTuningMode, tuningModeName(mode));
 }
 
 }  // namespace zeesdr::core_settings

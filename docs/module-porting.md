@@ -67,10 +67,12 @@ Beware `for (auto& [k, v] : f().items())` over a temporary `json`: the temporary
 
 ## View: centre frequency lock
 
-`gui::waterfall.centerFrequencyLocked` is now `zeesdr::vfos().centerFrequencyLocked`. A source whose centre cannot
+`gui::waterfall.centerFrequencyLocked` is now `zeesdr::vfos().centerFrequencyLocked`, written only through
+`zeesdr::vfos().setCenterLocked(bool)` (it emits `ZSE_EVT_FREQUENCY_CHANGED {"locked"}`). A source whose centre cannot
 change sets it in its select handler and clears it on deselect (file_source: a recording plays at the frequency it
 was made at). While it is set, `Engine::tune` returns `ERR_CENTER_LOCKED` (`zse_tune`: `ZSE_ERR_REJECTED`,
-nothing changes) and `Engine::init` skips its start-up retune, so the view and FFT centre stay on the source's
+nothing changes), `Engine::tuneVfo` only moves VFOs inside the band, and `Engine::init` skips its start-up retune, so
+the view and FFT centre stay on the source's
 frequency. Selecting a source without the lock afterwards (`Engine::selectSource`) tunes it to the configured
 frequency, as start-up does. Live devices (RTL-SDR) leave it alone. `tuner::tune(TUNER_MODE_IQ_ONLY, "", f)` becomes
 `sigpath::sourceManager.tune(f)`.

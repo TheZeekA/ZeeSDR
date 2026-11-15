@@ -158,7 +158,7 @@ private:
         core::setInputSampleRate(sr);
         sigpath::sourceManager.tune(freq); // ZeeSDR: was tuner::tune(TUNER_MODE_IQ_ONLY, "", ...)
         sigpath::iqFrontEnd.setBuffering(false);
-        zeesdr::vfos().centerFrequencyLocked = true; // ZeeSDR: was gui::waterfall.centerFrequencyLocked
+        zeesdr::vfos().setCenterLocked(true); // ZeeSDR: was gui::waterfall.centerFrequencyLocked = true (setter emits FREQUENCY_CHANGED)
         flog::info("FileSourceModule '{0}': Menu Select!", _this->name);
     }
 
@@ -169,7 +169,7 @@ private:
             _this->selected = false;
         }
         sigpath::iqFrontEnd.setBuffering(true);
-        zeesdr::vfos().centerFrequencyLocked = false; // ZeeSDR: was gui::waterfall.centerFrequencyLocked
+        zeesdr::vfos().setCenterLocked(false); // ZeeSDR: was gui::waterfall.centerFrequencyLocked = false (setter emits FREQUENCY_CHANGED)
         flog::info("FileSourceModule '{0}': Menu Deselect!", _this->name);
     }
 

@@ -57,7 +57,10 @@
  *   ZSE_EVT_TELEMETRY            owner = telemetry owner   {"owner": "..", "key": "..", "value": <value or null>}
  *   ZSE_EVT_VISIBILITY_CHANGED   owner = settings owner    {"visible": {"<key>": bool, ...}}  (only the flipped keys)
  *   ZSE_EVT_FREQUENCY_CHANGED    owner = "core"            {"hz": <centre Hz>, "locked": bool}
+ *                                On every centre retune (zse_tune, zse_tune_vfo, a source tuning itself) and when only
+ *                                "locked" flips (a fixed-centre source selected/deselected). See zse_get_center_frequency.
  *   ZSE_EVT_VIEW_CHANGED         owner = "core"            {"offsetHz": .., "spanHz": ..}
+ *                                When the engine moves the view window (zse_tune_vfo); never as an echo of zse_set_view.
  *   ZSE_EVT_MODULES_CHANGED      owner = "core"            {}
  *
  * Owner naming: "core" (engine: streams, FFT, UI tier, tuning mode); "source.<SourceName>" (name from
@@ -157,6 +160,26 @@ ZSE_API zse_status zse_get_selected_source(char* buf, size_t cap, size_t* needed
 /* ABI v2: *running = 1 while the selected source is started (zse_start), else 0 -- also after
  * ZSE_EVT_SOURCE_STOPPED {"reason": "lost"}. ZSE_ERR_INVALID_ARG if running is NULL. */
 ZSE_API zse_status zse_is_running(int* running);
+/* ABI v2: the tuned centre frequency in Hz (also when no source runs), and *locked = 1 while the selected source has
+ * a fixed centre (the file source: zse_tune is rejected, zse_tune_vfo only moves VFOs). locked may be NULL.
+ * ZSE_ERR_INVALID_ARG if hz is NULL. ZSE_EVT_FREQUENCY_CHANGED reports every change of either. */
+ZSE_API zse_status zse_get_center_frequency(double* hz, int* locked);
+/* ABI v2: tunes `vfo` so its reference point lands on hz, snapped to the VFO's snapInterval. NULL or "" retunes the
+ * centre (and resets the view offset to 0).
+ * Core setting tuning.mode "normal": moves the VFO (and the view window, to keep the VFO inside it) when the target fits
+ * the band, else retunes the centre (upstream SDR++ tuner: the VFO lands a tenth of the view inside the band edge it
+ * came from); "center": retunes the centre to the target, VFO offset 0, view offset 0.
+ * With a fixed-centre source the VFO moves inside the band in either mode (its passband is kept inside the band); a
+ * target outside it returns ZSE_ERR_REJECTED and nothing changes.
+ * ZSE_ERR_NOT_FOUND: no such VFO. ZSE_ERR_INVALID_ARG: hz not finite or < 0, or the centre would go below 0 Hz.
+ * Emits ZSE_EVT_VFO_CHANGED, ZSE_EVT_FREQUENCY_CHANGED (retune) and ZSE_EVT_VIEW_CHANGED (view moved) as they apply. */
+ZSE_API zse_status zse_tune_vfo(const char* vfo, double hz);
+/* ABI v2: renderer zoom window, as a centre offset from the centre frequency and a width (Hz). Default: the full band.
+ * Clamped into the band (a span >= the band selects the full band). Engine tuning keeps the VFO inside it.
+ * ZSE_ERR_INVALID_ARG unless both are finite and span_hz > 0. Does not emit ZSE_EVT_VIEW_CHANGED. */
+ZSE_API zse_status zse_set_view(double offset_hz, double span_hz);
+/* ABI v2: the effective view window ({0, band} when none is set). ZSE_ERR_INVALID_ARG if a pointer is NULL. */
+ZSE_API zse_status zse_get_view(double* offset_hz, double* span_hz);
 
 #ifdef __cplusplus
 }

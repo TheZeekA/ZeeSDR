@@ -96,19 +96,23 @@ struct ToneResult {
     size_t frames = 0;  // stereo frames captured
 };
 
-// Plays `iq` through file_source -> Radio -> Capture and measures the 1 kHz tone in the demodulated audio.
-ToneResult playAndMeasure(const std::string& tag, const std::vector<std::complex<float>>& iq) {
+// Plays `iq` (sample rate `rate`, centre 100 MHz) through file_source -> Radio -> Capture and measures the 1 kHz tone
+// in the demodulated audio. The Radio VFO is put on the carrier by `tune`, called once the recording is open (its
+// centre is then fixed); by default the VFO offset is set to kCarrierOffset.
+ToneResult playAndMeasure(const std::string& tag, const std::vector<std::complex<float>>& iq, uint32_t rate = kIqRate,
+                          const std::function<void()>& tune = {}) {
     ToneResult r;
     const fs::path wav = moduletest::root() / (tag + "_100000000Hz.wav");
-    zeesdr::test::writeIqWav(wav, iq, kIqRate, true);
+    zeesdr::test::writeIqWav(wav, iq, rate, true);
 
     EXPECT_EQ(setCore(kSinkKey, js(zeesdr::test::kCaptureProvider)), ZSE_OK) << zse_last_error();
     EXPECT_EQ(setRadio("volume", "1.0"), ZSE_OK) << zse_last_error();
     EXPECT_EQ(setCore("stream.Radio.muted", "false"), ZSE_OK) << zse_last_error();
-    EXPECT_EQ(zse_vfo_set_offset(kRadio, kCarrierOffset), ZSE_OK) << zse_last_error();
+    if (!tune) EXPECT_EQ(zse_vfo_set_offset(kRadio, kCarrierOffset), ZSE_OK) << zse_last_error();
     EXPECT_EQ(zse_select_source("File"), ZSE_OK) << zse_last_error();
     EXPECT_EQ(zse_set_value("source.File", "float32", "true"), ZSE_OK) << zse_last_error();
     EXPECT_EQ(zse_set_value("source.File", "path", js(u8(wav)).c_str()), ZSE_OK) << zse_last_error();
+    if (tune) tune();
 
     zeesdr::test::takeCapturedAudio(kRadio);  // drop anything left from earlier playback
     EXPECT_EQ(zse_start(), ZSE_OK) << zse_last_error();
@@ -162,6 +166,31 @@ TEST(Radio, WfmTone1k) {
     ASSERT_EQ(setRadio("bandwidth", "150000"), ZSE_OK) << zse_last_error();
     ASSERT_EQ(setRadio("stereo", "false"), ZSE_OK) << zse_last_error();
     expectTone1k(playAndMeasure("wfm", zeesdr::test::makeFmTone(kIqRate, 1000, 75000, 1.0, kCarrierOffset)));
+}
+
+// Click-to-tune on a recording: the WFM carrier is 200 kHz above the centre of a 1.024 MS/s file and the Radio VFO is
+// put on it with zse_tune_vfo (WFM snaps to 100 kHz, so the carrier sits on the snap grid). The file source has a fixed
+// centre, so the VFO moves inside the recording and nothing is retuned.
+TEST(Radio, WfmOffCarrierViaTuneVfo) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("WFM");
+    ASSERT_EQ(setRadio("bandwidth", "150000"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("stereo", "false"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_vfo_set_offset(kRadio, 0), ZSE_OK) << zse_last_error();
+    constexpr uint32_t rate = 1024000;
+    constexpr double carrier = 200e3;
+    double centerAtTune = 0, offsetAfterTune = 0;
+    int lockedAtTune = 0;
+    auto r = playAndMeasure("wfm_off", zeesdr::test::makeFmTone(rate, 1000, 75000, 1.0, carrier), rate, [&] {
+        EXPECT_EQ(zse_get_center_frequency(&centerAtTune, &lockedAtTune), ZSE_OK) << zse_last_error();
+        EXPECT_EQ(zse_tune_vfo(kRadio, 100e6 + carrier), ZSE_OK) << zse_last_error();
+        offsetAfterTune = zeesdr::vfos().get(kRadio)->offsetHz;
+    });
+    EXPECT_EQ(centerAtTune, 100e6);
+    EXPECT_EQ(lockedAtTune, 1);
+    EXPECT_EQ(offsetAfterTune, carrier);
+    expectTone1k(r);
 }
 
 TEST(Radio, NfmTone1k) {

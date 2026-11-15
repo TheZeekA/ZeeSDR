@@ -22,6 +22,7 @@
 #include <utils/flog.h>
 #include <zeesdr/config_repair.h>
 #include <zeesdr/core_settings.h>
+#include <zeesdr/engine_internal.h>
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/events/log_forwarder.h>
 #include <zeesdr/log_sink.h>
@@ -30,6 +31,9 @@
 #include <zeesdr/view/vfo_registry.h>
 
 namespace zeesdr {
+
+using detail::ConfigLock;
+using detail::engineRunning;
 
 namespace {
 
@@ -87,11 +91,14 @@ void releaseFFTBuffer(void* ctx) {
     feed->inFlight.fetch_sub(1);
 }
 
-// sourceManager.onRetune -> view centre (replaces upstream's gui::waterfall.setCenterFrequency in tuning.cpp).
+// sourceManager.onRetune -> view centre + ZSE_EVT_FREQUENCY_CHANGED (replaces upstream's
+// gui::waterfall.setCenterFrequency in tuning.cpp). Runs on every retune, also one a module starts.
 // onRetune carries freq + tuneOffset (the hardware frequency). Frequency offsets are not ported yet, so the
 // offset is 0 and this equals the displayed centre; when offsets land, subtract the offset here.
-void onRetune(double freq, void*) { vfos().viewCenterHz.store(freq); }
+void onRetune(double freq, void*) { detail::setCenterFrequency(freq); }
 EventHandler<double> retuneHandler(onRetune, nullptr);
+// vfos().onCenterLockChanged -> FREQUENCY_CHANGED {"locked"} (a lock flip without a retune). 0 = not subscribed.
+uint64_t centerLockSub = 0;
 
 // Paths: every std::string path inside the engine (config path, core::args["root"], conf["modulesDirectory"], module
 // paths) is UTF-8. path::string() would use the ANSI code page and mangle or reject non-ASCII characters.
@@ -154,10 +161,14 @@ void onSourceUnregister(std::string name, void*) {
 }
 EventHandler<std::string> sourceUnregisterHandler(onSourceUnregister, nullptr);
 
-bool engineRunning() {
+}  // namespace
+
+bool detail::engineRunning() {
     std::lock_guard<std::mutex> lk(engineMtx);
     return engineState == EngineState::Running;
 }
+
+namespace {
 
 // ---- Engine task thread ----
 // Runs work that must not happen on the thread asking for it: a device-lost report usually comes from the source's
@@ -485,17 +496,6 @@ int validDecimation(const json& v) {
     return (d >= 1 && d <= 64 && (d & (d - 1)) == 0) ? (int)d : 1;
 }
 
-// Holds core::configManager for a scope: no return or exception leaves it acquired.
-class ConfigLock {
-public:
-    ConfigLock() { core::configManager.acquire(); }
-    ~ConfigLock() { core::configManager.release(modified); }
-    ConfigLock(const ConfigLock&) = delete;
-    ConfigLock& operator=(const ConfigLock&) = delete;
-    json& conf() { return core::configManager.conf; }
-    bool modified = false;
-};
-
 // Sources that reported a usable device (reportSourceAvailability); guarded by its own mutex, callable before init.
 std::mutex availabilityMtx;
 std::map<std::string, bool> sourceAvailability;
@@ -574,6 +574,7 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     core::configManager.enableAutoSave();
     int fftSize, fftWindow;
     double fftRate, frequency;
+    bool centerTuning;
     {
         ConfigLock cfg;
         config::repair(cfg.conf(), defConfig);
@@ -584,9 +585,11 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
         fftWindow = validFFTWindow(cfg.conf()["fftWindow"]);
         frequency = cfg.conf()["frequency"].get<double>();  // a number after repair
         if (!std::isfinite(frequency) || frequency < 0) { frequency = defConfig["frequency"].get<double>(); }
+        centerTuning = cfg.conf()["centerTuning"].get<bool>();  // a bool after repair (upstream MainWindow::init)
     }
-    // Owner "core" settings fft.size / fft.rate / fft.window reflect the loaded values
+    // Owner "core" settings fft.size / fft.rate / fft.window and tuning.mode reflect the loaded values
     core_settings::fftChanged(fftSize, fftRate, fftWindow);
+    core_settings::tuningModeChanged(centerTuning ? core_settings::TuningMode::Center : core_settings::TuningMode::Normal);
 
     // IQ front end (upstream MainWindow::init), 8 MHz until a source sets its rate. FFT frames go to fftRing().
     irreversible = true;
@@ -594,6 +597,7 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     vfos().viewCenterHz = frequency;
     sigpath::sourceManager.onRetune.bindHandler(&retuneHandler);
     sigpath::sourceManager.onSourceUnregister.bindHandler(&sourceUnregisterHandler);
+    centerLockSub = vfos().onCenterLockChanged.subscribe([](const bool&) { detail::emitFrequencyChanged(); });
     const uint32_t ringGen = fftRing().reallocate((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
     fftFeed.bins.store((uint32_t)fftSize, std::memory_order_release);
     sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, &fftFeed);
@@ -843,7 +847,7 @@ int Engine::tune(double hz) {
     if (!std::isfinite(hz) || hz < 0) { return ERR_INVALID_ARG; }
     if (vfos().centerFrequencyLocked.load()) { return ERR_CENTER_LOCKED; }
     if (selectedSource().empty()) {
-        vfos().viewCenterHz.store(hz);  // the source is tuned to conf["frequency"] when the engine next starts
+        detail::setCenterFrequency(hz);  // the source is tuned to conf["frequency"] when one is selected
     }
     else {
         sigpath::sourceManager.tune(hz);  // onRetune moves the view centre
@@ -920,6 +924,8 @@ void Engine::shutdown() {
 
     sigpath::sourceManager.onRetune.unbindHandler(&retuneHandler);
     sigpath::sourceManager.onSourceUnregister.unbindHandler(&sourceUnregisterHandler);
+    vfos().onCenterLockChanged.unsubscribe(centerLockSub);
+    centerLockSub = 0;
     sigpath::iqFrontEnd.stop();
 
     core::configManager.disableAutoSave();

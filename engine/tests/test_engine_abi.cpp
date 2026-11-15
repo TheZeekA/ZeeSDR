@@ -452,10 +452,10 @@ TEST(EngineAbi, SelectingUnlockedSourceRetunesToConfiguredFrequency) {
     FakeSource locked("Fake Locked");
     // Like file_source: selecting it locks the centre and tunes the view to the recording's frequency
     locked.handler.selectHandler = [](void*) {
-        zeesdr::vfos().centerFrequencyLocked = true;
+        zeesdr::vfos().setCenterLocked(true);
         sigpath::sourceManager.onRetune.emit(433.92e6);
     };
-    locked.handler.deselectHandler = [](void*) { zeesdr::vfos().centerFrequencyLocked = false; };
+    locked.handler.deselectHandler = [](void*) { zeesdr::vfos().setCenterLocked(false); };
     FakeSource unlocked("Fake Unlocked");
 
     ASSERT_EQ(zse_select_source("Fake Locked"), ZSE_OK) << zse_last_error();

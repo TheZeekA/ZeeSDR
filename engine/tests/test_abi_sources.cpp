@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Source lifecycle through the C ABI: device lost (zeesdr::reportSourceLost), running state, selected source.
+// Source lifecycle through the C ABI: device lost (zeesdr::reportSourceLost), running state, selected source; tuning
+// (zse_tune_vfo, centre frequency and FREQUENCY_CHANGED, the view window).
 // Uses the engine of zeesdr_abi_tests (global AbiEnv in test_engine_abi.cpp; no modules loaded).
 #include "abi_test_util.h"
+#include <zeesdr/core_settings.h>
+#include <zeesdr/view/vfo_registry.h>
+#include <cmath>
+#include <fstream>
+#include <iterator>
 
 using namespace abitest;
 using zeesdr::Engine;
@@ -151,4 +157,271 @@ TEST(SourceState, GettersTrackSelectionAndRunning) {
         EXPECT_FALSE(Engine::isSourceRunning());
     }
     EXPECT_TRUE(selected().is_null());  // the selected source unregistered
+}
+
+// ---- Tuning (zse_tune_vfo), centre frequency, view window ----
+namespace {
+
+constexpr const char* kTuneVfo = "TuneTest";
+
+// A band of `hz` (core::setInputSampleRate, as a source does on select); the engine's 8 MHz default is restored after.
+struct Band {
+    explicit Band(double hz) { core::setInputSampleRate(hz); }
+    ~Band() { core::setInputSampleRate(8e6); }
+};
+
+// A VFO created the way modules create theirs; deleted at the end of the test.
+struct TestVfo {
+    VFOManager::VFO* vfo = nullptr;
+    explicit TestVfo(int reference = 1 /* REF_CENTER */, double offset = 0, double bw = 200e3) {
+        vfo = sigpath::vfoManager.createVFO(kTuneVfo, reference, offset, bw, bw, bw, bw, false);
+    }
+    ~TestVfo() {
+        if (vfo) sigpath::vfoManager.deleteVFO(vfo);
+    }
+};
+
+// A FakeSource with a fixed centre frequency, like the file source: it locks the centre on select, unlocks on deselect.
+void makeLocked(FakeSource& src) {
+    src.handler.selectHandler = [](void*) { zeesdr::vfos().setCenterLocked(true); };
+    src.handler.deselectHandler = [](void*) { zeesdr::vfos().setCenterLocked(false); };
+}
+
+double vfoOffset() {
+    auto st = zeesdr::vfos().get(kTuneVfo);
+    return st ? st->offsetHz : NAN;
+}
+
+double centre(int* locked = nullptr) {
+    double hz = NAN;
+    EXPECT_EQ(zse_get_center_frequency(&hz, locked), ZSE_OK) << zse_last_error();
+    return hz;
+}
+
+std::pair<double, double> view() {
+    double off = NAN, span = NAN;
+    EXPECT_EQ(zse_get_view(&off, &span), ZSE_OK) << zse_last_error();
+    return {off, span};
+}
+
+bool isFrequency(const Recorder::Event& e, double hz, bool locked) {
+    return e.type == ZSE_EVT_FREQUENCY_CHANGED && e.owner == "core" && e.payload.is_object() && e.payload.contains("hz") &&
+           e.payload["hz"].is_number() && e.payload["hz"].get<double>() == hz && e.payload.value("locked", !locked) == locked;
+}
+
+nlohmann::json readConfig() {
+    std::ifstream f(AbiEnv::root / "config" / "config.json", std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return nlohmann::json::parse(text, nullptr, false);
+}
+
+// config.json is autosaved about once a second
+bool waitForConfig(const std::function<bool(const nlohmann::json&)>& pred) {
+    for (int i = 0; i < 60; i++) {
+        nlohmann::json j = readConfig();
+        if (j.is_object() && pred(j)) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return false;
+}
+
+}  // namespace
+
+// tuning.mode normal (default): the target is above the band, so the centre moves up (upstream tuner arithmetic:
+// centre = target + 860 kHz) and the VFO lands near the bottom of the new band.
+TEST(TuneVfo, NormalModeRetunesSourceAndEmitsFrequencyChanged) {
+    REQUIRE_ABI_ENGINE();
+    FakeSource src("TuneFake");
+    ASSERT_EQ(zse_select_source("TuneFake"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();
+    Band band(2.4e6);
+    TestVfo vfo;
+    ASSERT_NE(vfo.vfo, nullptr);
+    Recorder rec;
+
+    ASSERT_EQ(zse_tune_vfo(kTuneVfo, 101.5e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(src.tuned.load(), 102.36e6);
+    EXPECT_EQ(vfoOffset(), -860e3);
+    auto ev = rec.waitFor([](const Recorder::Event& e) { return isFrequency(e, 102.36e6, false); });
+    EXPECT_EQ(ev.type, ZSE_EVT_FREQUENCY_CHANGED) << "no FREQUENCY_CHANGED {\"hz\":102.36e6,\"locked\":false}";
+    int locked = -1;
+    EXPECT_EQ(centre(&locked), 102.36e6);
+    EXPECT_EQ(locked, 0);
+    EXPECT_EQ(centre(nullptr), 102.36e6);  // locked may be NULL
+    EXPECT_EQ(Engine::centerFrequency(), 102.36e6);
+
+    // In the band: only the VFO moves (no retune)
+    const int tunes = src.tunes.load();
+    ASSERT_EQ(zse_tune_vfo(kTuneVfo, 102.5e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(src.tunes.load(), tunes);
+    EXPECT_EQ(vfoOffset(), 140e3);
+
+    // Snapped to the VFO's snap interval (5 kHz, VFOManager's default)
+    ASSERT_EQ(zse_tune_vfo(kTuneVfo, 102.5012e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(vfoOffset(), 140e3);
+
+    // NULL / "" retunes the centre
+    ASSERT_EQ(zse_tune_vfo(nullptr, 100e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(src.tuned.load(), 100e6);
+    ASSERT_EQ(zse_tune_vfo("", 99e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(centre(), 99e6);
+}
+
+TEST(TuneVfo, CenterModeViaCoreSetting) {
+    REQUIRE_ABI_ENGINE();
+    FakeSource src("TuneFake");
+    ASSERT_EQ(zse_select_source("TuneFake"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();
+    Band band(2.4e6);
+    TestVfo vfo(1, 300e3);
+    ASSERT_NE(vfo.vfo, nullptr);
+
+    EXPECT_EQ(getValue("core", "tuning.mode"), "\"normal\"");
+    ASSERT_EQ(zse_set_value("core", "tuning.mode", "\"center\""), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zeesdr::core_settings::tuningMode(), zeesdr::core_settings::TuningMode::Center);
+    EXPECT_TRUE(waitForConfig([](const nlohmann::json& j) { return j.value("centerTuning", false) == true; }))
+        << "config.json centerTuning not true";
+
+    ASSERT_EQ(zse_tune_vfo(kTuneVfo, 100.7e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(src.tuned.load(), 100.7e6);
+    EXPECT_EQ(centre(), 100.7e6);
+    EXPECT_EQ(vfoOffset(), 0);
+    // Even a target in the band recentres
+    ASSERT_EQ(zse_tune_vfo(kTuneVfo, 100.8e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(src.tuned.load(), 100.8e6);
+    EXPECT_EQ(vfoOffset(), 0);
+
+    ASSERT_EQ(zse_set_value("core", "tuning.mode", "\"normal\""), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zeesdr::core_settings::tuningMode(), zeesdr::core_settings::TuningMode::Normal);
+    EXPECT_TRUE(waitForConfig([](const nlohmann::json& j) { return j.value("centerTuning", true) == false; }));
+    EXPECT_EQ(zse_set_value("core", "tuning.mode", "\"iq\""), ZSE_ERR_OUT_OF_RANGE);
+}
+
+// Fixed-centre source (Review Focus 2): a target inside the recording just moves the VFO.
+TEST(TuneVfo, LockedCenterInSpanMovesVfo) {
+    REQUIRE_ABI_ENGINE();
+    ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();  // nothing selected: the view centre only
+    Band band(2.4e6);
+    TestVfo vfo;
+    ASSERT_NE(vfo.vfo, nullptr);
+    Recorder rec;
+    FakeSource src("LockedFake");
+    makeLocked(src);
+    ASSERT_EQ(zse_select_source("LockedFake"), ZSE_OK) << zse_last_error();
+    auto ev = rec.waitFor([](const Recorder::Event& e) { return isFrequency(e, 100e6, true); });
+    EXPECT_EQ(ev.type, ZSE_EVT_FREQUENCY_CHANGED) << "no FREQUENCY_CHANGED {\"locked\":true} on the lock flip";
+    int locked = -1;
+    EXPECT_EQ(centre(&locked), 100e6);
+    EXPECT_EQ(locked, 1);
+
+    const int tunes = src.tunes.load();
+    ASSERT_EQ(zse_tune_vfo(kTuneVfo, 100.5e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(vfoOffset(), 500e3);
+    EXPECT_EQ(src.tunes.load(), tunes);
+    EXPECT_EQ(centre(), 100e6);
+
+    // Centre mode cannot recentre a fixed centre either: the VFO moves inside the band
+    ASSERT_EQ(zse_set_value("core", "tuning.mode", "\"center\""), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_tune_vfo(kTuneVfo, 99.6e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(vfoOffset(), -400e3);
+    EXPECT_EQ(src.tunes.load(), tunes);
+    ASSERT_EQ(zse_set_value("core", "tuning.mode", "\"normal\""), ZSE_OK) << zse_last_error();
+
+    // Retuning the centre itself is refused
+    EXPECT_EQ(zse_tune_vfo("", 101e6), ZSE_ERR_REJECTED);
+    EXPECT_EQ(centre(), 100e6);
+}
+
+// Fixed-centre source (Review Focus 2): a target outside the recording is refused; VFO, view and centre unchanged.
+TEST(TuneVfo, LockedCenterOutOfSpanRejected) {
+    REQUIRE_ABI_ENGINE();
+    Recorder rec;
+    ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();
+    Band band(2.4e6);
+    TestVfo vfo(1, 200e3);
+    ASSERT_NE(vfo.vfo, nullptr);
+    FakeSource src("LockedFake");
+    makeLocked(src);
+    ASSERT_EQ(zse_select_source("LockedFake"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_set_view(100e3, 600e3), ZSE_OK) << zse_last_error();
+    // Events are queued in order: once the lock flip has arrived, everything the set-up emitted has been delivered
+    ASSERT_EQ(rec.waitFor([](const Recorder::Event& e) { return isFrequency(e, 100e6, true); }).type, ZSE_EVT_FREQUENCY_CHANGED);
+    const size_t mark = rec.snapshot().size();
+    const int tunes = src.tunes.load();
+
+    EXPECT_EQ(zse_tune_vfo(kTuneVfo, 101.5e6), ZSE_ERR_REJECTED);
+    EXPECT_NE(std::string(zse_last_error()), "");
+    EXPECT_EQ(zse_tune_vfo(kTuneVfo, 98.5e6), ZSE_ERR_REJECTED);
+    EXPECT_EQ(vfoOffset(), 200e3);
+    EXPECT_EQ(view(), (std::pair<double, double>(100e3, 600e3)));
+    EXPECT_EQ(centre(), 100e6);
+    EXPECT_EQ(src.tunes.load(), tunes);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const auto events = rec.snapshot();
+    for (size_t i = mark; i < events.size(); i++) {
+        const auto& e = events[i];
+        EXPECT_NE(e.type, ZSE_EVT_VFO_CHANGED) << e.payload.dump();
+        EXPECT_NE(e.type, ZSE_EVT_VIEW_CHANGED) << e.payload.dump();
+        EXPECT_NE(e.type, ZSE_EVT_FREQUENCY_CHANGED) << e.payload.dump();
+    }
+    ASSERT_EQ(zse_set_view(0, 1e12), ZSE_OK);  // back to the full band
+}
+
+TEST(TuneVfo, UnknownVfoAndBadArgs) {
+    REQUIRE_ABI_ENGINE();
+    EXPECT_EQ(zse_tune_vfo("NoSuchVfo", 100e6), ZSE_ERR_NOT_FOUND);
+    EXPECT_NE(std::string(zse_last_error()).find("NoSuchVfo"), std::string::npos) << zse_last_error();
+    Band band(2.4e6);
+    TestVfo vfo;
+    ASSERT_NE(vfo.vfo, nullptr);
+    EXPECT_EQ(zse_tune_vfo(kTuneVfo, NAN), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_tune_vfo(kTuneVfo, INFINITY), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_tune_vfo(kTuneVfo, -1.0), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_tune_vfo("Tune\xFF", 100e6), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_get_center_frequency(nullptr, nullptr), ZSE_ERR_INVALID_ARG);
+    double d = 0;
+    EXPECT_EQ(zse_get_view(nullptr, &d), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_get_view(&d, nullptr), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_set_view(0, 0), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_set_view(0, -5), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_set_view(NAN, 600e3), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_set_view(0, INFINITY), ZSE_ERR_INVALID_ARG);
+}
+
+// zse_set_view is the renderer's zoom: clamped into the band, not echoed. When engine tuning moves the view (to keep
+// the VFO inside it) VIEW_CHANGED is emitted.
+TEST(View, SetGetAndEngineMoveEmitsViewChanged) {
+    REQUIRE_ABI_ENGINE();
+    ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();  // nothing selected: the view centre only
+    Band band(2.4e6);
+    EXPECT_EQ(view(), (std::pair<double, double>(0, 2.4e6)));  // default: the full band
+    TestVfo vfo;
+    ASSERT_NE(vfo.vfo, nullptr);
+    Recorder rec;
+
+    ASSERT_EQ(zse_set_view(0, 600e3), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(view(), (std::pair<double, double>(0, 600e3)));
+    ASSERT_EQ(zse_set_view(2e6, 600e3), ZSE_OK) << zse_last_error();  // window clamped into the band
+    EXPECT_EQ(view(), (std::pair<double, double>(900e3, 600e3)));
+    ASSERT_EQ(zse_set_view(500e3, 5e6), ZSE_OK) << zse_last_error();  // wider than the band: the full band
+    EXPECT_EQ(view(), (std::pair<double, double>(0, 2.4e6)));
+    ASSERT_EQ(zse_set_view(0, 600e3), ZSE_OK) << zse_last_error();
+
+    // VFO 300..500 kHz leaves the 600 kHz window: the view follows it (upstream: 540 kHz)
+    ASSERT_EQ(zse_tune_vfo(kTuneVfo, 100.4e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(vfoOffset(), 400e3);
+    EXPECT_EQ(view(), (std::pair<double, double>(540e3, 600e3)));
+    auto ev = rec.waitFor([](const Recorder::Event& e) { return e.type == ZSE_EVT_VIEW_CHANGED; });
+    ASSERT_EQ(ev.type, ZSE_EVT_VIEW_CHANGED);
+    EXPECT_EQ(ev.owner, "core");
+    EXPECT_EQ(ev.payload, (nlohmann::json{{"offsetHz", 540e3}, {"spanHz", 600e3}}));
+    int viewEvents = 0;
+    for (const auto& e : rec.snapshot())
+        if (e.type == ZSE_EVT_VIEW_CHANGED) viewEvents++;
+    EXPECT_EQ(viewEvents, 1) << "zse_set_view must not echo VIEW_CHANGED";
+
+    // Recentring resets the view offset
+    ASSERT_EQ(zse_tune_vfo("", 100e6), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(view(), (std::pair<double, double>(0, 600e3)));
+    ASSERT_EQ(zse_set_view(0, 2.4e6), ZSE_OK);
 }

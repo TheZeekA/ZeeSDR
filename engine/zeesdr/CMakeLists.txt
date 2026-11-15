@@ -11,6 +11,7 @@ add_library(zeesdr_support OBJECT
     fft/fft_ring.cpp
     events/event_bus.cpp
     events/log_forwarder.cpp
+    tuning/tuner.cpp
 )
 target_include_directories(zeesdr_support PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
@@ -33,6 +34,7 @@ add_library(zeesdr_core SHARED
     core_globals.cpp
     core_settings.cpp
     engine.cpp
+    engine_vfo.cpp
     view/vfo_registry.cpp
     abi/engine_abi.cpp
 )
