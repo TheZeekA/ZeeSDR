@@ -26,4 +26,16 @@ void setCenterFrequency(double hz);
 // ZSE_EVT_FREQUENCY_CHANGED with the current centre frequency and lock flag.
 void emitFrequencyChanged();
 
+// VFO offset persistence (conf["vfoOffsets"], engine_vfo.cpp): bindVfoOffsets subscribes the restore handler
+// (sigpath::vfoManager.onVfoCreated) and the persist subscriber (vfos().onChanged); unbindVfoOffsets removes both.
+// Called by Engine::init (before modules load) and Engine::shutdown (after module instances are deleted).
+void bindVfoOffsets();
+void unbindVfoOffsets();
+
+// core::setInputSampleRate, after vfos().viewBandwidthHz was set to `effectiveSr`: clamps every VFO into the new band
+// (persisted through the subscriber), resets the view to the full band and emits ZSE_EVT_VIEW_CHANGED. Runs on the
+// thread that set the rate, the API thread (source select/setting handlers; Engine::init with engineMtx held), so it
+// takes neither engineMtx nor the API mutex, and holds at most one of the config lock / VfoRegistry locks at a time.
+void onSampleRateChanged(double effectiveSr);
+
 }  // namespace zeesdr::detail

@@ -2,10 +2,17 @@
 // Tuning and the view window: Engine::centerFrequency / setView / view / tuneVfo and the ZSE_EVT_FREQUENCY_CHANGED /
 // ZSE_EVT_VIEW_CHANGED events. Replaces SDR++'s tuner::tune callers (main window frequency box, waterfall clicks) and
 // the view state of gui::waterfall. The planning itself is in zeesdr/tuning/tuner.h (pure functions).
+// Also VFO offset persistence (conf["vfoOffsets"], upstream MainWindow::vfoAddedHandler and the waterfall's offset
+// saves) and the re-clamp after a sample rate change.
 #include <zeesdr/engine.h>
 
 #include <cmath>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
 #include <signal_path/signal_path.h>
+#include <utils/flog.h>
 #include <zeesdr/core_settings.h>
 #include <zeesdr/engine_internal.h>
 #include <zeesdr/events/event_bus.h>
@@ -49,7 +56,107 @@ void applyVfoOffset(const std::string& name, double generalOffsetHz) {
     vfos().setOffset(name, generalOffsetHz);
 }
 
+// ---- VFO offset persistence ----
+// Locks: restoredMtx, the config lock (ConfigLock) and the VfoRegistry/Signal locks are never nested here: each is
+// taken and released on its own, and no VFO call (which emits vfos().onChanged) is made while one is held.
+//
+// Names whose stored offset was restored (or found absent) by onVfoCreated. Only their offsets are persisted: a VFO's
+// constructor publishes its creation offset before onVfoCreated fires, which must not overwrite the stored one.
+// Cleared for a name when its VFO is removed.
+std::mutex restoredMtx;
+std::set<std::string> restored;
+uint64_t vfoOffsetsSub = 0;  // vfos().onChanged persist subscription, 0 = not subscribed
+
+// conf["vfoOffsets"][name] if it is a finite number.
+std::optional<double> storedVfoOffset(const std::string& name) {
+    detail::ConfigLock cfg;
+    const nlohmann::json& conf = cfg.conf();
+    auto all = conf.find("vfoOffsets");
+    if (all == conf.end() || !all->is_object()) return std::nullopt;
+    auto v = all->find(name);
+    if (v == all->end() || !v->is_number()) return std::nullopt;
+    const double hz = v->get<double>();
+    if (!std::isfinite(hz)) return std::nullopt;
+    return hz;
+}
+
+// sigpath::vfoManager.onVfoCreated: runs on the thread creating the VFO (a module's constructor or settings handler,
+// the API thread), after the VFO was published to vfos(). Restores the stored offset, always clamped into the band
+// (upstream only clamped after start-up; ZeeSDR never restores a VFO outside the band).
+void onVfoCreated(VFOManager::VFO* vfo, void*) {
+    if (vfo == nullptr) return;
+    try {
+        const std::string name = vfo->getName();
+        const std::optional<double> stored = storedVfoOffset(name);
+        {
+            std::lock_guard<std::mutex> lk(restoredMtx);
+            restored.insert(name);
+        }
+        if (!stored) return;
+        const std::optional<VfoState> st = vfos().get(name);
+        if (!st) return;
+        vfo->setOffset(tuning::clampOffsetIntoBand(*st, *stored, bandSpan()));  // persisted if the clamp changed it
+    }
+    catch (const std::exception& e) {
+        flog::error("Could not restore the offset of VFO '{0}': {1}", vfo->getName(), e.what());
+    }
+}
+EventHandler<VFOManager::VFO*> vfoCreatedHandler(onVfoCreated, nullptr);
+
+// vfos().onChanged: conf["vfoOffsets"][name] = offset when it differs, for restored names; a removal forgets the name
+// (the stored offset stays for the next VFO of that name). Runs on the thread that changed the VFO.
+void persistVfoOffset(const std::string& name) {
+    try {
+        const std::optional<VfoState> st = vfos().get(name);
+        {
+            std::lock_guard<std::mutex> lk(restoredMtx);
+            if (!st) {
+                restored.erase(name);
+                return;
+            }
+            if (restored.count(name) == 0) return;
+        }
+        if (!std::isfinite(st->offsetHz)) return;
+        detail::ConfigLock cfg;
+        nlohmann::json& all = cfg.conf()["vfoOffsets"];
+        if (!all.is_object()) all = nlohmann::json::object();  // config::repair guarantees an object
+        auto it = all.find(name);
+        if (it != all.end() && it->is_number() && it->get<double>() == st->offsetHz) return;
+        all[name] = st->offsetHz;
+        cfg.modified = true;
+    }
+    catch (const std::exception& e) {
+        flog::error("Could not save the offset of VFO '{0}': {1}", name, e.what());
+    }
+}
+
 }  // namespace
+
+void detail::bindVfoOffsets() {
+    sigpath::vfoManager.onVfoCreated.bindHandler(&vfoCreatedHandler);
+    vfoOffsetsSub = vfos().onChanged.subscribe([](const std::string& name) { persistVfoOffset(name); });
+}
+
+void detail::unbindVfoOffsets() {
+    sigpath::vfoManager.onVfoCreated.unbindHandler(&vfoCreatedHandler);
+    vfos().onChanged.unsubscribe(vfoOffsetsSub);
+    vfoOffsetsSub = 0;
+    std::lock_guard<std::mutex> lk(restoredMtx);
+    restored.clear();
+}
+
+void detail::onSampleRateChanged(double effectiveSr) {
+    // Every VFO back inside the new band (the same clamp as tuning and restore); VFO_CHANGED and the persisted offset
+    // follow through vfos().onChanged. list() returns a copy: no registry lock is held while offsets are applied.
+    for (const VfoState& st : vfos().list()) {
+        const double clamped = tuning::clampOffsetIntoBand(st, st.offsetHz, effectiveSr);
+        if (std::isfinite(st.offsetHz) && clamped != st.offsetHz) applyVfoOffset(st.name, clamped);
+    }
+    // Upstream reset the waterfall zoom on a sample rate change: the view is the full (new) band
+    vfos().viewSpanHz.store(0);
+    vfos().viewOffsetHz.store(0);
+    emitViewChanged();
+}
 
 void detail::emitFrequencyChanged() {
     events().emit(ZSE_EVT_FREQUENCY_CHANGED, "core",

@@ -598,6 +598,7 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     sigpath::sourceManager.onRetune.bindHandler(&retuneHandler);
     sigpath::sourceManager.onSourceUnregister.bindHandler(&sourceUnregisterHandler);
     centerLockSub = vfos().onCenterLockChanged.subscribe([](const bool&) { detail::emitFrequencyChanged(); });
+    detail::bindVfoOffsets();  // before modules create their VFOs
     const uint32_t ringGen = fftRing().reallocate((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
     fftFeed.bins.store((uint32_t)fftSize, std::memory_order_release);
     sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, &fftFeed);
@@ -926,6 +927,7 @@ void Engine::shutdown() {
     sigpath::sourceManager.onSourceUnregister.unbindHandler(&sourceUnregisterHandler);
     vfos().onCenterLockChanged.unsubscribe(centerLockSub);
     centerLockSub = 0;
+    detail::unbindVfoOffsets();  // after the instances (and their VFOs) are gone
     sigpath::iqFrontEnd.stop();
 
     core::configManager.disableAutoSave();
