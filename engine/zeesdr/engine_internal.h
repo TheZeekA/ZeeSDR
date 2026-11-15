@@ -26,6 +26,12 @@ void setCenterFrequency(double hz);
 // ZSE_EVT_FREQUENCY_CHANGED with the current centre frequency and lock flag.
 void emitFrequencyChanged();
 
+// After a module instance was created, deleted, enabled or disabled: writes conf["moduleInstances"] from the live
+// instances ({"module", "enabled"} each, as SDR++'s module manager menu) and emits ZSE_EVT_MODULES_CHANGED (owner
+// "core", {}). Caller holds Engine::apiMutex() (core::moduleManager is not thread-safe); takes the config lock, then
+// queues the event (EventBus::emit only queues).
+void instancesChanged();
+
 // VFO offset persistence (conf["vfoOffsets"], engine_vfo.cpp): bindVfoOffsets subscribes the restore handler
 // (sigpath::vfoManager.onVfoCreated) and the persist subscriber (vfos().onChanged); unbindVfoOffsets removes both.
 // Called by Engine::init (before modules load) and Engine::shutdown (after module instances are deleted).

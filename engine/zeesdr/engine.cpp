@@ -992,6 +992,36 @@ int Engine::tune(double hz) {
     return OK;
 }
 
+void detail::instancesChanged() {
+    json instances = json::object();
+    for (auto& [name, inst] : core::moduleManager.instances) {
+        instances[name]["module"] = inst.module.info->name;
+        instances[name]["enabled"] = inst.instance->isEnabled();
+    }
+    {
+        ConfigLock cfg;
+        cfg.conf()["moduleInstances"] = std::move(instances);
+        cfg.modified = true;
+    }
+    events().emit(ZSE_EVT_MODULES_CHANGED, core_settings::kOwner, "{}");
+}
+
+// Locks: apiMutex only (recursive; the C ABI already holds it). The module's disable() joins its DSP threads on this
+// thread with its own lock held (the radio's radioMtx); no engine lock is held here at that point (engineMtx is
+// released by engineRunning, the config lock is taken only afterwards by instancesChanged), and the threads being
+// joined never wait for apiMutex, engineMtx or the config lock (they only try-lock the meter lock), so the join ends.
+int Engine::enableInstance(const std::string& name, bool enabled) {
+    std::lock_guard<std::recursive_mutex> api(apiMutex());
+    if (!engineRunning()) { return ERR_NOT_RUNNING; }
+    auto it = core::moduleManager.instances.find(name);
+    if (it == core::moduleManager.instances.end()) { return ERR_UNKNOWN_INSTANCE; }
+    if (it->second.instance->isEnabled() == enabled) { return OK; }
+    if (enabled) { core::moduleManager.enableInstance(name); }
+    else { core::moduleManager.disableInstance(name); }
+    detail::instancesChanged();
+    return OK;
+}
+
 void reportSourceStartFailed(const std::string& source, const std::string& message) {
     std::lock_guard<std::mutex> lk(startFailMtx);
     flog::error("Source '{0}' failed to start: {1}", source, message);

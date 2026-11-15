@@ -307,8 +307,9 @@ bool onSet(const std::string& key, nlohmann::json& value) {
 // Publishes the current schema. Descriptors are built under s.mtx (which onSet also takes), but the registry is
 // called after releasing it, so onSchemaChanged never fires under s.mtx. publishMtx serialises publications so a
 // later schema cannot be overtaken by an earlier one; it is recursive so an onSchemaChanged subscriber may
-// re-enter addStream/removeStream on the same thread.
-void publishSchema(State& s) {
+// re-enter addStream/removeStream on the same thread. `values`: actual values of keys this publication adds (see
+// SettingsRegistry::replaceDescriptors).
+void publishSchema(State& s, const std::map<std::string, nlohmann::json>& values = {}) {
     std::lock_guard<std::recursive_mutex> pub(s.publishMtx);
     std::vector<SettingDescriptor> descs;
     {
@@ -320,7 +321,7 @@ void publishSchema(State& s) {
         s.registered = settings().registerOwner(kOwner, std::move(descs), onSet);
     }
     else {
-        settings().replaceDescriptors(kOwner, std::move(descs));
+        settings().replaceDescriptors(kOwner, std::move(descs), values);
     }
 }
 
@@ -332,7 +333,12 @@ void addStream(const std::string& stream, float volume, bool muted, const std::s
         std::lock_guard<std::recursive_mutex> lk(s.mtx);
         s.streams[stream] = std::move(apply);
     }
-    publishSchema(s);
+    // The stream's keys enter the schema with its real values, not the descriptor defaults (a recreated stream
+    // would otherwise show volume 1.0 until streamChanged below). streamChanged still follows: it is what announces
+    // the values (SETTING_CHANGED) and covers a first publication that registers the owner.
+    publishSchema(s, {{kPrefix + stream + kVolume, static_cast<double>(volume)},
+                      {kPrefix + stream + kMuted, muted},
+                      {kPrefix + stream + kSink, sink}});
     streamChanged(stream, volume, muted, sink);
 }
 

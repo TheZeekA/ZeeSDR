@@ -29,6 +29,7 @@
 #include <signal_path/signal_path.h>
 #include <utils/flog.h>
 #include <zeesdr/engine.h>
+#include <zeesdr/engine_internal.h>
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
@@ -265,18 +266,6 @@ zse_status mapSet(zeesdr::SetResult r, const std::string& owner, const std::stri
     return fail(ZSE_ERR_INTERNAL, "unexpected SetResult");
 }
 
-// Same as SDR++'s module manager menu: the config mirrors the live instances.
-void saveInstances() {
-    json instances = json::object();
-    for (auto& [name, inst] : core::moduleManager.instances) {
-        instances[name]["module"] = inst.module.info->name;
-        instances[name]["enabled"] = inst.instance->isEnabled();
-    }
-    core::configManager.acquire();
-    core::configManager.conf["moduleInstances"] = instances;
-    core::configManager.release(true);
-}
-
 // Exception barrier for the calls that do not go through call() (no apiMutex / state check).
 template <class F>
 zse_status guarded(const char* fn, F&& body) {
@@ -371,9 +360,12 @@ zse_status zse_set_event_callback(zse_event_cb cb, void* user) {
 
 zse_status zse_list_modules(char* buf, size_t cap, size_t* needed) {
     return call("zse_list_modules", [&] {
+        // "instances" (names) and, since ABI v2, "instanceInfo" ({"name","enabled"}) list the same instances
         std::map<std::string, json> byName;
-        for (auto& [name, mod] : core::moduleManager.modules)
-            byName[name] = {{"name", name}, {"loaded", true}, {"instances", json::array()}};
+        auto moduleEntry = [](const std::string& name, bool loaded) {
+            return json{{"name", name}, {"loaded", loaded}, {"instances", json::array()}, {"instanceInfo", json::array()}};
+        };
+        for (auto& [name, mod] : core::moduleManager.modules) byName[name] = moduleEntry(name, true);
         core::configManager.acquire();
         json configured = core::configManager.conf["modules"];
         core::configManager.release();
@@ -381,14 +373,14 @@ zse_status zse_list_modules(char* buf, size_t cap, size_t* needed) {
             for (auto& entry : configured) {
                 if (!entry.is_string() || !validUtf8(entry.get<std::string>())) continue;
                 std::string name = utf8(pathFromUtf8(entry.get<std::string>()).stem());
-                if (!name.empty() && !byName.count(name))
-                    byName[name] = {{"name", name}, {"loaded", false}, {"instances", json::array()}};
+                if (!name.empty() && !byName.count(name)) byName[name] = moduleEntry(name, false);
             }
         }
         for (auto& [inst, data] : core::moduleManager.instances) {
             std::string mod = data.module.info->name;
-            if (!byName.count(mod)) byName[mod] = {{"name", mod}, {"loaded", true}, {"instances", json::array()}};
+            if (!byName.count(mod)) byName[mod] = moduleEntry(mod, true);
             byName[mod]["instances"].push_back(inst);
+            byName[mod]["instanceInfo"].push_back(json{{"name", inst}, {"enabled", data.instance->isEnabled()}});
         }
         json out = json::array();
         for (auto& [name, m] : byName) out.push_back(m);
@@ -412,7 +404,7 @@ zse_status zse_create_instance(const char* module, const char* instance) {
         if (core::moduleManager.createInstance(instance, module) != 0)
             return fail(ZSE_ERR_INTERNAL, "could not create instance " + quoted(instance) + " of " + quoted(module));
         core::moduleManager.postInit(instance);
-        saveInstances();
+        zeesdr::detail::instancesChanged();
         return ok();
     });
 }
@@ -423,7 +415,7 @@ zse_status zse_delete_instance(const char* instance) {
         if (!core::moduleManager.instances.count(instance)) return fail(ZSE_ERR_NOT_FOUND, "no instance named " + quoted(instance));
         if (core::moduleManager.deleteInstance(instance) != 0)
             return fail(ZSE_ERR_INTERNAL, "could not delete instance " + quoted(instance));
-        saveInstances();
+        zeesdr::detail::instancesChanged();
         return ok();
     });
 }
@@ -637,6 +629,18 @@ zse_status zse_fft_attach(const zse_fft_ring** out) {
         if (abiState.load() != AbiState::Running) return fail(ZSE_ERR_NOT_INITIALIZED, "zse_fft_attach: the engine is not running");
         *out = zeesdr::fftRing().header();
         return ok();
+    });
+}
+
+zse_status zse_enable_instance(const char* instance, int enabled) {
+    return call("zse_enable_instance", [&] {
+        if (argBad(instance)) return fail(ZSE_ERR_INVALID_ARG, "zse_enable_instance: instance must be a UTF-8 string");
+        switch (Engine::enableInstance(instance, enabled != 0)) {
+            case Engine::OK: return ok();
+            case Engine::ERR_UNKNOWN_INSTANCE: return fail(ZSE_ERR_NOT_FOUND, "no instance named " + quoted(instance));
+            case Engine::ERR_NOT_RUNNING: return fail(ZSE_ERR_NOT_INITIALIZED, "zse_enable_instance: the engine is not running");
+        }
+        return fail(ZSE_ERR_INTERNAL, "zse_enable_instance: unexpected result");
     });
 }
 

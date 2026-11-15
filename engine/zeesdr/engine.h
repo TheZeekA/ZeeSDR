@@ -99,6 +99,16 @@ public:
     // view. Callers hold apiMutex() (the C ABI does).
     static int tuneVfo(const std::string& vfo, double hz);
 
+    // ---- Module instances ----
+    // Enables or disables module instance `name` (SDR++'s ModuleManager::enableInstance / disableInstance, as the
+    // module manager menu's checkbox). OK and nothing else when it is already in that state; otherwise saves
+    // conf["moduleInstances"] and emits ZSE_EVT_MODULES_CHANGED. A disabled instance keeps its settings owner and
+    // schema (the module decides what it still accepts: a radio only takes "volume"); a radio removes its VFO
+    // (ZSE_EVT_VFO_CHANGED {"removed":true}) and clears its telemetry, and when enabled again gets its VFO back at the
+    // saved offset (conf["vfoOffsets"]). ERR_UNKNOWN_INSTANCE, ERR_NOT_RUNNING. Takes apiMutex() (callers usually hold
+    // it already); a module's disable() joins its DSP threads on this thread.
+    static int enableInstance(const std::string& name, bool enabled);
+
     // Process-wide call lock (recursive). The C ABI holds it for the whole body of every serialised zse_* call; the
     // engine task thread (device-lost handling) takes it too, so engine-initiated source changes serialise with
     // those calls. Module worker/DSP threads must never wait for it.
