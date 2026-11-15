@@ -223,11 +223,15 @@ struct FakeSource {
 // A source whose start handler spawns a worker thread and whose stop handler joins it, like a hardware source. While
 // `loseNextRun` is set, the next worker calls zeesdr::reportSourceLost(name, "unplugged") and returns (clearing it).
 // A stop handler running on the worker itself could not join it: that is recorded in `stoppedOnWorker` instead.
+// `loseInStart`: the start handler itself reports the loss (reportSourceLost(name, "lost during start", {"code": -4}))
+// before starting the worker; `failStart`: the start handler then reports a start failure and starts no worker.
 struct FakeLost {
     std::string name;
     dsp::stream<dsp::complex_t> stream;
     SourceManager::SourceHandler handler{};
     std::atomic<bool> loseNextRun{false};
+    std::atomic<bool> loseInStart{false};
+    std::atomic<bool> failStart{false};
     std::atomic<bool> stopRequested{false};
     std::atomic<bool> stoppedOnWorker{false};
     std::atomic<int> starts{0}, stops{0};
@@ -242,6 +246,11 @@ struct FakeLost {
             auto* self = static_cast<FakeLost*>(ctx);
             self->starts++;
             self->stopRequested = false;
+            if (self->loseInStart) zeesdr::reportSourceLost(self->name, "lost during start", {{"code", -4}});
+            if (self->failStart) {
+                zeesdr::reportSourceStartFailed(self->name, "no device plugged in");
+                return;
+            }
             self->worker = std::thread([self] {
                 while (!self->stopRequested) {
                     if (self->loseNextRun.exchange(false)) {

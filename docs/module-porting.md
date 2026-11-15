@@ -128,8 +128,15 @@ the handler, after applying a value: `config.acquire(); config.conf[key] = v; co
 - A source whose start handler cannot start (no file, device missing, open failed) calls
   `zeesdr::reportSourceStartFailed(sourceName, message)` and returns. `zse_start` then fails with
   `ZSE_ERR_DEVICE` and `message` in `zse_last_error`. Upstream just returned silently.
-- Runtime faults go through the event bus: `zeesdr::events().emit(ZSE_EVT_DEVICE_LOST, sourceName,
-  json{{"message", "..."}})`. `emit` never throws and replaces invalid UTF-8 (device names) with U+FFFD.
+- A running device that goes away (the read loop ends without a stop request) is reported with
+  `zeesdr::reportSourceLost(sourceName, message, json{{"code", ret}})` from the worker: the engine emits
+  `ZSE_EVT_DEVICE_LOST` and stops the source on its own thread (`SOURCE_STOPPED {"reason":"lost"}`). Set a stopping
+  flag in the stop handler before cancelling the read, so a user stop is not reported as a loss (the RTL-SDR source
+  uses `ReadEndGate`, `rtl_sdr_source/src/device_loss.h`). Other runtime faults go through the event bus:
+  `zeesdr::events().emit(ZSE_EVT_OVERLOAD, sourceName, json{...})`. `emit` never throws and replaces invalid UTF-8
+  (device names) with U+FFFD.
+- Sources that can tell whether a device is present call `zeesdr::reportSourceAvailability(sourceName, bool)` in
+  their constructor (it decides the start-up source on a fresh config) and again when they re-scan.
 - Messages are for the user: say what went wrong and what to do ("Recording not found: <path>. Check that the
   file still exists, or pick another one.").
 
