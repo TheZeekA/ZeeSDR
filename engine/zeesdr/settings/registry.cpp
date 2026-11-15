@@ -101,14 +101,18 @@ nlohmann::json describe(const SettingDescriptor& d, const nlohmann::json& value)
 
 void SettingsRegistry::registerOwner(const std::string& owner, std::vector<SettingDescriptor> descs,
                                      ChangeHandler onChange) {
-    std::lock_guard<std::recursive_mutex> lk(mtx_);
-    Owner o;
-    o.handler = std::move(onChange);
-    for (auto& d : descs) {
-        nlohmann::json def = d.defaultValue;
-        o.entries.push_back({std::move(d), std::move(def)});
+    {
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
+        Owner o;
+        o.handler = std::move(onChange);
+        o.applyMutex = std::make_shared<std::recursive_mutex>();
+        for (auto& d : descs) {
+            nlohmann::json def = d.defaultValue;
+            o.entries.push_back({std::move(d), std::move(def)});
+        }
+        owners_[owner] = std::move(o);
     }
-    owners_[owner] = std::move(o);
+    onSchemaChanged.emit(owner);
 }
 
 void SettingsRegistry::unregisterOwner(const std::string& owner) {
@@ -158,29 +162,39 @@ std::optional<nlohmann::json> SettingsRegistry::get(const std::string& owner, co
 }
 
 SetResult SettingsRegistry::set(const std::string& owner, const std::string& key, const nlohmann::json& value) {
-    ChangeHandler handler;
+    std::shared_ptr<std::recursive_mutex> apply;
     {
         std::lock_guard<std::recursive_mutex> lk(mtx_);
         auto it = owners_.find(owner);
         if (it == owners_.end()) return SetResult::UnknownOwner;
-        const Entry* found = nullptr;
-        for (auto& e : it->second.entries)
-            if (e.desc.key == key) { found = &e; break; }
-        if (!found) return SetResult::UnknownKey;
-        SetResult v = validate(found->desc, value);
-        if (v != SetResult::Ok) return v;
-        handler = it->second.handler;
+        apply = it->second.applyMutex;
     }
-    // Handler runs without the lock held.
-    if (handler && !handler(key, value)) return SetResult::Rejected;
     {
-        std::lock_guard<std::recursive_mutex> lk(mtx_);
-        auto it = owners_.find(owner);
-        if (it == owners_.end()) return SetResult::UnknownOwner;
-        bool stored = false;
-        for (auto& e : it->second.entries)
-            if (e.desc.key == key) { e.value = value; stored = true; break; }
-        if (!stored) return SetResult::UnknownKey;
+        // Serialise validate -> handler -> store per owner. The map lock is never held while waiting here.
+        std::lock_guard<std::recursive_mutex> applyLk(*apply);
+        ChangeHandler handler;
+        {
+            std::lock_guard<std::recursive_mutex> lk(mtx_);
+            auto it = owners_.find(owner);
+            if (it == owners_.end()) return SetResult::UnknownOwner;
+            const Entry* found = nullptr;
+            for (auto& e : it->second.entries)
+                if (e.desc.key == key) { found = &e; break; }
+            if (!found) return SetResult::UnknownKey;
+            SetResult v = validate(found->desc, value);
+            if (v != SetResult::Ok) return v;
+            handler = it->second.handler;
+        }
+        if (handler && !handler(key, value)) return SetResult::Rejected;
+        {
+            std::lock_guard<std::recursive_mutex> lk(mtx_);
+            auto it = owners_.find(owner);
+            if (it == owners_.end()) return SetResult::UnknownOwner;
+            bool stored = false;
+            for (auto& e : it->second.entries)
+                if (e.desc.key == key) { e.value = value; stored = true; break; }
+            if (!stored) return SetResult::UnknownKey;
+        }
     }
     onValueChanged.emit({owner, key});
     return SetResult::Ok;

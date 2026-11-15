@@ -25,6 +25,6 @@ TEST(Signal, UnsubscribeDuringEmitIsSafe) {
     s.emit(1);
     int first = calls;
     s.emit(1);
-    EXPECT_GE(first, 1);
+    EXPECT_EQ(first, 2);  // snapshot taken before handlers ran
     EXPECT_EQ(calls, first); // both gone after first emit
 }

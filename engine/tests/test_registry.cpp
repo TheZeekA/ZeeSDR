@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <gtest/gtest.h>
 #include <zeesdr/settings/registry.h>
+#include <atomic>
+#include <future>
+#include <thread>
 
 using namespace zeesdr;
 
@@ -105,4 +108,101 @@ TEST(SettingsRegistry, SetFromModuleDoesNotCallHandler) {
     EXPECT_EQ(reg.get("t", "gain").value(), 7);
     EXPECT_EQ(fired, 1);
     EXPECT_TRUE(rec.calls.empty());
+}
+
+namespace {
+SettingDescriptor simpleDesc(const std::string& key, SettingType t, nlohmann::json def, double mn = 0, double mx = 0) {
+    SettingDescriptor d;
+    d.key = key; d.type = t; d.defaultValue = def; d.min = mn; d.max = mx;
+    d.help.shortText = key;
+    return d;
+}
+}
+
+TEST(SettingsRegistry, Reentrancy_HandlerSetsAnotherKey) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {simpleDesc("a", SettingType::Int, 0), simpleDesc("b", SettingType::Int, 0)},
+                      [&](const std::string& k, const nlohmann::json& v) {
+                          if (k == "a") reg.set("t", "b", v.get<int>() + 1);
+                          return true;
+                      });
+    EXPECT_EQ(reg.set("t", "a", 5), SetResult::Ok);
+    EXPECT_EQ(reg.get("t", "a").value(), 5);
+    EXPECT_EQ(reg.get("t", "b").value(), 6);
+}
+
+TEST(SettingsRegistry, ConcurrentSetSameKey_StoredMatchesLastHandler) {
+    SettingsRegistry reg;
+    std::atomic<int> lastSeen{-1};
+    reg.registerOwner("t", {simpleDesc("n", SettingType::Int, 0)},
+                      [&](const std::string&, const nlohmann::json& v) { lastSeen = v.get<int>(); return true; });
+    auto worker = [&](int base) {
+        for (int i = 0; i < 1000; i++) reg.set("t", "n", base + i);
+    };
+    std::thread a(worker, 0), b(worker, 100000);
+    a.join(); b.join();
+    EXPECT_EQ(reg.get("t", "n").value(), lastSeen.load());
+}
+
+TEST(SettingsRegistry, UnregisterDuringHandler) {
+    SettingsRegistry reg;
+    std::promise<void> entered, release;
+    auto releaseFut = release.get_future().share();
+    reg.registerOwner("t", {simpleDesc("n", SettingType::Int, 0)},
+                      [&](const std::string&, const nlohmann::json&) {
+                          entered.set_value();
+                          releaseFut.wait();
+                          return true;
+                      });
+    SetResult result = SetResult::Ok;
+    std::thread t([&] { result = reg.set("t", "n", 1); });
+    entered.get_future().wait();
+    reg.unregisterOwner("t");
+    release.set_value();
+    t.join();
+    EXPECT_EQ(result, SetResult::UnknownOwner);
+    EXPECT_FALSE(reg.get("t", "n").has_value());
+}
+
+TEST(SettingsRegistry, ReplaceDescriptors_KeepsValidValueResetsInvalid_FiresSchemaChanged) {
+    SettingsRegistry reg; Rec rec;
+    reg.registerOwner("t", {simpleDesc("keep", SettingType::Int, 0, 0, 100), simpleDesc("reset", SettingType::Int, 0, 0, 100)},
+                      recorder(rec));
+    reg.set("t", "keep", 40);
+    reg.set("t", "reset", 90);
+    std::vector<std::string> events;
+    reg.onSchemaChanged.subscribe([&](const std::string& o) { events.push_back(o); });
+    reg.replaceDescriptors("t", {simpleDesc("keep", SettingType::Int, 0, 0, 100), simpleDesc("reset", SettingType::Int, 5, 0, 50)});
+    EXPECT_EQ(reg.get("t", "keep").value(), 40);
+    EXPECT_EQ(reg.get("t", "reset").value(), 5);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0], "t");
+}
+
+TEST(SettingsRegistry, ReRegisterFiresSchemaChanged) {
+    SettingsRegistry reg; Rec rec;
+    int n = 0;
+    reg.onSchemaChanged.subscribe([&](const std::string&) { ++n; });
+    reg.registerOwner("t", {gainDesc()}, recorder(rec));
+    reg.registerOwner("t", {gainDesc()}, recorder(rec));
+    EXPECT_EQ(n, 2);
+}
+
+TEST(SettingsRegistry, PositiveTypeCases) {
+    SettingsRegistry reg; Rec rec;
+    reg.registerOwner("t", {simpleDesc("i", SettingType::Int, 0, 0, 10), simpleDesc("b", SettingType::Bool, false),
+                            simpleDesc("c", SettingType::Color, "#000000"),
+                            simpleDesc("f", SettingType::Frequency, 100000000, 0, 2e9)},
+                      recorder(rec));
+    EXPECT_EQ(reg.set("t", "i", 7), SetResult::Ok);
+    EXPECT_EQ(reg.set("t", "i", 7.5), SetResult::TypeMismatch);
+    EXPECT_EQ(reg.set("t", "b", true), SetResult::Ok);
+    EXPECT_EQ(reg.set("t", "b", 1), SetResult::TypeMismatch);
+    EXPECT_EQ(reg.set("t", "c", "#1A2b3C"), SetResult::Ok);
+    EXPECT_EQ(reg.set("t", "c", "red"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "f", 99500000.5), SetResult::TypeMismatch);
+    EXPECT_EQ(reg.set("t", "f", 101000000.0), SetResult::Ok);
+    EXPECT_EQ(reg.get("t", "i").value(), 7);
+    EXPECT_EQ(reg.get("t", "b").value(), true);
+    EXPECT_EQ(reg.get("t", "c").value(), "#1A2b3C");
 }

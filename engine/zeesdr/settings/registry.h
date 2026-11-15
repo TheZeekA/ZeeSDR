@@ -2,6 +2,7 @@
 #pragma once
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -15,6 +16,19 @@ namespace zeesdr {
 
 enum class SetResult { Ok, UnknownOwner, UnknownKey, TypeMismatch, OutOfRange, Rejected };
 
+// Threading and semantics:
+//  - set() is serialised per owner (validate -> handler -> store) by a per-owner recursive applyMutex, so concurrent
+//    set() calls cannot interleave handler/store order; a handler may call set() on the same owner from its thread.
+//    The registry map lock is never held while the handler runs or while waiting for applyMutex.
+//  - During the handler, get() still returns the OLD value; the value is stored only if the handler returns true.
+//  - onValueChanged is emitted after all locks are released. Handler captured state must outlive unregisterOwner,
+//    because a set() already inside the handler keeps running after the owner is removed; such a set() then returns
+//    UnknownOwner (the new value is not stored). A set() starting after unregisterOwner returns UnknownOwner.
+//  - setFromModule() represents the module's own authoritative state: it does NOT take applyMutex (module worker
+//    threads must never block on a UI handler), does NOT validate, and does not call the handler. Unknown owner/key
+//    is silently ignored. It stores under the map lock only, then emits onValueChanged.
+//  - Numeric types: min == max means unbounded.
+//  - registerOwner (including re-registering an existing owner, which replaces it) emits onSchemaChanged.
 class SettingsRegistry {
 public:
     using ChangeHandler = std::function<bool(const std::string& key, const nlohmann::json& value)>;  // false = Rejected
@@ -41,6 +55,7 @@ private:
     struct Owner {
         std::vector<Entry> entries;
         ChangeHandler handler;
+        std::shared_ptr<std::recursive_mutex> applyMutex;  // outlives unregisterOwner
     };
     mutable std::recursive_mutex mtx_;
     std::map<std::string, Owner> owners_;
