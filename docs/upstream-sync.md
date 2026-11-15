@@ -35,6 +35,8 @@ Then update the pinned commit above and resolve conflicts against the table belo
 | `core/src/signal_path/sink.cpp` | Remove ImGui includes, `showVolumeSlider()`, `showMenu()`. `registerStream`/`unregisterStream`/`loadStreamConfig` call `zeesdr::core_settings` so volume/mute are registry settings of owner `core` (`stream.<name>.volume`, `stream.<name>.muted`). | Headless core (Task 6). |
 | `core/src/signal_path/source.cpp` | Remove `#include <server.h>` (pulls in SmGui) and the `core::args["server"]` branch in `selectSource`; always feeds `sigpath::iqFrontEnd`. | Server mode not built this phase (returns in Phase 3). |
 | `core/src/signal_path/iq_frontend.cpp` | Remove `gui/gui.h` include and the `gui::waterfall.setRawFFTSize()` call in `updateFFTPath()`. | Headless core; FFT consumers are wired in Task 7. |
+| `core/src/config.cpp` | `ConfigManager` treats its `std::string` path as UTF-8: `setPath`/`load`/`save` convert through `std::filesystem::path(std::u8string)` (helpers `zsdrPath`/`zsdrUtf8`) instead of the narrow `std::filesystem`/`fstream` overloads. `config.h` unchanged. | Task 8: non-ASCII config directory (e.g. a non-ASCII Windows user name). The narrow overloads use the ANSI code page, so neither the core config nor any module config under `core::args["root"]` could be written. |
+| `core/src/module.cpp` | `loadModule` converts its UTF-8 `path` to `std::filesystem::path` and uses `LoadLibraryW` instead of `LoadLibraryA`. | Task 8: non-ASCII modules directory. |
 
 Not modified, but not built by ZeeSDR: `core/src/core.cpp` (`sdrpp_main`, GUI start-up; globals redefined in
 `engine/zeesdr/core_globals.cpp`, config defaults/migration ported to `engine/zeesdr/engine.cpp`),
@@ -53,6 +55,12 @@ defined in `engine/zeesdr/CMakeLists.txt` instead, so `sdrpp_module.cmake` needs
 - `zeesdr_support` (settings registry, visibleWhen, lint) is an OBJECT library compiled into `zeesdr_core.dll`;
   `ZEESDR_API` (`engine/zeesdr/api.h`) exports ZeeSDR classes. Upstream globals keep using `SDRPP_EXPORT` and
   `WINDOWS_EXPORT_ALL_SYMBOLS` stays on for module linkage.
+- Paths (Task 8): every `std::string` path in the engine is UTF-8 (`core::args["root"]`, config paths, module
+  paths, `conf["modulesDirectory"]`). Ported modules that open files from a `std::string` (file source, recorder,
+  ...) must convert with `std::filesystem::path(std::u8string(s.begin(), s.end()))`, never the narrow overloads.
+- Source start failures (Task 8): upstream sources log and return from their start handler. Ported sources call
+  `zeesdr::reportSourceStartFailed(name, message)` (`engine/zeesdr/engine.h`) there instead, so `zse_start`
+  returns `ZSE_ERR_DEVICE`; runtime faults use `zeesdr::events().emit(ZSE_EVT_DEVICE_LOST / ZSE_EVT_OVERLOAD, ...)`.
 - When modules are ported: `ImGui::WaterfallVFO::REF_*` constants and `gui::waterfall` view centre/bandwidth have
   no header any more. Map `REF_LOWER/REF_CENTER/REF_UPPER` 1:1 to `zeesdr::VfoRef::Lower/Center/Upper`
   (`engine/zeesdr/view/vfo_registry.h`, same numbers 0/1/2, also used by `VfoState::reference`) and use
