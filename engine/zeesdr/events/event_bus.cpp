@@ -5,21 +5,89 @@
 
 namespace zeesdr {
 
-void EventBus::emit(zse_event_type type, const std::string& owner, const std::string& payloadJson) {
-    {
-        std::lock_guard<std::mutex> lk(mtx_);
-        if (!running_ || cb_ == nullptr) return;
-        if (queue_.size() >= kMaxQueued) {
-            if (!overflowWarned_) {
-                overflowWarned_ = true;
-                flog::warn("Event queue full ({0} events), dropping events until the callback catches up", queue_.size());
-            }
-            return;
+namespace {
+
+// s with every byte that does not start a well-formed UTF-8 sequence (RFC 3629: no overlongs, surrogates or code
+// points above U+10FFFF) replaced by U+FFFD. Returns s unchanged (no copy work beyond the scan) when it is valid.
+std::string sanitizeUtf8(const std::string& s) {
+    std::string out;
+    bool changed = false;
+    size_t i = 0;
+    while (i < s.size()) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t len = 0;
+        unsigned char lo = 0x80, hi = 0xBF;  // allowed range of the second byte
+        if (c < 0x80) len = 1;
+        else if (c >= 0xC2 && c <= 0xDF) len = 2;
+        else if (c >= 0xE0 && c <= 0xEF) {
+            len = 3;
+            if (c == 0xE0) lo = 0xA0;
+            if (c == 0xED) hi = 0x9F;
         }
-        overflowWarned_ = false;
-        queue_.push_back({type, owner, payloadJson});
+        else if (c >= 0xF0 && c <= 0xF4) {
+            len = 4;
+            if (c == 0xF0) lo = 0x90;
+            if (c == 0xF4) hi = 0x8F;
+        }
+        bool ok = len != 0 && i + len <= s.size();
+        for (size_t k = 1; ok && k < len; k++) {
+            const unsigned char b = static_cast<unsigned char>(s[i + k]);
+            ok = k == 1 ? (b >= lo && b <= hi) : (b >> 6) == 0x2;
+        }
+        if (!ok) {
+            if (!changed) out.assign(s, 0, i);
+            changed = true;
+            out += "\xEF\xBF\xBD";
+            i += 1;
+            continue;
+        }
+        if (changed) out.append(s, i, len);
+        i += len;
     }
-    cv_.notify_one();
+    return changed ? out : s;
+}
+
+}  // namespace
+
+void EventBus::emit(zse_event_type type, const std::string& owner, const std::string& payloadJson) {
+    try {
+        Event ev{type, sanitizeUtf8(owner), sanitizeUtf8(payloadJson)};
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            if (!running_ || cb_ == nullptr) return;
+            if (queue_.size() >= kMaxQueued) {
+                if (!overflowWarned_) {
+                    overflowWarned_ = true;
+                    flog::warn("Event queue full ({0} events), dropping events until the callback catches up", queue_.size());
+                }
+                return;
+            }
+            overflowWarned_ = false;
+            queue_.push_back(std::move(ev));
+        }
+        cv_.notify_one();
+    }
+    catch (...) {
+        flog::error("EventBus::emit: could not queue event {0}", (int)type);
+    }
+}
+
+void EventBus::emit(zse_event_type type, const std::string& owner, const char* payloadJson) {
+    try {
+        emit(type, owner, std::string(payloadJson ? payloadJson : "{}"));
+    }
+    catch (...) {
+        flog::error("EventBus::emit: could not queue event {0}", (int)type);
+    }
+}
+
+void EventBus::emit(zse_event_type type, const std::string& owner, const nlohmann::json& payload) {
+    try {
+        emit(type, owner, payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+    }
+    catch (...) {
+        flog::error("EventBus::emit: could not serialise event {0}", (int)type);
+    }
 }
 
 void EventBus::setCallback(zse_event_cb cb, void* user) {

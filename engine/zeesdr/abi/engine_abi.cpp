@@ -430,6 +430,8 @@ zse_status zse_tune(double hz) {
         switch (Engine::tune(hz)) {
             case Engine::OK: return ok();
             case Engine::ERR_INVALID_ARG: return fail(ZSE_ERR_INVALID_ARG, "zse_tune: frequency must be a finite number >= 0 Hz");
+            case Engine::ERR_CENTER_LOCKED:
+                return fail(ZSE_ERR_REJECTED, "the selected source plays at a fixed centre frequency (" + quoted(Engine::selectedSource()) + "); select another source to tune");
             default: return fail(ZSE_ERR_INTERNAL, "zse_tune failed");
         }
     });

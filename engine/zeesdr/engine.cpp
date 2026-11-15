@@ -396,7 +396,8 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     // Upstream only offers powers of two up to 64 (anything else falls back to none)
     bool validDecim = decimation >= 1 && decimation <= 64 && (decimation & (decimation - 1)) == 0;
     sigpath::iqFrontEnd.setDecimation(validDecim ? decimation : 1);
-    sigpath::sourceManager.tune(frequency);
+    // A source with a fixed centre (file source) has tuned itself on selection; retuning would mislabel the view
+    if (!vfos().centerFrequencyLocked.load()) { sigpath::sourceManager.tune(frequency); }
 
     flog::info("Ready.");
     lk.unlock();
@@ -518,6 +519,7 @@ int Engine::stopSource() {
 int Engine::tune(double hz) {
     if (!engineRunning()) { return ERR_NOT_RUNNING; }
     if (!std::isfinite(hz) || hz < 0) { return ERR_INVALID_ARG; }
+    if (vfos().centerFrequencyLocked.load()) { return ERR_CENTER_LOCKED; }
     if (selectedSource().empty()) {
         vfos().viewCenterHz.store(hz);  // the source is tuned to conf["frequency"] when the engine next starts
     }

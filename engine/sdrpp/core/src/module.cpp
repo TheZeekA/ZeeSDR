@@ -23,7 +23,9 @@ ModuleManager::Module_t ModuleManager::loadModule(std::string path) {
 #ifdef _WIN32
     // ZeeSDR: search the module's own directory for its dependency DLLs (librtlsdr, libusb, ...), then the default
     // safe directories. LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR requires an absolute path.
-    mod.handle = LoadLibraryExW(std::filesystem::absolute(fsPath).c_str(), NULL,
+    // make_preferred: with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR a forward slash fails with ERROR_INVALID_PARAMETER (87).
+    // absolute() (GetFullPathNameW) already normalises separators on MSVC; this makes it explicit.
+    mod.handle = LoadLibraryExW(std::filesystem::absolute(fsPath).make_preferred().c_str(), NULL,
                                 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (mod.handle == NULL) {
         flog::error("Couldn't load {0}. Error code: {1}", path, (int)GetLastError());

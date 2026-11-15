@@ -3,6 +3,7 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include <filesystem>
 #include <fstream>
 
 #define WAV_SIGNATURE       "RIFF"
@@ -13,8 +14,9 @@
 
 class WavReader {
 public:
-    WavReader(std::string path) {
-        file = std::ifstream(path.c_str(), std::ios::binary);
+    // ZeeSDR: std::filesystem::path instead of std::string (a narrow path is opened in the ANSI code page)
+    WavReader(const std::filesystem::path& path) {
+        file = std::ifstream(path, std::ios::binary);
         file.read((char*)&hdr, sizeof(WavHeader_t));
         valid = false;
         if (memcmp(hdr.signature, "RIFF", 4) != 0) { return; }
