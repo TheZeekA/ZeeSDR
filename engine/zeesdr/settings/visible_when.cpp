@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
+#include <charconv>
 
 namespace zeesdr {
 
@@ -11,10 +11,11 @@ using nlohmann::json;
 
 struct VisibleWhen::Node {
     enum class Kind { Or, And, Not, Ident, Literal, Cmp, Group } kind{};
-    std::shared_ptr<const Node> a, b;  // children (Or/And: a,b; Not/Group: a; Cmp: a=operand, b=literal)
-    std::string ident;                 // Ident
-    json literal;                      // Literal
-    bool negate = false;               // Cmp: true for '!='
+    std::shared_ptr<const Node> a, b;               // Not/Group: a; Cmp: a=identifier, b=literal
+    std::vector<std::shared_ptr<const Node>> kids;  // Or/And: flat n-ary operands (keeps trees shallow)
+    std::string ident;                              // Ident
+    json literal;                                   // Literal
+    bool negate = false;                            // Cmp: true for '!='
 };
 
 namespace {
@@ -29,6 +30,7 @@ bool truthy(const json& v) {
 }
 
 bool jsonEquals(const json& l, const json& r) {
+    if (l.is_number_integer() && r.is_number_integer()) return l == r;  // exact integer comparison
     if (l.is_number() && r.is_number()) return l.get<double>() == r.get<double>();
     if (l.type() != r.type()) return false;
     return l == r;
@@ -37,18 +39,18 @@ bool jsonEquals(const json& l, const json& r) {
 // Evaluates to a json value; nullopt means unknown identifier.
 std::optional<json> eval(const Node& n, const VisibleWhenContext& ctx) {
     switch (n.kind) {
-    case Node::Kind::Or: {
-        auto l = eval(*n.a, ctx);
-        if (l && truthy(*l)) return json(true);
-        auto r = eval(*n.b, ctx);
-        return json(r && truthy(*r));
-    }
-    case Node::Kind::And: {
-        auto l = eval(*n.a, ctx);
-        if (!l || !truthy(*l)) return json(false);
-        auto r = eval(*n.b, ctx);
-        return json(r && truthy(*r));
-    }
+    case Node::Kind::Or:
+        for (const auto& k : n.kids) {
+            auto v = eval(*k, ctx);
+            if (v && truthy(*v)) return json(true);
+        }
+        return json(false);
+    case Node::Kind::And:
+        for (const auto& k : n.kids) {
+            auto v = eval(*k, ctx);
+            if (!v || !truthy(*v)) return json(false);
+        }
+        return json(true);
     case Node::Kind::Not: {
         auto v = eval(*n.a, ctx);
         return json(!(v && truthy(*v)));
@@ -77,9 +79,13 @@ struct ParseError {
 
 class Parser {
 public:
+    static constexpr size_t kMaxLength = 4096;
+    static constexpr int kMaxDepth = 64;
+
     explicit Parser(std::string_view s) : s_(s) {}
 
     NodeP parseAll() {
+        if (s_.size() > kMaxLength) fail("expression too long", 0);
         skipWs();
         if (pos_ >= s_.size()) return nullptr;
         auto n = parseOr();
@@ -92,8 +98,20 @@ public:
 private:
     std::string_view s_;
     size_t pos_ = 0;
+    int depth_ = 0;
 
-    [[noreturn]] void fail(const std::string& m) { throw ParseError{"col " + std::to_string(pos_ + 1) + ": " + m}; }
+    struct DepthGuard {
+        Parser& p;
+        explicit DepthGuard(Parser& pp) : p(pp) {
+            if (++p.depth_ > kMaxDepth) p.fail("expression too deeply nested");
+        }
+        ~DepthGuard() { --p.depth_; }
+    };
+
+    [[noreturn]] void fail(const std::string& m) { fail(m, pos_); }
+    [[noreturn]] void fail(const std::string& m, size_t at) {
+        throw ParseError{"col " + std::to_string(at + 1) + ": " + m};
+    }
     void skipWs() {
         while (pos_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[pos_]))) pos_++;
     }
@@ -114,18 +132,27 @@ private:
     }
 
     NodeP parseOr() {
-        NodeP l = parseAnd();
-        while (eat("||")) l = mk(Node::Kind::Or, l, parseAnd());
-        return l;
+        NodeP first = parseAnd();
+        if (!eat("||")) return first;
+        auto n = mk(Node::Kind::Or);
+        n->kids.push_back(first);
+        do n->kids.push_back(parseAnd());
+        while (eat("||"));
+        return n;
     }
     NodeP parseAnd() {
-        NodeP l = parseUnary();
-        while (eat("&&")) l = mk(Node::Kind::And, l, parseUnary());
-        return l;
+        NodeP first = parseUnary();
+        if (!eat("&&")) return first;
+        auto n = mk(Node::Kind::And);
+        n->kids.push_back(first);
+        do n->kids.push_back(parseUnary());
+        while (eat("&&"));
+        return n;
     }
     NodeP parseUnary() {
         skipWs();
         if (pos_ < s_.size() && s_[pos_] == '!') {
+            DepthGuard g(*this);
             pos_++;
             return mk(Node::Kind::Not, parseUnary());
         }
@@ -133,6 +160,10 @@ private:
     }
     NodeP parseCmp() {
         NodeP atom = parseAtom();
+        skipWs();
+        // Design choice: only a plain identifier may be compared; "(x) == 1" is rejected.
+        if (atom->kind == Node::Kind::Group && (s_.substr(pos_, 2) == "==" || s_.substr(pos_, 2) == "!="))
+            fail("left side of a comparison must be an identifier");
         bool neg = false;
         if (eat("==")) neg = false;
         else if (eat("!=")) neg = true;
@@ -148,6 +179,7 @@ private:
         skipWs();
         if (pos_ >= s_.size()) fail("expected identifier or '('");
         if (s_[pos_] == '(') {
+            DepthGuard g(*this);
             pos_++;
             NodeP inner = parseOr();
             if (!eat(")")) fail("expected ')'");
@@ -186,13 +218,27 @@ private:
             size_t digits = 0;
             while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) pos_++, digits++;
             if (!digits) fail("expected digits");
+            bool frac = false;
             if (pos_ < s_.size() && s_[pos_] == '.') {
+                frac = true;
                 pos_++;
-                size_t frac = 0;
-                while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) pos_++, frac++;
-                if (!frac) fail("expected digits after '.'");
+                size_t fd = 0;
+                while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) pos_++, fd++;
+                if (!fd) fail("expected digits after '.'");
             }
-            lit->literal = std::strtod(std::string(s_.substr(start, pos_ - start)).c_str(), nullptr);
+            const char* b = s_.data() + start;
+            const char* e = s_.data() + pos_;
+            if (!frac) {
+                long long iv = 0;
+                auto r = std::from_chars(b, e, iv);
+                if (r.ec != std::errc() || r.ptr != e) fail("number out of range", start);
+                lit->literal = iv;
+            } else {
+                double dv = 0;
+                auto r = std::from_chars(b, e, dv);
+                if (r.ec != std::errc() || r.ptr != e) fail("number out of range", start);
+                lit->literal = dv;
+            }
         } else if (s_.substr(pos_, 4) == "true" && (pos_ + 4 >= s_.size() || !identCont(s_[pos_ + 4]))) {
             pos_ += 4;
             lit->literal = true;

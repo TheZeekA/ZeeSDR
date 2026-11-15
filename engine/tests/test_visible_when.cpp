@@ -88,3 +88,35 @@ TEST(VisibleWhen, LiteralsAndComparison) {
     EXPECT_FALSE(mustParse("bw == '15000'").evaluate(c));  // mismatched types: not equal
     EXPECT_TRUE(mustParse("bw != '15000'").evaluate(c));
 }
+
+TEST(VisibleWhen, DeepNegation) {
+    EXPECT_NE(parseError(std::string(10000, '!') + "a").find("col "), std::string::npos);
+    EXPECT_TRUE(std::holds_alternative<VisibleWhen>(VisibleWhen::parse(std::string(60, '!') + "a")));
+}
+TEST(VisibleWhen, DeepParens) {
+    EXPECT_NE(parseError(std::string(10000, '(')).find("col "), std::string::npos);
+    EXPECT_NE(parseError(std::string(100, '(') + "a" + std::string(100, ')')).find("deeply nested"), std::string::npos);
+}
+TEST(VisibleWhen, LongFlatChain) {
+    std::string e = "a";
+    while (e.size() + 3 <= 4000) e += "||a";
+    auto v = mustParse(e);
+    EXPECT_TRUE(v.evaluate(ctxOf({{"a", true}})));
+    EXPECT_FALSE(v.evaluate(ctxOf({{"a", false}})));
+    std::string f = "a";
+    while (f.size() + 3 <= 4000) f += "&&a";
+    EXPECT_TRUE(mustParse(f).evaluate(ctxOf({{"a", true}})));
+}
+TEST(VisibleWhen, TooLong) {
+    std::string e = "a";
+    while (e.size() <= 4096) e += "||a";
+    EXPECT_EQ(parseError(e), "col 1: expression too long");
+}
+TEST(VisibleWhen, GroupOnLeftOfComparisonRejected) {
+    EXPECT_NE(parseError("(a) == 1").find("col 5"), std::string::npos);
+}
+TEST(VisibleWhen, IntegerExactness) {
+    auto c = ctxOf({{"big", 9007199254740993LL}});
+    EXPECT_TRUE(mustParse("big == 9007199254740993").evaluate(c));
+    EXPECT_FALSE(mustParse("big == 9007199254740992").evaluate(c));
+}
