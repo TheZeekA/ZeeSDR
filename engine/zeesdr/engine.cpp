@@ -84,11 +84,13 @@ FftFeed fftFeed;
 // ---- Per-VFO signal meter (telemetry "signalDbfs" / "snrDb", owner = VFO name) ----
 // The FFT thread measures every VFO on the frame it just wrote, at most every kMeterInterval, and publishes the values
 // rounded to 0.1 (equal values then dedupe in Telemetry). meterMtx is held by the FFT thread for the whole measure +
-// publish step and by every path that nulls or clears VFO meters (clearVfoMeters, the VFO removal handler), so no
+// publish step and by every path that nulls or clears VFO meters (clearVfoTelemetry, the VFO removal handler), so no
 // value can be published after the null that a stop or removal just published. meterActive (guarded by meterMtx) is
-// set by Engine::startSource before the source starts and cleared by clearVfoMeters.
-// Lock order: meterMtx -> VfoRegistry lock (list/get, released before publishing) / Telemetry lock -> EventBus lock.
-// Nothing that holds one of those ever takes meterMtx, and the FFT thread never takes an API lock (engineMtx,
+// set by Engine::startSource before the source starts and cleared by clearVfoTelemetry. Module DSP threads publish
+// their readouts through publishIfStreaming (try-locks meterMtx, publishes only while meterActive).
+// Lock order: [module lock, e.g. the radio's telemetryMtx] -> meterMtx -> VfoRegistry lock (list/get, released before
+// publishing) / Telemetry lock -> EventBus lock. Nothing that holds one of those ever takes meterMtx (or a module
+// lock), meterMtx is never held while a thread is joined, and the FFT thread never takes an API lock (engineMtx,
 // apiMutex, sourceMtx, config lock), so the meter cannot block the API and the API never waits on the meter for long.
 constexpr auto kMeterInterval = std::chrono::milliseconds(100);
 constexpr const char* kSignalKey = "signalDbfs";
@@ -115,20 +117,20 @@ void publishMeters(const float* frame, uint32_t bins, double spanHz) {
     }
 }
 
-// Stops metering and publishes null (unthrottled) for both meter keys of every VFO. Called on every SOURCE_STOPPED
-// (emitSourceStopped, before the event) and after a failed start.
-void clearVfoMeters() {
+// Stops metering and clears the telemetry of every VFO owner (null, unthrottled, for every key: the engine's meter keys
+// and the readouts a module publishes under its VFO's name, such as the radio's squelchOpen/rdsPS). Called on every
+// SOURCE_STOPPED (emitSourceStopped, before the event) and after a failed start. Module readouts go through
+// publishIfStreaming, which takes meterMtx and checks meterActive, so a late DSP block cannot republish after this.
+void clearVfoTelemetry() {
     {
         std::lock_guard<std::mutex> lk(meterMtx);
         meterActive = false;
-        for (const VfoState& v : vfos().list()) {
-            telemetry().publishNow(v.name, kSignalKey, nullptr);
-            telemetry().publishNow(v.name, kSnrKey, nullptr);
-        }
+        for (const VfoState& v : vfos().list()) { telemetry().clearOwner(v.name); }
     }
-    // publishNow only queues if another thread (the flusher, a module) is delivering at the moment: wait until the
-    // nulls are in the event queue, so they precede the caller's SOURCE_STOPPED. Waited for after meterMtx is released;
-    // the other deliverer's sink is EventBus::emit, which never blocks (it drops on overflow), so this always ends.
+    // clearOwner queues its nulls in the Telemetry outbox and only delivers them itself if no other thread (the
+    // flusher, a module) is delivering at the moment: wait until they are in the event queue, so they precede the
+    // caller's SOURCE_STOPPED. Waited for after meterMtx is released; the other deliverer's sink is EventBus::emit,
+    // which never blocks (it drops on overflow), so this always ends.
     telemetry().waitDelivered();
 }
 
@@ -219,10 +221,10 @@ bool startFailed = false;
 std::string startFailMessage;
 
 // Every ZSE_EVT_SOURCE_STOPPED goes through here: {} for a stop, {"reason": reason} otherwise ("lost").
-// The VFO meters are nulled first (P10), so every stop reason (user stop, device lost, unregister, shutdown) clears them
-// and the UI sees the nulls before SOURCE_STOPPED.
+// The VFO owners' telemetry is cleared first (P10), so every stop reason (user stop, device lost, unregister,
+// shutdown) clears it and the UI sees the nulls before SOURCE_STOPPED.
 void emitSourceStopped(const std::string& name, const char* reason = nullptr) {
-    clearVfoMeters();
+    clearVfoTelemetry();
     if (reason != nullptr) {
         events().emit(ZSE_EVT_SOURCE_STOPPED, name, nlohmann::json{{"reason", reason}});
     }
@@ -253,6 +255,13 @@ void onSourceUnregister(std::string name, void*) {
 EventHandler<std::string> sourceUnregisterHandler(onSourceUnregister, nullptr);
 
 }  // namespace
+
+bool publishIfStreaming(const std::function<void()>& fn) {
+    std::unique_lock<std::mutex> lk(meterMtx, std::try_to_lock);
+    if (!lk.owns_lock() || !meterActive) { return false; }
+    fn();
+    return true;
+}
 
 bool detail::engineRunning() {
     std::lock_guard<std::mutex> lk(engineMtx);
@@ -933,7 +942,7 @@ int Engine::startSource(std::string& error) {
         sourceIsRunning = !failed;
     }
     if (failed) {
-        clearVfoMeters();  // no SOURCE_STOPPED for a start that failed; drop anything metered meanwhile
+        clearVfoTelemetry();  // no SOURCE_STOPPED for a start that failed; drop anything metered meanwhile
         return ERR_SOURCE_FAILED;
     }
     events().emit(ZSE_EVT_SOURCE_STARTED, name, "{}");
