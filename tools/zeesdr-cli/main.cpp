@@ -294,7 +294,7 @@ const char* kHelp =
     "                       core.stream.Radio.sink=\"Audio\" works). The value is JSON: quote strings.\n"
     "  --telemetry          also print TELEMETRY events (per-VFO signal/SNR meters; hidden by default)\n"
     "  --dump-schema        print the owners and every schema as JSON and exit\n"
-    "  --config DIR        config directory (default %APPDATA%\\ZeeSDR)\n"
+    "  --config DIR         config directory (default %APPDATA%\\ZeeSDR)\n"
     "  --modules DIR        module DLL directory (default <exe dir>\\modules)\n"
     "  --help               this text\n"
     "\n"

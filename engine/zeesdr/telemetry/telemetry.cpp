@@ -41,8 +41,13 @@ void Telemetry::stopFlusher() {
     pumpImpl(true);
     // A delivery another thread started may still hold outbox entries: wait until it has handed them all over, so
     // every value reaches the sink before the caller goes on (Engine::shutdown then drains the event queue).
+    waitDelivered();
+}
+
+void Telemetry::waitDelivered() {
     std::unique_lock<std::mutex> lk(mtx_);
-    deliveredCv_.wait(lk, [this] { return !delivering_ && outbox_.empty(); });
+    const uint64_t target = queued_;  // only what was queued so far: a steady stream of new values cannot starve us
+    deliveredCv_.wait(lk, [&] { return delivered_ >= target; });
 }
 
 void Telemetry::emitLocked(const std::string& owner, const std::string& key, Entry& e, nlohmann::json value,
@@ -52,6 +57,7 @@ void Telemetry::emitLocked(const std::string& owner, const std::string& key, Ent
     e.hasPending = false;
     e.pending = nullptr;
     outbox_.push_back({owner, key, std::move(value)});
+    ++queued_;
 }
 
 void Telemetry::publishImpl(const std::string& owner, const std::string& key, nlohmann::json value, bool now) {
@@ -119,7 +125,10 @@ void Telemetry::clearOwner(const std::string& owner) {
         auto oit = owners_.find(owner);
         if (oit == owners_.end()) { return; }
         for (const auto& [key, e] : oit->second) {
-            if (!e.lastEmitted.is_null()) { outbox_.push_back({owner, key, nullptr}); }
+            if (!e.lastEmitted.is_null()) {
+                outbox_.push_back({owner, key, nullptr});
+                ++queued_;
+            }
         }
         owners_.erase(oit);
     }
@@ -162,10 +171,10 @@ void Telemetry::deliver() {
             flog::error("Telemetry sink failed for {0}/{1}", o.owner, o.key);
         }
         lk.lock();
+        ++delivered_;  // in queue order, so delivered_ >= n means the first n queued values reached the sink
+        deliveredCv_.notify_all();
     }
     delivering_ = false;
-    lk.unlock();
-    deliveredCv_.notify_all();
 }
 
 Telemetry& telemetry() {

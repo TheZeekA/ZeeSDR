@@ -2,6 +2,7 @@
 #pragma once
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
@@ -56,6 +57,12 @@ public:
     // Engine::shutdown calls it before the event dispatcher drains. Must not be called from the sink.
     void stopFlusher();
 
+    // Returns once every value queued before the call has been handed to the sink, also when another thread is the
+    // active deliverer (whose deliver() call is the one that makes the sink calls). Used after publishNow() when the
+    // values must be in the event queue before the caller emits its own event (null meters before SOURCE_STOPPED).
+    // Must not be called from the sink (it would wait for itself).
+    void waitDelivered();
+
 private:
     struct Entry {
         nlohmann::json current;       // latest published value (snapshot)
@@ -80,11 +87,12 @@ private:
     Clock clock_;
     std::chrono::milliseconds minInterval_;
 
-    mutable std::mutex mtx_;  // guards owners_, outbox_, delivering_
+    mutable std::mutex mtx_;  // guards owners_, outbox_, delivering_, queued_, delivered_
     std::map<std::string, std::map<std::string, Entry>> owners_;
     std::deque<Out> outbox_;
     bool delivering_ = false;
-    std::condition_variable deliveredCv_;  // delivering_ cleared (with mtx_)
+    uint64_t queued_ = 0, delivered_ = 0;  // values ever put in outbox_ / handed to the sink (in queue order)
+    std::condition_variable deliveredCv_;  // delivered_ advanced (with mtx_)
 
     std::mutex threadMtx_;  // serialises stopThread (join); guards stop_ for cv_
     std::condition_variable cv_;
@@ -96,6 +104,9 @@ private:
 // thread is ever joined from DllMain). Sink: ZSE_EVT_TELEMETRY, owner = owner,
 // payload {"owner": .., "key": .., "value": ..}. Engine::shutdown calls stopFlusher(); the engine is one-shot per
 // process, so the flusher is never restarted.
+// Reserved keys: under an owner named after a VFO, "signalDbfs" and "snrDb" belong to the engine's per-VFO signal
+// meter (published from the FFT thread, nulled when the source stops). Modules must not publish these keys: the engine
+// would overwrite their values and null them on every stop.
 ZEESDR_API Telemetry& telemetry();
 
 }  // namespace zeesdr

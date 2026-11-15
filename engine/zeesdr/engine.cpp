@@ -118,12 +118,18 @@ void publishMeters(const float* frame, uint32_t bins, double spanHz) {
 // Stops metering and publishes null (unthrottled) for both meter keys of every VFO. Called on every SOURCE_STOPPED
 // (emitSourceStopped, before the event) and after a failed start.
 void clearVfoMeters() {
-    std::lock_guard<std::mutex> lk(meterMtx);
-    meterActive = false;
-    for (const VfoState& v : vfos().list()) {
-        telemetry().publishNow(v.name, kSignalKey, nullptr);
-        telemetry().publishNow(v.name, kSnrKey, nullptr);
+    {
+        std::lock_guard<std::mutex> lk(meterMtx);
+        meterActive = false;
+        for (const VfoState& v : vfos().list()) {
+            telemetry().publishNow(v.name, kSignalKey, nullptr);
+            telemetry().publishNow(v.name, kSnrKey, nullptr);
+        }
     }
+    // publishNow only queues if another thread (the flusher, a module) is delivering at the moment: wait until the
+    // nulls are in the event queue, so they precede the caller's SOURCE_STOPPED. Waited for after meterMtx is released;
+    // the other deliverer's sink is EventBus::emit, which never blocks (it drops on overflow), so this always ends.
+    telemetry().waitDelivered();
 }
 
 float* acquireFFTBuffer(void* ctx) {
@@ -696,6 +702,7 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     // the VFO before its removal has published before the clear; get() re-checks that it was not added again since.
     vfoMeterSub = vfos().onChanged.subscribe([](const std::string& name) {
         try {
+            if (vfos().get(name)) { return; }  // not a removal (offset/bandwidth/selection change): skip meterMtx
             std::lock_guard<std::mutex> lk(meterMtx);
             if (!vfos().get(name)) { telemetry().clearOwner(name); }
         }
