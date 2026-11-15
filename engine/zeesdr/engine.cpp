@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <cctype>
 #include <cmath>
@@ -213,6 +214,10 @@ bool sourceIsRunning = false;
 uint64_t sourceRunId = 0;
 bool sourceStarting = false;
 uint64_t lostReportedRun = 0;  // run whose loss was already reported (runs start at 1)
+// A loss reported while sourceStarting (from inside the start handler, or by a worker it spawned before the start
+// returned): its DEVICE_LOST payload, held back until Engine::startSource knows the outcome. Emitted after
+// SOURCE_STARTED (and the stop task posted then) if the start succeeded, dropped if it failed.
+std::optional<nlohmann::json> pendingLostPayload;
 
 // reportSourceStartFailed() capture, armed only while Engine::startSource runs the source's start handler.
 std::mutex startFailMtx;
@@ -917,6 +922,7 @@ int Engine::startSource(std::string& error) {
         name = selectedSourceName;
         ++sourceRunId;          // a new run: device-lost reports for older runs are stale from here on
         sourceStarting = true;  // a worker spawned by the start handler may report a loss before we return
+        pendingLostPayload.reset();
     }
     {
         std::lock_guard<std::mutex> lk(startFailMtx);
@@ -936,16 +942,31 @@ int Engine::startSource(std::string& error) {
         failed = startFailed;
         error = startFailMessage;
     }
+    std::optional<nlohmann::json> lostWhileStarting;
+    uint64_t run;
     {
+        // A loss report made during the start is in pendingLostPayload (taken here). SOURCE_STARTED and that held-back
+        // DEVICE_LOST are queued under sourceMtx, so a report made after this block (which sees !sourceStarting and
+        // emits directly, and lostReportedRun stops a second one) is always queued after SOURCE_STARTED.
+        // Lock order sourceMtx -> EventBus lock, as syncSourceContextLocked (emit only queues, never blocks).
         std::lock_guard<std::recursive_mutex> lk(sourceMtx);
         sourceStarting = false;
         sourceIsRunning = !failed;
+        lostWhileStarting = std::move(pendingLostPayload);
+        pendingLostPayload.reset();
+        run = sourceRunId;
+        if (!failed) {
+            events().emit(ZSE_EVT_SOURCE_STARTED, name, "{}");
+            if (lostWhileStarting) { events().emit(ZSE_EVT_DEVICE_LOST, name, *lostWhileStarting); }
+        }
     }
     if (failed) {
+        if (lostWhileStarting) { flog::info("Source '{0}': the start failed, dropping the device-lost report made during it", name); }
         clearVfoTelemetry();  // no SOURCE_STOPPED for a start that failed; drop anything metered meanwhile
         return ERR_SOURCE_FAILED;
     }
-    events().emit(ZSE_EVT_SOURCE_STARTED, name, "{}");
+    // The stop runs on the engine task thread (it needs Engine::apiMutex, which the caller holds), as for any loss
+    if (lostWhileStarting) { tasks().post([name, run] { handleSourceLost(name, run); }); }
     return OK;
 }
 
@@ -1032,6 +1053,7 @@ void reportSourceStartFailed(const std::string& source, const std::string& messa
 
 void reportSourceLost(const std::string& source, const std::string& message, const nlohmann::json& extra) {
     uint64_t run = 0;
+    nlohmann::json payload;
     {
         std::lock_guard<std::recursive_mutex> lk(sourceMtx);
         if (source != selectedSourceName || !(sourceIsRunning || sourceStarting)) {
@@ -1041,10 +1063,16 @@ void reportSourceLost(const std::string& source, const std::string& message, con
         if (lostReportedRun == sourceRunId) { return; }  // this run's loss is already being handled
         run = sourceRunId;
         lostReportedRun = run;
+        payload = extra.is_object() ? extra : nlohmann::json::object();
+        payload["message"] = message;
+        if (sourceStarting) {
+            // Not started yet: Engine::startSource emits it after SOURCE_STARTED, or drops it if the start fails
+            flog::info("Source '{0}' lost its device while starting: {1}", source, message);
+            pendingLostPayload = std::move(payload);
+            return;
+        }
     }
     flog::info("Source '{0}' lost its device: {1}", source, message);
-    nlohmann::json payload = extra.is_object() ? extra : nlohmann::json::object();
-    payload["message"] = message;
     events().emit(ZSE_EVT_DEVICE_LOST, source, payload);
     tasks().post([source, run] { handleSourceLost(source, run); });
 }

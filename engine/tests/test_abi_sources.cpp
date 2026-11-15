@@ -132,6 +132,73 @@ TEST(SourceLost, ReportFromNonSelectedSourceIgnored) {
     EXPECT_EQ(countLostStops(rec, "Other"), 0);
 }
 
+// A loss reported by the start handler itself (inside the engine's start window) is held back until the start has
+// succeeded: SOURCE_STARTED, then DEVICE_LOST (with the source's extra keys), then SOURCE_STOPPED {"reason":"lost"}.
+TEST(SourceLost, ReportDuringStartBufferedUntilStarted) {
+    REQUIRE_ABI_ENGINE();
+    Recorder rec;
+    FakeLost src("FakeLost");
+    ASSERT_EQ(zse_select_source("FakeLost"), ZSE_OK) << zse_last_error();
+    src.loseInStart = true;
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    src.loseInStart = false;
+
+    auto stopped = rec.waitFor([](const Recorder::Event& e) { return isLostStop(e, "FakeLost"); });
+    ASSERT_EQ(stopped.type, ZSE_EVT_SOURCE_STOPPED) << "no SOURCE_STOPPED {\"reason\":\"lost\"}";
+
+    auto events = rec.snapshot();
+    int startedAt = -1, lostAt = -1, stopAt = -1;
+    for (int i = 0; i < (int)events.size(); i++) {
+        if (events[i].owner != "FakeLost") continue;
+        if (events[i].type == ZSE_EVT_SOURCE_STARTED && startedAt < 0) startedAt = i;
+        if (events[i].type == ZSE_EVT_DEVICE_LOST && lostAt < 0) lostAt = i;
+        if (isLostStop(events[i], "FakeLost") && stopAt < 0) stopAt = i;
+    }
+    ASSERT_GE(startedAt, 0) << "no SOURCE_STARTED";
+    ASSERT_GE(lostAt, 0) << "no DEVICE_LOST";
+    EXPECT_LT(startedAt, lostAt) << "DEVICE_LOST was emitted before SOURCE_STARTED";
+    EXPECT_LT(lostAt, stopAt);
+    EXPECT_EQ(events[lostAt].payload, (nlohmann::json{{"message", "lost during start"}, {"code", -4}}));
+    EXPECT_EQ(countOf(rec, ZSE_EVT_DEVICE_LOST, "FakeLost"), 1);
+    EXPECT_EQ(countLostStops(rec, "FakeLost"), 1);
+    EXPECT_EQ(src.stops.load(), 1);
+    EXPECT_EQ(running(), 0);
+
+    // The next run is not affected
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    letEngineTasksRun();
+    EXPECT_EQ(running(), 1);
+    EXPECT_EQ(countOf(rec, ZSE_EVT_DEVICE_LOST, "FakeLost"), 1);
+    EXPECT_EQ(zse_stop(), ZSE_OK);
+}
+
+// A loss reported inside a start that then fails is dropped: no DEVICE_LOST, no SOURCE_STARTED, nothing stopped.
+TEST(SourceLost, ReportDuringFailedStartDropped) {
+    REQUIRE_ABI_ENGINE();
+    Recorder rec;
+    FakeLost src("FakeLost");
+    ASSERT_EQ(zse_select_source("FakeLost"), ZSE_OK) << zse_last_error();
+    src.loseInStart = true;
+    src.failStart = true;
+    EXPECT_EQ(zse_start(), ZSE_ERR_DEVICE);
+    src.loseInStart = false;
+    src.failStart = false;
+    letEngineTasksRun();
+    EXPECT_EQ(countOf(rec, ZSE_EVT_DEVICE_LOST, "FakeLost"), 0);
+    EXPECT_EQ(countOf(rec, ZSE_EVT_SOURCE_STARTED, "FakeLost"), 0);
+    EXPECT_EQ(countOf(rec, ZSE_EVT_SOURCE_STOPPED, "FakeLost"), 0);
+    EXPECT_EQ(src.stops.load(), 0);
+    EXPECT_EQ(running(), 0);
+
+    // A later successful start runs normally, and its own loss is still reported
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(running(), 1);
+    src.loseNextRun = true;
+    auto stopped = rec.waitFor([](const Recorder::Event& e) { return isLostStop(e, "FakeLost"); });
+    EXPECT_EQ(stopped.type, ZSE_EVT_SOURCE_STOPPED) << "a later run's loss was not reported";
+    EXPECT_EQ(countOf(rec, ZSE_EVT_DEVICE_LOST, "FakeLost"), 1);
+}
+
 TEST(SourceState, GettersTrackSelectionAndRunning) {
     REQUIRE_ABI_ENGINE();
     EXPECT_TRUE(selected().is_null());  // no modules loaded: no source

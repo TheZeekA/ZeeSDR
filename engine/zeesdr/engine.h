@@ -132,8 +132,10 @@ ZEESDR_API void reportSourceStartFailed(const std::string& source, const std::st
 // Engine::apiMutex(), stops the source, clears the running state and emits ZSE_EVT_SOURCE_STOPPED {"reason":"lost"}.
 // Ignored (no events) if `source` is not the selected source with a start in progress or running, or if this run
 // was already reported. The stop is skipped if the run has ended (stopped or restarted) by the time the task runs.
-// Never waits for Engine::apiMutex(). A report from inside the start handler is accepted (DEVICE_LOST then precedes
-// ZSE_EVT_SOURCE_STARTED); if that start fails, nothing is stopped.
+// Never waits for Engine::apiMutex(). A report made while Engine::startSource runs the start handler (from the handler
+// itself, or a worker it spawned) is accepted but held back: if the start succeeds, ZSE_EVT_SOURCE_STARTED is emitted,
+// then this DEVICE_LOST, then the stop as above; if the start fails, the report is dropped (no DEVICE_LOST, nothing
+// stopped).
 ZEESDR_API void reportSourceLost(const std::string& source, const std::string& message, const nlohmann::json& extra = {});
 
 // Sources call this when they know whether a usable device is present (RTL-SDR after enumeration). Used only to

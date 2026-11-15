@@ -5,6 +5,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "module_env.h"
 #include <device_list.h>     // module-private headers, see tests/CMakeLists.txt
+#include <device_loss.h>
 #include <overload_meter.h>
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
@@ -13,6 +14,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
+#include <optional>
 #include <thread>
 
 using namespace abitest;
@@ -22,18 +25,27 @@ namespace {
 
 constexpr const char* kOwner = "source.RTL-SDR";
 
-// A config as an older or hand-edited install could leave behind (upstream's own default is "device": 0): the module
-// must still load.
+// The saved dongle is "00000001", which is not plugged in on the build machine (NotFoundDeviceEditsPersist,
+// ReselectNotFoundIsNoop), in a config as a hand-edited install could leave behind ("devices" is not an object): the
+// module must still load. Only one hook can write this file; upstream's own default "device": 0 goes through the same
+// is_string repair in _INIT_.
+constexpr const char* kSavedKey = "00000001";
 const bool g_preInit = moduletest::onPreInit([](const fs::path& configDir) {
     std::ofstream cfg(configDir / "rtl_sdr_config.json", std::ios::binary);
-    cfg << R"({"device":0,"devices":[1,2,3]})";
+    cfg << R"({"device":"00000001","devices":[1,2,3]})";
 });
 
 zse_status setValue(const char* key, const std::string& json) { return zse_set_value(kOwner, key, json.c_str()); }
 
+// A dongle is attached when the device list has a real entry: not the "No RTL-SDR found" placeholder and not the
+// saved-but-missing "(not found ...)" entry.
 bool hasDongle() {
-    for (const auto& d : zeesdr::settings().descriptors(kOwner))
-        if (d.key == "device") return !d.options.empty() && !d.options[0].value.empty();
+    for (const auto& d : zeesdr::settings().descriptors(kOwner)) {
+        if (d.key != "device") continue;
+        for (const auto& o : d.options)
+            if (!o.value.empty() && o.label.find("(not found") == std::string::npos) return true;
+        return false;
+    }
     return false;
 }
 
@@ -42,7 +54,7 @@ struct RestoreSettings {
     std::vector<std::pair<std::string, std::string>> saved;
     RestoreSettings() {
         for (const auto& d : zeesdr::settings().descriptors(kOwner)) {
-            if (d.type == zeesdr::SettingType::Action || d.key == "device") continue;
+            if (d.type == zeesdr::SettingType::Action || d.readOnly || d.key == "device") continue;
             saved.emplace_back(d.key, moduletest::value(kOwner, d.key.c_str()));
         }
     }
@@ -105,7 +117,7 @@ TEST(RtlSdrSource, SchemaLintClean) {
         {"sampleRate", SettingType::Enum, Tier::Advanced},   {"directSampling", SettingType::Enum, Tier::Advanced},
         {"ppm", SettingType::Int, Tier::Advanced},           {"biasT", SettingType::Bool, Tier::Advanced},
         {"offsetTuning", SettingType::Bool, Tier::Advanced}, {"rtlAgc", SettingType::Bool, Tier::Advanced},
-        {"tunerAgc", SettingType::Bool, Tier::Advanced},
+        {"tunerAgc", SettingType::Bool, Tier::Advanced},     {"overloadFraction", SettingType::Float, Tier::Simple},
     };
     EXPECT_EQ(descs.size(), std::size(want));
     for (const auto& w : want) {
@@ -130,9 +142,11 @@ TEST(RtlSdrSource, DeviceOptionsAreKeysNotIndices) {
         EXPECT_FALSE(o.label.empty());
     }
     if (!hasDongle()) {
+        // Only the saved dongle, listed as not found (this suite's config saves one); without a saved dongle the
+        // placeholder "No RTL-SDR found" would be the only option instead.
         EXPECT_EQ(d.options.size(), 1u);
-        EXPECT_EQ(d.options[0].value, "");
-        EXPECT_NE(d.options[0].label.find("No RTL-SDR"), std::string::npos) << d.options[0].label;
+        EXPECT_EQ(d.options[0].value, kSavedKey);
+        EXPECT_NE(d.options[0].label.find("(not found"), std::string::npos) << d.options[0].label;
     }
     EXPECT_EQ(zse_invoke_action(kOwner, "refresh"), ZSE_OK) << zse_last_error();  // re-enumerates, never crashes
 }
@@ -213,6 +227,65 @@ TEST(RtlSdrSource, GainSnapIsAnnouncedOnce) {
     zeesdr::settings().onValueChanged.unsubscribe(id);
     ASSERT_EQ(seen.size(), 1u);
     EXPECT_DOUBLE_EQ(seen[0], 19.7);  // nearest table entry to 20.0 (not 20.0 itself)
+}
+
+TEST(RtlSdrSource, OverloadFractionDescriptorIsReadOnly) {
+    REQUIRE_ENGINE();
+    auto d = find("overloadFraction");
+    EXPECT_TRUE(d.readOnly);
+    EXPECT_EQ(d.type, zeesdr::SettingType::Float);
+    EXPECT_EQ(d.unit, "");
+    EXPECT_DOUBLE_EQ(d.min, 0.0);
+    EXPECT_DOUBLE_EQ(d.max, 1.0);
+    EXPECT_EQ(d.group, "Signal level");
+    EXPECT_EQ(d.help.shortText, "How much of the signal is clipping in the receiver. Above 0.01 means the gain is too high.");
+    // Nothing is published while the source is not streaming
+    nlohmann::json t = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_telemetry(kOwner, b, c, n); });
+    EXPECT_FALSE(t.contains("overloadFraction")) << t.dump();
+}
+
+namespace {
+nlohmann::json readRtlConfig() {
+    std::ifstream f(moduletest::root() / "config" / "rtl_sdr_config.json", std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return nlohmann::json::parse(text, nullptr, false);  // discarded (not an exception) while half written
+}
+}  // namespace
+
+// Edits made while the saved dongle is unplugged belong to that dongle: they are written to its config entry (and
+// applied when it is opened), not dropped.
+TEST(RtlSdrSource, NotFoundDeviceEditsPersist) {
+    REQUIRE_ENGINE();
+    if (hasDongle()) GTEST_SKIP() << "needs the saved dongle to be absent";
+    ASSERT_EQ(moduletest::value(kOwner, "device"), std::string("\"") + kSavedKey + "\"");
+    RestoreSettings restore;
+    ASSERT_EQ(setValue("gainMode", "\"manual\""), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setValue("gain", "20"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(moduletest::value(kOwner, "gain"), "19.7");  // snapped to the default (R820T) table
+    nlohmann::json last;
+    const bool saved = waitUntil([&] {
+        last = readRtlConfig();
+        if (!last.is_object() || !last["devices"].is_object() || !last["devices"].contains(kSavedKey)) return false;
+        const nlohmann::json& d = last["devices"][kSavedKey];
+        return d.is_object() && d.value("tunerAgc", true) == false && d.contains("gainDb") && d["gainDb"].is_number() &&
+               std::abs(d["gainDb"].get<double>() - 19.7) < 1e-9;
+    }, 3000ms);
+    EXPECT_TRUE(saved) << last.dump();
+}
+
+// Re-selecting the saved-but-missing dongle (the only "(not found)" option) is accepted and changes nothing.
+TEST(RtlSdrSource, ReselectNotFoundIsNoop) {
+    REQUIRE_ENGINE();
+    if (hasDongle()) GTEST_SKIP() << "needs the saved dongle to be absent";
+    RestoreSettings restore;
+    ASSERT_EQ(setValue("gainMode", "\"manual\""), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setValue("gain", "29.7"), ZSE_OK) << zse_last_error();
+    const auto optionsBefore = find("device").options.size();
+    EXPECT_EQ(setValue("device", std::string("\"") + kSavedKey + "\""), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(moduletest::value(kOwner, "device"), std::string("\"") + kSavedKey + "\"");
+    EXPECT_EQ(moduletest::value(kOwner, "gainMode"), "\"manual\"");
+    EXPECT_EQ(moduletest::value(kOwner, "gain"), "29.7");
+    EXPECT_EQ(find("device").options.size(), optionsBefore);
 }
 
 TEST(RtlSdrSource, LiveReceives) {
@@ -310,6 +383,35 @@ TEST(OverloadMeter, FlickeringDoesNotFlood) {
     EXPECT_LE(events, 12);  // at most one overloaded per second, and cleared needs 3 quiet windows
 }
 
+TEST(OverloadMeter, WindowFractionReportedOncePerWindow) {
+    zeesdr::OverloadMeter m;
+    m.reset(1000000);  // 100000 samples per window
+    EXPECT_FALSE(m.takeWindowFraction().has_value());
+    auto b = block(50000, 5000);  // 10% clipped
+    m.process(b.data(), b.size(), 0.0);
+    EXPECT_FALSE(m.takeWindowFraction().has_value());  // half a window
+    m.process(b.data(), b.size(), 0.05);                // window complete
+    m.process(b.data(), b.size(), 0.1);                 // half of the next one
+    auto f = m.takeWindowFraction();
+    ASSERT_TRUE(f.has_value());
+    EXPECT_NEAR(*f, 0.1, 1e-9);
+    EXPECT_FALSE(m.takeWindowFraction().has_value());  // once per window
+    auto halfQuiet = block(50000, 0);
+    m.process(halfQuiet.data(), halfQuiet.size(), 0.15);  // completes the second window: 5000 of 100000
+    f = m.takeWindowFraction();
+    ASSERT_TRUE(f.has_value());
+    EXPECT_NEAR(*f, 0.05, 1e-9);
+    // a quiet window reports 0 (not nothing), and reset() forgets an untaken fraction
+    auto quiet = block(100000, 0);
+    m.process(quiet.data(), quiet.size(), 0.2);
+    f = m.takeWindowFraction();
+    ASSERT_TRUE(f.has_value());
+    EXPECT_EQ(*f, 0.0);
+    m.process(quiet.data(), quiet.size(), 0.3);
+    m.reset(1000000);
+    EXPECT_FALSE(m.takeWindowFraction().has_value());
+}
+
 TEST(OverloadMeter, AbsurdSampleRatesAndOddLengthsAreSafe) {
     zeesdr::OverloadMeter m;
     uint8_t one[3] = {0, 255, 7};
@@ -358,4 +460,65 @@ TEST(DeviceChoice, SavedSerialMissingAmongIdentifiedDevicesMeansNotConnected) {
     EXPECT_EQ(c.index, -1);
     EXPECT_NE(c.error.find("00000001"), std::string::npos) << c.error;
     EXPECT_NE(c.error.find("not connected"), std::string::npos) << c.error;
+}
+
+// ---- the end of the read loop: device lost or user stop (device_loss.h) ----
+// The worker cannot run without a dongle, so the decision it makes when rtlsdr_read_async returns is tested here
+// with a stand-in for read_async that blocks until cancelled (as rtlsdr_cancel_async does) or ends on its own.
+
+namespace {
+// Runs one "read loop" on a thread: it ends when `cancel` is set (the stop handler's rtlsdr_cancel_async) or, with
+// `failAfter`, on its own after that long (unplugged). Returns what the worker would report.
+struct FakeReadLoop {
+    zeesdr::ReadEndGate gate;
+    std::atomic<bool> cancel{false};
+    std::optional<zeesdr::DeviceLossReport> report;
+    std::thread worker;
+
+    void start(std::optional<std::chrono::milliseconds> failAfter) {
+        gate.arm();
+        cancel = false;
+        report.reset();
+        worker = std::thread([this, failAfter] {
+            const auto t0 = std::chrono::steady_clock::now();
+            while (!cancel) {
+                if (failAfter && std::chrono::steady_clock::now() - t0 >= *failAfter) break;
+                std::this_thread::sleep_for(1ms);
+            }
+            report = gate.readEnded(-5);
+        });
+    }
+    void stop() {  // the module's stop handler order: beginStop, cancel, join
+        gate.beginStop();
+        cancel = true;
+        if (worker.joinable()) worker.join();
+    }
+};
+}  // namespace
+
+TEST(RtlDeviceLost, UserStopIsNotReported) {
+    for (int i = 0; i < 50; i++) {
+        FakeReadLoop loop;
+        loop.start(std::nullopt);
+        if (i % 2) std::this_thread::sleep_for(2ms);
+        loop.stop();
+        EXPECT_FALSE(loop.report.has_value()) << "a user stop was reported as a lost device (iteration " << i << ")";
+    }
+}
+
+TEST(RtlDeviceLost, UnexpectedEndReportsMessageAndCode) {
+    FakeReadLoop loop;
+    loop.start(5ms);
+    loop.worker.join();
+    ASSERT_TRUE(loop.report.has_value());
+    EXPECT_EQ(loop.report->message,
+              "The RTL-SDR stopped sending samples. It was probably unplugged, or the USB connection failed. "
+              "Check the cable, then stop and start again.");
+    EXPECT_EQ(loop.report->extra, (nlohmann::json{{"code", -5}}));  // DEVICE_LOST keeps its "code" key
+    loop.stop();  // the engine's stop after the report: nothing more
+
+    // A new run after a stop reports again (the gate is re-armed by start)
+    loop.start(5ms);
+    loop.worker.join();
+    EXPECT_TRUE(loop.report.has_value());
 }

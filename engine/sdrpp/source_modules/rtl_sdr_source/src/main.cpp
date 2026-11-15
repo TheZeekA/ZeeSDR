@@ -16,11 +16,14 @@
 #include <thread>
 // ZeeSDR: the ImGui/SmGui menu (gui/gui.h, gui/style.h, gui/smgui.h) is replaced by settings descriptors (owner
 // "source.RTL-SDR"); see docs/module-porting.md and docs/upstream-sync.md. Device open/close and the sample worker
-// are unchanged except for overload counting and detection of an unexpectedly ended read thread.
+// are unchanged except for overload counting and detection of an unexpectedly ended read thread (reported through
+// zeesdr::reportSourceLost; the overloaded fraction is also published as telemetry "overloadFraction").
 #include <zeesdr/engine.h>
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/settings/registry.h>
+#include <zeesdr/telemetry/telemetry.h>
 #include "device_list.h"
+#include "device_loss.h"
 #include "overload_meter.h"
 
 SDRPP_MOD_INFO{
@@ -363,10 +366,32 @@ namespace {
                           "Use Gain mode instead; this is the same switch as it appears in SDR++." };
         tunerAgc.related = { "gainMode", "gain" };
 
-        return { device, refresh, gainMode, gain, sampleRate, direct, ppm, biasT, offset, rtlAgc, tunerAgc };
+        // ZeeSDR: read-only readout (schema only; the value arrives as telemetry from the sample worker while running)
+        SettingDescriptor overloadFraction;
+        overloadFraction.key = "overloadFraction";
+        overloadFraction.group = "Signal level";
+        overloadFraction.label = "Overload";
+        overloadFraction.type = SettingType::Float;
+        overloadFraction.min = 0;
+        overloadFraction.max = 1;
+        overloadFraction.tier = Tier::Simple;
+        overloadFraction.readOnly = true;
+        overloadFraction.help.shortText = "How much of the signal is clipping in the receiver. Above 0.01 means the gain is too high.";
+        overloadFraction.related = { "gain", "gainMode" };
+
+        return { device, refresh, gainMode, gain, sampleRate, direct, ppm, biasT, offset, rtlAgc, tunerAgc, overloadFraction };
     }
 
     const char* const DIRECT_VALUES[] = { "off", "I", "Q" };
+
+    // ZeeSDR: what reportSourceAvailability is told: a dongle that could be identified (one held by another program
+    // cannot be opened, so it does not make RTL-SDR the start-up source)
+    bool anyIdentified(const std::vector<DevInfo>& devs) {
+        for (const auto& d : devs) {
+            if (d.identified) { return true; }
+        }
+        return false;
+    }
 
     double nowSeconds() {
         return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -410,6 +435,9 @@ public:
         });
         pushValues(snap, PUSH_ALL);
 
+        // ZeeSDR: synchronously, before registering: the engine picks the start-up source (fresh config) right after
+        // loading the modules, from these reports
+        zeesdr::reportSourceAvailability(SOURCE_NAME, anyIdentified(snap.devs));
         sigpath::sourceManager.registerSource(SOURCE_NAME, &handler);
     }
 
@@ -483,16 +511,21 @@ private:
     }
 
     // Selects the device with this key (or the first identified one if it is not connected, or none) and loads its
-    // settings. When the key is not listed but a device exists that could not be identified, that is probably the
-    // saved dongle held by another program: keep the saved key and leave the values alone, so the settings of the
-    // saved serial are not replaced by the defaults of "index:N". start() loads them once the dongle can be read.
+    // settings. ZeeSDR: when the key is not listed and no other dongle can be used instead -- nothing is plugged in,
+    // or the only devices could not be identified (probably the saved dongle held by another program) -- the saved
+    // key stays selected (listed as "(not found)") with its own saved settings, so edits made meanwhile are stored
+    // for that dongle and applied when start() opens it, and they are never replaced by the defaults of "index:N".
     void selectByKeyLocked(const std::string& key) {
         int idx = -1;
         for (int i = 0; i < (int)devs.size(); i++) {
             if (devs[i].key == key) { idx = i; break; }
         }
-        if (idx < 0 && !key.empty() && zeesdr::hasUnidentified(devs)) {
+        if (idx < 0 && !key.empty() && (devs.empty() || zeesdr::hasUnidentified(devs))) {
             selectedKey = key;
+            if (loadedKey != key) {
+                gainList = DEFAULT_GAINS; // its own table is read when it is opened
+                loadDeviceSettingsLocked();
+            }
             return;
         }
         if (idx < 0) {
@@ -528,7 +561,13 @@ private:
             gainList = queryGains(dev);
             rtlsdr_close(dev);
         }
+        loadDeviceSettingsLocked();
+    }
 
+    // ZeeSDR: the config part of upstream's selectById: loads the saved settings of selectedKey into the members
+    // (gain snapped to the current gainList) and writes them back validated. Caller holds mtx.
+    void loadDeviceSettingsLocked() {
+        loadedKey = selectedKey;
         config.acquire();
         if (!config.conf["devices"].is_object()) { config.conf["devices"] = json::object(); }
         json& d = config.conf["devices"][selectedKey];
@@ -620,7 +659,8 @@ private:
                 for (int i = 0; i < (int)devs.size(); i++) {
                     if (devs[i].key == newKey) { idx = i; break; }
                 }
-                if (idx < 0) { return false; }
+                // ZeeSDR: choosing the saved dongle listed as "(not found)" again changes nothing (accepted, nothing opened)
+                if (idx < 0) { return !newKey.empty() && newKey == selectedKey; }
                 selectById(idx);
                 snap = snapshotLocked();
                 sel = selected;
@@ -752,6 +792,7 @@ private:
             sel = selected;
             sr = sampleRate;
         }
+        zeesdr::reportSourceAvailability(SOURCE_NAME, anyIdentified(snap.devs)); // ZeeSDR
         publish(snap, PUSH_ALL);
         if (sel) { core::setInputSampleRate(sr); }
         return true;
@@ -886,7 +927,7 @@ private:
 
         asyncCount = (int)roundf(sampleRate / (200 * 512)) * 512;
         overload.reset(sampleRate);
-        stopping = false;
+        readEnd.arm(); // ZeeSDR: before the worker starts
 
         workerThread = std::thread(&RTLSDRSourceModule::worker, this);
 
@@ -896,16 +937,21 @@ private:
 
     static void stop(void* ctx) {
         RTLSDRSourceModule* _this = (RTLSDRSourceModule*)ctx;
-        std::lock_guard<std::mutex> lck(_this->mtx);
-        if (!_this->running) { return; }
-        _this->running = false;
-        _this->stopping = true; // ZeeSDR: the worker ending from here on is expected
-        _this->stream.stopWriter();
-        rtlsdr_cancel_async(_this->openDev);
-        if (_this->workerThread.joinable()) { _this->workerThread.join(); }
-        _this->stream.clearWriteStop();
-        rtlsdr_close(_this->openDev);
-        _this->openDev = NULL;
+        {
+            std::lock_guard<std::mutex> lck(_this->mtx);
+            if (!_this->running) { return; }
+            _this->running = false;
+            _this->readEnd.beginStop(); // ZeeSDR: before the cancel, so the worker ending from here on is not a lost device
+            _this->stream.stopWriter();
+            rtlsdr_cancel_async(_this->openDev);
+            if (_this->workerThread.joinable()) { _this->workerThread.join(); }
+            _this->stream.clearWriteStop();
+            rtlsdr_close(_this->openDev);
+            _this->openDev = NULL;
+        }
+        // ZeeSDR: the worker (which runs every asyncHandler call inside rtlsdr_read_async) has returned, so nothing can
+        // publish after this: drop the overload readout (null for the UI). Outside mtx, as every event-bus path.
+        zeesdr::telemetry().clearOwner(OWNER);
         flog::info("RTLSDRSourceModule '{0}': Stop!", _this->name);
     }
 
@@ -935,13 +981,11 @@ private:
         rtlsdr_reset_buffer(openDev);
         int ret = rtlsdr_read_async(openDev, asyncHandler, this, 0, asyncCount);
 
-        // ZeeSDR: read_async only returns on its own when the device went away or the USB transfer failed
-        if (!stopping.load()) {
+        // ZeeSDR: read_async only returns on its own when the device went away or the USB transfer failed. The engine
+        // emits DEVICE_LOST {"message", "code"} and stops the source on its own thread (stop() joins this thread).
+        if (auto loss = readEnd.readEnded(ret)) {
             flog::error("RTLSDRSourceModule '{0}': the RTL-SDR stopped sending samples (code {1})", name, ret);
-            zeesdr::events().emit(ZSE_EVT_DEVICE_LOST, SOURCE_NAME,
-                                  json{ { "message", "The RTL-SDR stopped sending samples. It was probably unplugged, or the USB connection failed. "
-                                                     "Check the cable, then stop and start again." },
-                                        { "code", ret } });
+            zeesdr::reportSourceLost(SOURCE_NAME, loss->message, loss->extra);
         }
     }
 
@@ -955,6 +999,12 @@ private:
         // ZeeSDR: count samples at full scale; emit at most once a second while overloaded, and once when it stops
         if (auto r = _this->overload.process(buf, (size_t)sampCount * 2, nowSeconds())) {
             zeesdr::events().emit(ZSE_EVT_OVERLOAD, SOURCE_NAME, json{ { "overloaded", r->overloaded }, { "fraction", r->fraction } });
+        }
+        // ZeeSDR: every ~100 ms window's clipped fraction as telemetry. Gated by the engine (try-lock, never blocks this
+        // USB callback): published only while a source is streaming. stop() clears the owner after this thread returned.
+        if (auto f = _this->overload.takeWindowFraction()) {
+            const double fraction = *f;
+            zeesdr::publishIfStreaming([fraction] { zeesdr::telemetry().publish(OWNER, "overloadFraction", fraction); });
         }
         if (!_this->stream.swap(sampCount)) { return; }
     }
@@ -998,7 +1048,7 @@ private:
     std::string selectedKey;
     std::string loadedKey; // device whose settings the members above currently hold ("" = defaults only)
     bool selected = false;
-    std::atomic<bool> stopping{ false };
+    zeesdr::ReadEndGate readEnd;    // set by stop() before cancelling the read: the worker then reports no loss
     zeesdr::OverloadMeter overload; // owned by the sample worker while running
 
 };
