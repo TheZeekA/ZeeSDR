@@ -34,7 +34,7 @@ endif()
 option(OPT_BUILD_FILE_SOURCE "Build the File source module" ON)
 option(OPT_BUILD_RTL_SDR_SOURCE "Build the RTL-SDR source module" OFF)
 option(OPT_BUILD_RADIO "Build the Radio decoder module" ON)
-option(OPT_BUILD_AUDIO_SINK "Build the Audio sink module" OFF)
+option(OPT_BUILD_AUDIO_SINK "Build the Audio sink module" ON)
 
 enable_testing()
 add_subdirectory(zeesdr)
