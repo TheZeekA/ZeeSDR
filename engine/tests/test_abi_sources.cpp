@@ -630,3 +630,29 @@ TEST(VfoOffsets, SameRateKeepsZoom) {
         EXPECT_NE(e.type, ZSE_EVT_VFO_CHANGED) << e.payload.dump();
     }
 }
+
+// Ruling (fix round 2): the saved offset is the user's intended position, so a VFO clamped by a rate drop goes back to
+// it when the rate rises again, without a restart (and the placement is still not saved).
+TEST(VfoOffsets, ReturnsOnSampleRateRise) {
+    REQUIRE_ABI_ENGINE();
+    VfoOffsetKeys keys({"T1"});
+    ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();
+    Band band(2.4e6);
+    NamedVfo t1("T1");
+    ASSERT_NE(t1.vfo, nullptr);
+    ASSERT_EQ(zse_tune_vfo("T1", 101e6), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(t1.offset(), 1.0e6);
+
+    core::setInputSampleRate(250000);
+    EXPECT_EQ(t1.offset(), 125000 - 100e3);
+    EXPECT_EQ(storedOffset("T1"), nlohmann::json(1.0e6));
+
+    Recorder rec;
+    core::setInputSampleRate(2.4e6);
+    EXPECT_EQ(t1.offset(), 1.0e6);
+    EXPECT_EQ(storedOffset("T1"), nlohmann::json(1.0e6));
+    auto ev = rec.waitFor([](const Recorder::Event& e) {
+        return e.type == ZSE_EVT_VFO_CHANGED && e.owner == "T1" && e.payload.value("offsetHz", 0.0) == 1.0e6;
+    });
+    EXPECT_EQ(ev.type, ZSE_EVT_VFO_CHANGED) << "no VFO_CHANGED back at the saved offset";
+}

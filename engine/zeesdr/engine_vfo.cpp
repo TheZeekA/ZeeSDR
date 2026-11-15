@@ -166,14 +166,24 @@ void detail::unbindVfoOffsets() {
 }
 
 void detail::onSampleRateChanged(double previousSr, double effectiveSr) {
-    // Every VFO back inside the band, on every call (a no-op when nothing moves), with the same clamp as tuning and
-    // restore. VFO_CHANGED follows through vfos().onChanged; the clamped offset is not saved (EnginePlacement). list()
-    // returns a copy: no registry lock is held while offsets are applied.
+    // Every VFO placed inside the band, on every call (a no-op when nothing moves), with the same clamp as tuning and
+    // restore. A restored VFO with a saved offset is placed from the SAVED offset (user and ABI moves are always saved,
+    // so it is the intended position): after a rate drop and rise it returns to its spot. Others clamp their live
+    // offset. VFO_CHANGED follows through vfos().onChanged; the placement is not saved (EnginePlacement). list()
+    // returns a copy; restoredMtx, the config lock and the registry lock are each taken and released on their own, and
+    // none is held while offsets are applied.
     {
         EnginePlacement placing;
         for (const VfoState& st : vfos().list()) {
-            const double clamped = tuning::clampOffsetIntoBand(st, st.offsetHz, effectiveSr);
-            if (std::isfinite(st.offsetHz) && clamped != st.offsetHz) applyVfoOffset(st.name, clamped);
+            bool isRestored;
+            {
+                std::lock_guard<std::mutex> lk(restoredMtx);
+                isRestored = restored.count(st.name) != 0;
+            }
+            const std::optional<double> saved = isRestored ? storedVfoOffset(st.name) : std::nullopt;
+            if (!saved && !std::isfinite(st.offsetHz)) continue;
+            const double target = tuning::clampOffsetIntoBand(st, saved ? *saved : st.offsetHz, effectiveSr);
+            if (target != st.offsetHz) applyVfoOffset(st.name, target);
         }
     }
     // Upstream reset the waterfall zoom on a sample rate change. Only on an actual change: a source re-selected or
