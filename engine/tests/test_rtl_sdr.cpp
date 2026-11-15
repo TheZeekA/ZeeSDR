@@ -632,44 +632,76 @@ TEST(StoredGain, WithDeviceTableSnapsAndWritesBack) {
 }
 
 // ---- stop racing the start of the read (librtlsdr: rtlsdr_cancel_async is a no-op until read_async runs) ----
+// The real worker (its skip-the-read paths and the librtlsdr calls) cannot run without a dongle; this stand-in has
+// the same states: the worker passes the stop check, spends `runningAfter` in rtlsdr_reset_buffer / read_async's
+// setup, then is RUNNING, and only from then on does a cancel take effect (before that librtlsdr returns -2).
 
-TEST(RtlDeviceLost, CancelBeforeReadRunsIsRetried) {
+namespace {
+struct LateRead {
     enum { INACTIVE, RUNNING, CANCELING };
     std::atomic<int> status{INACTIVE};
-    std::atomic<bool> workerDone{false};
+    std::atomic<bool> workerDone{false}, pastGate{false};
     std::atomic<int> ignoredCancels{0};
     zeesdr::ReadEndGate gate;
     std::optional<zeesdr::DeviceLossReport> report;
-    gate.arm();
-    std::atomic<bool> pastGate{false};
-    std::thread worker([&] {
-        if (!gate.stopRequested()) {
-            pastGate = true;
-            std::this_thread::sleep_for(50ms);  // rtlsdr_reset_buffer and read_async's setup
-            status = RUNNING;                   // read_async: from here on a cancel works
-            while (status == RUNNING) std::this_thread::sleep_for(1ms);
-            status = INACTIVE;
-            report = gate.readEnded(0);
-        }
-        workerDone = true;
-    });
-    while (!pastGate) std::this_thread::sleep_for(1ms);
-    gate.beginStop();
-    auto cancel = [&] {
-        int expected = RUNNING;
-        if (!status.compare_exchange_strong(expected, CANCELING)) ignoredCancels++;  // librtlsdr returns -2
-    };
-    EXPECT_TRUE(zeesdr::cancelUntilDone(cancel, [&] { return workerDone.load(); }, 10ms, 2000ms));
-    worker.join();
-    EXPECT_GE(ignoredCancels.load(), 1) << "the first cancel came too late to prove anything";
-    EXPECT_FALSE(report.has_value());
+    std::thread worker;
+
+    // Starts the worker and returns once it is past its stop check (so the stop below races the read's setup).
+    void start(std::chrono::milliseconds runningAfter) {
+        gate.arm();
+        worker = std::thread([this, runningAfter] {
+            if (!gate.stopRequested()) {
+                pastGate = true;
+                std::this_thread::sleep_for(runningAfter);
+                status = RUNNING;
+                while (status == RUNNING) std::this_thread::sleep_for(1ms);
+                status = INACTIVE;
+                report = gate.readEnded(0);
+            }
+            workerDone = true;
+        });
+        while (!pastGate) std::this_thread::sleep_for(1ms);
+    }
+    // The module's stop order: beginStop, cancel until done (logging once after `slowAfter`), join. Returns whether
+    // the slow log fired.
+    bool stop(std::chrono::milliseconds slowAfter, int& slowLogs) {
+        gate.beginStop();
+        auto cancel = [this] {
+            int expected = RUNNING;
+            if (!status.compare_exchange_strong(expected, CANCELING)) ignoredCancels++;
+        };
+        const bool slow = zeesdr::cancelUntilDone(cancel, [this] { return workerDone.load(); }, 10ms, slowAfter, [&] { slowLogs++; });
+        worker.join();
+        return slow;
+    }
+};
+}  // namespace
+
+TEST(RtlDeviceLost, CancelBeforeReadRunsIsRetried) {
+    LateRead r;
+    r.start(50ms);
+    int slowLogs = 0;
+    EXPECT_FALSE(r.stop(2000ms, slowLogs));
+    EXPECT_EQ(slowLogs, 0);
+    EXPECT_GE(r.ignoredCancels.load(), 1) << "the first cancel came too late to prove anything";
+    EXPECT_FALSE(r.report.has_value()) << "a stop was reported as a lost device";
 
     // the worker that sees the stop before reading does not read at all
     zeesdr::ReadEndGate stopped;
     stopped.arm();
     stopped.beginStop();
     EXPECT_TRUE(stopped.stopRequested());
+}
 
-    // a cancel that never takes effect gives up after the timeout
-    EXPECT_FALSE(zeesdr::cancelUntilDone([] {}, [] { return false; }, 10ms, 50ms));
+// The read only becomes cancellable after the slow-log point: the log fires once, the cancels keep coming, and the
+// one issued after the log lands (no bare join on a worker that would read forever).
+TEST(RtlDeviceLost, CancelKeepsGoingAfterSlowLog) {
+    LateRead r;
+    r.start(150ms);
+    int slowLogs = 0;
+    EXPECT_TRUE(r.stop(30ms, slowLogs));
+    EXPECT_EQ(slowLogs, 1);
+    EXPECT_TRUE(r.workerDone.load());
+    EXPECT_GE(r.ignoredCancels.load(), 5);  // ~120 ms of no-op cancels at 10 ms after the log
+    EXPECT_FALSE(r.report.has_value());
 }
