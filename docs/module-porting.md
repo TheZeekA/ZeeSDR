@@ -19,15 +19,21 @@ Every former widget becomes a `zeesdr::SettingDescriptor` (`engine/zeesdr/settin
 under one owner in the module constructor:
 
 ```cpp
-zeesdr::settings().registerOwner("source.File", makeDescriptors(),
-    [this](const std::string& key, const json& value) { return onSettingChanged(key, value); });
-zeesdr::settings().setFromModule("source.File", "path", path);   // reflect the loaded config values
+ownerRegistered = zeesdr::settings().registerOwner("source.File", makeDescriptors(),
+    [this](const std::string& key, nlohmann::json& value) { return onSettingChanged(key, value); });
+if (ownerRegistered) zeesdr::settings().setFromModule("source.File", "path", path);   // reflect the loaded config values
 ```
 
 - Owner names: `source.<SourceName>` for sources (the name passed to `sourceManager.registerSource`, e.g.
   `source.File`, `source.RTL-SDR`), and the instance name for decoders and sinks unless the task brief says
   otherwise. Keys are short and local to the owner (`path`, `gain`).
-- Unregister the owner in the destructor (`unregisterOwner`), before the state the handler uses goes away.
+- `registerOwner` returns `false` (and logs) when the owner name is already registered: the registry never replaces
+  an owner, so one module cannot take over another's settings. Keep the result (`ownerRegistered`); when it is
+  false the module runs without settings and must not call `setFromModule`, `replaceDescriptors` or
+  `unregisterOwner` for that name (they would act on the other owner). The engine refuses instance names that
+  collide with owners (`zeesdr::instanceNameProblem`: `core`, `source.*`, `sink.*`, `stream.*`, existing owners).
+- Unregister the owner in the destructor (`unregisterOwner`, only if `ownerRegistered`), before the state the
+  handler uses goes away.
 - Handler semantics (`engine/zeesdr/settings/registry.h`):
   - It runs inside `SettingsRegistry::set()` on the caller's thread. The value is already type- and
     range-checked against the descriptor.
@@ -65,24 +71,36 @@ Beware `for (auto& [k, v] : f().items())` over a temporary `json`: the temporary
 change sets it in its select handler and clears it on deselect (file_source: a recording plays at the frequency it
 was made at). While it is set, `Engine::tune` returns `ERR_CENTER_LOCKED` (`zse_tune`: `ZSE_ERR_REJECTED`,
 nothing changes) and `Engine::init` skips its start-up retune, so the view and FFT centre stay on the source's
-frequency. Live devices (RTL-SDR) leave it alone. `tuner::tune(TUNER_MODE_IQ_ONLY, "", f)` becomes
+frequency. Selecting a source without the lock afterwards (`Engine::selectSource`) tunes it to the configured
+frequency, as start-up does. Live devices (RTL-SDR) leave it alone. `tuner::tune(TUNER_MODE_IQ_ONLY, "", f)` becomes
 `sigpath::sourceManager.tune(f)`.
 
 ## Untrusted input
 
 Treat file and device data as untrusted: validate it before it reaches the DSP. A header, a device-reported rate
 or a USB string can be truncated, zero, absurd or not UTF-8. file_source rejects truncated headers, channel counts
-other than 2, bit depths other than 16/32 and rates outside 1 kHz to 100 MS/s (a rate below 200 Hz would give the
-worker a block size of 0 and make it spin). Each rejection gives the user a plain-language message through
-`reportSourceStartFailed`. Add a test with a broken input for every check.
+other than 2, bit depths other than 16/32, a format tag that does not match the bit depth (16-bit must be PCM,
+32-bit must be IEEE float) and rates outside 1 kHz to 100 MS/s (a rate below 200 Hz would give the worker a block
+size of 0 and make it spin). Its float worker replaces NaN and infinite samples with 0, and the WAV reader zero-fills
+what a short file cannot supply. Clamp config doubles before casting them to `int` (`(int)1e30` is undefined).
+Each rejection gives the user a plain-language message through `reportSourceStartFailed`. Add a test with a broken input for every check.
+
+### Presets and file settings (future work)
+
+A future preset import (Phase 1 or later) must never carry `File` settings (e.g. `source.File`/path) or the core
+config keys `modules` / `modulesDirectory`: a shared preset could otherwise make the engine open an arbitrary file
+or load an arbitrary DLL. Whether `File` settings should refuse UNC paths (`\\server\share\...`, which make
+Windows contact a remote host) is a Phase 1 decision.
 
 ## Config persistence
 
 Keep upstream's per-module `ConfigManager config;` (`<root>/<module>_config.json`, root = the engine config
 directory). In `_INIT_`: `setPath`, `load(defaults)`, then repair missing or wrong-typed keys (configs may be old
 or hand-edited, and a `json` conversion that throws in the constructor takes the engine down), then
-`enableAutoSave()`. In the handler, after applying a value: `config.acquire(); config.conf[key] = v;
-config.release(true);`. In the constructor, read the config and push each value into the registry with
+`enableAutoSave()`. `ConfigManager::save` writes `<file>.tmp` and moves it over the config in one step
+(a failed save never truncates the file) and replaces invalid UTF-8 instead of throwing. The engine's own
+`config.json` is repaired by `zeesdr::config::repair` (`engine/zeesdr/config_repair.h`) before it is read. In
+the handler, after applying a value: `config.acquire(); config.conf[key] = v; config.release(true);`. In the constructor, read the config and push each value into the registry with
 `setFromModule`, so settings survive a restart. `_END_` saves.
 
 ## Errors and events
