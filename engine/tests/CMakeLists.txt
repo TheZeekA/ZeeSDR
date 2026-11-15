@@ -29,15 +29,16 @@ add_executable(zeesdr_abi_lifecycle_tests test_engine_abi_lifecycle.cpp)
 target_link_libraries(zeesdr_abi_lifecycle_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
 gtest_discover_tests(zeesdr_abi_lifecycle_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_lifecycle_tests>)
 
-# Synthetic IQ recordings (WAV) for module tests.
-add_library(zeesdr_test_support STATIC support/iq_wav.cpp)
+# Module test support: synthetic IQ recordings (WAV), the "Capture" audio sink provider, tone measurements.
+add_library(zeesdr_test_support STATIC support/iq_wav.cpp support/capture_sink.cpp)
+target_link_libraries(zeesdr_test_support PUBLIC zeesdr_core)
 target_include_directories(zeesdr_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(zeesdr_test_support PUBLIC cxx_std_20)
 
 # Ported SDR++ modules against one live engine per process that loads the real module DLLs from
 # ZEESDR_MODULES_DIR (engine/CMakeLists.txt). The engine loads the modules named in its default config and skips
 # those not built. Kept apart from zeesdr_abi_tests, whose engine deliberately runs without modules.
-add_executable(zeesdr_module_tests test_file_source.cpp)
+add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp)
 target_link_libraries(zeesdr_module_tests PRIVATE zeesdr_core zeesdr_test_support GTest::gtest GTest::gtest_main)
 target_compile_definitions(zeesdr_module_tests PRIVATE ZEESDR_TEST_MODULES_DIR="${ZEESDR_MODULES_DIR}")
 foreach(m IN LISTS ZEESDR_MODULE_TARGETS)

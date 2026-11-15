@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // file_source module (engine/sdrpp/source_modules/file_source) against a live engine that loads the real module
 // DLLs from the build's modules directory (ZEESDR_TEST_MODULES_DIR, see tests/CMakeLists.txt).
-// One zse_init per process (the engine is one-shot); ctest runs each test in its own process, a plain run of the
-// executable runs them all against the same engine, so every test sets the values it relies on.
-#include "abi_test_util.h"
+// The engine is shared by all module tests (module_env.h).
+#include "module_env.h"
 #include "support/iq_wav.h"
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
@@ -22,50 +21,30 @@ namespace {
 
 constexpr const char* kOwner = "source.File";
 
-class FileSourceEnv : public ::testing::Environment {
-public:
+// Start-up state: a config written by an earlier run must be loaded (settings survive a restart).
+struct FileSourceEnv {
     static inline fs::path root;
     static inline fs::path seedWav;  // persisted in file_source_config.json before zse_init
-    static inline zse_status initResult = ZSE_ERR_INTERNAL;
     static inline std::string pathAtStartup, float32AtStartup;  // registry values right after zse_init
     static inline double viewCenterAtStartup = 0;
 
-    void SetUp() override {
-        root = unicodeTempDir("filesrc");
-        fs::create_directories(root / "config");
-        // A config written by an earlier run: the module must load it (settings survive a restart)
-        seedWav = root / "seed_7000000Hz.wav";
-        zeesdr::test::writeIqWav(seedWav, zeesdr::test::makeFmTone(250000, 1000, 5000, 0.2, 10000), 250000, true);
-        {
-            std::ofstream cfg(root / "config" / "file_source_config.json", std::ios::binary);
-            cfg << nlohmann::json{{"path", u8(seedWav)}, {"float32", true}}.dump();
-        }
-        initResult = zse_init(u8(root / "config").c_str(), ZEESDR_TEST_MODULES_DIR);
-        if (initResult != ZSE_OK) {
-            ADD_FAILURE() << "zse_init: " << zse_last_error();
-            return;
-        }
-        pathAtStartup = value("path");
-        float32AtStartup = value("float32");
-        viewCenterAtStartup = zeesdr::vfos().viewCenterHz.load();
-    }
-    void TearDown() override {
-        zse_set_event_callback(nullptr, nullptr);
-        EXPECT_EQ(zse_shutdown(), ZSE_OK);
-        std::error_code ec;
-        fs::remove_all(root, ec);
-    }
-
-    static std::string value(const char* key) {
-        char buf[4096];
-        size_t needed = 0;
-        zse_status s = zse_get_value(kOwner, key, buf, sizeof buf, &needed);
-        return s == ZSE_OK ? std::string(buf) : "<status " + std::to_string(s) + ">";
-    }
+    static std::string value(const char* key) { return moduletest::value(kOwner, key); }
 };
-::testing::Environment* const g_env = ::testing::AddGlobalTestEnvironment(new FileSourceEnv);
 
-#define REQUIRE_ENGINE() ASSERT_EQ(FileSourceEnv::initResult, ZSE_OK) << "engine failed to initialise"
+const bool g_preInit = moduletest::onPreInit([](const fs::path& configDir) {
+    FileSourceEnv::root = configDir.parent_path();
+    FileSourceEnv::seedWav = FileSourceEnv::root / "seed_7000000Hz.wav";
+    zeesdr::test::writeIqWav(FileSourceEnv::seedWav, zeesdr::test::makeFmTone(250000, 1000, 5000, 0.2, 10000), 250000,
+                             true);
+    std::ofstream cfg(configDir / "file_source_config.json", std::ios::binary);
+    cfg << nlohmann::json{{"path", u8(FileSourceEnv::seedWav)}, {"float32", true}}.dump();
+});
+
+const bool g_postInit = moduletest::onPostInit([] {
+    FileSourceEnv::pathAtStartup = FileSourceEnv::value("path");
+    FileSourceEnv::float32AtStartup = FileSourceEnv::value("float32");
+    FileSourceEnv::viewCenterAtStartup = zeesdr::vfos().viewCenterHz.load();
+});
 
 std::string jsonString(const std::string& s) { return nlohmann::json(s).dump(); }
 
