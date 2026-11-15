@@ -29,7 +29,34 @@ Then update the pinned commit above and resolve conflicts against the table belo
 
 | File | Change | Why |
 |------|--------|-----|
-| (none yet) | | |
+| `core/src/signal_path/vfo_manager.h` | Drop `gui/widgets/waterfall.h` include, `wtfVFO` member and `updateFromWaterfall()`; `setColor` takes `uint32_t` instead of `ImU32`; add private VFO geometry fields/helpers, `~VFOManager()`, `applyRegistryState()`, `registrySub`. Public VFO API otherwise unchanged. | Headless core (Task 6): VFO geometry no longer lives in `ImGui::WaterfallVFO`. |
+| `core/src/signal_path/vfo_manager.cpp` | `VFO` keeps the geometry `ImGui::WaterfallVFO` held (same offset/bandwidth arithmetic, SDR++ reference numbering) and mirrors it to `zeesdr::vfos()`; UI edits from `zeesdr::vfos()` are applied back via an `onChanged` subscription (replaces `updateFromWaterfall`). `gui/gui.h` include removed. | Headless core (Task 6). |
+| `core/src/signal_path/sink.h` | Remove `showVolumeSlider()` and `showMenu()` declarations. | ImGui UI removed (Task 6). |
+| `core/src/signal_path/sink.cpp` | Remove ImGui includes, `showVolumeSlider()`, `showMenu()`. `registerStream`/`unregisterStream`/`loadStreamConfig` call `zeesdr::core_settings` so volume/mute are registry settings of owner `core` (`stream.<name>.volume`, `stream.<name>.muted`). | Headless core (Task 6). |
+| `core/src/signal_path/source.cpp` | Remove `#include <server.h>` (pulls in SmGui) and the `core::args["server"]` branch in `selectSource`; always feeds `sigpath::iqFrontEnd`. | Server mode not built this phase (returns in Phase 3). |
+| `core/src/signal_path/iq_frontend.cpp` | Remove `gui/gui.h` include and the `gui::waterfall.setRawFFTSize()` call in `updateFFTPath()`. | Headless core; FFT consumers are wired in Task 7. |
+
+Not modified, but not built by ZeeSDR: `core/src/core.cpp` (`sdrpp_main`, GUI start-up; globals redefined in
+`engine/zeesdr/core_globals.cpp`, config defaults/migration ported to `engine/zeesdr/engine.cpp`),
+`core/src/server.cpp` (SmGui server mode), `core/src/gui/**`, `core/src/imgui/**`, `core/backends/**`,
+`core/libcorrect/` and the upstream `core/CMakeLists.txt` (the `zeesdr_core` target, with `ALIAS sdrpp_core`, is
+defined in `engine/zeesdr/CMakeLists.txt` instead, so `sdrpp_module.cmake` needs no change).
+
+### Headless core notes (Task 6)
+
+- `scripts/check-no-imgui.ps1` (reads `build/<preset>/compile_commands.json`) fails if anything compiled into
+  `zeesdr_core` or the Phase 0 modules includes ImGui, `gui/*`, SmGui, GLFW or OpenGL headers, directly or through
+  a project header.
+- libcorrect: no core source uses it (only decoder modules such as M17/Meteor, not in Phase 0), so
+  `USE_INTERNAL_LIBCORRECT` is not used and upstream's duplicate `correct.lib` Ninja rule never appears. A module
+  that needs it later should get it from a vcpkg port, not `core/libcorrect`.
+- `zeesdr_support` (settings registry, visibleWhen, lint) is an OBJECT library compiled into `zeesdr_core.dll`;
+  `ZEESDR_API` (`engine/zeesdr/api.h`) exports ZeeSDR classes. Upstream globals keep using `SDRPP_EXPORT` and
+  `WINDOWS_EXPORT_ALL_SYMBOLS` stays on for module linkage.
+- When modules are ported: `ImGui::WaterfallVFO::REF_*` constants and `gui::waterfall` view centre/bandwidth have
+  no header any more; use the SDR++ numbers (0=lower, 1=center, 2=upper) for `VFOManager` and
+  `zeesdr::vfos().viewCenterHz/viewBandwidthHz` for the view. Note `zeesdr::VfoState::reference` uses a different
+  numbering (0=center, 1=lower, 2=upper).
 
 ## Baseline build of unmodified upstream (verification only)
 
@@ -73,8 +100,9 @@ targets above. To run sdrpp.exe, copy `volk.dll` and `rtlsdr.dll` (and `libusb-1
 
 The ZeeSDR engine build (`engine/CMakeLists.txt`, presets) does not use PothosSDR. volk and librtlsdr
 are built from source by vcpkg overlay ports in `engine/vcpkg-ports/` (registered in
-`engine/vcpkg-configuration.json`, listed in `engine/vcpkg.json`). Toggle the find step with
-`-DZEESDR_REQUIRE_SDR_DEPS=OFF` (default ON). The PothosSDR path above is baseline-only.
+`engine/vcpkg-configuration.json`, listed in `engine/vcpkg.json`). `zeesdr_core` always needs `Volk::volk`,
+`FFTW3::fftw3f` and `zstd::libzstd_shared`; `-DZEESDR_REQUIRE_SDR_DEPS=OFF` (default ON) only skips rtlsdr.
+The PothosSDR path above is baseline-only.
 
 | Port | Source (pinned) | SHA512 of GitHub tarball | Imported target |
 |------|-----------------|--------------------------|-----------------|

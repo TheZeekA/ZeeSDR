@@ -101,13 +101,13 @@ public:
 
     void setStreamSink(std::string name, std::string providerName);
 
-    void showVolumeSlider(std::string name, std::string prefix, float width, float btnHeight = -1.0f, int btnBorder = 0, bool sameLine = false);
+    // ZeeSDR: showVolumeSlider()/showMenu() (ImGui) removed; volume/mute are settings of owner "core"
+    // (keys stream.<name>.volume, stream.<name>.muted), see engine/zeesdr/core_settings.h.
 
     dsp::stream<dsp::stereo_t>* bindStream(std::string name);
     void unbindStream(std::string name, dsp::stream<dsp::stereo_t>* stream);
 
     void loadSinksFromConfig();
-    void showMenu();
 
     std::vector<std::string> getStreamNames();
 

@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 #include <json.hpp>
+#include <zeesdr/api.h>
 
 namespace zeesdr {
 
@@ -15,7 +16,7 @@ struct VisibleWhenContext {
     std::function<std::optional<nlohmann::json>(std::string_view ident)> lookup;
 };
 
-class VisibleWhen {
+class ZEESDR_API VisibleWhen {
 public:
     struct Node;  // AST node (defined in the .cpp)
 

@@ -1,11 +1,14 @@
 #pragma once
 #include "../dsp/channel/rx_vfo.h"
-#include <gui/widgets/waterfall.h>
+#include <cstdint>
+#include <map>
+#include <string>
 #include <utils/event.h>
 
 class VFOManager {
 public:
     VFOManager();
+    ~VFOManager();
 
     class VFO {
     public:
@@ -23,7 +26,7 @@ public:
         bool getBandwidthChanged(bool erase = true);
         double getBandwidth();
         int getReference();
-        void setColor(ImU32 color);
+        void setColor(uint32_t color);
         std::string getName();
 
         dsp::stream<dsp::complex_t>* output;
@@ -31,12 +34,25 @@ public:
         friend class VFOManager;
 
         dsp::channel::RxVFO* dspVFO;
-        ImGui::WaterfallVFO* wtfVFO;
 
     private:
         std::string name;
         double _bandwidth;
 
+        // ZeeSDR: geometry formerly kept in ImGui::WaterfallVFO, mirrored to zeesdr::vfos().
+        // reference uses SDR++ numbering (0=lower, 1=center, 2=upper).
+        void geomSetOffset(double offset);
+        void geomSetCenterOffset(double offset);
+        void geomSetBandwidth(double bw);
+        void publish();
+        double generalOffset = 0, centerOffset = 0, lowerOffset = 0, upperOffset = 0;
+        double wfBandwidth = 0;
+        double snapInterval = 5000;
+        double minBandwidth = 0, maxBandwidth = 0;
+        int reference = 1;
+        bool bandwidthLocked = false;
+        bool bandwidthChanged = false;
+        uint32_t color = 0;
     };
 
     VFOManager::VFO* createVFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked);
@@ -51,17 +67,17 @@ public:
     void setBandwidthLimits(std::string name, double minBandwidth, double maxBandwidth, bool bandwidthLocked);
     bool getBandwidthChanged(std::string name, bool erase = true);
     double getBandwidth(std::string name);
-    void setColor(std::string name, ImU32 color);
+    void setColor(std::string name, uint32_t color);
     std::string getName();
     int getReference(std::string name);
     bool vfoExists(std::string name);
-
-    void updateFromWaterfall(ImGui::WaterFall* wtf);
 
     Event<VFOManager::VFO*> onVfoCreated;
     Event<VFOManager::VFO*> onVfoDelete;
     Event<std::string> onVfoDeleted;
 
 private:
+    void applyRegistryState(const std::string& name);  // ZeeSDR: UI edits via zeesdr::vfos() -> DSP
+    uint64_t registrySub = 0;
     std::map<std::string, VFO*> vfos;
 };

@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Headless engine start-up. Config defaults and migration are ported from SDR++ sdrpp_main() (core.cpp at the
+// pinned commit); IQ front end set-up and module loading from MainWindow::init() (gui/main_window.cpp), minus
+// everything UI-related.
+#include <zeesdr/engine.h>
+
+#include <algorithm>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <core.h>
+#include <signal_path/signal_path.h>
+#include <utils/flog.h>
+#include <zeesdr/view/vfo_registry.h>
+
+namespace zeesdr {
+
+namespace {
+
+enum class EngineState { Never, Running, ShutDown };
+std::mutex engineMtx;
+EngineState engineState = EngineState::Never;
+
+dsp::stream<dsp::complex_t> dummyStream;  // IQ front end input until a source is selected
+
+// FFT output is not consumed yet (Task 7 wires the FFT ring); a null buffer makes the front end skip the copy.
+float* acquireFFTBuffer(void*) { return nullptr; }
+void releaseFFTBuffer(void*) {}
+
+const char* const kDefaultModules[] = {"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll"};
+
+json defaultConfig() {
+    json defConfig;
+    defConfig["bandColors"]["amateur"] = "#FF0000FF";
+    defConfig["bandColors"]["aviation"] = "#00FF00FF";
+    defConfig["bandColors"]["broadcast"] = "#0000FFFF";
+    defConfig["bandColors"]["marine"] = "#00FFFFFF";
+    defConfig["bandColors"]["military"] = "#FFFF00FF";
+    defConfig["bandPlan"] = "General";
+    defConfig["bandPlanEnabled"] = true;
+    defConfig["bandPlanPos"] = 0;
+    defConfig["centerTuning"] = false;
+    defConfig["colorMap"] = "Classic";
+    defConfig["fftHold"] = false;
+    defConfig["fftHoldSpeed"] = 60;
+    defConfig["fftSmoothing"] = false;
+    defConfig["fftSmoothingSpeed"] = 100;
+    defConfig["snrSmoothing"] = false;
+    defConfig["snrSmoothingSpeed"] = 20;
+    defConfig["fastFFT"] = false;
+    defConfig["fftHeight"] = 300;
+    defConfig["fftRate"] = 20;
+    defConfig["fftSize"] = 65536;
+    defConfig["fftWindow"] = 2;
+    defConfig["frequency"] = 100000000.0;
+    defConfig["fullWaterfallUpdate"] = false;
+    defConfig["max"] = 0.0;
+    defConfig["maximized"] = false;
+    defConfig["fullscreen"] = false;
+
+    // Menu (SDR++ UI layout; kept so configs stay interchangeable with SDR++)
+    defConfig["menuElements"] = json::array();
+    const char* const menuNames[] = {"Source", "Radio", "Recorder", "Sinks", "Frequency Manager", "VFO Color", "Band Plan", "Display"};
+    for (int i = 0; i < 8; i++) {
+        defConfig["menuElements"][i]["name"] = menuNames[i];
+        defConfig["menuElements"][i]["open"] = true;
+    }
+    defConfig["menuWidth"] = 300;
+    defConfig["min"] = -120.0;
+
+    // Module instances: the Phase 0 modules only
+    defConfig["moduleInstances"]["File Source"]["module"] = "file_source";
+    defConfig["moduleInstances"]["File Source"]["enabled"] = true;
+    defConfig["moduleInstances"]["RTL-SDR Source"]["module"] = "rtl_sdr_source";
+    defConfig["moduleInstances"]["RTL-SDR Source"]["enabled"] = true;
+    defConfig["moduleInstances"]["Audio Sink"] = "audio_sink";
+    defConfig["moduleInstances"]["Radio"] = "radio";
+
+    defConfig["theme"] = "Dark";
+    defConfig["uiScale"] = 1.0f;
+
+    // Module files to load (relative names resolve against Engine::init's modulesDir)
+    defConfig["modules"] = json::array();
+    for (const char* m : kDefaultModules) { defConfig["modules"].push_back(m); }
+
+    defConfig["offsets"]["SpyVerter"] = 120000000.0;
+    defConfig["offsets"]["Ham-It-Up"] = 125000000.0;
+    defConfig["offsets"]["MMDS S-band (1998MHz)"] = -1998000000.0;
+    defConfig["offsets"]["DK5AV X-Band"] = -6800000000.0;
+    defConfig["offsets"]["Ku LNB (9750MHz)"] = -9750000000.0;
+    defConfig["offsets"]["Ku LNB (10700MHz)"] = -10700000000.0;
+
+    defConfig["selectedOffset"] = "None";
+    defConfig["manualOffset"] = 0.0;
+    defConfig["showMenu"] = true;
+    defConfig["showWaterfall"] = true;
+    defConfig["source"] = "";
+    defConfig["decimation"] = 1;
+    defConfig["iqCorrection"] = false;
+    defConfig["invertIQ"] = false;
+
+    defConfig["streams"]["Radio"]["muted"] = false;
+    defConfig["streams"]["Radio"]["sink"] = "Audio";
+    defConfig["streams"]["Radio"]["volume"] = 1.0f;
+
+    defConfig["windowSize"]["h"] = 720;
+    defConfig["windowSize"]["w"] = 1280;
+
+    defConfig["vfoOffsets"] = json::object();
+    defConfig["vfoColors"]["Radio"] = "#FFFFFF";
+    defConfig["lockMenuOrder"] = false;
+
+    defConfig["modulesDirectory"] = "./modules";
+    defConfig["resourcesDirectory"] = "./res";
+    return defConfig;
+}
+
+// Same repair/migration steps as sdrpp_main(). Call with the config acquired.
+void repairConfig(const json& defConfig) {
+    // Fix missing elements in config
+    for (auto const& item : defConfig.items()) {
+        if (!core::configManager.conf.contains(item.key())) {
+            flog::info("Missing key in config {0}, repairing", item.key());
+            core::configManager.conf[item.key()] = defConfig[item.key()];
+        }
+    }
+
+    // Remove unused elements
+    auto items = core::configManager.conf.items();
+    auto newConf = core::configManager.conf;
+    bool configCorrected = false;
+    for (auto const& item : items) {
+        if (!defConfig.contains(item.key())) {
+            flog::info("Unused key in config {0}, repairing", item.key());
+            newConf.erase(item.key());
+            configCorrected = true;
+        }
+    }
+    if (configCorrected) { core::configManager.conf = newConf; }
+
+    // Update to new module representation in config if needed
+    for (auto [_name, inst] : core::configManager.conf["moduleInstances"].items()) {
+        if (!inst.is_string()) { continue; }
+        std::string mod = inst;
+        json newMod;
+        newMod["module"] = mod;
+        newMod["enabled"] = true;
+        core::configManager.conf["moduleInstances"][_name] = newMod;
+    }
+}
+
+IQFrontEnd::FFTWindow fftWindowFromConfig(int w) {
+    if (w == 0) { return IQFrontEnd::FFTWindow::RECTANGULAR; }
+    if (w == 1) { return IQFrontEnd::FFTWindow::BLACKMAN; }
+    return IQFrontEnd::FFTWindow::NUTTALL;
+}
+
+void loadModules(const std::filesystem::path& modulesDir) {
+    core::configManager.acquire();
+    json modules = core::configManager.conf["modules"];
+    json modList = core::configManager.conf["moduleInstances"];
+    core::configManager.release();
+
+    for (auto const& entry : modules) {
+        if (!entry.is_string()) { continue; }
+        std::filesystem::path p = entry.get<std::string>();
+        if (p.is_relative()) { p = modulesDir / p; }
+        if (!std::filesystem::is_regular_file(p)) {
+            flog::warn("Module {0} not found, skipping", p.string());
+            continue;
+        }
+        flog::info("Loading {0}", p.string());
+        core::moduleManager.loadModule(p.string());
+    }
+
+    for (auto const& [name, inst] : modList.items()) {
+        if (!inst.is_object() || !inst.contains("module") || !inst["module"].is_string()) { continue; }
+        std::string mod = inst["module"];
+        bool enabled = inst.value("enabled", true);
+        if (core::moduleManager.modules.find(mod) == core::moduleManager.modules.end()) {
+            flog::warn("Module '{0}' for instance '{1}' is not loaded, skipping", mod, name);
+            continue;
+        }
+        flog::info("Initializing {0} ({1})", name, mod);
+        if (core::moduleManager.createInstance(name, mod) == 0 && !enabled) {
+            core::moduleManager.disableInstance(name);
+        }
+    }
+    core::moduleManager.doPostInitAll();
+}
+
+}  // namespace
+
+int Engine::init(const std::filesystem::path& configDir, const std::filesystem::path& modulesDir) {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Never) {
+        flog::error("Engine::init: already initialised in this process");
+        return ERR_ALREADY_USED;
+    }
+
+    // Check root directory
+    std::error_code ec;
+    if (!std::filesystem::exists(configDir, ec)) {
+        flog::warn("Config directory {0} does not exist, creating it", configDir.string());
+        if (!std::filesystem::create_directories(configDir, ec)) {
+            flog::error("Could not create config directory {0}", configDir.string());
+            return ERR_CONFIG_DIR;
+        }
+    }
+    if (!std::filesystem::is_directory(configDir, ec)) {
+        flog::error("{0} is not a directory", configDir.string());
+        return ERR_CONFIG_DIR;
+    }
+    engineState = EngineState::Running;
+
+    const std::filesystem::path absModules = std::filesystem::absolute(modulesDir, ec);
+
+    // Load config
+    flog::info("Loading config");
+    json defConfig = defaultConfig();
+    core::configManager.setPath((configDir / "config.json").string());
+    core::configManager.load(defConfig);
+    core::configManager.enableAutoSave();
+    core::configManager.acquire();
+    repairConfig(defConfig);
+    core::configManager.conf["modulesDirectory"] = absModules.string();
+    int fftSize = core::configManager.conf["fftSize"];
+    double fftRate = core::configManager.conf["fftRate"];
+    int fftWindow = core::configManager.conf["fftWindow"];
+    double frequency = core::configManager.conf["frequency"];
+    core::configManager.release(true);
+
+    // IQ front end (upstream MainWindow::init), 8 MHz until a source sets its rate
+    sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, nullptr);
+    sigpath::iqFrontEnd.start();
+    vfos().viewBandwidthHz = 8000000;
+    vfos().viewCenterHz = frequency;
+
+    flog::info("Loading modules");
+    loadModules(absModules);
+
+    // Sinks (upstream sinkmenu::init)
+    core::configManager.acquire();
+    sigpath::sinkManager.loadSinksFromConfig();
+    std::string selectedSource = core::configManager.conf["source"];
+    bool iqCorrection = core::configManager.conf["iqCorrection"];
+    bool invertIQ = core::configManager.conf["invertIQ"];
+    int decimation = core::configManager.conf["decimation"];
+    core::configManager.release();
+
+    // Source and front end settings (upstream sourcemenu::init; frequency offsets are not ported yet)
+    std::vector<std::string> sources = sigpath::sourceManager.getSourceNames();
+    if (!sources.empty()) {
+        bool known = std::find(sources.begin(), sources.end(), selectedSource) != sources.end();
+        sigpath::sourceManager.selectSource(known ? selectedSource : sources.front());
+    }
+    sigpath::iqFrontEnd.setDCBlocking(iqCorrection);
+    sigpath::iqFrontEnd.setInvertIQ(invertIQ);
+    // Upstream only offers powers of two up to 64 (anything else falls back to none)
+    bool validDecim = decimation >= 1 && decimation <= 64 && (decimation & (decimation - 1)) == 0;
+    sigpath::iqFrontEnd.setDecimation(validDecim ? decimation : 1);
+    sigpath::sourceManager.tune(frequency);
+
+    flog::info("Ready.");
+    return OK;
+}
+
+void Engine::shutdown() {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Running) { return; }
+
+    // Delete instances first so their streams/VFOs unregister, then end each module (upstream only ends them).
+    std::vector<std::string> instances;
+    for (auto& [name, inst] : core::moduleManager.instances) { instances.push_back(name); }
+    for (auto& name : instances) { core::moduleManager.deleteInstance(name); }
+    for (auto& [name, mod] : core::moduleManager.modules) { mod.end(); }
+
+    sigpath::iqFrontEnd.stop();
+
+    core::configManager.disableAutoSave();
+    core::configManager.save();
+    engineState = EngineState::ShutDown;
+    flog::info("Engine shut down");
+}
+
+}  // namespace zeesdr

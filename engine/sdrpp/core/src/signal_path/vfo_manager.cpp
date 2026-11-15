@@ -1,88 +1,173 @@
 #include <signal_path/vfo_manager.h>
 #include <signal_path/signal_path.h>
-#include <gui/gui.h>
+#include <zeesdr/view/vfo_registry.h>
+
+// ZeeSDR: VFO geometry used to live in ImGui::WaterfallVFO (owned by gui::waterfall). It is now kept here
+// and mirrored to zeesdr::vfos(); UI edits come back through VFOManager::applyRegistryState().
+namespace {
+    // SDR++ reference numbering, as in ImGui::WaterfallVFO
+    enum { REF_LOWER, REF_CENTER, REF_UPPER, _REF_COUNT };
+
+    int toRegistryReference(int ref) {
+        if (ref == REF_LOWER) { return zeesdr::VFO_REF_LOWER; }
+        if (ref == REF_UPPER) { return zeesdr::VFO_REF_UPPER; }
+        return zeesdr::VFO_REF_CENTER;
+    }
+}
 
 VFOManager::VFO::VFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked) {
     this->name = name;
     _bandwidth = bandwidth;
     dspVFO = sigpath::iqFrontEnd.addVFO(name, sampleRate, bandwidth, offset);
-    wtfVFO = new ImGui::WaterfallVFO;
-    wtfVFO->setReference(reference);
-    wtfVFO->setBandwidth(bandwidth);
-    wtfVFO->setOffset(offset);
-    wtfVFO->minBandwidth = minBandwidth;
-    wtfVFO->maxBandwidth = maxBandwidth;
-    wtfVFO->bandwidthLocked = bandwidthLocked;
+    if (reference >= 0 && reference < _REF_COUNT) { this->reference = reference; }
+    geomSetBandwidth(bandwidth);
+    geomSetOffset(offset);
+    this->minBandwidth = minBandwidth;
+    this->maxBandwidth = maxBandwidth;
+    this->bandwidthLocked = bandwidthLocked;
     output = &dspVFO->out;
-    gui::waterfall.vfos[name] = wtfVFO;
+    publish();
 }
 
 VFOManager::VFO::~VFO() {
     dspVFO->stop();
-    gui::waterfall.vfos.erase(name);
-    if (gui::waterfall.selectedVFO == name) {
-        gui::waterfall.selectFirstVFO();
-    }
+    zeesdr::vfos().remove(name);
     sigpath::iqFrontEnd.removeVFO(name);
-    delete wtfVFO;
+}
+
+// Same arithmetic as ImGui::WaterfallVFO::setOffset/setCenterOffset/setBandwidth
+void VFOManager::VFO::geomSetOffset(double offset) {
+    generalOffset = offset;
+    if (reference == REF_CENTER) {
+        centerOffset = offset;
+        lowerOffset = offset - (wfBandwidth / 2.0);
+        upperOffset = offset + (wfBandwidth / 2.0);
+    }
+    else if (reference == REF_LOWER) {
+        lowerOffset = offset;
+        centerOffset = offset + (wfBandwidth / 2.0);
+        upperOffset = offset + wfBandwidth;
+    }
+    else if (reference == REF_UPPER) {
+        upperOffset = offset;
+        centerOffset = offset - (wfBandwidth / 2.0);
+        lowerOffset = offset - wfBandwidth;
+    }
+}
+
+void VFOManager::VFO::geomSetCenterOffset(double offset) {
+    if (reference == REF_CENTER) { generalOffset = offset; }
+    else if (reference == REF_LOWER) { generalOffset = offset - (wfBandwidth / 2.0); }
+    else if (reference == REF_UPPER) { generalOffset = offset + (wfBandwidth / 2.0); }
+    centerOffset = offset;
+    lowerOffset = offset - (wfBandwidth / 2.0);
+    upperOffset = offset + (wfBandwidth / 2.0);
+}
+
+void VFOManager::VFO::geomSetBandwidth(double bw) {
+    if (wfBandwidth == bw || bw < 0) { return; }
+    wfBandwidth = bw;
+    if (reference == REF_CENTER) {
+        lowerOffset = centerOffset - (wfBandwidth / 2.0);
+        upperOffset = centerOffset + (wfBandwidth / 2.0);
+    }
+    else if (reference == REF_LOWER) {
+        centerOffset = lowerOffset + (wfBandwidth / 2.0);
+        upperOffset = lowerOffset + wfBandwidth;
+    }
+    else if (reference == REF_UPPER) {
+        centerOffset = upperOffset - (wfBandwidth / 2.0);
+        lowerOffset = upperOffset - wfBandwidth;
+    }
+    bandwidthChanged = true;
+}
+
+void VFOManager::VFO::publish() {
+    zeesdr::VfoState st;
+    st.name = name;
+    st.offsetHz = generalOffset;
+    st.bandwidthHz = wfBandwidth;
+    st.minBw = minBandwidth;
+    st.maxBw = maxBandwidth;
+    st.snapInterval = snapInterval;
+    st.reference = toRegistryReference(reference);
+    st.bandwidthLocked = bandwidthLocked;
+    zeesdr::vfos().add(st);
 }
 
 void VFOManager::VFO::setOffset(double offset) {
-    wtfVFO->setOffset(offset);
-    dspVFO->setOffset(wtfVFO->centerOffset);
+    geomSetOffset(offset);
+    dspVFO->setOffset(centerOffset);
+    publish();
 }
 
 double VFOManager::VFO::getOffset() {
-    return wtfVFO->generalOffset;
+    return generalOffset;
 }
 
 void VFOManager::VFO::setCenterOffset(double offset) {
-    wtfVFO->setCenterOffset(offset);
+    geomSetCenterOffset(offset);
     dspVFO->setOffset(offset);
+    publish();
 }
 
 void VFOManager::VFO::setBandwidth(double bandwidth, bool updateWaterfall) {
     if (_bandwidth == bandwidth) { return; }
     _bandwidth = bandwidth;
-    if (updateWaterfall) { wtfVFO->setBandwidth(bandwidth); }
+    if (updateWaterfall) {
+        double oldCenter = centerOffset;
+        geomSetBandwidth(bandwidth);
+        if (centerOffset != oldCenter) { dspVFO->setOffset(centerOffset); }
+        publish();
+    }
     dspVFO->setBandwidth(bandwidth);
 }
 
 void VFOManager::VFO::setSampleRate(double sampleRate, double bandwidth) {
     dspVFO->setOutSamplerate(sampleRate, bandwidth);
-    wtfVFO->setBandwidth(bandwidth);
+    double oldCenter = centerOffset;
+    geomSetBandwidth(bandwidth);
+    if (centerOffset != oldCenter) { dspVFO->setOffset(centerOffset); }
+    publish();
 }
 
 void VFOManager::VFO::setReference(int ref) {
-    wtfVFO->setReference(ref);
+    if (reference == ref || ref < 0 || ref >= _REF_COUNT) { return; }
+    reference = ref;
+    double oldCenter = centerOffset;
+    geomSetOffset(generalOffset);
+    if (centerOffset != oldCenter) { dspVFO->setOffset(centerOffset); }
+    publish();
 }
 
 void VFOManager::VFO::setSnapInterval(double interval) {
-    wtfVFO->setSnapInterval(interval);
+    snapInterval = interval;
+    publish();
 }
 
 void VFOManager::VFO::setBandwidthLimits(double minBandwidth, double maxBandwidth, bool bandwidthLocked) {
-    wtfVFO->minBandwidth = minBandwidth;
-    wtfVFO->maxBandwidth = maxBandwidth;
-    wtfVFO->bandwidthLocked = bandwidthLocked;
+    this->minBandwidth = minBandwidth;
+    this->maxBandwidth = maxBandwidth;
+    this->bandwidthLocked = bandwidthLocked;
+    publish();
 }
 
 bool VFOManager::VFO::getBandwidthChanged(bool erase) {
-    bool val = wtfVFO->bandwidthChanged;
-    if (erase) { wtfVFO->bandwidthChanged = false; }
+    bool val = bandwidthChanged;
+    if (erase) { bandwidthChanged = false; }
     return val;
 }
 
 double VFOManager::VFO::getBandwidth() {
-    return wtfVFO->bandwidth;
+    return wfBandwidth;
 }
 
 int VFOManager::VFO::getReference() {
-    return wtfVFO->reference;
+    return reference;
 }
 
-void VFOManager::VFO::setColor(ImU32 color) {
-    wtfVFO->color = color;
+void VFOManager::VFO::setColor(uint32_t color) {
+    this->color = color;
 }
 
 std::string VFOManager::VFO::getName() {
@@ -90,6 +175,25 @@ std::string VFOManager::VFO::getName() {
 }
 
 VFOManager::VFOManager() {
+    registrySub = zeesdr::vfos().onChanged.subscribe([this](const std::string& name) { applyRegistryState(name); });
+}
+
+VFOManager::~VFOManager() {
+    zeesdr::vfos().onChanged.unsubscribe(registrySub);
+}
+
+// Replaces updateFromWaterfall(): apply offset/bandwidth edits made through zeesdr::vfos() (the UI).
+// A bandwidth edit only flags getBandwidthChanged(); the owning module applies it, as with the waterfall.
+void VFOManager::applyRegistryState(const std::string& name) {
+    auto it = vfos.find(name);
+    if (it == vfos.end()) { return; }
+    std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(name);
+    if (!st) { return; }
+    VFO* vfo = it->second;
+    double oldCenter = vfo->centerOffset;
+    if (st->bandwidthHz != vfo->wfBandwidth) { vfo->geomSetBandwidth(st->bandwidthHz); }
+    if (st->offsetHz != vfo->generalOffset) { vfo->geomSetOffset(st->offsetHz); }
+    if (vfo->centerOffset != oldCenter) { vfo->dspVFO->setOffset(vfo->centerOffset); }
 }
 
 VFOManager::VFO* VFOManager::createVFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked) {
@@ -189,7 +293,7 @@ int VFOManager::getReference(std::string name) {
     return vfos[name]->getReference();
 }
 
-void VFOManager::setColor(std::string name, ImU32 color) {
+void VFOManager::setColor(std::string name, uint32_t color) {
     if (vfos.find(name) == vfos.end()) {
         return;
     }
@@ -198,13 +302,4 @@ void VFOManager::setColor(std::string name, ImU32 color) {
 
 bool VFOManager::vfoExists(std::string name) {
     return (vfos.find(name) != vfos.end());
-}
-
-void VFOManager::updateFromWaterfall(ImGui::WaterFall* wtf) {
-    for (auto const& [name, vfo] : vfos) {
-        if (vfo->wtfVFO->centerOffsetChanged) {
-            vfo->wtfVFO->centerOffsetChanged = false;
-            vfo->dspVFO->setOffset(vfo->wtfVFO->centerOffset);
-        }
-    }
 }

@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Definitions of the core:: globals declared in upstream core.h. Upstream defines them in core.cpp, which
+// ZeeSDR does not build (it is sdrpp_main + GUI startup); keeping them here leaves core.h unchanged.
+#include <core.h>
+#include <signal_path/signal_path.h>
+#include <utils/flog.h>
+#include <zeesdr/view/vfo_registry.h>
+
+namespace core {
+    ConfigManager configManager;
+    ModuleManager moduleManager;
+    ModuleComManager modComManager;
+    CommandArgsParser args;
+
+    // Upstream also forwarded to the server and reset gui::waterfall/mainWindow zoom.
+    void setInputSampleRate(double samplerate) {
+        sigpath::iqFrontEnd.setSampleRate(samplerate);
+        double effectiveSr = sigpath::iqFrontEnd.getEffectiveSamplerate();
+        zeesdr::vfos().viewBandwidthHz = effectiveSr;
+        flog::info("New DSP samplerate: {0} (source samplerate is {1})", effectiveSr, samplerate);
+    }
+};

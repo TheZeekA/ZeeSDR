@@ -2,7 +2,6 @@
 #include "../dsp/window/blackman.h"
 #include "../dsp/window/nuttall.h"
 #include <utils/flog.h>
-#include <gui/gui.h>
 #include <core.h>
 
 IQFrontEnd::~IQFrontEnd() {
@@ -301,7 +300,8 @@ void IQFrontEnd::updateFFTPath(bool updateWaterfall) {
     dsp::buffer::clear(fftInBuf, _fftSize - _nzFFTSize, _nzFFTSize);
 
     // Update waterfall (TODO: This is annoying, it makes this module non testable and will constantly clear the waterfall for any reason)
-    if (updateWaterfall) { gui::waterfall.setRawFFTSize(_fftSize); }
+    // ZeeSDR: no gui::waterfall; FFT consumers learn the size from the FFT frames (Task 7)
+    (void)updateWaterfall;
 
     // Restart branch
     reshape.tempStart();

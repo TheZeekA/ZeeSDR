@@ -1,8 +1,6 @@
 #include <signal_path/sink.h>
 #include <utils/flog.h>
-#include <imgui/imgui.h>
-#include <gui/style.h>
-#include <gui/icons.h>
+#include <zeesdr/core_settings.h>
 
 #include <core.h>
 
@@ -158,6 +156,19 @@ void SinkManager::registerStream(std::string name, SinkManager::Stream* stream) 
     core::configManager.release();
     if (available) { loadStreamConfig(name); }
 
+    // ZeeSDR: volume/mute as settings (replaces the ImGui volume slider and mute button)
+    zeesdr::core_settings::addStream(name, stream->getVolume(), stream->volumeAjust.getMuted(), [this, name](const std::string& field, const nlohmann::json& value) {
+        auto it = streams.find(name);
+        if (it == streams.end()) { return false; }
+        if (field == "volume") { it->second->setVolume(value.get<float>()); }
+        else if (field == "muted") { it->second->volumeAjust.setMuted(value.get<bool>()); }
+        else { return false; }
+        core::configManager.acquire();
+        saveStreamConfig(name);
+        core::configManager.release(true);
+        return true;
+    });
+
     onStreamRegistered.emit(name);
 }
 
@@ -167,6 +178,7 @@ void SinkManager::unregisterStream(std::string name) {
         return;
     }
     onStreamUnregister.emit(name);
+    zeesdr::core_settings::removeStream(name);
     SinkManager::Stream* stream = streams[name];
     stream->stop();
     delete stream->sink;
@@ -239,69 +251,6 @@ void SinkManager::setStreamSink(std::string name, std::string providerName) {
     }
 }
 
-void SinkManager::showVolumeSlider(std::string name, std::string prefix, float width, float btnHeight, int btnBorder, bool sameLine) {
-    // TODO: Replace map with some hashmap for it to be faster
-    float height = ImGui::GetTextLineHeightWithSpacing() + 2;
-    float sliderHeight = height;
-    if (btnHeight > 0) {
-        height = btnHeight;
-    }
-
-    float ypos = ImGui::GetCursorPosY();
-    float sliderOffset = 8.0f * style::uiScale;
-
-    if (streams.find(name) == streams.end() || name == "") {
-        float dummy = 0.0f;
-        style::beginDisabled();
-        ImGui::PushID(ImGui::GetID(("sdrpp_unmute_btn_" + name).c_str()));
-        ImGui::ImageButton(icons::MUTED, ImVec2(height, height), ImVec2(0, 0), ImVec2(1, 1), btnBorder, ImVec4(0, 0, 0, 0), ImGui::GetStyleColorVec4(ImGuiCol_Text));
-        ImGui::PopID();
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(width - height - sliderOffset);
-        ImGui::SetCursorPosY(ypos + ((height - sliderHeight) / 2.0f) + btnBorder);
-        ImGui::SliderFloat((prefix + name).c_str(), &dummy, 0.0f, 1.0f, "");
-        style::endDisabled();
-        if (sameLine) { ImGui::SetCursorPosY(ypos); }
-        return;
-    }
-
-    SinkManager::Stream* stream = streams[name];
-
-    if (stream->volumeAjust.getMuted()) {
-        ImGui::PushID(ImGui::GetID(("sdrpp_unmute_btn_" + name).c_str()));
-        if (ImGui::ImageButton(icons::MUTED, ImVec2(height, height), ImVec2(0, 0), ImVec2(1, 1), btnBorder, ImVec4(0, 0, 0, 0), ImGui::GetStyleColorVec4(ImGuiCol_Text))) {
-            stream->volumeAjust.setMuted(false);
-            core::configManager.acquire();
-            saveStreamConfig(name);
-            core::configManager.release(true);
-        }
-        ImGui::PopID();
-    }
-    else {
-        ImGui::PushID(ImGui::GetID(("sdrpp_mute_btn_" + name).c_str()));
-        if (ImGui::ImageButton(icons::UNMUTED, ImVec2(height, height), ImVec2(0, 0), ImVec2(1, 1), btnBorder, ImVec4(0, 0, 0, 0), ImGui::GetStyleColorVec4(ImGuiCol_Text))) {
-            stream->volumeAjust.setMuted(true);
-            core::configManager.acquire();
-            saveStreamConfig(name);
-            core::configManager.release(true);
-        }
-        ImGui::PopID();
-    }
-
-    ImGui::SameLine();
-
-    ImGui::SetNextItemWidth(width - height - sliderOffset);
-    ImGui::SetCursorPosY(ypos + ((height - sliderHeight) / 2.0f) + btnBorder);
-    if (ImGui::SliderFloat((prefix + name).c_str(), &stream->guiVolume, 0.0f, 1.0f, "")) {
-        stream->setVolume(stream->guiVolume);
-        core::configManager.acquire();
-        saveStreamConfig(name);
-        core::configManager.release(true);
-    }
-    if (sameLine) { ImGui::SetCursorPosY(ypos); }
-    //ImGui::SetCursorPosY(ypos);
-}
-
 void SinkManager::loadStreamConfig(std::string name) {
     json conf = core::configManager.conf["streams"][name];
     SinkManager::Stream* stream = streams[name];
@@ -322,6 +271,7 @@ void SinkManager::loadStreamConfig(std::string name) {
     }
     stream->setVolume(conf["volume"]);
     stream->volumeAjust.setMuted(conf["muted"]);
+    zeesdr::core_settings::streamChanged(name, stream->getVolume(), stream->volumeAjust.getMuted());
 }
 
 void SinkManager::saveStreamConfig(std::string name) {
@@ -338,42 +288,6 @@ void SinkManager::loadSinksFromConfig() {
     for (auto const& [name, stream] : streams) {
         if (!core::configManager.conf["streams"].contains(name)) { continue; }
         loadStreamConfig(name);
-    }
-}
-
-void SinkManager::showMenu() {
-    float menuWidth = ImGui::GetContentRegionAvail().x;
-    int count = 0;
-    int maxCount = streams.size();
-
-    std::string provStr = "";
-    for (auto const& name : providerNames) {
-        provStr += name;
-        provStr += '\0';
-    }
-
-    for (auto const& [name, stream] : streams) {
-        ImGui::SetCursorPosX((menuWidth / 2.0f) - (ImGui::CalcTextSize(name.c_str()).x / 2.0f));
-        ImGui::Text("%s", name.c_str());
-
-        ImGui::SetNextItemWidth(menuWidth);
-        if (ImGui::Combo(CONCAT("##_sdrpp_sink_select_", name), &stream->providerId, provStr.c_str())) {
-            setStreamSink(name, providerNames[stream->providerId]);
-            core::configManager.acquire();
-            saveStreamConfig(name);
-            core::configManager.release(true);
-        }
-
-        stream->sink->menuHandler();
-
-        showVolumeSlider(name, "##_sdrpp_sink_menu_vol_", menuWidth);
-
-        count++;
-        if (count < maxCount) {
-            ImGui::Spacing();
-            ImGui::Separator();
-        }
-        ImGui::Spacing();
     }
 }
 
