@@ -18,6 +18,7 @@
 // A successful change is applied to the engine and written to the config; while the engine is not running the
 // FFT handlers reject (SetResult::Rejected).
 // Tuning, always present, advanced tier: "tuning.mode" enum "normal"|"center" -> tuningMode(), config "centerTuning".
+// UI, always present, simple tier: "ui.tier" enum "simple"|"advanced" -> registry context "@tier", config "uiTier".
 namespace zeesdr::core_settings {
 
 inline constexpr const char* kOwner = "core";
@@ -52,5 +53,12 @@ ZEESDR_API TuningMode tuningMode();  // thread-safe
 // Registers owner "core" if needed, stores the mode and reflects it in "tuning.mode" (no handler call, config not
 // written). Called by Engine::init with the loaded "centerTuning".
 ZEESDR_API void tuningModeChanged(TuningMode mode);
+
+// Which settings the shell shows: core setting "ui.tier", Enum "simple"|"advanced", simple tier, default "simple",
+// persisted as config key "uiTier". Its value is the registry context variable "@tier" that visibleWhen expressions
+// may use (the shell does the tier filtering itself; the engine only evaluates visibleWhen).
+// Registers owner "core" if needed, stores the tier and sets "@tier" (no handler call, config not written); any value
+// other than "advanced" means "simple". Called by Engine::init with the loaded "uiTier".
+ZEESDR_API void uiTierChanged(const std::string& tier);
 
 }  // namespace zeesdr::core_settings

@@ -237,22 +237,6 @@ bool isFrequency(const Recorder::Event& e, double hz, bool locked) {
            e.payload["hz"].is_number() && e.payload["hz"].get<double>() == hz && e.payload.value("locked", !locked) == locked;
 }
 
-nlohmann::json readConfig() {
-    std::ifstream f(AbiEnv::root / "config" / "config.json", std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    return nlohmann::json::parse(text, nullptr, false);
-}
-
-// config.json is autosaved about once a second
-bool waitForConfig(const std::function<bool(const nlohmann::json&)>& pred) {
-    for (int i = 0; i < 60; i++) {
-        nlohmann::json j = readConfig();
-        if (j.is_object() && pred(j)) return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
-    return false;
-}
-
 }  // namespace
 
 // tuning.mode normal (default): the target is above the band, so the centre moves up (upstream tuner arithmetic:

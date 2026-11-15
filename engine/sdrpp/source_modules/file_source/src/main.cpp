@@ -55,6 +55,7 @@ namespace {
                       "When you want to replay a recording, or try ZeeSDR without a radio plugged in. Stop playback "
                       "first: the file cannot be changed while it plays." };
         path.related = { "float32" };
+        path.fileExtensions = { ".wav" }; // ZeeSDR: the shell's file picker shows only .wav files (openFile reads WAV only)
 
         zeesdr::SettingDescriptor f32;
         f32.key = "float32";

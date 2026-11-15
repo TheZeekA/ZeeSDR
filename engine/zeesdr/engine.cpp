@@ -147,6 +147,12 @@ void emitSourceStopped(const std::string& name, const char* reason = nullptr) {
     }
 }
 
+// Sets the visibleWhen context "@source" to selectedSourceName. Called with sourceMtx held, right after every change of
+// selectedSourceName, so concurrent selection changes cannot leave a stale value behind. Lock order: sourceMtx ->
+// registry lock (a leaf: the registry calls nothing while holding it); onVisibilityChanged then runs with sourceMtx
+// held, and its only engine subscriber (engine_abi) just queues an event.
+void syncSourceContextLocked() { settings().setContext("@source", selectedSourceName); }
+
 // The selected source is going away: SourceManager deselects it (upstream sources stop in deselect).
 void onSourceUnregister(std::string name, void*) {
     bool wasRunning = false;
@@ -156,6 +162,7 @@ void onSourceUnregister(std::string name, void*) {
         wasRunning = sourceIsRunning;
         sourceIsRunning = false;
         selectedSourceName.clear();
+        syncSourceContextLocked();
     }
     if (wasRunning) { emitSourceStopped(name); }
 }
@@ -325,6 +332,7 @@ json defaultConfig() {
 
     defConfig["theme"] = "Dark";
     defConfig["uiScale"] = 1.0f;
+    defConfig["uiTier"] = "simple";  // core setting ui.tier: "simple" or "advanced" (validated by initLocked)
 
     // Module files to load (relative names resolve against Engine::init's modulesDir)
     defConfig["modules"] = json::array();
@@ -575,6 +583,7 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     int fftSize, fftWindow;
     double fftRate, frequency;
     bool centerTuning;
+    std::string uiTier;
     {
         ConfigLock cfg;
         config::repair(cfg.conf(), defConfig);
@@ -586,7 +595,13 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
         frequency = cfg.conf()["frequency"].get<double>();  // a number after repair
         if (!std::isfinite(frequency) || frequency < 0) { frequency = defConfig["frequency"].get<double>(); }
         centerTuning = cfg.conf()["centerTuning"].get<bool>();  // a bool after repair (upstream MainWindow::init)
+        uiTier = cfg.conf()["uiTier"].get<std::string>();       // a string after repair, but maybe not a known tier
+        if (uiTier != "simple" && uiTier != "advanced") {
+            uiTier = "simple";
+            cfg.conf()["uiTier"] = uiTier;
+        }
     }
+    core_settings::uiTierChanged(uiTier);  // core ui.tier and the visibleWhen context "@tier"
     // Owner "core" settings fft.size / fft.rate / fft.window and tuning.mode reflect the loaded values
     core_settings::fftChanged(fftSize, fftRate, fftWindow);
     core_settings::tuningModeChanged(centerTuning ? core_settings::TuningMode::Center : core_settings::TuningMode::Normal);
@@ -636,6 +651,10 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
         sigpath::sourceManager.selectSource(pick);
         std::lock_guard<std::recursive_mutex> slk(sourceMtx);
         selectedSourceName = pick;
+    }
+    {
+        std::lock_guard<std::recursive_mutex> slk(sourceMtx);
+        syncSourceContextLocked();  // "" when no source is registered
     }
     sigpath::iqFrontEnd.setDCBlocking(iqCorrection);
     sigpath::iqFrontEnd.setInvertIQ(invertIQ);
@@ -761,6 +780,7 @@ int Engine::selectSource(const std::string& name) {
     {
         std::lock_guard<std::recursive_mutex> lk(sourceMtx);
         selectedSourceName = name;
+        syncSourceContextLocked();
     }
     double frequency;
     {

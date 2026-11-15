@@ -75,6 +75,14 @@ const zeesdr::SettingDescriptor* findDesc(const std::vector<zeesdr::SettingDescr
     return it == descs.end() ? nullptr : &*it;
 }
 
+// The engine-evaluated "visible" flag of a Radio setting in zse_get_schema (null if the key is missing).
+nlohmann::json schemaVisible(const std::string& key) {
+    nlohmann::json schema = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_schema(kRadio, b, c, n); });
+    for (const auto& s : schema["settings"])
+        if (s["key"] == key) return s.value("visible", nlohmann::json());
+    return nullptr;
+}
+
 // Evaluates a Radio descriptor's visibleWhen against the registry's current Radio values.
 bool visible(const std::string& key) {
     auto descs = zeesdr::settings().descriptors(kRadio);
@@ -223,6 +231,8 @@ TEST(Radio, UsbTone1k) {
 TEST(Radio, ModeSwitchHidesSettings) {
     REQUIRE_ENGINE();
     ASSERT_EQ(setRadio("mode", js("WFM")), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(schemaVisible("deemphasis"), true);
+    Recorder rec;  // after WFM is set: only the switch to USB below may flip deemphasis
     std::set<std::string> keysWfm;
     for (const auto& d : zeesdr::settings().descriptors(kRadio)) keysWfm.insert(d.key);
     EXPECT_TRUE(visible("deemphasis"));
@@ -230,6 +240,17 @@ TEST(Radio, ModeSwitchHidesSettings) {
 
     ASSERT_EQ(setRadio("mode", js("USB")), ZSE_OK) << zse_last_error();
     EXPECT_EQ(moduletest::value(kRadio, "mode"), js("USB"));
+    // The engine evaluates visibleWhen itself: the schema flag flips and the shell is told which keys flipped
+    EXPECT_EQ(schemaVisible("deemphasis"), false);
+    EXPECT_EQ(schemaVisible("agcAttack"), true);
+    auto flip = rec.waitFor([](const Recorder::Event& e) {
+        return e.type == ZSE_EVT_VISIBILITY_CHANGED && e.owner == kRadio && e.payload.contains("visible") &&
+               e.payload["visible"].contains("deemphasis");
+    });
+    ASSERT_EQ(flip.type, ZSE_EVT_VISIBILITY_CHANGED) << "no VISIBILITY_CHANGED for Radio";
+    EXPECT_EQ(flip.payload["visible"]["deemphasis"], false) << flip.payload.dump();
+    EXPECT_EQ(flip.payload["visible"]["stereo"], false) << flip.payload.dump();
+    EXPECT_EQ(flip.payload["visible"]["agcAttack"], true) << flip.payload.dump();
     EXPECT_FALSE(visible("deemphasis"));
     EXPECT_FALSE(visible("stereo"));
     EXPECT_FALSE(visible("rds"));

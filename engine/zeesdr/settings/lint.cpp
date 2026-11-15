@@ -18,10 +18,17 @@ std::vector<LintError> lintOwner(const std::string& owner, const std::vector<Set
 
     for (const auto& d : descs) {
         if (d.help.shortText.empty()) add(d.key, "missing help.shortText");
-        if (d.tier == Tier::Simple) {
+        if (d.tier == Tier::Simple && !d.readOnly) {  // a read-only readout needs only help.shortText
             if (d.help.detail.empty()) add(d.key, "simple-tier setting is missing help.detail");
             if (d.help.effect.empty()) add(d.key, "simple-tier setting is missing help.effect");
             if (d.help.whenToChange.empty()) add(d.key, "simple-tier setting is missing help.whenToChange");
+        }
+
+        if (d.readOnly && d.type == SettingType::Action) add(d.key, "an action cannot be read-only");
+        if (!d.fileExtensions.empty() && d.type != SettingType::File)
+            add(d.key, "fileExtensions is only allowed on File settings");
+        for (const auto& ext : d.fileExtensions) {
+            if (ext.empty() || ext[0] != '.') add(d.key, "file extension '" + ext + "' must start with '.'");
         }
 
         if (!d.visibleWhen.empty()) {

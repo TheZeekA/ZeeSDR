@@ -15,7 +15,15 @@
 
 namespace zeesdr {
 
-enum class SetResult { Ok, UnknownOwner, UnknownKey, TypeMismatch, OutOfRange, Rejected };
+enum class SetResult { Ok, UnknownOwner, UnknownKey, TypeMismatch, OutOfRange, Rejected, ReadOnly };  // ReadOnly appended
+
+// Keys of one owner whose visibility flipped in one registry operation, with their new visibility.
+struct VisibilityChange {
+    std::string owner;
+    std::map<std::string, bool> visible;  // flipped keys only
+};
+
+class VisibleWhen;
 
 // Threading and semantics:
 //  - set() is serialised per owner (validate -> handler -> store) by a per-owner recursive applyMutex, so concurrent
@@ -42,6 +50,21 @@ enum class SetResult { Ok, UnknownOwner, UnknownKey, TypeMismatch, OutOfRange, R
 //  - A handler must not set() on a DIFFERENT owner: per-owner locks could then deadlock (ABBA). Same-owner is fine.
 //  - If a handler unregisters its own owner and registers the name again, its set() returns UnknownOwner and stores
 //    nothing in the new registration (outside a handler, unregisterOwner waits for in-flight sets anyway).
+//  - Read-only descriptors (telemetry readouts) are schema only: their value is always null (set() returns ReadOnly
+//    without calling the handler, setFromModule and replaceDescriptors leave it null).
+// Visibility (engine-evaluated visibleWhen):
+//  - Each entry's visibleWhen is parsed once (registerOwner/replaceDescriptors) and evaluated against the owner's
+//    own values plus the context variables "@source" (selected source name, "" when none) and "@tier" ("simple" or
+//    "advanced"), which start as "" and "simple". An empty expression, or one that does not parse, is visible.
+//  - visible() and the schema's "visible" reflect visibleWhen only (tier filtering is the shell's business).
+//  - Re-evaluated after set, setFromModule, replaceDescriptors (its owner) and setContext (every owner).
+//    registerOwner computes the initial state without an event. onVisibilityChanged carries only the keys whose
+//    visibility flipped (keys a replaceDescriptors added or removed are not reported; the schema carries them).
+//  - onVisibilityChanged is emitted after the registry lock is released and after the onValueChanged /
+//    onSchemaChanged of the operation that caused it. Changes made inside a set() handler on the same thread (e.g.
+//    the handler calls setContext) are held back until that set() has emitted its onValueChanged.
+//  - The registry lock is a leaf: the registry never calls a handler, a signal or any other component while holding
+//    it, so setContext may be called with other locks held (engine, source, config locks).
 class ZEESDR_API SettingsRegistry {
 public:
     using ChangeHandler = std::function<bool(const std::string& key, nlohmann::json& value)>;  // false = Rejected; may rewrite value (coercion)
@@ -60,21 +83,37 @@ public:
     void setFromModule(const std::string& owner, const std::string& key, const nlohmann::json& value);  // no handler call
     std::vector<std::string> owners() const;
 
+    void setContext(const std::string& var, nlohmann::json value);  // "@source" | "@tier"; re-evaluates every owner
+    std::optional<bool> visible(const std::string& owner, const std::string& key) const;  // nullopt: unknown owner/key
+
     Signal<std::pair<std::string, std::string>> onValueChanged;  // (owner, key)
     Signal<std::string> onSchemaChanged;
+    Signal<VisibilityChange> onVisibilityChanged;
 
 private:
     struct Entry {
         SettingDescriptor desc;
         nlohmann::json value;
+        std::shared_ptr<const VisibleWhen> expr;  // parsed visibleWhen; null = always visible (empty or unparseable)
+        bool visible = true;
     };
     struct Owner {
         std::vector<Entry> entries;
         ChangeHandler handler;
         std::shared_ptr<std::recursive_mutex> applyMutex;  // outlives unregisterOwner
     };
+    static Entry makeEntry(SettingDescriptor d, nlohmann::json value);
+    // set() without its emissions; fills `flips` with the keys of `owner` whose visibility flipped.
+    SetResult setImpl(const std::string& owner, const std::string& key, const nlohmann::json& value,
+                      std::map<std::string, bool>& flips);
+    // Under mtx_: re-evaluates every entry of `o`; returns the keys that flipped (new visibility) and updates them.
+    std::map<std::string, bool> evaluateLocked(Owner& o) const;
+    // Emits the changes now, or after the outermost set() on this thread has emitted its onValueChanged.
+    void emitVisibility(std::vector<VisibilityChange> changes);
+
     mutable std::recursive_mutex mtx_;
     std::map<std::string, Owner> owners_;
+    std::map<std::string, nlohmann::json> context_{{"@source", ""}, {"@tier", "simple"}};  // guarded by mtx_
 };
 
 ZEESDR_API SettingsRegistry& settings();  // process-wide instance
