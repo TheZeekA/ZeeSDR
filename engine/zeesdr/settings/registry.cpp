@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <zeesdr/settings/registry.h>
 
+// zeesdr_support (this TU holds the settings() singleton) must only be compiled into zeesdr_core.dll; a second
+// copy in another binary would give it its own registry. See engine/zeesdr/CMakeLists.txt.
+#ifndef ZEESDR_BUILDING_CORE
+#error "zeesdr_support must only be built into zeesdr_core (ZEESDR_BUILDING_CORE not defined)"
+#endif
+
 #include <cctype>
 #include <cmath>
 

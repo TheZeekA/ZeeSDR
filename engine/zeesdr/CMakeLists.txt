@@ -2,7 +2,8 @@
 
 # ---- zeesdr_support: settings registry, visibleWhen, lint ----------------------------------------
 # OBJECT library compiled into zeesdr_core.dll, so there is exactly one copy of each singleton
-# (settings(), vfos(), core::*) per process.
+# (settings(), vfos(), core::*) per process. Only zeesdr_core may link it: engine/CMakeLists.txt fails the
+# configure otherwise, and settings/registry.cpp #errors without ZEESDR_BUILDING_CORE.
 add_library(zeesdr_support OBJECT
     settings/lint.cpp
     settings/registry.cpp
