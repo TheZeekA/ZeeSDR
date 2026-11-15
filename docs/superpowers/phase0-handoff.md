@@ -1,0 +1,53 @@
+# Phase 0 handoff (headless engine)
+
+Completed 2026-11-16. Branch `phase0` merged to `main`. CI green (run 43712133274).
+Tests: 171/171 Debug + Release (RtlSdrSource.LiveReceives skipped without hardware).
+
+## Owner checklist (needs you; blocks tag `v0.0.1-engine`)
+1. Plug in the RTL-SDR (WinUSB driver via Zadig if not done). In a VS dev shell: `. scripts/devshell.ps1`, then
+   `$env:ZEESDR_HW_RTLSDR=1; ctest --test-dir build/windows-x64-release -R RtlSdrSource.LiveReceives --output-on-failure` → PASS.
+2. `build\windows-x64-release\bin\zeesdr-cli.exe --source RTL-SDR --freq <local FM station Hz> --mode WFM --bandwidth 200000 --gain auto --seconds 20` → clear audio.
+   Then `--mode NFM --freq <local repeater/PMR Hz>` → audible. Unplug the dongle during a run → a `[DEVICE_LOST]` line appears, no crash.
+3. With SDR# or SDR++ holding the dongle, run step 2 → message says the dongle is in use by another program.
+4. Spike human checks (spikes/swapchain/FINDINGS.md, "NEEDS HUMAN CHECK"): `spikes/swapchain/run.ps1 -Measure` while unlocked; drag window between monitors with different scaling; open the flyout/tooltip over the waterfall; check NVIDIA Control Panel → Max Frame Rate (tests the 177 Hz cap hypothesis).
+
+## Phase 1 must start with an engine task (ABI-gap bundle)
+- DEVICE_LOST leaves the source "running" → `reportSourceLost` hook: stop off-thread, clear flags, emit SOURCE_STOPPED; test with a fake source.
+- Getters: selected source, running state, current centre frequency + `FREQUENCY_CHANGED` event, `centerFrequencyLocked`.
+- VFO: tuning modes (normal/centre) and snap (`zse_tune_vfo`), VFO offset persistence (`vfoOffsets`), re-clamp offsets on sample-rate change.
+- Instance enable/disable; signal level / SNR / squelch-open telemetry; emit `ZSE_EVT_LOG`; read-only telemetry channel (CTCSS tone, RDS) per spec §6.3.
+- Engine-evaluated `visibleWhen` (per-setting `"visible"` or `zse_eval_visible`) so the C# shell doesn't reimplement the grammar.
+- Document owner-naming contract in `zeesdr_engine.h`; event-callback contract for C# (post to UI thread, never block; set callback before init).
+- Config: engine strips unknown keys → shell keeps its own settings file; default source should prefer hardware; type-check `bandColors`/`vfoColors` on read; tell the user when a config instance was refused.
+- Packaging decisions: DLL name (`zeesdr_core.dll` vs spec's `zeesdr_engine.dll`), install/export target for the renderer DLL, help-text localisation keying (§6.1 `.resw`), trim self-contained Windows App SDK (~140 MB).
+- Renderer: correct WinUI 3 `ISwapChainPanelNative` IID is `63aad0b8-7c24-40ff-85a8-640d944cc325`; frame pacing must be validated on displayed cadence and never pace below refresh on fixed-refresh displays (FINDINGS R3).
+- Config save durability: `FlushFileBuffers` on tmp before `MoveFileExW`; autosave should retry a failed save.
+
+## Deferred items by phase
+**Phase 1:** dev-script robustness (bootstrap/devshell exit codes, hardcoded paths, fetch-pothos 7z path); test deadlines (`test_registry.cpp` spin); pin MarkupSafe + SHA-pin CI actions; `config.cpp` zsdrPath throw; bits8 test substring; radio volume rejected while disabled; per-mode `agcAttack` default (CW); WFM off-carrier test; sink unregister test + same-value recreate glitch; `rdsAdvanced` help text; busy-dongle edits not persisted; re-selecting "(not found)" device; CLI stale-peak flag; file-type filter on File descriptors; rtlsdr-config `find_dependency(PThreads4W)`; move `glfw3` out of engine manifest; README build section; spec §7.1 max FFT 524288; `zse_init` comment wording; `upstream-sync.md` SPDX + "files inside subtree" wording.
+**Phase 2:** WAV data offset assumed 44 (extra chunks); file_source destructor order.
+**Phase 3:** `Signal` throwing handler stops delivery; apply-callback→addStream lock order; upstream `onRetune` unbind race; unify radio `cbGuard`/`radioMtx` before rigctl/scanner (modComManager calls from other threads).
+
+## Rulings made on your behalf (cost if wrong)
+- Ruling: Vendor the whole upstream tree untouched at `engine/sdrpp/` (git subtree prefix). Every plan path `engine/core/...`, `engine/source_modules/...`, etc. means `engine/sdrpp/core/...` etc. ZeeSDR's engine/CMakeLists.txt add_subdirectory()s the needed upstream dirs directly (upstream root CMakeLists.txt is not used). — keeps subtree pulls trivial, no root-file collision — cost if wrong: path rename later.
+- Ruling: zeesdr/settings, zeesdr/events, zeesdr/fft compile into static lib `zeesdr_support` (include dir engine/sdrpp/core/src for json.hpp + utils/event.h), linked into zeesdr_core from T6 and into tests directly before then. — lets T3–T5 be tested before the core is cut — cost: small CMake rework.
+- Ruling: [HW] steps (T12 S5, T13 S5) are batched for the user at phase end; T12 S5 "Task 13 Step 4" means T13 Step 5. — no hardware access for agents.
+- Ruling: Branch work in worktree branch phase0; merge to main + push at phase end without asking (user authorized autonomy).
+- Ruling: Insert Task 5b "vcpkg overlay ports" before Task 6: engine/vcpkg-ports/libvolk (gnuradio/volk from source, python+mako via vcpkg_find_acquire_program) and engine/vcpkg-ports/rtlsdr (rtl-sdr-blog fork, librtlsdr + headers); used by engine build + CI. PothosSDR 2021 installer stays baseline-only. — reproducible CI, no binary blobs — cost: one extra task.
+- Ruling: Our own engine build (Task 6+) uses Ninja; if libcorrect duplicate-rule bites, use USE_INTERNAL_LIBCORRECT=OFF with vcpkg `libcorrect` overlay or switch preset to VS generator — implementer of Task 6 decides, records in upstream-sync.md.
+- Ruling (T3): registry events use new `zeesdr::Signal<T>` (engine/zeesdr/events/signal.h: `uint64_t subscribe(std::function<void(const T&)>)`, `void unsubscribe(uint64_t)`, `void emit(const T&)`; thread-safe, handlers copied under lock then invoked unlocked) instead of SDR++ `Event<T>` — SDR++ Event needs raw fn-ptr handlers, flog.cpp (ODR clash when zeesdr_support + zeesdr_core both link it), and isn't thread-safe — cost if wrong: trivial rename. zeesdr_support includes engine/sdrpp/core/src only for json.hpp.
+- Task 3: review Needs fixes (2 Important: concurrent set ordering; missing concurrency/reentrancy/replaceDescriptors tests). Ruling: per-owner recursive applyMutex (shared_ptr) serializes set(); setFromModule does not take it (workers never block on UI handlers that may join them) — cost if wrong: set vs setFromModule can still race, acceptable since module state is authoritative. Fix round 1 dispatched (FIX_BASE fe72894).
+- Ruling (T6): singletons must live in ONE binary. From Task 6, zeesdr_support becomes an OBJECT library compiled into zeesdr_core.dll; public zeesdr classes/functions get `ZEESDR_API` (dllexport when building zeesdr_core, dllimport otherwise; header zeesdr/api.h); tests link zeesdr_core (not a second static copy) — else modules and core would each own a settings() registry — cost if wrong: small CMake churn.
+- Ruling (T6): core::* globals (configManager, moduleManager, modComManager, args) currently defined in excluded core.cpp move to new engine/zeesdr/core_globals.cpp (ZeeSDR file, not upstream) so upstream core.h stays unchanged.
+- Ruling (T6): VfoState::reference uses SDR++ numbering 0=lower,1=center,2=upper + zeesdr::VfoRef enum — overrides plan's 0=center; avoids off-by-one in module ports — cost: none.
+- Task 7: implementer DONE_WITH_CONCERNS (47ff797). Ruling: slot header frozen at 64 bytes (append _reserved[24]); floats 64-byte aligned — my earlier "32" was wrong. Ruling: viewCenterHz follows sourceManager.onRetune. New Engine::setFFTSize (-3 invalid, -4 not running), ring grows never shrinks; config persistence → Task 8.
+- Ruling (T8): all zse_* calls except zse_fft_attach / zse_last_error serialize on one recursive API mutex (protects VFOManager map + view state from concurrent ABI callers; module threads remain upstream's model). Event callback runs on dispatcher thread holding no engine locks.
+- Ruling (T10): move carried `stream.<name>.sink` Enum (owner core, options = registered sink providers, refreshed on provider register/unregister) into Task 10 — the golden tests need to route the radio stream to the Capture provider.
+- Task 10: implementer DONE_WITH_CONCERNS (a5faca1, 07b2126, f9df619). 112/112. Ruling: NFM test uses SNR excl. harmonics >30 dB + SINAD >20 dB (channel filter clips outer FM sidebands at 5k dev/12.5k bw — physics, not a port bug) — cost if wrong: weaker NFM regression guard. Carry to Phase 1: read-only status/telemetry channel (CTCSS detected tone, RDS info/text) via custom views §6.3.
+- Task 11: review Needs fixes (2 Important: handler-vs-destructor UAF since unregisterOwner doesn't wait; RtAudio exceptions from doStop). Ruling: registry unregisterOwner now locks owner applyMutex (waits for in-flight handlers); set() rechecks owner identity after acquiring applyMutex — changes Task 3 UnregisterDuringHandler semantics — cost: a module that unregisters while holding a lock its handler takes would deadlock (documented contract). Fix round 1 dispatched (FIX_BASE aba8c3e).
+- Task 12: review Needs fixes (2 Important: busy dongle misreported as unplugged; gain snap thread workaround + stale-table bug). Ruling: registry ChangeHandler takes json& value (coercion: re-validated, stored, emitted); all handlers updated; snap thread deleted — cost: API change across 4 modules (mechanical). Fix round 1 dispatched (FIX_BASE f6336ef).
+- Task 13: implementer DONE (4785231) 145/145; reviewing. Ruling: --set split by longest known owner prefix (better than plan's rule).
+- Task 14: fix round 2/5 (all open wording addressed; commits 7b5b8ed..8fb5f2b). Ruling: docs-only wording round verified by controller grep instead of a reviewer dispatch — trivial text, cost: none.
+- Task 15: implementer DONE_WITH_CONCERNS — CI build/tests green on runner; only upload-artifact failed on account Actions storage quota. Ruling: upload continue-on-error + retention 3d + warning annotation; vcpkg cache save if: always() — artifact non-essential; cost: missing artifacts while quota is hit (user to be told). Follow-up dispatched.
+- Task 15: fix round 1/5 (2 Important addressed; e4a666f; CI 43709038686 success). Ruling: tiny CI-only diff verified by controller (stat + green run) instead of reviewer dispatch.
+- Final fix wave: DONE (82c3bab, fb01748, 990d04f, c64f5b3). 171/171 Debug+Release; CI 43712133274 success. Ruling-by-fixer: init throw after irreversible steps → Failed state (restart required); zse_fft_slot unsigned remainder; registerOwner refuses duplicates (no replaceOwner). Re-review dispatched.
