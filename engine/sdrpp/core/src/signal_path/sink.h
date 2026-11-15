@@ -101,8 +101,11 @@ public:
 
     void setStreamSink(std::string name, std::string providerName);
 
-    // ZeeSDR: showVolumeSlider()/showMenu() (ImGui) removed; volume/mute are settings of owner "core"
-    // (keys stream.<name>.volume, stream.<name>.muted), see engine/zeesdr/core_settings.h.
+    // ZeeSDR: set a stream's volume from a module control; saved and mirrored to core setting stream.<name>.volume.
+    void setStreamVolume(std::string name, float volume);
+
+    // ZeeSDR: showVolumeSlider()/showMenu() (ImGui) removed; volume/mute/sink are settings of owner "core"
+    // (keys stream.<name>.volume, stream.<name>.muted, stream.<name>.sink), see engine/zeesdr/core_settings.h.
 
     dsp::stream<dsp::stereo_t>* bindStream(std::string name);
     void unbindStream(std::string name, dsp::stream<dsp::stereo_t>* stream);
@@ -123,6 +126,7 @@ private:
     void loadStreamConfig(std::string name);
     void saveStreamConfig(std::string name);
     void refreshProviders();
+    void publishProviders();  // ZeeSDR: sink options and stream values to owner "core"
 
     std::map<std::string, SinkProvider> providers;
     std::map<std::string, Stream*> streams;

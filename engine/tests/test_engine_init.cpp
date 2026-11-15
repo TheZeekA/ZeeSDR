@@ -181,7 +181,7 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
         EXPECT_FALSE(zeesdr::vfos().get("T").has_value());
     }
 
-    // Stream volume/mute are settings of owner "core" (replaces the ImGui volume slider)
+    // Stream volume/mute/sink are settings of owner "core" (replaces the ImGui volume slider and sink selector)
     {
         dsp::stream<dsp::stereo_t> audio;
         EventHandler<float> srHandler([](float, void*) {}, nullptr);
@@ -190,11 +190,12 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
         auto& reg = zeesdr::settings();
         EXPECT_EQ(reg.get("core", "stream.T.volume").value(), 1.0);
         EXPECT_EQ(reg.get("core", "stream.T.muted").value(), false);
+        EXPECT_EQ(reg.get("core", "stream.T.sink").value(), "None");  // no "Audio" provider in this test
         nlohmann::json schema = nlohmann::json::array();  // the stream's settings (owner "core" also has fft.*)
         const nlohmann::json full = reg.schema("core");
         for (auto& s : full["settings"])
             if (s["key"].get<std::string>().rfind("stream.T.", 0) == 0) schema.push_back(s);
-        ASSERT_EQ(schema.size(), 2u);
+        ASSERT_EQ(schema.size(), 3u);
         for (auto& s : schema) {
             EXPECT_EQ(s["tier"], "simple");
             for (const char* f : {"short", "detail", "effect", "whenToChange"}) EXPECT_FALSE(s["help"][f].get<std::string>().empty()) << f;
@@ -203,6 +204,8 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
         EXPECT_FLOAT_EQ(stream.getVolume(), 0.25f);
         EXPECT_EQ(reg.set("core", "stream.T.muted", true), zeesdr::SetResult::Ok);
         EXPECT_EQ(reg.set("core", "stream.T.volume", 2.0), zeesdr::SetResult::OutOfRange);
+        EXPECT_EQ(reg.set("core", "stream.T.sink", "None"), zeesdr::SetResult::Ok);
+        EXPECT_EQ(reg.set("core", "stream.T.sink", "Audio"), zeesdr::SetResult::OutOfRange);  // not registered
         sigpath::sinkManager.unregisterStream("T");
         EXPECT_FALSE(reg.get("core", "stream.T.volume").has_value());
     }
