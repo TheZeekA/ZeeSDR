@@ -11,6 +11,8 @@
 #include <json.hpp>
 #include <memory>
 #include <thread>
+#include <vector>
+#include <zeesdr/log_sink.h>
 
 namespace fs = std::filesystem;
 using nlohmann::json;
@@ -202,7 +204,7 @@ TEST(ConfigManagerSave, FailedSaveIsRetriedByAutosave) {
     fs::remove(parent);
     fs::create_directories(parent);
     bool saved = false;
-    for (int i = 0; i < 300 && !saved; i++) {
+    for (int i = 0; i < 1000 && !saved; i++) {
         saved = fs::exists(parent / "config.json");
         if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -220,4 +222,53 @@ TEST(ConfigManagerSave, SetPathNeverThrows) {
     ConfigManager empty;  // no path at all: must not write a stray ".tmp" in the working directory
     EXPECT_NO_THROW(empty.save());
     EXPECT_FALSE(fs::exists(".tmp"));
+}
+
+// Test seam defined in config.cpp: steady-clock ms of every ConfigManager::save attempt (process-wide).
+std::vector<long long> zsdrSaveAttemptTimesMs();
+
+namespace {
+std::atomic<int> g_saveErrors{0}, g_saveInfos{0};
+void countSaveLogs(flog::Type type, const std::string& message) {
+    if (type == flog::TYPE_ERROR && message.find("Could not save config") != std::string::npos) g_saveErrors++;
+    if (type == flog::TYPE_INFO && message.find("saved again") != std::string::npos) g_saveInfos++;
+}
+}  // namespace
+
+// A failure that persists must not flood the log (each error line becomes a LOG event) nor re-dump the JSON every
+// second: one error line for the first failure, retries back off 1, 2, 4 ... seconds.
+TEST(ConfigManagerSave, PersistentFailureLogsOnceAndBacksOff) {
+    const fs::path dir = tempDir("backoff");
+    const fs::path parent = dir / "blocked";
+    { std::ofstream(parent) << "x"; }
+    g_saveErrors = 0;
+    g_saveInfos = 0;
+    flog::zeesdrSetSink(&countSaveLogs);
+    const size_t before = zsdrSaveAttemptTimesMs().size();
+    {
+        ConfigManager cm;
+        cm.setPath(u8(parent / "config.json"));
+        cm.conf = {{"n", 1}};
+        cm.acquire();
+        cm.release(true);
+        cm.enableAutoSave();
+        std::vector<long long> t;
+        for (int i = 0; i < 1500 && t.size() < 4; i++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            auto all = zsdrSaveAttemptTimesMs();
+            t.assign(all.begin() + before, all.end());
+        }
+        ASSERT_GE(t.size(), 4u) << "expected several retries";
+        EXPECT_GT(t[3] - t[2], t[1] - t[0] + 1000) << "retry gaps did not grow";
+        EXPECT_EQ(g_saveErrors.load(), 1) << "only the first failure may be logged";
+        fs::remove(parent);  // recovery is logged once
+        fs::create_directories(parent);
+        for (int i = 0; i < 1500 && !fs::exists(parent / "config.json"); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        EXPECT_TRUE(fs::exists(parent / "config.json"));
+        cm.disableAutoSave();
+    }
+    flog::zeesdrSetSink(nullptr);
+    EXPECT_EQ(g_saveInfos.load(), 1);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
