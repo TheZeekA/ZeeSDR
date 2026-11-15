@@ -31,7 +31,7 @@ namespace demod {
             c2s.stop();
         }
 
-        void showMenu() {}
+        // ZeeSDR: showMenu() was empty; RAW has no settings of its own (Demodulator::describe() default)
 
         void setBandwidth(double bandwidth) {}
 
@@ -53,7 +53,7 @@ namespace demod {
         double getMaxBandwidth() { return audioSampleRate; }
         bool getBandwidthLocked() { return true; }
         double getDefaultSnapInterval() { return 2500.0; }
-        int getVFOReference() { return ImGui::WaterfallVFO::REF_CENTER; }
+        int getVFOReference() { return zeesdr::VfoRef::Center; }
         bool getDeempAllowed() { return false; }
         bool getPostProcEnabled() { return false; }
         int getDefaultDeemphasisMode() { return DEEMP_MODE_NONE; }

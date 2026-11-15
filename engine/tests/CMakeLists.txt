@@ -38,7 +38,7 @@ target_compile_features(zeesdr_test_support PUBLIC cxx_std_20)
 # Ported SDR++ modules against one live engine per process that loads the real module DLLs from
 # ZEESDR_MODULES_DIR (engine/CMakeLists.txt). The engine loads the modules named in its default config and skips
 # those not built. Kept apart from zeesdr_abi_tests, whose engine deliberately runs without modules.
-add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp)
+add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radio_golden.cpp)
 target_link_libraries(zeesdr_module_tests PRIVATE zeesdr_core zeesdr_test_support GTest::gtest GTest::gtest_main)
 target_compile_definitions(zeesdr_module_tests PRIVATE ZEESDR_TEST_MODULES_DIR="${ZEESDR_MODULES_DIR}")
 foreach(m IN LISTS ZEESDR_MODULE_TARGETS)

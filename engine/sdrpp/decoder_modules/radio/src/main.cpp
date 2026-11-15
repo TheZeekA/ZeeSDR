@@ -12,6 +12,8 @@ MOD_EXPORT void _INIT_() {
     json def = json({});
     config.setPath(core::args["root"].s() + "/radio_config.json");
     config.load(def);
+    // ZeeSDR: a hand-edited config may not be an object; each instance repairs its own entry (RadioModule)
+    if (!config.conf.is_object()) { config.conf = json::object(); }
     config.enableAutoSave();
 }
 
