@@ -10,14 +10,14 @@ Read this before writing the Phase 1 renderer plan.
 | (b) resize without black flashes or stretching | **PASS (automated part)** + **NEEDS HUMAN CHECK** | 14 programmatic resizes + 2 drag runs: backbuffer matched the panel's physical size every time, 0 magenta (uncovered panel) samples, 0 interior flashes, 0 device-removed. Window-edge black slivers for up to ~14 ms after a grow (window level, see below). |
 | (b) DPI change between 100 % / 150 % monitors | **NEEDS HUMAN CHECK** | Only one display on this machine (3840x2160 at 150 %), so this could not be automated. |
 | (c) flyout / tooltip over the panel (airspace) | **PASS (automated, via PrintWindow)** + **NEEDS HUMAN CHECK** (on screen, hover) | Flyout: 98.7 % of the expected pixels, composited above the swap chain, 0 flyout pixels in the backbuffer. Tooltip: own popup HWND, 32400/32400 px, 100 % over the panel. |
-| (d) render-thread CPU < 5 % of a core at 1080p | **FAIL as configured on this machine**; mitigation found but **not acceptable as tested** | Default loop: 57.8 % (time is spent inside `Present()`, consistent with a driver busy-wait). The plain HWND swap chain shows the same 56.5 %, so SwapChainPanel is not the cause. App-side pacing at 171 Hz cuts CPU to 1.5 %, but it repeats about 9 frames per second on this fixed 180 Hz display (PresentCount 1710 vs PresentRefreshCount 1801 in 10 s), against about 3 per second by default. That is visible judder. It was not checked by eye. |
+| (d) render-thread CPU < 5 % of a core at 1080p | **FAIL as configured on this machine**; mitigation found but **not acceptable as tested** | Default loop: 57.8 % (time is spent inside `Present()`, consistent with a driver busy-wait). The plain HWND swap chain shows the same 56.5 %, so SwapChainPanel is not the cause. App-side pacing at 171 Hz cuts CPU to 1.5 %, but it repeats about 9 frames per second on this fixed 180 Hz display (PresentCount 1710 vs PresentRefreshCount 1801 in 10 s; frameStatsOk=1 for this window), against about 3 per second by default. That is likely judder (inferred from repeat counts, not seen by eye). |
 | (e) palette LUT change recolours the whole history in the next frame | **PASS** | LUT applied on the first frame after the request. That frame is 100 % grayscale in the oldest 64 rows and the whole frame. Level correlation before/after the switch is 0.995 (scroll baseline 0.982). |
 
-**Bottom line:** WinUI 3 SwapChainPanel hosting works for the Phase 1 renderer. Nothing found here blocks Phase 1, but (a) is PASS pending an unlocked re-run. The open issue is frame pacing. On this machine hardware presents run at 177 Hz and the render thread spends the frame inside `Present()` burning CPU. The **hypothesis** is an external cap (an NVIDIA driver setting); that is not yet confirmed. The quick fix tried here (app-side pacing at 171 Hz) adds judder. Phase 1 needs a pacing design validated on displayed cadence (see R3).
+**Bottom line:** WinUI 3 SwapChainPanel hosting works for the Phase 1 renderer. Nothing found here blocks Phase 1, but (a) is PASS pending an unlocked re-run. The open issue is frame pacing. On this machine hardware presents run at 177 Hz and the render thread spends the frame inside `Present()` burning CPU. The **hypothesis** is an external cap (an NVIDIA driver setting); that is not yet confirmed. The quick fix tried here (app-side pacing at 171 Hz) causes likely judder (inferred from repeat counts, not seen by eye). Phase 1 needs a pacing design validated on displayed cadence (see R3).
 
 **Important caveat:** the workstation was **locked** during every automated run (`metrics.json` → `env.session_locked: true`). The lock screen means:
 - GDI screen grabs return the lock screen. The harness detects this and switches to `PrintWindow(PW_RENDERFULLCONTENT)` on the app window. That shows what DWM composes for the window, not what is on the monitor.
-- Frame pacing was measured with the window not visible. The owner should re-run `run.ps1 -Measure` once while unlocked (see "Human checks").
+- Frame pacing was measured with the window not visible. The owner should re-run `run.ps1 -Measure` once while unlocked (see "NEEDS HUMAN CHECK: exact steps").
 
 ## Environment
 
@@ -62,7 +62,7 @@ Refresh interval is 5.5536 ms (180.08 Hz). The criterion (p99 < 8.33 ms) passes 
 
 What the numbers also show: on the hardware adapters the present rate is **exactly 177.0 Hz, not 180**. By `DXGI_FRAME_STATISTICS` that is 15 refreshes per 5 s without a new frame (PresentCount 886 vs PresentRefreshCount 901), i.e. 3 per second. Either a frame repeats roughly every 59 frames (fixed refresh) or the display runs at 177 Hz (VRR). On a fixed-refresh panel that is a 5.5 ms hitch about 3 times a second. The criterion doesn't flag it, but a human might see it. The display did refresh at 180 Hz during these runs (PresentRefreshCount rose 180 per second), so it was not running VRR. WARP runs at a clean 180.0. See (d) for the cause.
 
-The self-paced 171 Hz run is worse for cadence: PresentCount 1710 vs PresentRefreshCount 1801 over 10 s is about **9 repeated frames per second**. Its wake-interval p99 (6.31 ms) passes the criterion anyway, which shows the criterion can't see judder.
+The self-paced 171 Hz run is worse for cadence: PresentCount 1710 vs PresentRefreshCount 1801 over 10 s (frameStatsOk=1 for this window) is about **9 repeated frames per second**. Its wake-interval p99 (6.31 ms) passes the criterion anyway, which shows the criterion can't see judder.
 
 ## (b) Resize: PASS (automated part) + NEEDS HUMAN CHECK
 
@@ -93,7 +93,7 @@ Reading this:
 - The XAML stats overlay (a child of the SwapChainPanel, semi-transparent) also composites over the waterfall. It is visible in `flyout_over_panel.png`.
 - Not verified: the on-monitor result while unlocked, hover-triggered tooltip timing, and flyout light-dismiss over the panel (pointer input on a SwapChainPanel).
 
-## (d) Render-thread CPU at 1080p: FAIL as configured on this machine; tested mitigation causes judder
+## (d) Render-thread CPU at 1080p: FAIL as configured on this machine; tested mitigation likely judders (inferred from repeat counts, not seen by eye)
 
 | configuration (1920x1080, 10 s) | CPU, cycles | CPU, GetThreadTimes | time in wait | time in Present() |
 |---|---|---|---|---|
@@ -132,7 +132,7 @@ Prerequisite: unlock the workstation. Build with `spikes/swapchain/build.ps1` if
    - `a_d_1080p.stats.p99Ms` should be < 1.5x `refreshMs`, and `a_d_1080p.stats.cpuCyclesPct`.
    - `b_resize.*.steps[*].transition` and `b_resize.*.drag`: interior flash / edge numbers, now from real screen grabs.
    - `c_airspace.*.pass`.
-2. **NVIDIA frame cap (explains (d)).** Open NVIDIA Control Panel → Manage 3D settings → Global: note "Max Frame Rate", "Vertical sync" and "Low Latency Mode". If Max Frame Rate is 177 (or V-Sync is forced), temporarily set Max Frame Rate = Off, re-run step 1, and check whether `a_d_1080p` shows about 180 fps, `waitPct` around 98 % and `cpuCyclesPct` < 5 %. Restore the setting afterwards.
+2. **NVIDIA frame cap (tests the (d) hypothesis).** Open NVIDIA Control Panel → Manage 3D settings → Global: note "Max Frame Rate", "Vertical sync" and "Low Latency Mode". If Max Frame Rate is 177 (or V-Sync is forced), temporarily set Max Frame Rate = Off, re-run step 1, and check whether `a_d_1080p` shows about 180 fps, `waitPct` around 98 % and `cpuCyclesPct` < 5 %. Restore the setting afterwards.
 3. **Resize by hand.** `powershell spikes\swapchain\run.ps1`. Drag the right and bottom window edges quickly back and forth for about 10 s, and also maximise and restore.
    - **Magenta** anywhere means the swap chain isn't covering the panel (a renderer bug).
    - **Black** at the window edges means window level (WinUI/DWM).
@@ -148,7 +148,7 @@ R1. **Keep this hosting architecture.** It works as tested: C++ DLL, composition
 
 R2. **API shape.** Something like `zr_attach(panelNative, physW, physH, scale)`, `zr_resize(physW, physH, scale)`, `zr_detach()`, plus a lock-free "view state" block (palette id, min/max dB, zoom, VFOs) that the render thread latches once per frame. That is the same pattern as `pendingPalette` here; one frame of latency was verified. Pass sizes in **physical pixels** from C#, computed from `ActualWidth * CompositionScaleX`, and apply `SetMatrixTransform(1/scale)` on every resize/scale change. Have C# QI for `ISwapChainPanelNative` and pass the raw pointer; native QIs defensively.
 
-R3. **Frame pacing: design it in Phase 1 and validate it on displayed cadence before adopting it.** The spike's app-side pacing is **unvalidated by eye and judders as measured**. At 171 Hz on a fixed 180 Hz display it repeated about 9 frames per second (PresentCount 1710 vs PresentRefreshCount 1801 over 10 s), against about 3 per second with the default loop. Requirements for Phase 1:
+R3. **Frame pacing: design it in Phase 1 and validate it on displayed cadence before adopting it.** The spike's app-side pacing is **unvalidated by eye; likely judder (inferred from repeat counts, not seen by eye)**. At 171 Hz on a fixed 180 Hz display it repeated about 9 frames per second (PresentCount 1710 vs PresentRefreshCount 1801 over 10 s; frameStatsOk=1 for this window), against about 3 per second with the default loop. Requirements for Phase 1:
 - Judge pacing on **displayed cadence**: `DXGI_FRAME_STATISTICS` PresentCount vs PresentRefreshCount (handle `GetFrameStatistics` failures, which happened here), or PresentMon. Don't judge it on loop wake intervals.
 - **Never pace below refresh on a fixed-refresh display.** Options to evaluate:
   - (i) Keep `Present(1,0)` cadence and only relieve the busy-wait, e.g. sleep until shortly before the expected vblank / waitable signal so that `Present()` has less to spin on, without lowering the frame rate.
@@ -178,7 +178,7 @@ R8. **GPU time was not measured here** (spec target ≤ 2 ms at 4K on Intel Xe).
 5. **WinUI 3 tooltips are separate popup HWNDs** (`Microsoft.UI.Content.PopupWindowSiteBridge`); flyouts (1.8 defaults) live in the main window's tree. Window captures (PrintWindow, Windows.Graphics.Capture on the main HWND) won't include tooltips.
 6. **GDI screen grabs return the lock screen** when the session is locked. `PrintWindow(hwnd, PW_RENDERFULLCONTENT)` still captures the DWM-composed window, swap chain included.
 7. **WIC PNG encoder:** `SetPixelFormat` can silently change the format. Ignoring the returned GUID produced striped PNGs. Use `32bppBGRA` and verify the returned GUID.
-8. **The driver frame cap spins inside `Present()`** and overrides sync interval and `DO_NOT_WAIT` (see (d)).
+8. **A frame cap of unconfirmed origin (see (d)) spins inside `Present()`** and overrides sync interval and `DO_NOT_WAIT`.
 9. **`GetThreadTimes` is tick-sampled.** It read 0 % for a lightly loaded thread at 120 Hz. Use `QueryThreadCycleTime` for per-thread CPU.
 10. **Changing the FFT rate needs a rebased row clock** (`rowsF = base + (t - tBase) * rate`). The naive `t * rate` jumps, then freezes the waterfall for a long time. That bug was caught by a visible step in a screenshot.
 11. **Unpackaged works with no bootstrapper code** when `WindowsAppSDKSelfContained=true` (plus `WindowsPackageType=None` and a `RuntimeIdentifier`).
