@@ -1,6 +1,4 @@
-#include <imgui.h>
 #include <module.h>
-#include <gui/gui.h>
 #include <signal_path/signal_path.h>
 #include <signal_path/sink.h>
 #include <dsp/sink/null_sink.h>
@@ -10,6 +8,13 @@
 #include <RtAudio.h>
 #include <config.h>
 #include <core.h>
+#include <algorithm>
+#include <memory>
+#include <mutex>
+// ZeeSDR: the ImGui menu (imgui.h, gui/gui.h) is replaced by settings descriptors (owner "sink.<stream>.Audio");
+// see docs/module-porting.md. The audio worker (doStart/doStop/callback) is unchanged except where marked.
+#include <zeesdr/events/event_bus.h>
+#include <zeesdr/settings/registry.h>
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -23,79 +28,174 @@ SDRPP_MOD_INFO{
 
 ConfigManager config;
 
+namespace {
+    // Device option values (the "device" setting and the config's "device" key):
+    //   "none"     no sound output (null sink); always offered, so a machine without audio hardware works
+    //   "default"  whatever the system's default output is when playback starts (the default value)
+    //   <name>     a specific device: its RtAudio name, made valid UTF-8 (invalid bytes -> U+FFFD) and made
+    //              unique ("name (2)") so it can be a registry key and survive a JSON round trip. RtAudio device
+    //              ids are not stable between runs, names are.
+    const char* const KEY_NONE = "none";
+    const char* const KEY_DEFAULT = "default";
+    const unsigned int FALLBACK_RATE = 48000;
+
+    std::string sanitizeUtf8(const std::string& in) {
+        std::string out;
+        size_t i = 0;
+        while (i < in.size()) {
+            const unsigned char c = in[i];
+            size_t len = c < 0x80 ? 1 : (c >= 0xC2 && c <= 0xDF) ? 2 : (c >= 0xE0 && c <= 0xEF) ? 3 : (c >= 0xF0 && c <= 0xF4) ? 4 : 0;
+            bool ok = len != 0 && i + len <= in.size();
+            for (size_t k = 1; ok && k < len; k++) { ok = (static_cast<unsigned char>(in[i + k]) & 0xC0) == 0x80; }
+            if (ok && len == 3) {
+                const unsigned char c1 = in[i + 1];
+                if ((c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 > 0x9F)) { ok = false; }
+            }
+            if (ok && len == 4) {
+                const unsigned char c1 = in[i + 1];
+                if ((c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 > 0x8F)) { ok = false; }
+            }
+            if (ok) {
+                out.append(in, i, len);
+                i += len;
+            }
+            else {
+                out += "\xEF\xBF\xBD";
+                i++;
+            }
+        }
+        return out;
+    }
+
+    bool hasWasapi() {
+        std::vector<RtAudio::Api> apis;
+        RtAudio::getCompiledApi(apis);
+        return std::find(apis.begin(), apis.end(), RtAudio::WINDOWS_WASAPI) != apis.end();
+    }
+}
+
 class AudioSink : SinkManager::Sink {
 public:
     AudioSink(SinkManager::Stream* stream, std::string streamName) {
         _stream = stream;
         _streamName = streamName;
+        owner = "sink." + _streamName + ".Audio";
         ns.init(_stream->sinkOut);
         s2m.init(_stream->sinkOut);
         monoPacker.init(&s2m.out, 512);
         stereoPacker.init(_stream->sinkOut, 512);
 
+        // ZeeSDR: WASAPI explicitly (RtAudio's default order would prefer ASIO if compiled in). If RtAudio cannot
+        // be created `audio` stays empty: no devices, the "none" device still works.
+        try {
+            audio = std::make_unique<RtAudio>(hasWasapi() ? RtAudio::WINDOWS_WASAPI : RtAudio::UNSPECIFIED);
 #if RTAUDIO_VERSION_MAJOR >= 6
-        audio.setErrorCallback(&errorCallback);
+            audio->setErrorCallback(&errorCallback);
 #endif
+        }
+        catch (const std::exception& e) {
+            flog::error("AudioSinkModule Error creating RtAudio: {}", e.what());
+            audio.reset();
+        }
 
+        // ZeeSDR: config repair (old or hand-edited files). "device" holds an option value, "" (upstream's
+        // "first device") becomes "default".
         bool created = false;
         config.acquire();
-        if (!config.conf.contains(_streamName)) {
+        if (!config.conf.is_object()) {
+            config.conf = json::object();
             created = true;
-            config.conf[_streamName]["device"] = "";
-            config.conf[_streamName]["devices"] = json({});
         }
-        selectedDevName = config.conf[_streamName]["device"];
+        if (!config.conf.contains(_streamName) || !config.conf[_streamName].is_object()) {
+            created = true;
+            config.conf[_streamName] = json::object();
+        }
+        json& sc = config.conf[_streamName];
+        if (!sc.contains("device") || !sc["device"].is_string() || sc["device"].get<std::string>().empty()) {
+            created = true;
+            sc["device"] = KEY_DEFAULT;
+        }
+        if (!sc.contains("devices") || !sc["devices"].is_object()) {
+            created = true;
+            sc["devices"] = json::object();
+        }
+        selectedKey = sc["device"].get<std::string>();
         config.release(created);
 
-        // Refresh available devices which also selects from the device name
-        refresh();
+        {
+            std::lock_guard<std::recursive_mutex> lck(mtx);
+            // Refresh available devices which also selects from the device name
+            refresh();
+            if (devId < 0) { _stream->setSampleRate(sampleRate); }
+        }
+        zeesdr::settings().registerOwner(owner, makeDescriptors(), [this](const std::string& key, const json& value) {
+            return onSettingChanged(key, value);
+        });
+        publishValues();
     }
 
     ~AudioSink() {
+        // ZeeSDR: no setting may reach a half-destroyed sink
+        zeesdr::settings().unregisterOwner(owner);
         // Stop the sink
         stop();
     }
 
+    // ZeeSDR: only the device enumeration and reselection; publishing the result is up to the callers.
     void refresh() {
         // Clear the current list
         devList.clear();
         deviceIds.clear();
-        txtDevList.clear();
+        deviceKeys.clear();
+        defaultDevId = -1;
 
-        RtAudio::DeviceInfo info;
-#if RTAUDIO_VERSION_MAJOR >= 6
-        for (int i : audio.getDeviceIds()) {
-#else
-        int count = audio.getDeviceCount();
-        for (int i = 0; i < count; i++) {
-#endif
+        if (audio) {
             try {
-                info = audio.getDeviceInfo(i);
-#if !defined(RTAUDIO_VERSION_MAJOR) || RTAUDIO_VERSION_MAJOR < 6
-                if (!info.probed) { continue; }
+                RtAudio::DeviceInfo info;
+#if RTAUDIO_VERSION_MAJOR >= 6
+                for (int i : audio->getDeviceIds()) {
+#else
+                int count = audio->getDeviceCount();
+                for (int i = 0; i < count; i++) {
 #endif
-                if (info.outputChannels == 0) { continue; }
-                if (info.isDefaultOutput) { defaultDevId = devList.size(); }
-                devList.push_back(info);
-                deviceIds.push_back(i);
-                txtDevList += info.name;
-                txtDevList += '\0';
+                    try {
+                        info = audio->getDeviceInfo(i);
+#if !defined(RTAUDIO_VERSION_MAJOR) || RTAUDIO_VERSION_MAJOR < 6
+                        if (!info.probed) { continue; }
+#endif
+                        if (info.outputChannels == 0) { continue; }
+                        if (info.isDefaultOutput) { defaultDevId = devList.size(); }
+                        devList.push_back(info);
+                        deviceIds.push_back(i);
+                        deviceKeys.push_back(uniqueKey(sanitizeUtf8(info.name)));
+                    }
+                    catch (const std::exception& e) {
+                        flog::error("AudioSinkModule Error getting audio device ({}) info: {}", i, e.what());
+                    }
+                }
             }
             catch (const std::exception& e) {
-                flog::error("AudioSinkModule Error getting audio device ({}) info: {}", i, e.what());
+                flog::error("AudioSinkModule Error listing audio devices: {}", e.what());
             }
         }
+        if (defaultDevId < 0 && !devList.empty()) { defaultDevId = 0; }
 
         // Reselect the device using its name
-        selectByName(selectedDevName);
+        selectByName(selectedKey);
     }
 
     void start() {
+        std::lock_guard<std::recursive_mutex> lck(mtx);
         if (running) { return; }
+        // ZeeSDR: a device may have appeared or gone since the last time; the schema changes only if the list did
+        const std::vector<std::string> before = deviceKeys;
+        refresh();
+        if (before != deviceKeys) { publishSchema(); }
         running = doStart();
     }
 
     void stop() {
+        std::lock_guard<std::recursive_mutex> lck(mtx);
         if (!running) { return; }
         doStop();
         running = false;
@@ -105,9 +205,16 @@ public:
         selectById(defaultDevId);
     }
 
+    // ZeeSDR: selects by option value ("none", "default" or a device key); a device that is gone falls back to
+    // the default device. `selectedKey` keeps what the user asked for, so the choice returns with the device.
     void selectByName(std::string name) {
-        for (int i = 0; i < devList.size(); i++) {
-            if (devList[i].name == name) {
+        selectedKey = name;
+        if (name == KEY_NONE) {
+            selectById(-1);
+            return;
+        }
+        for (int i = 0; i < (int)deviceKeys.size(); i++) {
+            if (name != KEY_DEFAULT && deviceKeys[i] == name) {
                 selectById(i);
                 return;
             }
@@ -117,85 +224,46 @@ public:
 
     void selectById(int id) {
         // If no devices are available, give up
-        if (devList.empty()) {
-            selectedDevName = "";
+        if (id < 0 || id >= (int)devList.size()) {
+            const bool changed = devId != -1 || sampleRate != FALLBACK_RATE;
+            effectiveKey = KEY_NONE;
             devId = -1;
+            devRtId = 0;
+            sampleRate = FALLBACK_RATE;
+            sampleRates = { FALLBACK_RATE };
+            if (changed) { applyRate(); }
             return;
         }
 
+        const unsigned int rtId = deviceIds[id];
+        const bool sameDevice = (devId == id && devRtId == rtId);
         devId = id;
+        devRtId = rtId;
+        effectiveKey = deviceKeys[id];
+
+        const unsigned int defaultSr = devList[id].preferredSampleRate ? devList[id].preferredSampleRate : FALLBACK_RATE;
+        sampleRates = devList[id].sampleRates;
+        if (std::find(sampleRates.begin(), sampleRates.end(), defaultSr) == sampleRates.end()) { sampleRates.push_back(defaultSr); }
+
         bool created = false;
         config.acquire();
-        selectedDevName = devList[id].name;
-        if (!config.conf[_streamName]["devices"].contains(selectedDevName)) {
+        json& rates = config.conf[_streamName]["devices"];
+        if (!rates.contains(effectiveKey) || !rates[effectiveKey].is_number_integer()) {
             created = true;
-            config.conf[_streamName]["devices"][selectedDevName] = devList[id].preferredSampleRate;
+            rates[effectiveKey] = defaultSr;
         }
-        sampleRate = config.conf[_streamName]["devices"][selectedDevName];
+        unsigned int wanted = rates[effectiveKey].get<unsigned int>();
         config.release(created);
+        if (std::find(sampleRates.begin(), sampleRates.end(), wanted) == sampleRates.end()) { wanted = defaultSr; }
 
-        sampleRates = devList[id].sampleRates;
-        sampleRatesTxt = "";
-        char buf[256];
-        bool found = false;
-        unsigned int defaultId = 0;
-        unsigned int defaultSr = devList[id].preferredSampleRate;
-        for (int i = 0; i < sampleRates.size(); i++) {
-            if (sampleRates[i] == sampleRate) {
-                found = true;
-                srId = i;
-            }
-            if (sampleRates[i] == defaultSr) {
-                defaultId = i;
-            }
-            sprintf(buf, "%d", sampleRates[i]);
-            sampleRatesTxt += buf;
-            sampleRatesTxt += '\0';
-        }
-        if (!found) {
-            sampleRate = defaultSr;
-            srId = defaultId;
-        }
-
-        _stream->setSampleRate(sampleRate);
-
-        if (running) { doStop(); }
-        if (running) { doStart(); }
+        const bool rateChanged = (wanted != sampleRate);
+        sampleRate = wanted;
+        if (!sameDevice || rateChanged) { applyRate(); }
     }
 
-    void menuHandler() {
-        float menuWidth = ImGui::GetContentRegionAvail().x;
-
-        ImGui::SetNextItemWidth(menuWidth);
-        if (ImGui::Combo(("##_audio_sink_dev_" + _streamName).c_str(), &devId, txtDevList.c_str())) {
-            selectById(devId);
-
-            if (!selectedDevName.empty()) {
-                config.acquire();
-                config.conf[_streamName]["device"] = selectedDevName;
-                config.release(true);
-            }
-        }
-
-        if (ImGui::Button(CONCAT("Refresh##_audio_sink_refresh_", _streamName), ImVec2(menuWidth, 0))) {
-            refresh();
-        }
-
-        ImGui::SetNextItemWidth(menuWidth);
-        if (ImGui::Combo(("##_audio_sink_sr_" + _streamName).c_str(), &srId, sampleRatesTxt.c_str())) {
-            sampleRate = sampleRates[srId];
-            _stream->setSampleRate(sampleRate);
-            if (running) {
-                doStop();
-                doStart();
-            }
-            if (!selectedDevName.empty()) {
-                config.acquire();
-                config.conf[_streamName]["devices"][selectedDevName] = sampleRate;
-                config.release(true);
-            }
-        }
-    }
+    // ZeeSDR: menuHandler (ImGui) removed; `device`, `sampleRate` and `refresh` are settings of owner
+    // "sink.<stream>.Audio" (descriptors below).
+    void menuHandler() {}
 
 #if RTAUDIO_VERSION_MAJOR >= 6
     static void errorCallback(RtAudioErrorType type, const std::string& errorText) {
@@ -214,6 +282,141 @@ public:
 #endif
 
 private:
+    // ZeeSDR: tells the stream the new rate and restarts the audio device if it is playing (was the tail of
+    // upstream's selectById and of the sample rate combo).
+    void applyRate() {
+        _stream->setSampleRate(sampleRate);
+
+        if (running) { doStop(); }
+        if (running) { doStart(); }
+    }
+
+    // ZeeSDR: makes `name` unique among the keys so far and different from the reserved keys.
+    std::string uniqueKey(const std::string& name) const {
+        std::string key = name;
+        for (int n = 2; key == KEY_NONE || key == KEY_DEFAULT || std::find(deviceKeys.begin(), deviceKeys.end(), key) != deviceKeys.end(); n++) {
+            key = name + " (" + std::to_string(n) + ")";
+        }
+        return key;
+    }
+
+    std::vector<zeesdr::SettingDescriptor> makeDescriptors() {
+        std::lock_guard<std::recursive_mutex> lck(mtx);
+        zeesdr::SettingDescriptor dev;
+        dev.key = "device";
+        dev.group = "Audio output";
+        dev.label = "Output device";
+        dev.type = zeesdr::SettingType::Enum;
+        if (!devList.empty()) {
+            dev.options.push_back({ KEY_DEFAULT, "System default", "Whatever the computer currently uses for sound." });
+            for (const auto& key : deviceKeys) { dev.options.push_back({ key, key, "A speaker or headphone output found on this computer." }); }
+        }
+        dev.options.push_back({ KEY_NONE, "No sound output", "Nothing is played; the radio keeps running silently." });
+        dev.defaultValue = devList.empty() ? KEY_NONE : KEY_DEFAULT;
+        dev.tier = zeesdr::Tier::Simple;
+        dev.help = { "Which speakers or headphones play the sound.",
+                     "The list shows the sound outputs Windows reports. 'System default' follows the output chosen in "
+                     "the Windows sound settings; 'No sound output' keeps the radio running without playing anything "
+                     "(also used when no sound device is present). The list is read again when playback starts or when "
+                     "you press Refresh devices.",
+                     "The demodulated radio audio comes out of the chosen device. While playing, switching devices "
+                     "restarts the audio output for a moment.",
+                     "When the sound comes out of the wrong place, or after plugging in headphones or a USB sound card "
+                     "(press Refresh devices first). Leave it on System default otherwise." };
+        dev.related = { "sampleRate", "refresh" };
+
+        zeesdr::SettingDescriptor sr;
+        sr.key = "sampleRate";
+        sr.group = "Audio output";
+        sr.label = "Sample rate";
+        sr.unit = "Hz";
+        sr.type = zeesdr::SettingType::Enum;
+        for (unsigned int r : sampleRates) { sr.options.push_back({ std::to_string(r), std::to_string(r) + " Hz", "" }); }
+        sr.defaultValue = std::to_string(sampleRate);
+        if (devId >= 0 && devList[devId].preferredSampleRate) { sr.defaultValue = std::to_string(devList[devId].preferredSampleRate); }
+        sr.tier = zeesdr::Tier::Advanced;
+        sr.help = { "How many audio samples per second are sent to the output device.",
+                    "The rates the chosen device supports; its preferred rate is the default. It is remembered per device.",
+                    "A higher rate does not make speech clearer; a rate the device handles badly can crackle. Changing it "
+                    "restarts the audio output for a moment.",
+                    "Only if the sound crackles or the device works best at another rate. Leave it alone otherwise." };
+        sr.related = { "device" };
+
+        zeesdr::SettingDescriptor refreshAction;
+        refreshAction.key = "refresh";
+        refreshAction.group = "Audio output";
+        refreshAction.label = "Refresh devices";
+        refreshAction.type = zeesdr::SettingType::Action;
+        refreshAction.tier = zeesdr::Tier::Simple;
+        refreshAction.help = { "Look for speakers and headphones again.",
+                               "Windows only tells programs about sound devices when they ask. The list is also refreshed "
+                               "every time playback starts.",
+                               "The list of output devices is updated. The current device stays selected if it is still there.",
+                               "After plugging in or removing headphones, a USB sound card or a Bluetooth speaker." };
+        refreshAction.related = { "device" };
+
+        return { dev, sr, refreshAction };
+    }
+
+    // Reflects the module's own state in the registry (no handler call).
+    void publishValues() {
+        std::string key, rate;
+        {
+            std::lock_guard<std::recursive_mutex> lck(mtx);
+            key = effectiveKey;
+            rate = std::to_string(sampleRate);
+        }
+        zeesdr::settings().setFromModule(owner, "device", key);
+        zeesdr::settings().setFromModule(owner, "sampleRate", rate);
+    }
+
+    void publishSchema() {
+        zeesdr::settings().replaceDescriptors(owner, makeDescriptors());
+        publishValues();
+    }
+
+    bool onSettingChanged(const std::string& key, const json& value) {
+        std::lock_guard<std::recursive_mutex> lck(mtx);
+        if (key == "refresh") {
+            refresh();
+            publishSchema();
+            return true;
+        }
+        if (key == "device") {
+            if (!value.is_string()) { return false; }
+            const std::string k = value.get<std::string>();
+            if (k != KEY_NONE && k != KEY_DEFAULT && std::find(deviceKeys.begin(), deviceKeys.end(), k) == deviceKeys.end()) { return false; }
+            selectByName(k);
+            config.acquire();
+            config.conf[_streamName]["device"] = k;
+            config.release(true);
+            // The rates belong to the device
+            zeesdr::settings().replaceDescriptors(owner, makeDescriptors());
+            zeesdr::settings().setFromModule(owner, "sampleRate", std::to_string(sampleRate));
+            return true;
+        }
+        if (key == "sampleRate") {
+            if (!value.is_string()) { return false; }
+            unsigned int r = 0;
+            try {
+                r = (unsigned int)std::stoul(value.get<std::string>());
+            }
+            catch (const std::exception&) {
+                return false;
+            }
+            if (std::find(sampleRates.begin(), sampleRates.end(), r) == sampleRates.end()) { return false; }
+            sampleRate = r;
+            applyRate();
+            if (devId >= 0) {
+                config.acquire();
+                config.conf[_streamName]["devices"][effectiveKey] = sampleRate;
+                config.release(true);
+            }
+            return true;
+        }
+        return false;
+    }
+
     bool doStart() {
         // If no device is selected, just start the null sink
         if (devId < 0) {
@@ -232,14 +435,24 @@ private:
 
         // Start the stream
         try {
-            audio.openStream(&parameters, NULL, RTAUDIO_FLOAT32, sampleRate, &bufferFrames, &callback, this, &opts);
+            audio->openStream(&parameters, NULL, RTAUDIO_FLOAT32, sampleRate, &bufferFrames, &callback, this, &opts);
             stereoPacker.setSampleCount(bufferFrames);
-            audio.startStream();
+            audio->startStream();
             stereoPacker.start();
         }
         catch (const std::exception& e) {
             flog::error("Could not open audio device {0}", e.what());
-            return false;
+            // ZeeSDR: tell the user, release a half-open stream and keep draining the stream silently, so the
+            // radio does not stall behind a sink that nobody reads.
+            try {
+                if (audio->isStreamOpen()) { audio->closeStream(); }
+            }
+            catch (const std::exception&) {}
+            zeesdr::events().emit(ZSE_EVT_DEVICE_LOST, owner,
+                                  json{ { "message", "Could not open the audio device \"" + effectiveKey + "\": " + sanitizeUtf8(e.what()) +
+                                                         ". Pick another output device, or press Refresh devices. Sound stays off until then." } });
+            ns.start();
+            return true;
         }
 
         flog::info("RtAudio stream open");
@@ -253,8 +466,8 @@ private:
         stereoPacker.stop();
         monoPacker.out.stopReader();
         stereoPacker.out.stopReader();
-        if (audio.isStreamRunning()) { audio.stopStream(); }
-        if (audio.isStreamOpen()) { audio.closeStream(); }
+        if (audio && audio->isStreamRunning()) { audio->stopStream(); }
+        if (audio && audio->isStreamOpen()) { audio->closeStream(); }
         monoPacker.out.clearReadStop();
         stereoPacker.out.clearReadStop();
     }
@@ -275,25 +488,26 @@ private:
     dsp::buffer::Packer<dsp::stereo_t> stereoPacker;
     dsp::sink::Null<dsp::stereo_t> ns;
 
-    std::string selectedDevName;
+    std::string selectedKey;   // ZeeSDR: what the user chose ("none", "default" or a device key; also in the config)
+    std::string effectiveKey = KEY_NONE;  // ZeeSDR: what is in use (the chosen device may be unplugged)
     std::string _streamName;
+    std::string owner;         // ZeeSDR: settings owner "sink.<stream>.Audio"
+    std::recursive_mutex mtx;  // ZeeSDR: settings handler, stream callbacks and destructor run on different threads
 
-    int srId = 0;
-    int devCount;
     int devId = -1;
+    unsigned int devRtId = 0;
     bool running = false;
 
-    unsigned int defaultDevId = 0;
+    int defaultDevId = -1;
 
     std::vector<RtAudio::DeviceInfo> devList;
     std::vector<unsigned int> deviceIds;
-    std::string txtDevList;
+    std::vector<std::string> deviceKeys;
 
-    std::vector<unsigned int> sampleRates;
-    std::string sampleRatesTxt;
-    unsigned int sampleRate = 48000;
+    std::vector<unsigned int> sampleRates = { FALLBACK_RATE };
+    unsigned int sampleRate = FALLBACK_RATE;
 
-    RtAudio audio;
+    std::unique_ptr<RtAudio> audio;
 };
 
 class AudioSinkModule : public ModuleManager::Instance {
@@ -339,6 +553,10 @@ MOD_EXPORT void _INIT_() {
     json def = json({});
     config.setPath(core::args["root"].s() + "/audio_sink_config.json");
     config.load(def);
+    // ZeeSDR: a config that is not a JSON object (hand-edited) starts over
+    config.acquire();
+    if (!config.conf.is_object()) { config.conf = json::object(); }
+    config.release(false);
     config.enableAutoSave();
 }
 
