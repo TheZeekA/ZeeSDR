@@ -33,7 +33,8 @@ void bindVfoOffsets();
 void unbindVfoOffsets();
 
 // core::setInputSampleRate, after vfos().viewBandwidthHz was changed from `previousSr` to `effectiveSr`: clamps every
-// VFO into the band on every call (applied live, not saved to conf["vfoOffsets"]); only if the rate actually changed,
+// VFO into the band on every call, a restored VFO from its saved offset (applied live, not saved to conf["vfoOffsets"],
+// so a VFO clamped by a rate drop returns when the rate rises); only if the rate actually changed,
 // resets the view to the full band and emits ZSE_EVT_VIEW_CHANGED (an unchanged rate keeps the user's zoom). Runs on
 // the thread that set the rate, the API thread (source select/setting handlers; Engine::init with engineMtx held), so
 // it takes neither engineMtx nor the API mutex, and holds at most one of the config lock / VfoRegistry locks at a time.
