@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <string>
+#include <cctype>
 #include <cmath>
 #include <thread>
 #include <vector>
@@ -233,6 +235,13 @@ bool sameKind(const json& v, const json& def) {
     return v.type() == def.type();
 }
 
+bool isHexColor(const json& v) {
+    if (!v.is_string()) { return false; }
+    const std::string& s = v.get_ref<const std::string&>();
+    if ((s.size() != 7 && s.size() != 9) || s[0] != '#') { return false; }
+    return std::all_of(s.begin() + 1, s.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+}
+
 // Same repair/migration steps as sdrpp_main(), plus type checks so a hand-edited or corrupt config can never make a
 // later read throw (see config_repair.h).
 bool repairConfigImpl(json& conf, const json& defConfig) {
@@ -300,6 +309,25 @@ bool repairConfigImpl(json& conf, const json& defConfig) {
         conf["streams"].erase(key);
         changed = true;
     }
+
+    // Colours: each child must be "#RRGGBB" or "#RRGGBBAA"; others are removed, missing default band colours restored
+    for (const char* group : {"bandColors", "vfoColors"}) {
+        std::vector<std::string> badColors;
+        for (auto const& item : conf[group].items()) {
+            if (!isHexColor(item.value())) { badColors.push_back(item.key()); }
+        }
+        for (const auto& key : badColors) {
+            flog::warn("Colour {0}.{1} in config is not valid, removing it", group, key);
+            conf[group].erase(key);
+            changed = true;
+        }
+    }
+    for (auto const& item : defConfig["bandColors"].items()) {
+        if (!conf["bandColors"].contains(item.key())) {
+            conf["bandColors"][item.key()] = item.value();
+            changed = true;
+        }
+    }
     return changed;
 }
 
@@ -346,6 +374,21 @@ public:
     bool modified = false;
 };
 
+// Sources that reported a usable device (reportSourceAvailability); guarded by its own mutex, callable before init.
+std::mutex availabilityMtx;
+std::map<std::string, bool> sourceAvailability;
+
+// Source for a fresh config: the first source with a usable device, else "File", else the first registered.
+std::string defaultSource(const std::vector<std::string>& sources) {
+    std::lock_guard<std::mutex> lk(availabilityMtx);
+    for (const auto& s : sources) {
+        auto it = sourceAvailability.find(s);
+        if (it != sourceAvailability.end() && it->second) { return s; }
+    }
+    if (std::find(sources.begin(), sources.end(), "File") != sources.end()) { return "File"; }
+    return sources.front();
+}
+
 void loadModules(const std::filesystem::path& modulesDir) {
     json modules, modList;
     {
@@ -375,13 +418,13 @@ void loadModules(const std::filesystem::path& modulesDir) {
         if (!inst.is_object() || !inst.contains("module") || !inst["module"].is_string()) { continue; }
         std::string mod = inst["module"];
         bool enabled = !inst.contains("enabled") || !inst["enabled"].is_boolean() || inst["enabled"].get<bool>();
-        if (core::moduleManager.modules.find(mod) == core::moduleManager.modules.end()) {
-            flog::warn("Module '{0}' for instance '{1}' is not loaded, skipping", mod, name);
-            continue;
-        }
         const std::string problem = instanceNameProblem(name);
         if (!problem.empty()) {
-            flog::warn("Skipping module instance '{0}' from the config: {1}", name, problem);
+            flog::warn("Module instance '{0}' from the config was not created: {1}", name, problem);
+            continue;
+        }
+        if (core::moduleManager.modules.find(mod) == core::moduleManager.modules.end()) {
+            flog::warn("Module instance '{0}' from the config was not created: module '{1}' is not loaded", name, mod);
             continue;
         }
         flog::info("Initializing {0} ({1})", name, mod);
@@ -454,7 +497,13 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     std::vector<std::string> sources = sigpath::sourceManager.getSourceNames();
     if (!sources.empty()) {
         bool known = std::find(sources.begin(), sources.end(), selectedSource) != sources.end();
-        const std::string pick = known ? selectedSource : sources.front();
+        std::string pick = selectedSource;
+        if (!known) {
+            pick = defaultSource(sources);
+            ConfigLock cfg;  // ZeeSDR: persist the pick so a fresh config records it
+            cfg.conf()["source"] = pick;
+            cfg.modified = true;
+        }
         sigpath::sourceManager.selectSource(pick);
         std::lock_guard<std::recursive_mutex> slk(sourceMtx);
         selectedSourceName = pick;
@@ -673,6 +722,11 @@ void reportSourceStartFailed(const std::string& source, const std::string& messa
     if (!startInProgress) { return; }
     startFailed = true;
     startFailMessage = source + ": " + message;
+}
+
+void reportSourceAvailability(const std::string& source, bool hasDevice) {
+    std::lock_guard<std::mutex> lk(availabilityMtx);
+    sourceAvailability[source] = hasDevice;
 }
 
 void Engine::shutdown() {

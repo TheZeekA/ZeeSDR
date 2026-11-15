@@ -167,3 +167,57 @@ TEST(ConfigManagerSave, LoadOfDirectoryReleasesLock) {
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+// Colour children are drawn by the UI as-is: each must be a "#RRGGBB" / "#RRGGBBAA" string.
+TEST(ConfigRepair, ColorChildrenTypeChecked) {
+    json conf = defaultConfig();
+    conf["bandColors"]["amateur"] = 5;
+    conf["bandColors"]["custom"] = "#12345";
+    conf["vfoColors"]["Radio"] = json::array();
+    conf["vfoColors"]["X"] = "#a1b2c3";
+    conf["vfoColors"]["Y"] = "#A1B2C3d4";
+    conf["vfoColors"]["Z"] = "#GGGGGG";
+    json out = repaired(conf);
+    EXPECT_EQ(out["bandColors"]["amateur"], defaultConfig()["bandColors"]["amateur"]);
+    EXPECT_FALSE(out["bandColors"].contains("custom"));
+    EXPECT_FALSE(out["vfoColors"].contains("Radio"));
+    EXPECT_EQ(out["vfoColors"]["X"], "#a1b2c3");
+    EXPECT_EQ(out["vfoColors"]["Y"], "#A1B2C3d4");
+    EXPECT_FALSE(out["vfoColors"].contains("Z"));
+}
+
+// A save that fails (the parent is a file) is retried by the autosave thread once the problem is gone.
+TEST(ConfigManagerSave, FailedSaveIsRetriedByAutosave) {
+    const fs::path dir = tempDir("retry");
+    const fs::path parent = dir / "blocked";
+    { std::ofstream(parent) << "x"; }  // a file where the parent directory should be
+    ConfigManager cm;
+    cm.setPath(u8(parent / "config.json"));
+    cm.conf = {{"n", 1}};
+    cm.enableAutoSave();
+    cm.acquire();
+    cm.release(true);  // marks the config changed
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));  // at least one failed pass
+    EXPECT_FALSE(fs::exists(parent / "config.json"));
+    fs::remove(parent);
+    fs::create_directories(parent);
+    bool saved = false;
+    for (int i = 0; i < 300 && !saved; i++) {
+        saved = fs::exists(parent / "config.json");
+        if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    cm.disableAutoSave();
+    EXPECT_TRUE(saved) << "the failed save was not retried";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST(ConfigManagerSave, SetPathNeverThrows) {
+    ConfigManager cm;
+    EXPECT_NO_THROW(cm.setPath(std::string(70000, 'a')));
+    cm.conf = {{"n", 1}};
+    EXPECT_NO_THROW(cm.save());
+    ConfigManager empty;  // no path at all: must not write a stray ".tmp" in the working directory
+    EXPECT_NO_THROW(empty.save());
+    EXPECT_FALSE(fs::exists(".tmp"));
+}

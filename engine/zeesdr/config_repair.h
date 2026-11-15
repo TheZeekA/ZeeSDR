@@ -19,6 +19,8 @@ ZEESDR_API nlohmann::json defaultConfig();
 //  - "moduleInstances": upstream's legacy string entries become {"module": .., "enabled": true}; entries that are
 //    not objects with a string "module" are dropped; a missing or non-bool "enabled" becomes true;
 //  - "streams": entries that are not objects are dropped (SinkManager type-checks the fields).
+//  - "bandColors" / "vfoColors": children that are not "#RRGGBB" / "#RRGGBBAA" strings are removed; missing default
+//    bandColors children are restored.
 // Returns true if anything changed.
 ZEESDR_API bool repair(nlohmann::json& conf, const nlohmann::json& defConfig);
 

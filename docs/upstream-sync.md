@@ -164,3 +164,4 @@ Phase 1a:
 | File | Change | Why |
 |------|--------|-----|
 | `core/src/utils/flog.cpp` | `#include <atomic>`, `std::atomic` sink pointer and `flog::zeesdrSetSink()` (declared in `engine/zeesdr/log_sink.h`); `__log__` hands the formatted line to the sink before taking `outMtx` (so a no-console host still forwards). `flog.h` unchanged. | Task 2: warnings/errors become `ZSE_EVT_LOG` events. |
+| `core/src/config.cpp` | (already carries Phase 0 atomic-save edits) `save()` writes the temp file with `CreateFileW`/`WriteFile`/`FlushFileBuffers` before `MoveFileExW`; a file-local failure flag makes `autoSaveWorker` retry a failed save; `setPath` catches `std::filesystem::absolute` exceptions (path stays empty, `save()` then logs and returns). `config.h` unchanged. | Task 3: durable config saves with retry; no throw on over-long paths. |
