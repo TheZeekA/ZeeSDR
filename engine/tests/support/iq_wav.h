@@ -10,6 +10,7 @@
 
 namespace zeesdr::test {
 
+// Throws std::runtime_error if the data would exceed the 4 GB RIFF limit (checked before the file is created).
 // float32 = false: 16-bit PCM (format 1), samples scaled by 32767 and clamped to [-1, 1].
 // float32 = true:  32-bit IEEE float (format 3), what file_source's "float32" setting expects.
 // Throws std::runtime_error if the file cannot be written.

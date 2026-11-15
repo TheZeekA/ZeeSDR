@@ -38,8 +38,26 @@ zeesdr::settings().setFromModule("source.File", "path", path);   // reflect the 
   - Report state the module changed by itself (device found, rate clamped) with `setFromModule()`: no handler
     call, no validation, safe from worker threads.
 - Threading: the handler, the source callbacks (`select`, `start`, `stop`, `tune`) and the destructor may run on
-  different threads. Guard shared state with a module mutex, and do not hold it while calling
-  `core::setInputSampleRate` or `sigpath::sourceManager.tune` (they call back into the module).
+  different threads. Guard shared state with a module mutex. Do not hold it while calling
+  `sigpath::sourceManager.tune`, which calls back into the module's `tune` handler. `core::setInputSampleRate`
+  does not call back, but restarts the DSP chain, so file_source also calls it without the lock.
+
+## View: centre frequency lock
+
+`gui::waterfall.centerFrequencyLocked` is now `zeesdr::vfos().centerFrequencyLocked`. A source whose centre cannot
+change sets it in its select handler and clears it on deselect (file_source: a recording plays at the frequency it
+was made at). While it is set, `Engine::tune` returns `ERR_CENTER_LOCKED` (`zse_tune`: `ZSE_ERR_REJECTED`,
+nothing changes) and `Engine::init` skips its start-up retune, so the view and FFT centre stay on the source's
+frequency. Live devices (RTL-SDR) leave it alone. `tuner::tune(TUNER_MODE_IQ_ONLY, "", f)` becomes
+`sigpath::sourceManager.tune(f)`.
+
+## Untrusted input
+
+Treat file and device data as untrusted: validate it before it reaches the DSP. A header, a device-reported rate
+or a USB string can be truncated, zero, absurd or not UTF-8. file_source rejects truncated headers, channel counts
+other than 2, bit depths other than 16/32 and rates outside 1 kHz to 100 MS/s (a rate below 200 Hz would give the
+worker a block size of 0 and make it spin). Each rejection gives the user a plain-language message through
+`reportSourceStartFailed`. Add a test with a broken input for every check.
 
 ## Config persistence
 
@@ -91,4 +109,5 @@ Put the rest in `Tier::Advanced`. Fill `related` with keys of the same owner tha
 - [ ] Start failures call `reportSourceStartFailed`; runtime faults emit events.
 - [ ] Settings persist in the module config and are loaded back at start-up (tested).
 - [ ] File paths handled as UTF-8.
+- [ ] File/device data validated before it reaches the DSP, with a broken-input test for each check.
 - [ ] Every upstream edit logged in `docs/upstream-sync.md`.

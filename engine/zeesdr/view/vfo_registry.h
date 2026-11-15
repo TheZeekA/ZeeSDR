@@ -51,9 +51,10 @@ public:
     std::atomic<double> viewCenterHz{0}, viewBandwidthHz{0};
 
     // Replaces gui::waterfall.centerFrequencyLocked: set by a source whose centre frequency cannot be changed (the
-    // file source: a recording is played at the frequency it was made at). A UI hint only, as upstream: the UI
-    // should not offer to retune the centre (e.g. by dragging the waterfall) while it is set. The engine does not
-    // enforce it; zse_tune still works (the file source ignores the tune).
+    // file source: a recording is played at the frequency it was made at). The source sets it on select and clears
+    // it on deselect. While it is set, Engine::tune returns ERR_CENTER_LOCKED (zse_tune: ZSE_ERR_REJECTED, nothing
+    // changes) and Engine::init skips its start-up retune, so the view stays on the source's centre. The UI should
+    // also not offer to retune the centre (e.g. by dragging the waterfall), as upstream.
     std::atomic<bool> centerFrequencyLocked{false};
 
 private:

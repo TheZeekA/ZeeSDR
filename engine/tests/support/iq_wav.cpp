@@ -24,12 +24,15 @@ size_t sampleCount(uint32_t sr, double seconds) { return static_cast<size_t>(std
 
 void writeIqWav(const std::filesystem::path& path, const std::vector<std::complex<float>>& samples, uint32_t sampleRate,
                 bool float32) {
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    if (!f) throw std::runtime_error("writeIqWav: cannot create file");
     const uint16_t channels = 2;
     const uint16_t bits = float32 ? 32 : 16;
     const uint16_t blockAlign = channels * bits / 8;
+    // RIFF sizes are 32-bit: the data chunk plus the 36 header bytes counted in the RIFF size must fit
+    if (static_cast<uint64_t>(samples.size()) * blockAlign > 0xFFFFFFFFull - 36)
+        throw std::runtime_error("writeIqWav: recording too large for a WAV file (over 4 GB)");
     const uint32_t dataBytes = static_cast<uint32_t>(samples.size() * blockAlign);
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f) throw std::runtime_error("writeIqWav: cannot create file");
 
     f.write("RIFF", 4);
     put<uint32_t>(f, 36 + dataBytes);
