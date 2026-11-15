@@ -2,7 +2,9 @@
 /*
  * ZeeSDR engine C ABI (zeesdr_core.dll). Must compile as C (tests/abi_c_compile.c checks this).
  *
- * Strings: every char* crossing this ABI is UTF-8 (paths included), NUL-terminated.
+ * Strings: every char* crossing this ABI is UTF-8 (paths included), NUL-terminated. JSON results and event
+ * payloads are always valid UTF-8: invalid bytes in strings stored by a module are replaced by U+FFFD.
+ * zse_set_value rejects JSON nested deeper than 32 levels with ZSE_ERR_INVALID_ARG.
  *
  * JSON-returning calls (buf, cap, needed):
  *   - needed must not be NULL (ZSE_ERR_INVALID_ARG otherwise).
@@ -33,7 +35,10 @@
  * own zse_* calls return ZSE_ERR_NOT_INITIALIZED.
  *
  * Event owners and payloads (payload_json is a JSON object):
- *   ZSE_EVT_SETTING_CHANGED      owner = settings owner    {"key": "<key>", "value": <current value>}
+ *   ZSE_EVT_SETTING_CHANGED      owner = settings owner    {"key": "<key>", "value": <value>}
+ *                                "value" is the setting's current value when the event is queued (right after the
+ *                                change), not the value that triggered it: after rapid changes several events may
+ *                                carry the same newer value. The last event always carries the final value.
  *   ZSE_EVT_SCHEMA_CHANGED       owner = settings owner    {}  (fetch it again with zse_get_schema)
  *   ZSE_EVT_SOURCE_STARTED       owner = source name       {}
  *   ZSE_EVT_SOURCE_STOPPED       owner = source name       {}

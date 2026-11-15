@@ -38,6 +38,9 @@ TEST(AbiLifecycle, InitShutdown) {
     EXPECT_EQ(zse_init(nullptr, mods.c_str()), ZSE_ERR_INVALID_ARG);
     EXPECT_EQ(zse_init(cfg.c_str(), nullptr), ZSE_ERR_INVALID_ARG);
     EXPECT_EQ(zse_init("\xFF\xFE not utf-8", mods.c_str()), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_init("surrogate \xED\xA0\x80", mods.c_str()), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_init("overlong \xE0\x80\xAF", mods.c_str()), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_init(cfg.c_str(), "lead F5 \xF5\x80\x80\x80"), ZSE_ERR_INVALID_ARG);
     {
         const fs::path file = root / "file.txt";
         std::ofstream(file) << "x";

@@ -50,9 +50,13 @@ public:
         std::string owner;
         nlohmann::json payload;
     };
-    std::function<void(const Event&)> onEvent;  // optional, runs on the dispatcher thread before recording
+    using Handler = std::function<void(const Event&)>;
 
-    Recorder() { EXPECT_EQ(zse_set_event_callback(&Recorder::cb, this), ZSE_OK); }
+    // onEvent (optional) runs on the dispatcher thread before an event is recorded. It is fixed at construction,
+    // before the callback is installed, so the dispatcher never reads it while it is being assigned.
+    explicit Recorder(Handler onEvent = {}) : onEvent_(std::move(onEvent)) {
+        EXPECT_EQ(zse_set_event_callback(&Recorder::cb, this), ZSE_OK);
+    }
     ~Recorder() { zse_set_event_callback(nullptr, nullptr); }
 
     // Waits until an event matching pred has been recorded; returns it (type 0 on timeout).
@@ -75,13 +79,14 @@ private:
     static void cb(zse_event_type type, const char* owner, const char* payload, void* user) {
         auto* self = static_cast<Recorder*>(user);
         Event e{type, owner ? owner : "", nlohmann::json::parse(payload ? payload : "null", nullptr, false)};
-        if (self->onEvent) self->onEvent(e);
+        if (self->onEvent_) self->onEvent_(e);
         {
             std::lock_guard<std::mutex> lk(self->m_);
             self->events_.push_back(std::move(e));
         }
         self->cv_.notify_all();
     }
+    const Handler onEvent_;
     std::mutex m_;
     std::condition_variable cv_;
     std::vector<Event> events_;

@@ -21,7 +21,10 @@ ModuleManager::Module_t ModuleManager::loadModule(std::string path) {
     }
 #endif
 #ifdef _WIN32
-    mod.handle = LoadLibraryW(fsPath.c_str());
+    // ZeeSDR: search the module's own directory for its dependency DLLs (librtlsdr, libusb, ...), then the default
+    // safe directories. LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR requires an absolute path.
+    mod.handle = LoadLibraryExW(std::filesystem::absolute(fsPath).c_str(), NULL,
+                                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (mod.handle == NULL) {
         flog::error("Couldn't load {0}. Error code: {1}", path, (int)GetLastError());
         mod.handle = NULL;
