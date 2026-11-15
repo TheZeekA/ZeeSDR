@@ -1,0 +1,14 @@
+{
+  "name": "libvolk",
+  "version": "3.1.2",
+  "description": "VOLK (gnuradio/volk): Vector-Optimized Library of Kernels. Not the Vulkan loader port named 'volk'.",
+  "homepage": "https://github.com/gnuradio/volk",
+  "license": "LGPL-3.0-or-later",
+  "supports": "!uwp",
+  "dependencies": [
+    "cpu-features",
+    { "name": "vcpkg-cmake", "host": true },
+    { "name": "vcpkg-cmake-config", "host": true },
+    { "name": "vcpkg-get-python-packages", "host": true }
+  ]
+}

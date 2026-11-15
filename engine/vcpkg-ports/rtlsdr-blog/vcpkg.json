@@ -1,0 +1,14 @@
+{
+  "name": "rtlsdr-blog",
+  "version": "1.4.0",
+  "description": "RTL-SDR Blog fork of librtlsdr (V4 support). Library only; exports rtlsdr::rtlsdr.",
+  "homepage": "https://github.com/rtlsdrblog/rtl-sdr-blog",
+  "license": "GPL-2.0-or-later",
+  "supports": "windows & !uwp",
+  "dependencies": [
+    "libusb",
+    "pthreads",
+    { "name": "vcpkg-cmake", "host": true },
+    { "name": "vcpkg-cmake-config", "host": true }
+  ]
+}
