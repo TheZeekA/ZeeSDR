@@ -30,7 +30,8 @@ dsp::stream<dsp::complex_t> dummyStream;  // IQ front end input until a source i
 // `bins` mirrors the front end's _fftSize (upstream has no getter); while Engine::setFFTSize swaps the size,
 // `paused` makes acquire return null so no frame is labelled with the wrong bin count.
 // Frame metadata: center_hz = vfos().viewCenterHz (the engine's view centre, which replaces gui::waterfall's
-// centre frequency), sample_rate = iqFrontEnd.getEffectiveSamplerate() (rate after decimation, i.e. the FFT span).
+// centre frequency; kept current by onRetune below), sample_rate = iqFrontEnd.getEffectiveSamplerate() (rate after
+// decimation, i.e. the FFT span; a plain double inside upstream IQFrontEnd, read here as upstream's GUI did).
 struct FftFeed {
     std::atomic<uint32_t> bins{0};
     std::atomic<bool> paused{false};
@@ -40,11 +41,16 @@ FftFeed fftFeed;
 float* acquireFFTBuffer(void* ctx) {
     auto* feed = static_cast<FftFeed*>(ctx);
     if (feed->paused.load(std::memory_order_acquire)) { return nullptr; }
-    // Plain doubles written by the control thread (as upstream reads them); atomic_ref keeps this side tear-free.
-    const double centerHz = std::atomic_ref<double>(vfos().viewCenterHz).load(std::memory_order_relaxed);
+    const double centerHz = vfos().viewCenterHz.load(std::memory_order_relaxed);
     return fftRing().beginWrite(feed->bins.load(std::memory_order_acquire), centerHz, sigpath::iqFrontEnd.getEffectiveSamplerate());
 }
 void releaseFFTBuffer(void*) { fftRing().endWrite(); }  // no-op when acquire returned null
+
+// sourceManager.onRetune -> view centre (replaces upstream's gui::waterfall.setCenterFrequency in tuning.cpp).
+// onRetune carries freq + tuneOffset (the hardware frequency). Frequency offsets are not ported yet, so the
+// offset is 0 and this equals the displayed centre; when offsets land, subtract the offset here.
+void onRetune(double freq, void*) { vfos().viewCenterHz.store(freq); }
+EventHandler<double> retuneHandler(onRetune, nullptr);
 
 bool isValidFFTSize(long long s) { return s >= 1024 && s <= 524288 && (s & (s - 1)) == 0; }
 
@@ -282,7 +288,8 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
 
     // IQ front end (upstream MainWindow::init), 8 MHz until a source sets its rate. FFT frames go to fftRing().
     vfos().viewBandwidthHz = 8000000;
-    std::atomic_ref<double>(vfos().viewCenterHz).store(frequency, std::memory_order_relaxed);  // read by the FFT thread
+    vfos().viewCenterHz = frequency;
+    sigpath::sourceManager.onRetune.bindHandler(&retuneHandler);
     fftRing().resize((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
     fftFeed.bins.store((uint32_t)fftSize, std::memory_order_release);
     sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, &fftFeed);
@@ -343,6 +350,7 @@ void Engine::shutdown() {
     for (auto& name : instances) { core::moduleManager.deleteInstance(name); }
     for (auto& [name, mod] : core::moduleManager.modules) { mod.end(); }
 
+    sigpath::sourceManager.onRetune.unbindHandler(&retuneHandler);
     sigpath::iqFrontEnd.stop();
 
     core::configManager.disableAutoSave();

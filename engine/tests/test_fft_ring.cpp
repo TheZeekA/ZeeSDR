@@ -28,7 +28,8 @@ uint32_t generation(const zse_fft_ring* h) {
 }  // namespace
 
 TEST(FftRing, LayoutIsAbi) {
-    EXPECT_EQ(sizeof(zse_fft_slot_header), 40u);  // verbatim struct: 8+4+4+8+8+8
+    EXPECT_EQ(sizeof(zse_fft_slot_header), 64u);  // ABI v1: padded so the floats start 64-byte aligned
+    EXPECT_EQ(offsetof(zse_fft_slot_header, _reserved), 40u);
     EXPECT_EQ(offsetof(zse_fft_ring, write_seq), 16u);
     EXPECT_EQ(offsetof(zse_fft_ring, generation), 24u);
     EXPECT_EQ(offsetof(zse_fft_ring, slot_stride_bytes), 28u);
@@ -42,7 +43,7 @@ TEST(FftRing, LayoutIsAbi) {
     EXPECT_EQ(h->slot_count, 32u);
     EXPECT_EQ(h->max_bins, 1000u);
     EXPECT_EQ(h->slot_stride_bytes % 64, 0u);
-    EXPECT_GE(h->slot_stride_bytes, 40u + 1000u * 4u);
+    EXPECT_GE(h->slot_stride_bytes, 64u + 1000u * 4u);
     EXPECT_EQ(reinterpret_cast<uintptr_t>(h) % 64, 0u);
     EXPECT_EQ(writeSeq(h), -1);
 }
@@ -68,6 +69,8 @@ TEST(FftRing, WriteThenReadLatest) {
     const auto* slot = zse_fft_slot(h, 1);
     EXPECT_EQ(slot->bins, 2048u);
     EXPECT_EQ(zse_fft_slot_data(slot)[0], -60.0f);
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(zse_fft_slot_data(slot)) % 64, 0u);
+    EXPECT_EQ(reinterpret_cast<const unsigned char*>(zse_fft_slot_data(slot)) - reinterpret_cast<const unsigned char*>(slot), 64);
 
     zse_fft_slot_header hdr0{};
     ASSERT_TRUE(ring.read(0, out, hdr0));
@@ -134,7 +137,7 @@ TEST(FftRing, ResizeBumpsGeneration) {
     EXPECT_EQ(cur->max_bins, 8192u);
     EXPECT_EQ(generation(cur), gen0 + 1);
     EXPECT_EQ(notified, gen0 + 1);
-    EXPECT_GE(cur->slot_stride_bytes, 40u + 8192u * 4u);
+    EXPECT_GE(cur->slot_stride_bytes, 64u + 8192u * 4u);
 
     // The retired allocation stays readable; its generation tells a stale reader to re-attach
     EXPECT_EQ(old->magic, ZSE_FFT_MAGIC);

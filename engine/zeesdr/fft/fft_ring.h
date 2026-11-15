@@ -5,8 +5,9 @@
 //
 // Memory layout of one allocation (64-byte aligned):
 //   [0, 64)                       zse_fft_ring header (32 bytes used, rest zero)
-//   [64 + i*slot_stride_bytes)    slot i, i in [0, slot_count): zse_fft_slot_header (40 bytes) followed by
-//                                 `bins` floats (dBFS). slot_stride_bytes = round_up(40 + max_bins*4, 64).
+//   [64 + i*slot_stride_bytes)    slot i, i in [0, slot_count): zse_fft_slot_header (64 bytes) followed by
+//                                 `bins` floats (dBFS), so every slot's floats start 64-byte aligned.
+//                                 slot_stride_bytes = round_up(64 + max_bins*4, 64).
 //
 // Frame numbering: frames get consecutive numbers n = 0, 1, 2, ... for the lifetime of the ring (numbering
 // continues across reallocations). Frame n lives in slot n % slot_count.
@@ -40,12 +41,14 @@
 #define ZSE_FFT_VERSION 1u
 #define ZSE_FFT_SLOT_COUNT 32u
 #define ZSE_FFT_SLOTS_OFFSET 64u    /* byte offset of slot 0 from the zse_fft_ring header */
+#define ZSE_FFT_SLOT_DATA_OFFSET 64u /* byte offset of a slot's floats from its zse_fft_slot_header */
 
 typedef struct zse_fft_slot_header {
     volatile int64_t seq;      /* even = stable, odd = being written (seqlock); see encoding above */
     uint32_t bins; uint32_t _pad;
     double center_hz; double sample_rate; int64_t timestamp_ns;  /* QPC-based */
-} zse_fft_slot_header;         /* followed by `bins` floats (dBFS) */
+    uint8_t _reserved[24];     /* zero; pads the header to 64 bytes so the floats are 64-byte aligned */
+} zse_fft_slot_header;         /* 64 bytes; followed by `bins` floats (dBFS) at offset 64 */
 
 typedef struct zse_fft_ring {
     uint32_t magic, version, slot_count /*32*/, max_bins;
@@ -56,16 +59,18 @@ typedef struct zse_fft_ring {
 } zse_fft_ring;
 
 #ifdef __cplusplus
-static_assert(sizeof(zse_fft_slot_header) == 40, "zse_fft_slot_header is ABI");
+static_assert(sizeof(zse_fft_slot_header) == 64 && sizeof(zse_fft_slot_header) == ZSE_FFT_SLOT_DATA_OFFSET,
+              "zse_fft_slot_header is ABI; the floats start at slot offset 64");
 static_assert(offsetof(zse_fft_slot_header, bins) == 8 && offsetof(zse_fft_slot_header, center_hz) == 16 &&
-              offsetof(zse_fft_slot_header, sample_rate) == 24 && offsetof(zse_fft_slot_header, timestamp_ns) == 32,
+              offsetof(zse_fft_slot_header, sample_rate) == 24 && offsetof(zse_fft_slot_header, timestamp_ns) == 32 &&
+              offsetof(zse_fft_slot_header, _reserved) == 40,
               "zse_fft_slot_header is ABI");
 static_assert(offsetof(zse_fft_ring, write_seq) == 16 && offsetof(zse_fft_ring, generation) == 24 &&
               offsetof(zse_fft_ring, slot_stride_bytes) == 28, "zse_fft_ring is ABI");
 static_assert(sizeof(zse_fft_ring) <= ZSE_FFT_SLOTS_OFFSET, "zse_fft_ring header must fit before the slots");
 #define ZSE_FFT_INLINE inline
 #else
-_Static_assert(sizeof(zse_fft_slot_header) == 40, "zse_fft_slot_header is ABI");
+_Static_assert(sizeof(zse_fft_slot_header) == 64, "zse_fft_slot_header is ABI");
 _Static_assert(sizeof(zse_fft_ring) <= ZSE_FFT_SLOTS_OFFSET, "zse_fft_ring header must fit before the slots");
 #define ZSE_FFT_INLINE static inline
 #endif
@@ -77,7 +82,7 @@ ZSE_FFT_INLINE const zse_fft_slot_header* zse_fft_slot(const zse_fft_ring* r, in
 }
 /* The dBFS floats following a slot header. */
 ZSE_FFT_INLINE const float* zse_fft_slot_data(const zse_fft_slot_header* s) {
-    return (const float*)(s + 1);
+    return (const float*)((const unsigned char*)s + ZSE_FFT_SLOT_DATA_OFFSET);
 }
 
 #ifdef __cplusplus

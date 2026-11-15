@@ -6,7 +6,10 @@
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
+#include <atomic>
 #include <chrono>
+#include <thread>
+#include <vector>
 #include <filesystem>
 #include <fstream>
 #include <json.hpp>
@@ -51,6 +54,58 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
         EXPECT_EQ(zeesdr::fftRing().header()->generation, gen + 1);
         EXPECT_EQ(zeesdr::Engine::setFFTSize(4096), zeesdr::Engine::OK);             // fits: no reallocation
         EXPECT_EQ(zeesdr::fftRing().header()->generation, gen + 1);
+    }
+
+    // Retuning moves viewCenterHz (sourceManager.onRetune) and FFT frames carry the new centre and DSP rate
+    {
+        dsp::stream<dsp::complex_t> srcStream;
+        SourceManager::SourceHandler src{};
+        src.stream = &srcStream;
+        src.menuHandler = src.selectHandler = src.deselectHandler = src.startHandler = src.stopHandler = [](void*) {};
+        src.tuneHandler = [](double, void*) {};
+        sigpath::sourceManager.registerSource("FakeSource", &src);
+        sigpath::sourceManager.selectSource("FakeSource");
+        core::setInputSampleRate(48000);  // 2400 samples per FFT frame at the default 20 FPS
+
+        std::atomic<bool> stopFeed{false};
+        std::thread feeder([&] {
+            while (!stopFeed.load()) {
+                for (int i = 0; i < 2400; i++) srcStream.writeBuf[i] = {0.1f, 0.0f};
+                if (!srcStream.swap(2400)) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+
+        // Waits for a frame published after `afterSeq` and returns its header (bins == 0 on timeout)
+        auto nextFrame = [](int64_t afterSeq) {
+            std::vector<float> out;
+            zse_fft_slot_header hdr{};
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (std::chrono::steady_clock::now() < deadline) {
+                int64_t s = std::atomic_ref<int64_t>(const_cast<int64_t&>(zeesdr::fftRing().header()->write_seq)).load();
+                if (s > afterSeq && zeesdr::fftRing().read(s, out, hdr)) return hdr;
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            return zse_fft_slot_header{};
+        };
+        auto latestSeq = [] {
+            return std::atomic_ref<int64_t>(const_cast<int64_t&>(zeesdr::fftRing().header()->write_seq)).load();
+        };
+
+        for (double f : {145.0e6, 433.5e6}) {
+            sigpath::sourceManager.tune(f);
+            EXPECT_DOUBLE_EQ(zeesdr::vfos().viewCenterHz, f);
+            // Skip a frame that may have been labelled while tune() ran, then check the next one
+            zse_fft_slot_header first = nextFrame(latestSeq());
+            zse_fft_slot_header hdr = nextFrame(first.bins ? (first.seq - 2) / 2 : latestSeq());
+            ASSERT_EQ(hdr.bins, 4096u) << "no FFT frame within the timeout";
+            EXPECT_DOUBLE_EQ(hdr.center_hz, f);
+            EXPECT_DOUBLE_EQ(hdr.sample_rate, 48000.0);
+        }
+
+        stopFeed.store(true);
+        feeder.join();
+        sigpath::sourceManager.unregisterSource("FakeSource");
     }
 
     // core::args is defined as in sdrpp_main (modules read root/server); root is the config directory

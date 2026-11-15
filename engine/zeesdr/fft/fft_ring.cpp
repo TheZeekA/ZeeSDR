@@ -136,8 +136,9 @@ bool FftRing::readFrom(const zse_fft_ring* ring, int64_t seq, std::vector<float>
     const uint32_t bins = s->bins;
     if (bins == 0 || bins > ring->max_bins) { return false; }
     // Seqlock copy: the writer may overwrite the slot concurrently; the re-check of seq below discards torn copies.
+    // The plain (non-atomic) copy is formally a data race in the C++ model; this is standard seqlock practice.
+    hdr = zse_fft_slot_header{};  // _pad/_reserved zero
     hdr.bins = bins;
-    hdr._pad = 0;
     hdr.center_hz = s->center_hz;
     hdr.sample_rate = s->sample_rate;
     hdr.timestamp_ns = s->timestamp_ns;
