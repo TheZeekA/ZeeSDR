@@ -6,14 +6,14 @@ Read this before writing the Phase 1 renderer plan.
 
 | Check | Result | Key number |
 |---|---|---|
-| (a) smooth scroll at refresh, p99 < 1.5x refresh | **PASS** (needs a re-run while unlocked, see caveat) | p99 5.78 ms against a 1.5x limit of 8.33 ms (refresh 5.55 ms). 0 late frames in 10 s. |
+| (a) smooth scroll at refresh, p99 < 1.5x refresh | **PASS pending unlocked re-run** | p99 5.78 ms against a 1.5x limit of 8.33 ms (refresh 5.55 ms). 0 late frames in 10 s. This is the render loop's wake-to-wake interval, not the cadence actually displayed; displayed cadence was not measured in the headline run. |
 | (b) resize without black flashes or stretching | **PASS (automated part)** + **NEEDS HUMAN CHECK** | 14 programmatic resizes + 2 drag runs: backbuffer matched the panel's physical size every time, 0 magenta (uncovered panel) samples, 0 interior flashes, 0 device-removed. Window-edge black slivers for up to ~14 ms after a grow (window level, see below). |
 | (b) DPI change between 100 % / 150 % monitors | **NEEDS HUMAN CHECK** | Only one display on this machine (3840x2160 at 150 %), so this could not be automated. |
 | (c) flyout / tooltip over the panel (airspace) | **PASS (automated, via PrintWindow)** + **NEEDS HUMAN CHECK** (on screen, hover) | Flyout: 98.7 % of the expected pixels, composited above the swap chain, 0 flyout pixels in the backbuffer. Tooltip: own popup HWND, 32400/32400 px, 100 % over the panel. |
-| (d) render-thread CPU < 5 % of a core at 1080p | **FAIL as configured on this machine**; **PASS with app-side pacing** | Default loop: 57.8 % (the driver spins inside `Present()`). Self-paced at 171 Hz: 1.5 % (cycle-accurate). The plain HWND swap chain shows the same 56.5 %, so SwapChainPanel is not the cause. |
+| (d) render-thread CPU < 5 % of a core at 1080p | **FAIL as configured on this machine**; mitigation found but **not acceptable as tested** | Default loop: 57.8 % (time is spent inside `Present()`, consistent with a driver busy-wait). The plain HWND swap chain shows the same 56.5 %, so SwapChainPanel is not the cause. App-side pacing at 171 Hz cuts CPU to 1.5 %, but it repeats about 9 frames per second on this fixed 180 Hz display (PresentCount 1710 vs PresentRefreshCount 1801 in 10 s), against about 3 per second by default. That is visible judder. It was not checked by eye. |
 | (e) palette LUT change recolours the whole history in the next frame | **PASS** | LUT applied on the first frame after the request. That frame is 100 % grayscale in the oldest 64 rows and the whole frame. Level correlation before/after the switch is 0.995 (scroll baseline 0.982). |
 
-**Bottom line:** WinUI 3 SwapChainPanel hosting works for the Phase 1 renderer. Nothing found here blocks Phase 1. The one real issue is frame pacing: on this machine an external frame cap (most likely an NVIDIA driver setting) makes `Present()` spin. Phase 1 needs adaptive pacing (see recommendation R3).
+**Bottom line:** WinUI 3 SwapChainPanel hosting works for the Phase 1 renderer. Nothing found here blocks Phase 1, but (a) is PASS pending an unlocked re-run. The open issue is frame pacing. On this machine hardware presents run at 177 Hz and the render thread spends the frame inside `Present()` burning CPU. The **hypothesis** is an external cap (an NVIDIA driver setting); that is not yet confirmed. The quick fix tried here (app-side pacing at 171 Hz) adds judder. Phase 1 needs a pacing design validated on displayed cadence (see R3).
 
 **Important caveat:** the workstation was **locked** during every automated run (`metrics.json` → `env.session_locked: true`). The lock screen means:
 - GDI screen grabs return the lock screen. The harness detects this and switches to `PrintWindow(PW_RENDERFULLCONTENT)` on the app window. That shows what DWM composes for the window, not what is on the monitor.
@@ -40,13 +40,13 @@ Read this before writing the Phase 1 renderer plan.
 
 ## Measurement method
 
-- Frame time = QPC interval between successive returns of the waitable wait. That is what the compositor paces when the waitable works. p50/p95/p99/max over a 10 s window. "Late" = interval > 1.5x refresh. Refresh comes from `DwmGetCompositionTimingInfo`.
-- Render-thread CPU, two ways: `GetThreadTimes` (tick-sampled at ~15.6 ms, coarse at low load) and `QueryThreadCycleTime` / elapsed TSC (cycle-accurate; the pass/fail number). Also recorded: % of wall time spent in the waitable wait and inside `Present()`.
+- Frame time = QPC interval between successive returns of the waitable wait. That is what the compositor paces when the waitable works. p50/p95/p99/max over a 10 s window. "Late" = interval > 1.5x refresh. Refresh comes from `DwmGetCompositionTimingInfo`. **This measures the render loop's wake cadence, not what the display shows.** Displayed cadence comes only from `DXGI_FRAME_STATISTICS` (PresentCount vs PresentRefreshCount), and `GetFrameStatistics` failed (`frameStatsOk=0`) for the headline 10 s default window and the HWND run. The repeated-frame figures below come from the 5 s extra windows and the self-paced window, where it succeeded.
+- Render-thread CPU, two ways: `GetThreadTimes` (tick-sampled at ~15.6 ms, coarse at low load) and `QueryThreadCycleTime` / elapsed TSC (the pass/fail number). `cpuCyclesPct` is approximate: thread cycles divided by elapsed `__rdtsc`, which assumes the thread-cycle counter and the TSC tick at the same invariant rate. Also recorded: % of wall time spent in the waitable wait and inside `Present()`.
 - Readback: on request the render thread `CopyResource`s the backbuffer it is about to present into a staging texture and maps it. Each readback records its frame index, the frame on which the current palette was first used, and the frame counter when the request arrived.
 - Screen evidence: a GDI screen grab is compared against the readback first. If the grab doesn't match (locked session), the harness falls back to `PrintWindow(PW_RENDERFULLCONTENT)`. `metrics.json` → `grab_sanity` shows which source was used: here screen diff 28 (invalid), window diff 2.8 (valid).
 - Hardware-independent control: the same render loop on a plain Win32 HWND flip swap chain (`sr_hwnd_test`), and runs on other adapters (`SPIKE_ADAPTER`).
 
-## (a) Smooth scroll at monitor refresh: PASS (re-run unlocked)
+## (a) Smooth scroll at monitor refresh: PASS pending unlocked re-run
 
 Default configuration, panel 1920x1080 physical, 10 s:
 
@@ -58,9 +58,11 @@ Default configuration, panel 1920x1080 physical, 10 s:
 | Plain HWND swap chain, 1920x1080 | 176.9 | | | 5.773 | | 0 |
 | WARP adapter (earlier run) | **180.0** | 5.553 | | 5.608 | 5.650 | 0 |
 
-Refresh interval is 5.5536 ms (180.08 Hz). The criterion (p99 < 8.33 ms) passes with a wide margin in every configuration. The intervals are extremely regular.
+Refresh interval is 5.5536 ms (180.08 Hz). The criterion (p99 < 8.33 ms) passes with a wide margin in every configuration, and the wake intervals are extremely regular. These are loop wake intervals measured while the session was locked; they are not displayed frame times.
 
-What the numbers also show: on the hardware adapters the present rate is **exactly 177.0 Hz, not 180**. By `DXGI_FRAME_STATISTICS` that is 15 refreshes per 5 s without a new frame (PresentCount 886 vs PresentRefreshCount 901), i.e. 3 per second. Either a frame repeats roughly every 59 frames (fixed refresh) or the display runs at 177 Hz (VRR). On a fixed-refresh panel that is a 5.5 ms hitch about 3 times a second. The criterion doesn't flag it, but a human might see it. WARP runs at a clean 180.0. See (d) for the cause.
+What the numbers also show: on the hardware adapters the present rate is **exactly 177.0 Hz, not 180**. By `DXGI_FRAME_STATISTICS` that is 15 refreshes per 5 s without a new frame (PresentCount 886 vs PresentRefreshCount 901), i.e. 3 per second. Either a frame repeats roughly every 59 frames (fixed refresh) or the display runs at 177 Hz (VRR). On a fixed-refresh panel that is a 5.5 ms hitch about 3 times a second. The criterion doesn't flag it, but a human might see it. The display did refresh at 180 Hz during these runs (PresentRefreshCount rose 180 per second), so it was not running VRR. WARP runs at a clean 180.0. See (d) for the cause.
+
+The self-paced 171 Hz run is worse for cadence: PresentCount 1710 vs PresentRefreshCount 1801 over 10 s is about **9 repeated frames per second**. Its wake-interval p99 (6.31 ms) passes the criterion anyway, which shows the criterion can't see judder.
 
 ## (b) Resize: PASS (automated part) + NEEDS HUMAN CHECK
 
@@ -91,7 +93,7 @@ Reading this:
 - The XAML stats overlay (a child of the SwapChainPanel, semi-transparent) also composites over the waterfall. It is visible in `flyout_over_panel.png`.
 - Not verified: the on-monitor result while unlocked, hover-triggered tooltip timing, and flyout light-dismiss over the panel (pointer input on a SwapChainPanel).
 
-## (d) Render-thread CPU at 1080p: FAIL as configured on this machine; PASS with app-side pacing
+## (d) Render-thread CPU at 1080p: FAIL as configured on this machine; tested mitigation causes judder
 
 | configuration (1920x1080, 10 s) | CPU, cycles | CPU, GetThreadTimes | time in wait | time in Present() |
 |---|---|---|---|---|
@@ -102,15 +104,15 @@ Reading this:
 | **SwapChainPanel, app-side pacing at 171 Hz** | **1.5 %** | 1.1 % | | 1.25 % |
 | WARP adapter (earlier run, default loop) | | 2.0 % | 98 % | 1 % |
 
-Diagnosis, from env-var experiments (`SPIKE_*` knobs, see below):
+Diagnosis, from env-var experiments (`SPIKE_*` knobs, see below). **The raw outputs of these runs were not retained.** Each run overwrote `findings/metrics.json`. Only the configurations in the table above (plus the 5 s extras) are in the committed `metrics.json`. Items 3-5 come from that session's console output, transcribed here; they were run with the session locked.
 1. With the default loop the waitable returns instantly and **`Present()` blocks for the whole frame while spinning the CPU**. So the waitable isn't what paces the loop.
 2. It happens **identically on a plain HWND swap chain**, so it isn't SwapChainPanel or composition related.
-3. The behaviour doesn't change with 3 buffers, `Present(0,0)`, `Present(2,0)` (sync interval 2 still ran at 177 fps, so vsync is overridden), or `DXGI_PRESENT_DO_NOT_WAIT` (Present still blocks; it never returns `WAS_STILL_DRAWING`).
-4. The AMD iGPU path also runs at 177 Hz, with 46 % CPU and a worse p99 (8.25 ms). That path presents onto the NVIDIA-driven display.
-5. WARP renders at 180.0 Hz with the waitable working as designed: 98 % of the time spent waiting, 2 % CPU.
-6. Pacing the loop in-app below 177 Hz, with a high-resolution waitable timer, removes the spin entirely: 1.5 % CPU at 171 Hz.
+3. Transcribed: 2 buffers gave 176.9 fps, 59.0 % CPU (GetThreadTimes), 99.8 % in Present; 3 buffers gave 176.9 fps, 57.8 %, 99.8 %; `Present(0,0)` gave 176.9 fps, 57.0 %; `Present(2,0)` gave 176.9 fps, 59.2 %; `DO_NOT_WAIT` + Sleep(1) retry gave 176.9 fps, 56.7 %, 99.8 % in Present. So the behaviour doesn't change with 3 buffers, `Present(0,0)`, `Present(2,0)` (sync interval 2 still ran at 177 fps, so vsync is overridden), or `DXGI_PRESENT_DO_NOT_WAIT` (Present still blocks; it never returns `WAS_STILL_DRAWING`).
+4. Transcribed: the AMD iGPU path (`SPIKE_ADAPTER=1`) also ran at 176.9 fps, with 45.8 % CPU, 88 % in Present, 11.7 % in the wait, p99 8.25 ms and 15 late frames. That path presents onto the NVIDIA-driven display.
+5. Transcribed: WARP (`SPIKE_ADAPTER=2`) rendered at 180.0 fps with the waitable working as designed: 98 % of the time waiting, 2.0 % CPU, p99 5.61 ms.
+6. In the committed run, pacing the loop in-app at 171 Hz with a high-resolution waitable timer removed the busy time: 1.5 % CPU, 1.25 % in Present. A 120 Hz cap (transcribed) also removed it. **But 171 Hz pacing on this fixed 180 Hz display repeats about 9 frames per second** (see (a)), so it is not an acceptable fix as tested.
 
-Conclusion: something outside the app caps hardware presents at 177 Hz and busy-waits inside `Present()` to enforce it. 177 = 180 − 3 is the classic G-SYNC frame-cap value, so the most likely culprit is an **NVIDIA Control Panel global setting** ("Max Frame Rate" = 177 and/or a forced V-Sync / Low-Latency mode). That could not be confirmed from here (NEEDS HUMAN CHECK). The renderer's own CPU cost is about 1.5 % of a core at 1080p, synthetic data generation included. Many gaming PCs have exactly this kind of cap, so Phase 1 must handle it (R3).
+**Hypothesis, not confirmed:** something outside the app caps hardware presents at 177 Hz and busy-waits inside `Present()` to enforce it. 177 = 180 − 3 is the classic G-SYNC frame-cap value, which points to an NVIDIA Control Panel global setting ("Max Frame Rate" = 177 and/or forced V-Sync / Low-Latency mode). Every run was done with the session locked, and the setting could not be inspected from here. To confirm or refute it: human step 1 (unlocked re-run), then step 2 (Max Frame Rate off, re-run). Away from `Present()`, the renderer's own per-frame CPU work is small: about 1.5 % of a core at 1080p when the loop is not stuck in `Present()`, synthetic data generation included.
 
 ## (e) Palette LUT change recolours the whole history next frame: PASS
 
@@ -146,7 +148,16 @@ R1. **Keep this hosting architecture.** It works as tested: C++ DLL, composition
 
 R2. **API shape.** Something like `zr_attach(panelNative, physW, physH, scale)`, `zr_resize(physW, physH, scale)`, `zr_detach()`, plus a lock-free "view state" block (palette id, min/max dB, zoom, VFOs) that the render thread latches once per frame. That is the same pattern as `pendingPalette` here; one frame of latency was verified. Pass sizes in **physical pixels** from C#, computed from `ActualWidth * CompositionScaleX`, and apply `SetMatrixTransform(1/scale)` on every resize/scale change. Have C# QI for `ISwapChainPanelNative` and pass the raw pointer; native QIs defensively.
 
-R3. **Adaptive frame pacing (required).** Measure the present rate and the time spent inside `Present()`. If `Present()` takes most of the frame (an external cap is throttling), switch to app-side pacing with a high-resolution waitable timer at about 97 % of the observed present rate. Fall back to waitable-only pacing when the cap disappears. Also offer a user "max fps" setting and pause rendering when the panel is hidden or minimised. Without this, on capped systems (common among SDR-hobbyist gaming PCs) the render thread burns about 55-60 % of a core. With it: 1.5 %.
+R3. **Frame pacing: design it in Phase 1 and validate it on displayed cadence before adopting it.** The spike's app-side pacing is **unvalidated by eye and judders as measured**. At 171 Hz on a fixed 180 Hz display it repeated about 9 frames per second (PresentCount 1710 vs PresentRefreshCount 1801 over 10 s), against about 3 per second with the default loop. Requirements for Phase 1:
+- Judge pacing on **displayed cadence**: `DXGI_FRAME_STATISTICS` PresentCount vs PresentRefreshCount (handle `GetFrameStatistics` failures, which happened here), or PresentMon. Don't judge it on loop wake intervals.
+- **Never pace below refresh on a fixed-refresh display.** Options to evaluate:
+  - (i) Keep `Present(1,0)` cadence and only relieve the busy-wait, e.g. sleep until shortly before the expected vblank / waitable signal so that `Present()` has less to spin on, without lowering the frame rate.
+  - (ii) Apply a lower app-side cap only when VRR is detected and active, where presenting at 171 Hz doesn't repeat frames.
+  - (iii) Otherwise accept the driver's cap and its CPU cost, and surface it, e.g. a "max fps" user setting.
+- The spike's timer wait sits **before** the waitable wait. That adds a phase offset between when the frame is built and the vblank it lands on, plus up to a timer period of extra input/data latency. A Phase 1 design should place any sleep relative to the waitable/vblank, not ahead of it.
+- Pause rendering when the panel is hidden or minimised.
+
+Without some mitigation, on systems with such a cap the render thread burns about 55-60 % of a core (assuming the hypothesis in (d) holds).
 
 R4. **Resize.** `ResizeBuffers` on the render thread, after releasing RTV/staging and calling `ClearState`, passing the same `FRAME_LATENCY_WAITABLE_OBJECT` flag. Keep the sync-resize handshake (UI thread waits ≤ 100 ms for the first present at the new size). It is cheap and showed no downside. Re-evaluate after human step 3.
 
