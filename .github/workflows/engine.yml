@@ -3,7 +3,7 @@ name: engine
 
 on:
   push:
-    branches: [main, phase0]
+    branches: [main]
   pull_request:
     branches: [main]
 
