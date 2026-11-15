@@ -26,13 +26,12 @@ namespace {
 constexpr const char* kOwner = "source.RTL-SDR";
 
 // The saved dongle is "00000001", which is not plugged in on the build machine (NotFoundDeviceEditsPersist,
-// ReselectNotFoundIsNoop), in a config as a hand-edited install could leave behind ("devices" is not an object): the
-// module must still load. Only one hook can write this file; upstream's own default "device": 0 goes through the same
-// is_string repair in _INIT_.
+// ReselectNotFoundIsNoop), with an FC0013-style gain below the default table's range (AbsentDeviceKeepsStoredGain).
+// Broken configs (upstream's "device": 0, "devices" not an object) are covered by ConfigRepair.* on the helper.
 constexpr const char* kSavedKey = "00000001";
 const bool g_preInit = moduletest::onPreInit([](const fs::path& configDir) {
     std::ofstream cfg(configDir / "rtl_sdr_config.json", std::ios::binary);
-    cfg << R"({"device":"00000001","devices":[1,2,3]})";
+    cfg << R"({"device":"00000001","devices":{"00000001":{"gainDb":-9.9}}})";
 });
 
 zse_status setValue(const char* key, const std::string& json) { return zse_set_value(kOwner, key, json.c_str()); }
@@ -90,9 +89,34 @@ zeesdr::SettingDescriptor find(const std::string& key) {
     return {};
 }
 
+nlohmann::json readRtlConfig() {
+    std::ifstream f(moduletest::root() / "config" / "rtl_sdr_config.json", std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return nlohmann::json::parse(text, nullptr, false);  // discarded (not an exception) while half written
+}
+
 }  // namespace
 
-TEST(RtlSdrSource, ModuleLoadsEvenWithBrokenConfig) {
+// First in this file (before any test edits the gain): loading the absent dongle's settings writes them back
+// validated (sampleRate etc. appear in its entry), but its stored gain is left alone: the default table (0..49.6 dB)
+// is not its tuner's, so -9.9 dB must not be snapped to 0.0 and saved.
+TEST(RtlSdrSource, AbsentDeviceKeepsStoredGain) {
+    REQUIRE_ENGINE();
+    if (hasDongle()) GTEST_SKIP() << "needs the saved dongle to be absent";
+    nlohmann::json last;
+    const bool written = waitUntil([&] {
+        last = readRtlConfig();
+        return last.is_object() && last["devices"].is_object() && last["devices"][kSavedKey].is_object() &&
+               last["devices"][kSavedKey].contains("sampleRate");
+    }, 3000ms);
+    ASSERT_TRUE(written) << "the module never wrote the device entry back: " << last.dump();
+    const nlohmann::json& d = last["devices"][kSavedKey];
+    ASSERT_TRUE(d.contains("gainDb") && d["gainDb"].is_number()) << d.dump();
+    EXPECT_DOUBLE_EQ(d["gainDb"].get<double>(), -9.9) << d.dump();
+    EXPECT_EQ(moduletest::value(kOwner, "gain"), "0.0");  // shown snapped to the default table
+}
+
+TEST(RtlSdrSource, ModuleLoadsAndRegistersSource) {
     REQUIRE_ENGINE();
     nlohmann::json mods = fetchJson([](char* b, size_t c, size_t* n) { return zse_list_modules(b, c, n); });
     auto it = std::find_if(mods.begin(), mods.end(), [](const nlohmann::json& m) { return m.value("name", "") == "rtl_sdr_source"; });
@@ -243,14 +267,6 @@ TEST(RtlSdrSource, OverloadFractionDescriptorIsReadOnly) {
     nlohmann::json t = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_telemetry(kOwner, b, c, n); });
     EXPECT_FALSE(t.contains("overloadFraction")) << t.dump();
 }
-
-namespace {
-nlohmann::json readRtlConfig() {
-    std::ifstream f(moduletest::root() / "config" / "rtl_sdr_config.json", std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    return nlohmann::json::parse(text, nullptr, false);  // discarded (not an exception) while half written
-}
-}  // namespace
 
 // Edits made while the saved dongle is unplugged belong to that dongle: they are written to its config entry (and
 // applied when it is opened), not dropped.
@@ -456,7 +472,7 @@ TEST(DeviceChoice, SavedSerialMissingButUnidentifiedDeviceMeansInUse) {
 }
 
 TEST(DeviceChoice, SavedSerialMissingAmongIdentifiedDevicesMeansNotConnected) {
-    auto c = zeesdr::chooseForStart({ident("AAA")}, "00000001");
+    auto c = zeesdr::chooseForStart({ident("AAA"), ident("BBB")}, "00000001");  // several: the user must choose
     EXPECT_EQ(c.index, -1);
     EXPECT_NE(c.error.find("00000001"), std::string::npos) << c.error;
     EXPECT_NE(c.error.find("not connected"), std::string::npos) << c.error;
@@ -521,4 +537,139 @@ TEST(RtlDeviceLost, UnexpectedEndReportsMessageAndCode) {
     loop.start(5ms);
     loop.worker.join();
     EXPECT_TRUE(loop.report.has_value());
+}
+
+// The saved dongle is gone and exactly one other (identified) dongle is plugged in: start uses it.
+TEST(DeviceChoice, SavedSerialMissingSingleOtherDongleIsUsed) {
+    auto c = zeesdr::chooseForStart({ident("BBBB")}, "AAAA");
+    EXPECT_EQ(c.index, 0);
+    EXPECT_EQ(c.error, "");
+    EXPECT_TRUE(c.switched);
+    EXPECT_FALSE(zeesdr::chooseForStart({ident("AAAA")}, "AAAA").switched);  // the saved one itself
+    // the saved one present but busy (unidentified) next to another: still "in use", never a silent switch
+    auto busyToo = zeesdr::chooseForStart({busy(0), ident("BBBB")}, "AAAA");
+    EXPECT_EQ(busyToo.index, -1);
+    EXPECT_NE(busyToo.error.find("in use by another program"), std::string::npos) << busyToo.error;
+}
+
+// ---- device options and config repair (device_list.h) ----
+
+TEST(DeviceOptions, PlaceholderWhenNothingFoundAndNothingSaved) {
+    auto o = zeesdr::deviceOptions({}, "");
+    ASSERT_EQ(o.size(), 1u);
+    EXPECT_EQ(o[0].value, "");
+    EXPECT_EQ(o[0].label, "No RTL-SDR found. Plug one in and use Refresh devices.");
+}
+
+TEST(DeviceOptions, MissingSavedDongleIsListedAsNotFound) {
+    auto o = zeesdr::deviceOptions({}, "AAAA");
+    ASSERT_EQ(o.size(), 1u);
+    EXPECT_EQ(o[0].value, "AAAA");
+    EXPECT_EQ(o[0].label, "AAAA (not found: unplugged or in use by another program)");
+
+    auto two = zeesdr::deviceOptions({ident("BBBB")}, "AAAA");
+    ASSERT_EQ(two.size(), 2u);
+    EXPECT_EQ(two[0].value, "BBBB");
+    EXPECT_EQ(two[1].value, "AAAA");
+    auto listed = zeesdr::deviceOptions({ident("BBBB")}, "BBBB");
+    ASSERT_EQ(listed.size(), 1u);  // no placeholder, no duplicate
+    EXPECT_EQ(listed[0].label, "BBBB");
+}
+
+TEST(ConfigRepair, UpstreamDeviceIndexAndBrokenTypes) {
+    nlohmann::json c = nlohmann::json::parse(R"({"device":0,"devices":[1,2,3]})");  // upstream stored "device": 0
+    zeesdr::repairRtlConfig(c);
+    EXPECT_EQ(c["device"], "");
+    EXPECT_TRUE(c["devices"].is_object());
+    EXPECT_TRUE(c["devices"].empty());
+
+    nlohmann::json notObject = nlohmann::json::array({1});
+    zeesdr::repairRtlConfig(notObject);
+    EXPECT_EQ(notObject, (nlohmann::json{{"device", ""}, {"devices", nlohmann::json::object()}}));
+
+    nlohmann::json good = nlohmann::json::parse(R"({"device":"AAAA","devices":{"AAAA":{"ppm":3}},"extra":1})");
+    const nlohmann::json before = good;
+    zeesdr::repairRtlConfig(good);
+    EXPECT_EQ(good, before);  // valid keys (and unknown ones) untouched
+}
+
+// ---- stored gain with or without the device's own table (device_list.h) ----
+
+namespace {
+const std::vector<int> kDefaultTable = {0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254,
+                                        280, 297, 328, 338, 364, 372, 386, 402, 421, 434, 439, 445, 480, 496};
+const std::vector<int> kFc0013 = {-99, -73, -65, -63, -60, -58, -54, 58, 61, 63, 65, 67, 68, 70, 71, 179, 181, 182,
+                                  184, 186, 188, 191, 197};
+}  // namespace
+
+TEST(StoredGain, WithoutDeviceTableNothingIsRewritten) {
+    auto g = zeesdr::loadStoredGain(kDefaultTable, false, nlohmann::json{{"gainDb", -9.9}});
+    EXPECT_FALSE(g.writeBack);
+    EXPECT_EQ(g.gainId, 0);  // shown as the nearest default step
+    ASSERT_TRUE(g.pendingTenths.has_value());
+    EXPECT_EQ(*g.pendingTenths, -99);
+    EXPECT_EQ(zeesdr::applyPendingGain(kFc0013, g, 0), 0);  // -9.9 dB on the real table once opened
+
+    auto legacy = zeesdr::loadStoredGain(kDefaultTable, false, nlohmann::json{{"gain", 5}});  // upstream index
+    EXPECT_FALSE(legacy.writeBack);
+    ASSERT_TRUE(legacy.pendingIndex.has_value());
+    EXPECT_EQ(*legacy.pendingIndex, 5);
+    EXPECT_EQ(zeesdr::applyPendingGain(kFc0013, legacy, 0), 5);
+}
+
+TEST(StoredGain, WithDeviceTableSnapsAndWritesBack) {
+    auto g = zeesdr::loadStoredGain(kFc0013, true, nlohmann::json{{"gainDb", -9.9}});
+    EXPECT_TRUE(g.writeBack);
+    EXPECT_EQ(g.gainId, 0);
+    EXPECT_FALSE(g.pendingTenths.has_value());
+    EXPECT_FALSE(g.pendingIndex.has_value());
+    auto legacy = zeesdr::loadStoredGain(kDefaultTable, true, nlohmann::json{{"gain", 1e30}});  // clamped
+    EXPECT_EQ(legacy.gainId, (int)kDefaultTable.size() - 1);
+    auto none = zeesdr::loadStoredGain(kDefaultTable, true, nlohmann::json::object());
+    EXPECT_EQ(kDefaultTable[none.gainId], 297);  // nearest to 30 dB
+    // nothing pending: the current step is kept as far as the new table allows
+    EXPECT_EQ(zeesdr::applyPendingGain(kFc0013, none, 297), (int)kFc0013.size() - 1);
+}
+
+// ---- stop racing the start of the read (librtlsdr: rtlsdr_cancel_async is a no-op until read_async runs) ----
+
+TEST(RtlDeviceLost, CancelBeforeReadRunsIsRetried) {
+    enum { INACTIVE, RUNNING, CANCELING };
+    std::atomic<int> status{INACTIVE};
+    std::atomic<bool> workerDone{false};
+    std::atomic<int> ignoredCancels{0};
+    zeesdr::ReadEndGate gate;
+    std::optional<zeesdr::DeviceLossReport> report;
+    gate.arm();
+    std::atomic<bool> pastGate{false};
+    std::thread worker([&] {
+        if (!gate.stopRequested()) {
+            pastGate = true;
+            std::this_thread::sleep_for(50ms);  // rtlsdr_reset_buffer and read_async's setup
+            status = RUNNING;                   // read_async: from here on a cancel works
+            while (status == RUNNING) std::this_thread::sleep_for(1ms);
+            status = INACTIVE;
+            report = gate.readEnded(0);
+        }
+        workerDone = true;
+    });
+    while (!pastGate) std::this_thread::sleep_for(1ms);
+    gate.beginStop();
+    auto cancel = [&] {
+        int expected = RUNNING;
+        if (!status.compare_exchange_strong(expected, CANCELING)) ignoredCancels++;  // librtlsdr returns -2
+    };
+    EXPECT_TRUE(zeesdr::cancelUntilDone(cancel, [&] { return workerDone.load(); }, 10ms, 2000ms));
+    worker.join();
+    EXPECT_GE(ignoredCancels.load(), 1) << "the first cancel came too late to prove anything";
+    EXPECT_FALSE(report.has_value());
+
+    // the worker that sees the stop before reading does not read at all
+    zeesdr::ReadEndGate stopped;
+    stopped.arm();
+    stopped.beginStop();
+    EXPECT_TRUE(stopped.stopRequested());
+
+    // a cancel that never takes effect gives up after the timeout
+    EXPECT_FALSE(zeesdr::cancelUntilDone([] {}, [] { return false; }, 10ms, 50ms));
 }
