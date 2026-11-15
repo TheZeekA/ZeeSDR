@@ -130,6 +130,14 @@ TEST(Visibility, SourceContext) {
     EXPECT_EQ(schemaEntry("vis.source", "onlyA")["visible"], false);
     EXPECT_EQ(zeesdr::Engine::selectedSource(), "");
     sigpath::sourceManager.registerSource("FakeA", &a.handler);  // so ~FakeSource unregisters a registered source
+    // Events arrive on the dispatcher thread: wait for all four (A true, B false, A true, A gone false)
+    std::vector<Recorder::Event> events;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while ((events = visibilityEvents(rec, "vis.source")).size() < 4 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    ASSERT_EQ(events.size(), 4u);
+    EXPECT_EQ(events[3].payload, (nlohmann::json{{"visible", {{"onlyA", false}}}}));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));  // nothing more may follow
     EXPECT_EQ(visibilityEvents(rec, "vis.source").size(), 4u);
 }
 

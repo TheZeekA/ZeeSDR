@@ -174,6 +174,51 @@ TEST(AbiLifecycle, NonObjectConfigIsReset) {
     fs::remove_all(root, ec);
 }
 
+
+namespace {
+// Initialises the engine on a config.json whose "uiTier" is `storedTier` (raw JSON) and checks that core ui.tier and
+// the saved config come out as "simple".
+void expectUiTierRepaired(const char* tag, const std::string& storedTier) {
+    zse_status r;
+    const fs::path root = initWithConfigText(tag, "{\"uiTier\": " + storedTier + "}", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    EXPECT_EQ(getValue("core", "ui.tier"), "\"simple\"");
+    EXPECT_EQ(zeesdr::settings().visible("core", "ui.tier"), std::optional<bool>(true));
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    EXPECT_EQ(readConfig(root)["uiTier"], "simple");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+}  // namespace
+
+// A wrong-typed "uiTier" is replaced by config::repair before init reads it as a string.
+TEST(AbiLifecycle, UiTierWrongTypeIsRepaired) {
+    REQUIRE_FRESH_PROCESS();
+    expectUiTierRepaired("tier_num", "5");
+}
+
+TEST(AbiLifecycle, UiTierNullIsRepaired) {
+    REQUIRE_FRESH_PROCESS();
+    expectUiTierRepaired("tier_null", "null");
+}
+
+// A string that is not a known tier is reset to "simple" by init (and written back).
+TEST(AbiLifecycle, UiTierUnknownValueIsReset) {
+    REQUIRE_FRESH_PROCESS();
+    expectUiTierRepaired("tier_bad", "\"expert\"");
+}
+
+// A valid stored tier is applied at start-up (core ui.tier).
+TEST(AbiLifecycle, UiTierAdvancedIsLoaded) {
+    REQUIRE_FRESH_PROCESS();
+    zse_status r;
+    const fs::path root = initWithConfigText("tier_adv", R"({"uiTier": "advanced"})", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    EXPECT_EQ(getValue("core", "ui.tier"), "\"advanced\"");
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
 namespace {
 // Fake sources File and RTL-SDR (optionally reported as having a device), engine initialised on `configText`;
 // returns the source stored in config.json after shutdown.
