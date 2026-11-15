@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -45,8 +46,9 @@ public:
     Signal<std::string> onChanged;  // VFO name
 
     // Replaces gui::waterfall centre/bandwidth used by modules. Written by the engine
-    // (core::setInputSampleRate, tuning), read by modules/UI.
-    double viewCenterHz = 0, viewBandwidthHz = 0;
+    // (core::setInputSampleRate, sourceManager.onRetune), read by modules/UI and the FFT thread, hence atomic.
+    // Plain assignment and implicit conversion to double still work; use .load() where a template needs a double.
+    std::atomic<double> viewCenterHz{0}, viewBandwidthHz{0};
 
 private:
     mutable std::mutex mtx_;
