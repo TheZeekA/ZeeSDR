@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <gtest/gtest.h>
+#include <zeesdr/settings/lint.h>
+
+using namespace zeesdr;
+
+namespace {
+
+SettingDescriptor good(const std::string& key) {
+    SettingDescriptor d;
+    d.key = key;
+    d.label = key;
+    d.type = SettingType::Float;
+    d.min = 0;
+    d.max = 10;
+    d.defaultValue = 5.0;
+    d.tier = Tier::Simple;
+    d.help = {"short", "detail", "effect", "when to change"};
+    return d;
+}
+
+bool hasError(const std::vector<LintError>& errs, const std::string& key, const std::string& needle) {
+    for (const auto& e : errs)
+        if (e.key == key && e.message.find(needle) != std::string::npos) return true;
+    return false;
+}
+
+}  // namespace
+
+TEST(Lint, CleanSchemaHasNoErrors) {
+    auto a = good("a");
+    auto b = good("b");
+    b.visibleWhen = "a && @tier == 'simple'";
+    b.related = {"a"};
+    auto c = good("c");
+    c.type = SettingType::Enum;
+    c.options = {{"x", "X", ""}, {"y", "Y", ""}};
+    c.defaultValue = "y";
+    auto act = good("go");
+    act.type = SettingType::Action;
+    act.defaultValue = nullptr;
+    EXPECT_TRUE(lintOwner("m", {a, b, c, act}).empty());
+}
+
+TEST(Lint, MissingShortHelp) {
+    auto d = good("a");
+    d.help.shortText = "";
+    auto errs = lintOwner("m", {d});
+    ASSERT_EQ(errs.size(), 1u);
+    EXPECT_EQ(errs[0].owner, "m");
+    EXPECT_EQ(errs[0].key, "a");
+    EXPECT_NE(errs[0].message.find("help.shortText"), std::string::npos);
+}
+
+TEST(Lint, SimpleNeedsFullHelp) {
+    auto d = good("a");
+    d.help.detail = "";
+    d.help.effect = "";
+    d.help.whenToChange = "";
+    auto errs = lintOwner("m", {d});
+    EXPECT_TRUE(hasError(errs, "a", "simple-tier setting is missing help.detail"));
+    EXPECT_TRUE(hasError(errs, "a", "simple-tier setting is missing help.effect"));
+    EXPECT_TRUE(hasError(errs, "a", "simple-tier setting is missing help.whenToChange"));
+
+    d.tier = Tier::Advanced;  // advanced only needs shortText
+    EXPECT_TRUE(lintOwner("m", {d}).empty());
+}
+
+TEST(Lint, BadExpression) {
+    auto d = good("a");
+    d.visibleWhen = "a &&";
+    auto errs = lintOwner("m", {d});
+    ASSERT_EQ(errs.size(), 1u);
+    EXPECT_NE(errs[0].message.find("visibleWhen"), std::string::npos);
+}
+
+TEST(Lint, UnknownReference) {
+    auto d = good("a");
+    d.visibleWhen = "nosuch == 1";
+    auto errs = lintOwner("m", {d});
+    EXPECT_TRUE(hasError(errs, "a", "unknown setting 'nosuch'"));
+}
+
+TEST(Lint, UnknownContextVar) {
+    auto d = good("a");
+    d.visibleWhen = "@bogus == 1";
+    auto errs = lintOwner("m", {d});
+    EXPECT_TRUE(hasError(errs, "a", "unknown context variable '@bogus'"));
+
+    d.visibleWhen = "@source == 'x' || @tier == 'simple'";
+    EXPECT_TRUE(lintOwner("m", {d}).empty());
+}
+
+TEST(Lint, EnumDefaultNotInOptions) {
+    auto d = good("a");
+    d.type = SettingType::Enum;
+    d.defaultValue = "z";
+    EXPECT_TRUE(hasError(lintOwner("m", {d}), "a", "at least one option"));
+
+    d.options = {{"x", "X", ""}};
+    EXPECT_TRUE(hasError(lintOwner("m", {d}), "a", "enum default \"z\" is not one of the options"));
+
+    d.defaultValue = "x";
+    EXPECT_TRUE(lintOwner("m", {d}).empty());
+}
+
+TEST(Lint, EnumDuplicateOptionValue) {
+    auto d = good("a");
+    d.type = SettingType::Enum;
+    d.options = {{"x", "X", ""}, {"x", "X2", ""}};
+    d.defaultValue = "x";
+    EXPECT_TRUE(hasError(lintOwner("m", {d}), "a", "duplicate enum option value 'x'"));
+}
+
+TEST(Lint, DefaultOutOfRange) {
+    auto d = good("a");
+    d.defaultValue = 11.0;
+    EXPECT_TRUE(hasError(lintOwner("m", {d}), "a", "outside"));
+    d.defaultValue = -1;
+    EXPECT_TRUE(hasError(lintOwner("m", {d}), "a", "outside"));
+
+    d.min = d.max = 0;  // unbounded: no range check
+    d.defaultValue = 1000.0;
+    EXPECT_TRUE(lintOwner("m", {d}).empty());
+}
+
+TEST(Lint, DuplicateKey) {
+    auto errs = lintOwner("m", {good("a"), good("a")});
+    ASSERT_EQ(errs.size(), 1u);
+    EXPECT_NE(errs[0].message.find("duplicate key"), std::string::npos);
+}
+
+TEST(Lint, RelatedMustExist) {
+    auto d = good("a");
+    d.related = {"ghost"};
+    EXPECT_TRUE(hasError(lintOwner("m", {d}), "a", "related setting 'ghost' does not exist"));
+}
+
+TEST(Lint, ActionNeedsNoDefault) {
+    auto d = good("go");
+    d.type = SettingType::Action;
+    d.defaultValue = nullptr;
+    d.min = 0;
+    d.max = 10;
+    EXPECT_TRUE(lintOwner("m", {d}).empty());
+}
