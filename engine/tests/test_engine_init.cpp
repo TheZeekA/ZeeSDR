@@ -6,7 +6,9 @@
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
+#include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <chrono>
 #include <thread>
 #include <vector>
@@ -49,7 +51,12 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
         EXPECT_EQ(h->max_bins, 65536u);
         const uint32_t gen = h->generation;
         EXPECT_EQ(zeesdr::Engine::setFFTSize(1000), zeesdr::Engine::ERR_INVALID_ARG);  // not a power of two
+        // onGenerationChanged fires after engineMtx is released, so a handler may call back into the engine
+        int reentrant = 1;
+        uint64_t sub = zeesdr::fftRing().onGenerationChanged.subscribe([&](const uint32_t&) { reentrant = zeesdr::Engine::setFFTSize(2048); });
         EXPECT_EQ(zeesdr::Engine::setFFTSize(131072), zeesdr::Engine::OK);           // grows: reallocates
+        zeesdr::fftRing().onGenerationChanged.unsubscribe(sub);
+        EXPECT_EQ(reentrant, zeesdr::Engine::OK);
         EXPECT_EQ(zeesdr::fftRing().header()->max_bins, 131072u);
         EXPECT_EQ(zeesdr::fftRing().header()->generation, gen + 1);
         EXPECT_EQ(zeesdr::Engine::setFFTSize(4096), zeesdr::Engine::OK);             // fits: no reallocation
@@ -98,14 +105,50 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
             // Skip a frame that may have been labelled while tune() ran, then check the next one
             zse_fft_slot_header first = nextFrame(latestSeq());
             zse_fft_slot_header hdr = nextFrame(first.bins ? (first.seq - 2) / 2 : latestSeq());
-            ASSERT_EQ(hdr.bins, 4096u) << "no FFT frame within the timeout";
+            EXPECT_EQ(hdr.bins, 4096u) << "no FFT frame within the timeout";  // EXPECT: the feeder must be joined
             EXPECT_DOUBLE_EQ(hdr.center_hz, f);
             EXPECT_DOUBLE_EQ(hdr.sample_rate, 48000.0);
+        }
+
+        // Changing the FFT size while frames flow never mislabels a frame. The input is DC and the front end's
+        // window alternates sign, so a correctly labelled frame of N bins peaks at bin N/2; a frame written with
+        // one size but labelled with another peaks elsewhere (or is one of the wrong sizes).
+        {
+            const uint32_t sizes[] = {1024, 2048, 4096, 8192};
+            sigpath::iqFrontEnd.setFFTRate(1000);  // many frames per size change (48 samples per frame)
+            std::atomic<bool> stopCheck{false};
+            std::atomic<int> checked{0}, bad{0};
+            std::thread checker([&] {
+                std::vector<float> out;
+                zse_fft_slot_header hdr{};
+                int64_t last = -1;
+                while (!stopCheck.load()) {
+                    int64_t s = latestSeq();
+                    if (s == last || !zeesdr::fftRing().read(s, out, hdr)) { std::this_thread::yield(); continue; }
+                    last = s;
+                    bool sizeOk = std::find(std::begin(sizes), std::end(sizes), hdr.bins) != std::end(sizes) && out.size() == hdr.bins;
+                    size_t peak = std::max_element(out.begin(), out.end()) - out.begin();
+                    if (!sizeOk || peak != hdr.bins / 2) bad.fetch_add(1);
+                    checked.fetch_add(1);
+                }
+            });
+            for (int i = 0; i < 200; i++) {
+                EXPECT_EQ(zeesdr::Engine::setFFTSize((int)sizes[i % 4]), zeesdr::Engine::OK);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            stopCheck.store(true);
+            checker.join();
+            EXPECT_EQ(bad.load(), 0) << "of " << checked.load() << " frames";
+            EXPECT_GT(checked.load(), 200);
         }
 
         stopFeed.store(true);
         feeder.join();
         sigpath::sourceManager.unregisterSource("FakeSource");
+        // Restore the state the rest of this test (and Engine::init) started from
+        EXPECT_EQ(zeesdr::Engine::setFFTSize(4096), zeesdr::Engine::OK);
+        sigpath::iqFrontEnd.setFFTRate(20);
+        core::setInputSampleRate(8000000);
     }
 
     // core::args is defined as in sdrpp_main (modules read root/server); root is the config directory

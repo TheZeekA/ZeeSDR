@@ -76,19 +76,20 @@ FftRing::FftRing(uint32_t maxBins) {
 
 FftRing::~FftRing() = default;
 
+uint32_t FftRing::reallocate(uint32_t maxBins) {
+    std::lock_guard<std::mutex> lk(writeMtx_);  // waits for a frame in progress
+    zse_fft_ring* old = cur_.load(std::memory_order_relaxed);
+    if (old->max_bins == maxBins) { return 0; }
+    const uint32_t newGen = old->generation + 1;
+    blocks_.push_back(allocate(maxBins, newGen));
+    cur_.store(reinterpret_cast<zse_fft_ring*>(blocks_.back().get()), std::memory_order_release);
+    // Tell readers still holding the retired header to re-attach. The retired block stays allocated.
+    atomic(old->generation).store(newGen, std::memory_order_release);
+    return newGen;
+}
+
 void FftRing::resize(uint32_t maxBins) {
-    uint32_t newGen;
-    {
-        std::lock_guard<std::mutex> lk(writeMtx_);  // waits for a frame in progress
-        zse_fft_ring* old = cur_.load(std::memory_order_relaxed);
-        if (old->max_bins == maxBins) { return; }
-        newGen = old->generation + 1;
-        blocks_.push_back(allocate(maxBins, newGen));
-        cur_.store(reinterpret_cast<zse_fft_ring*>(blocks_.back().get()), std::memory_order_release);
-        // Tell readers still holding the retired header to re-attach. The retired block stays allocated.
-        atomic(old->generation).store(newGen, std::memory_order_release);
-    }
-    onGenerationChanged.emit(newGen);
+    if (uint32_t newGen = reallocate(maxBins)) { onGenerationChanged.emit(newGen); }
 }
 
 float* FftRing::beginWrite(uint32_t bins, double centerHz, double sampleRate) {
@@ -102,7 +103,7 @@ float* FftRing::beginWrite(uint32_t bins, double centerHz, double sampleRate) {
     zse_fft_slot_header* s = slotAt(r, n);
     atomic(s->seq).store(2 * n + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
-    s->bins = bins;
+    std::atomic_ref<uint32_t>(s->bins).store(bins, std::memory_order_relaxed);
     s->center_hz = centerHz;
     s->sample_rate = sampleRate;
     s->timestamp_ns = nowNs();
@@ -133,7 +134,8 @@ bool FftRing::readFrom(const zse_fft_ring* ring, int64_t seq, std::vector<float>
     const int64_t expected = 2 * seq + 2;
     const int64_t s1 = loadAcquire(s->seq);
     if (s1 != expected) { return false; }
-    const uint32_t bins = s->bins;
+    const uint32_t bins = std::atomic_ref<uint32_t>(const_cast<uint32_t&>(s->bins)).load(std::memory_order_relaxed);
+    // Validate against max_bins of the same header the slot was located from (bins could be torn/stale).
     if (bins == 0 || bins > ring->max_bins) { return false; }
     // Seqlock copy: the writer may overwrite the slot concurrently; the re-check of seq below discards torn copies.
     // The plain (non-atomic) copy is formally a data race in the C++ model; this is standard seqlock practice.
@@ -152,8 +154,10 @@ bool FftRing::readFrom(const zse_fft_ring* ring, int64_t seq, std::vector<float>
 }
 
 FftRing& fftRing() {
-    static FftRing ring;
-    return ring;
+    // Deliberately leaked: blocks must never be freed while a reader (e.g. the renderer DLL during process
+    // detach) might still hold a header pointer.
+    static FftRing* ring = new FftRing;
+    return *ring;
 }
 
 }  // namespace zeesdr

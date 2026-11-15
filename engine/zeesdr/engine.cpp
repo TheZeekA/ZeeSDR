@@ -8,6 +8,7 @@
 #include <atomic>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include <core.h>
 #include <signal_path/signal_path.h>
@@ -27,24 +28,42 @@ dsp::stream<dsp::complex_t> dummyStream;  // IQ front end input until a source i
 
 // IQ front end FFT callbacks -> zeesdr::fftRing(). They run on the front end's FFT thread; IQFrontEnd::handler
 // writes exactly its _fftSize floats into a non-null buffer and always calls release (also after a null acquire).
-// `bins` mirrors the front end's _fftSize (upstream has no getter); while Engine::setFFTSize swaps the size,
-// `paused` makes acquire return null so no frame is labelled with the wrong bin count.
+// `bins` mirrors the front end's _fftSize (upstream has no getter). Upstream IQFrontEnd::setFFTSize assigns
+// _fftSize *before* its updateFFTPath joins the FFT thread, so a handler between acquire and release could write
+// the new size into a frame labelled with the old one. Engine::setFFTSize therefore sets `paused` and then waits
+// for `inFlight` == 0 before calling upstream: acquire increments inFlight first and only then checks paused
+// (both seq_cst, Dekker-style), so either setFFTSize waits for that handler's release, or the handler sees
+// paused and writes nothing. `holding` (FFT thread only; handler threads are serialised by tempStop/tempStart
+// joins) records whether release owes an inFlight decrement.
 // Frame metadata: center_hz = vfos().viewCenterHz (the engine's view centre, which replaces gui::waterfall's
 // centre frequency; kept current by onRetune below), sample_rate = iqFrontEnd.getEffectiveSamplerate() (rate after
 // decimation, i.e. the FFT span; a plain double inside upstream IQFrontEnd, read here as upstream's GUI did).
 struct FftFeed {
     std::atomic<uint32_t> bins{0};
     std::atomic<bool> paused{false};
+    std::atomic<int> inFlight{0};
+    bool holding = false;
 };
 FftFeed fftFeed;
 
 float* acquireFFTBuffer(void* ctx) {
     auto* feed = static_cast<FftFeed*>(ctx);
-    if (feed->paused.load(std::memory_order_acquire)) { return nullptr; }
+    feed->inFlight.fetch_add(1);  // seq_cst: must precede the paused check
+    if (feed->paused.load()) {
+        feed->inFlight.fetch_sub(1);
+        return nullptr;
+    }
+    feed->holding = true;
     const double centerHz = vfos().viewCenterHz.load(std::memory_order_relaxed);
-    return fftRing().beginWrite(feed->bins.load(std::memory_order_acquire), centerHz, sigpath::iqFrontEnd.getEffectiveSamplerate());
+    return fftRing().beginWrite(feed->bins.load(), centerHz, sigpath::iqFrontEnd.getEffectiveSamplerate());
 }
-void releaseFFTBuffer(void*) { fftRing().endWrite(); }  // no-op when acquire returned null
+void releaseFFTBuffer(void* ctx) {
+    auto* feed = static_cast<FftFeed*>(ctx);
+    if (!feed->holding) { return; }  // acquire saw paused
+    fftRing().endWrite();            // no-op if beginWrite refused the frame
+    feed->holding = false;
+    feed->inFlight.fetch_sub(1);
+}
 
 // sourceManager.onRetune -> view centre (replaces upstream's gui::waterfall.setCenterFrequency in tuning.cpp).
 // onRetune carries freq + tuneOffset (the hardware frequency). Frequency offsets are not ported yet, so the
@@ -242,7 +261,7 @@ void loadModules(const std::filesystem::path& modulesDir) {
 }  // namespace
 
 int Engine::init(const std::filesystem::path& configDir, const std::filesystem::path& modulesDir) {
-    std::lock_guard<std::mutex> lk(engineMtx);
+    std::unique_lock<std::mutex> lk(engineMtx);
     if (engineState != EngineState::Never) {
         flog::error("Engine::init: already initialised in this process");
         return ERR_ALREADY_USED;
@@ -290,7 +309,7 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     vfos().viewBandwidthHz = 8000000;
     vfos().viewCenterHz = frequency;
     sigpath::sourceManager.onRetune.bindHandler(&retuneHandler);
-    fftRing().resize((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
+    const uint32_t ringGen = fftRing().reallocate((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
     fftFeed.bins.store((uint32_t)fftSize, std::memory_order_release);
     sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, &fftFeed);
     sigpath::iqFrontEnd.start();
@@ -321,22 +340,30 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     sigpath::sourceManager.tune(frequency);
 
     flog::info("Ready.");
+    lk.unlock();
+    if (ringGen) { fftRing().onGenerationChanged.emit(ringGen); }  // outside engineMtx
     return OK;
 }
 
 int Engine::setFFTSize(int size) {
-    std::lock_guard<std::mutex> lk(engineMtx);
-    if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
-    if (!isValidFFTSize(size)) { return ERR_INVALID_ARG; }
+    uint32_t newGen = 0;
+    {
+        std::lock_guard<std::mutex> lk(engineMtx);
+        if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
+        if (!isValidFFTSize(size)) { return ERR_INVALID_ARG; }
 
-    // Order matters: (1) stop labelling frames, (2) make the ring big enough for both sizes (waits for a frame in
-    // progress), (3) setFFTSize joins and restarts the FFT thread, so after it returns every frame has `size`
-    // floats, (4) publish the new bin count, (5) resume.
-    fftFeed.paused.store(true, std::memory_order_release);
-    if ((uint32_t)size > fftRing().header()->max_bins) { fftRing().resize((uint32_t)size); }
-    sigpath::iqFrontEnd.setFFTSize(size);
-    fftFeed.bins.store((uint32_t)size, std::memory_order_release);
-    fftFeed.paused.store(false, std::memory_order_release);
+        // Order matters (see FftFeed): (1) pause, then wait until no handler is between acquire and release, so
+        // no frame can be written with one size and labelled with the other; (2) make the ring big enough;
+        // (3) upstream setFFTSize joins and restarts the FFT thread with the new size; (4) publish the new bin
+        // count; (5) resume.
+        fftFeed.paused.store(true);  // seq_cst, pairs with acquireFFTBuffer
+        while (fftFeed.inFlight.load() != 0) { std::this_thread::yield(); }
+        if ((uint32_t)size > fftRing().header()->max_bins) { newGen = fftRing().reallocate((uint32_t)size); }
+        sigpath::iqFrontEnd.setFFTSize(size);
+        fftFeed.bins.store((uint32_t)size);
+        fftFeed.paused.store(false);
+    }
+    if (newGen) { fftRing().onGenerationChanged.emit(newGen); }  // outside engineMtx: handlers may call back in
     return OK;
 }
 
