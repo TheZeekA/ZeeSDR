@@ -10,6 +10,7 @@ add_library(zeesdr_support OBJECT
     settings/visible_when.cpp
     fft/fft_ring.cpp
     events/event_bus.cpp
+    events/log_forwarder.cpp
 )
 target_include_directories(zeesdr_support PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..

@@ -30,7 +30,7 @@ bool isSetting(const Ev& e, const std::string& owner, const std::string& key) {
 }  // namespace
 
 TEST(EngineAbi, BufferTooSmallReportsNeeded) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     size_t needed = 0;
     ASSERT_EQ(zse_list_owners(nullptr, 0, &needed), ZSE_ERR_BUFFER_TOO_SMALL);
     std::string expected = nlohmann::json(zeesdr::settings().owners()).dump();
@@ -61,7 +61,7 @@ TEST(EngineAbi, BufferTooSmallReportsNeeded) {
 }
 
 TEST(EngineAbi, SetValueRoundTripAndEvent) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     TestOwner owner("abi.roundtrip");
     Recorder rec;
 
@@ -100,7 +100,7 @@ TEST(EngineAbi, SetValueRoundTripAndEvent) {
 }
 
 TEST(EngineAbi, InvokeAction) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     TestOwner owner("abi.action");
     EXPECT_EQ(zse_invoke_action("abi.action", "reset"), ZSE_OK) << zse_last_error();
     {
@@ -114,7 +114,7 @@ TEST(EngineAbi, InvokeAction) {
 }
 
 TEST(EngineAbi, CallbackMayCallSetValue) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     TestOwner owner("abi.reentrant");
     std::atomic<int> nestedStatus{-1};
     Recorder rec([&](const Ev& e) {
@@ -130,7 +130,7 @@ TEST(EngineAbi, CallbackMayCallSetValue) {
 }
 
 TEST(EngineAbi, CallbackCannotShutdownOrInit) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     TestOwner owner("abi.shutdown");
     std::atomic<int> shutdownStatus{-1}, initStatus{-1};
     std::string message;
@@ -153,7 +153,7 @@ TEST(EngineAbi, CallbackCannotShutdownOrInit) {
 // Clearing the callback returns only after an in-flight invocation has finished (so `user` can be freed), even
 // while that invocation is itself calling into the API.
 TEST(EngineAbi, ClearingCallbackWaitsForInFlightCallback) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     TestOwner owner("abi.inflight");
     struct Ctx {
         std::atomic<bool> entered{false}, finished{false};
@@ -179,7 +179,7 @@ TEST(EngineAbi, ClearingCallbackWaitsForInFlightCallback) {
 // A module may store strings that are not valid UTF-8 (e.g. a USB device name) with setFromModule. The emitting
 // (module) thread must survive, the event arrives with U+FFFD in place of the bad bytes, and JSON getters still work.
 TEST(EngineAbi, InvalidUtf8FromModuleIsReplaced) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     TestOwner owner("abi.utf8");
     Recorder rec;
     const std::string bad = "dev\xFF\xFE" "ice";
@@ -195,7 +195,7 @@ TEST(EngineAbi, InvalidUtf8FromModuleIsReplaced) {
 }
 
 TEST(EngineAbi, SetValueRejectsDeepJson) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     TestOwner owner("abi.deep");
     const std::string hostile(100000, '[');
     EXPECT_EQ(zse_set_value("abi.deep", "gain", hostile.c_str()), ZSE_ERR_INVALID_ARG);
@@ -214,7 +214,7 @@ TEST(EngineAbi, SetValueRejectsDeepJson) {
 }
 
 TEST(EngineAbi, ErrorsSetLastError) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     EXPECT_EQ(zse_set_value("no.such.owner", "gain", "1"), ZSE_ERR_NOT_FOUND);
     EXPECT_NE(std::string(zse_last_error()).find("no.such.owner"), std::string::npos) << zse_last_error();
     size_t needed = 0;
@@ -236,7 +236,7 @@ TEST(EngineAbi, ErrorsSetLastError) {
 }
 
 TEST(EngineAbi, FftSettingsAreCoreSettings) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     nlohmann::json schema = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_schema("core", b, c, n); });
     std::map<std::string, nlohmann::json> byKey;
     for (auto& s : schema["settings"]) byKey[s["key"]] = s;
@@ -278,7 +278,7 @@ TEST(EngineAbi, FftSettingsAreCoreSettings) {
 }
 
 TEST(EngineAbi, SourceSelectStartStopAndEvents) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     // No modules are loaded, so no source is selected yet
     EXPECT_EQ(zse_start(), ZSE_ERR_DEVICE);
     EXPECT_NE(std::string(zse_last_error()).find("source"), std::string::npos);
@@ -329,7 +329,7 @@ TEST(EngineAbi, SourceSelectStartStopAndEvents) {
 }
 
 TEST(EngineAbi, SampleRateChangedEvent) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     Recorder rec;
     core::setInputSampleRate(250000);  // what a source module calls
     Ev e = rec.waitFor([](const Ev& e) { return e.type == ZSE_EVT_SAMPLE_RATE_CHANGED; });
@@ -341,7 +341,7 @@ TEST(EngineAbi, SampleRateChangedEvent) {
 }
 
 TEST(EngineAbi, VfoListControlAndEvents) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     Recorder rec;
     constexpr int REF_CENTER = 1;
     VFOManager::VFO* vfo = sigpath::vfoManager.createVFO("Abi VFO", REF_CENTER, 1000, 12500, 48000, 1000, 20000, false);
@@ -383,7 +383,7 @@ TEST(EngineAbi, VfoListControlAndEvents) {
 }
 
 TEST(EngineAbi, ModulesAndInstances) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     // The modules directory is empty: the configured modules are listed as not loaded
     nlohmann::json mods = fetchJson(zse_list_modules);
     ASSERT_TRUE(mods.is_array());
@@ -401,7 +401,7 @@ TEST(EngineAbi, ModulesAndInstances) {
 // Every string argument must be valid UTF-8: anything else is refused before it reaches the engine (it could never
 // be written to config.json or returned in JSON, and would end up in zse_last_error).
 TEST(EngineAbi, StringArgumentsMustBeUtf8) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     TestOwner owner("abi.strings");
     const char* bad = "R\xFF\xFE";
     size_t needed = 0;
@@ -427,7 +427,7 @@ TEST(EngineAbi, StringArgumentsMustBeUtf8) {
 
 // Instance names become settings owners: names the engine or other modules use as owners are refused.
 TEST(EngineAbi, InstanceNamesCannotTakeOwnerNames) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     TestOwner owner("Abi Owner");
     for (const char* name : {"core", "source.File", "source.x", "sink.Radio.Audio", "stream.Radio", "Abi Owner"}) {
         EXPECT_EQ(zse_create_instance("radio", name), ZSE_ERR_INVALID_ARG) << name;
@@ -442,7 +442,7 @@ TEST(EngineAbi, InstanceNamesCannotTakeOwnerNames) {
 // Selecting a source without a fixed centre after one with a fixed centre (the file source) tunes it to the configured
 // frequency, as at start-up: the view (and every FFT frame's center_hz) must not keep the previous source's centre.
 TEST(EngineAbi, SelectingUnlockedSourceRetunesToConfiguredFrequency) {
-    REQUIRE_ENGINE();
+    REQUIRE_ABI_ENGINE();
     ASSERT_EQ(zse_stop(), ZSE_OK);
     double configured;
     core::configManager.acquire();

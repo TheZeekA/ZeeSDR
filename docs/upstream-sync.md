@@ -158,3 +158,9 @@ The PothosSDR path above is baseline-only.
   Upstream's CMake is not used (pkg-config driven, builds tools and static variants); the port's own
   `CMakeLists.txt` builds the five library sources from the pinned tree and exports `rtlsdr::rtlsdr`.
 - DLLs (`volk.dll`, `rtlsdr.dll`, `libusb-1.0.dll`) are copied next to executables by vcpkg applocal.
+
+Phase 1a:
+
+| File | Change | Why |
+|------|--------|-----|
+| `core/src/utils/flog.cpp` | `#include <atomic>`, `std::atomic` sink pointer and `flog::zeesdrSetSink()` (declared in `engine/zeesdr/log_sink.h`); `__log__` hands the formatted line to the sink before taking `outMtx` (so a no-console host still forwards). `flog.h` unchanged. | Task 2: warnings/errors become `ZSE_EVT_LOG` events. |
