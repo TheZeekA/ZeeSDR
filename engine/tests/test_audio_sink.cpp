@@ -7,9 +7,12 @@
 #include <zeesdr/settings/registry.h>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 using namespace abitest;
 using namespace std::chrono_literals;
@@ -205,4 +208,91 @@ TEST(AudioSink, ProviderSwitchDuringSetIsSafe) {
     ASSERT_EQ(selectProvider("None"), ZSE_OK);
     EXPECT_FALSE(zeesdr::settings().hasOwner(kOwner)) << "dangling owner";
     EXPECT_EQ(zeesdr::settings().set(kOwner, "device", "none"), zeesdr::SetResult::UnknownOwner);
+}
+
+namespace {
+
+// Recreates the Radio instance (and with it the Radio stream) if a test deleted it. Declare it after RestoreSink, so it
+// runs first: stream.Radio.sink exists only while the stream does.
+struct RecreateRadio {
+    ~RecreateRadio() {
+        if (!zeesdr::settings().hasOwner("Radio")) EXPECT_EQ(zse_create_instance("radio", "Radio"), ZSE_OK) << zse_last_error();
+    }
+};
+
+// Stream volumes are floats inside SDR++: 0.4 comes back as 0.4000000059604645.
+bool near04(const nlohmann::json& v) { return v.is_number() && std::abs(v.get<double>() - 0.4) < 1e-6; }
+
+bool ownerListed(const std::string& owner) {
+    nlohmann::json owners = fetchJson([](char* b, size_t c, size_t* n) { return zse_list_owners(b, c, n); });
+    return std::find(owners.begin(), owners.end(), owner) != owners.end();
+}
+
+}  // namespace
+
+// Deleting the instance that owns the stream destroys its sink: the sink's settings owner goes with it.
+TEST(AudioSink, UnregisterRemovesOwner) {
+    REQUIRE_ENGINE();
+    RestoreSink restore;
+    RecreateRadio recreate;
+    ASSERT_EQ(selectProvider("Audio"), ZSE_OK) << zse_last_error();
+    ASSERT_TRUE(ownerListed(kOwner));
+    ASSERT_EQ(zse_delete_instance("Radio"), ZSE_OK) << zse_last_error();
+    EXPECT_FALSE(ownerListed(kOwner)) << "dangling sink owner after its stream was unregistered";
+    EXPECT_FALSE(ownerListed("Radio"));
+    // Recreated: the stream comes back with its saved sink, and the sink owner with it
+    ASSERT_EQ(zse_create_instance("radio", "Radio"), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(ownerListed(kOwner));
+}
+
+// Deferred from Task 9: a stream registered again (instance deleted and recreated) appears in the core schema with its
+// real values, never with the descriptor defaults first (volume 1.0) and its own value only afterwards.
+TEST(AudioSink, RecreateKeepsVolumeWithoutDefaultGlitch) {
+    REQUIRE_ENGINE();
+    constexpr const char* kVolKey = "stream.Radio.volume";
+    struct RestoreVolume {
+        ~RestoreVolume() { zse_set_value("core", "stream.Radio.volume", "1.0"); }
+    } restoreVolume;
+    RecreateRadio recreate;
+    ASSERT_EQ(zse_set_value("core", kVolKey, "0.4"), ZSE_OK) << zse_last_error();
+
+    // The value the core schema carries each time it is published (read synchronously in the registry's signal)
+    std::mutex m;
+    std::vector<nlohmann::json> atSchema;
+    auto sub = zeesdr::settings().onSchemaChanged.subscribe([&](const std::string& owner) {
+        if (owner != "core") return;
+        auto v = zeesdr::settings().get("core", kVolKey);
+        std::lock_guard<std::mutex> lk(m);
+        atSchema.push_back(v ? *v : nlohmann::json("<absent>"));
+    });
+    struct Unsub {
+        uint64_t id;
+        ~Unsub() { zeesdr::settings().onSchemaChanged.unsubscribe(id); }
+    } unsub{sub};
+
+    Recorder rec;
+    ASSERT_EQ(zse_delete_instance("Radio"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_create_instance("radio", "Radio"), ZSE_OK) << zse_last_error();
+    auto settled = rec.waitFor([&](const Recorder::Event& e) {
+        return e.type == ZSE_EVT_SETTING_CHANGED && e.owner == "core" && e.payload.value("key", std::string()) == kVolKey;
+    });
+    EXPECT_EQ(settled.type, ZSE_EVT_SETTING_CHANGED) << "no SETTING_CHANGED for " << kVolKey << " after the recreate";
+    for (const auto& e : rec.snapshot()) {
+        if (e.type != ZSE_EVT_SETTING_CHANGED) continue;
+        const std::string key = e.payload.value("key", std::string());
+        if ((e.owner == "core" && key == kVolKey) || (e.owner == "Radio" && key == "volume"))
+            EXPECT_TRUE(near04(e.payload["value"])) << "glitch: " << e.owner << " " << e.payload.dump();
+    }
+    {
+        std::lock_guard<std::mutex> lk(m);
+        bool sawKey = false;
+        for (const auto& v : atSchema) {
+            if (v == "<absent>") continue;
+            sawKey = true;
+            EXPECT_TRUE(near04(v)) << "the core schema showed " << kVolKey << " = " << v.dump() << " before the real value";
+        }
+        EXPECT_TRUE(sawKey) << "the core schema was never published with " << kVolKey;
+    }
+    EXPECT_TRUE(near04(nlohmann::json::parse(moduletest::value("core", kVolKey), nullptr, false))) << moduletest::value("core", kVolKey);
+    EXPECT_TRUE(near04(nlohmann::json::parse(moduletest::value("Radio", "volume"), nullptr, false))) << moduletest::value("Radio", "volume");
 }

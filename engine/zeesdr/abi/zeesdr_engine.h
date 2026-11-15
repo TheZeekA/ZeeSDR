@@ -66,6 +66,8 @@
  *   ZSE_EVT_VIEW_CHANGED         owner = "core"            {"offsetHz": .., "spanHz": ..}
  *                                When the engine moves the view window (zse_tune_vfo); never as an echo of zse_set_view.
  *   ZSE_EVT_MODULES_CHANGED      owner = "core"            {}
+ *                                After zse_create_instance, zse_delete_instance and a zse_enable_instance that changed
+ *                                the state. Re-read zse_list_modules (and zse_list_owners: instances own settings).
  *
  * Owner naming: "core" (engine: streams, FFT, UI tier, tuning mode); "source.<SourceName>" (name from
  * zse_list_sources); "sink.<stream>.<Provider>" (e.g. "sink.Radio.Audio"); a module instance's name (e.g. "Radio");
@@ -134,9 +136,13 @@ ZSE_API const char* zse_last_error(void);                       /* thread-local,
  * invocation of the previous callback has finished (so its `user` may then be freed). */
 ZSE_API zse_status zse_set_event_callback(zse_event_cb cb, void* user);
 /* JSON-returning calls: write into buf; if cap too small return ZSE_ERR_BUFFER_TOO_SMALL and set *needed */
-ZSE_API zse_status zse_list_modules(char* buf, size_t cap, size_t* needed);      /* [{"name","loaded","instances":[..]}] */
+/* [{"name","loaded","instances":[..]}], instance names per module. Since ABI v2 each entry also has
+ * "instanceInfo": [{"name": "..", "enabled": bool}, ...], the same instances in the same order with their state
+ * (see zse_enable_instance). */
+ZSE_API zse_status zse_list_modules(char* buf, size_t cap, size_t* needed);
 /* ZSE_ERR_INVALID_ARG also for instance names that would collide with a settings owner: "core", names starting with
- * "source.", "sink." or "stream.", and any existing owner (instance names become settings owners). */
+ * "source.", "sink." or "stream.", and any existing owner (instance names become settings owners).
+ * Create and delete save the instance list in config.json and emit ZSE_EVT_MODULES_CHANGED (since ABI v2). */
 ZSE_API zse_status zse_create_instance(const char* module, const char* instance);
 ZSE_API zse_status zse_delete_instance(const char* instance);
 ZSE_API zse_status zse_list_sources(char* buf, size_t cap, size_t* needed);      /* ["File","RTL-SDR",...] */
@@ -212,6 +218,15 @@ ZSE_API zse_status zse_get_view(double* offset_hz, double* span_hz);
  * source runs. Both go null when the source stops (any reason, before ZSE_EVT_SOURCE_STOPPED) and when the VFO
  * cannot be measured (outside the band); a deleted VFO's telemetry is cleared (null for every key). */
 ZSE_API zse_status zse_get_telemetry(const char* owner, char* buf, size_t cap, size_t* needed);
+/* ABI v2: enables (enabled != 0) or disables a module instance, like the checkbox in SDR++'s module manager. ZSE_OK and
+ * nothing else when it is already in that state; otherwise the state is saved in config.json (restored at the next
+ * zse_init) and ZSE_EVT_MODULES_CHANGED follows. ZSE_ERR_NOT_FOUND: no such instance.
+ * A disabled instance stays in zse_list_modules ("instanceInfo" enabled false) and keeps its settings owner: it is
+ * still listed by zse_list_owners with the same schema, but the module decides which settings it still accepts. A
+ * disabled radio rejects everything except "volume" (ZSE_ERR_REJECTED), removes its VFO (ZSE_EVT_VFO_CHANGED
+ * {"removed": true}) and clears its telemetry (owner = instance name: null for every key, zse_get_telemetry then
+ * returns {}). Enabled again, its VFO comes back at its saved offset (see zse_tune_vfo). */
+ZSE_API zse_status zse_enable_instance(const char* instance, int enabled);
 
 #ifdef __cplusplus
 }

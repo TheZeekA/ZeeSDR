@@ -248,6 +248,28 @@ TEST(SettingsRegistry, ReplaceDescriptors_KeepsValidValueResetsInvalid_FiresSche
     EXPECT_EQ(events[0], "t");
 }
 
+// Given values (a module's actual state of the keys it adds) win over the kept and default values when they validate;
+// no onValueChanged (the schema carries them).
+TEST(SettingsRegistry, ReplaceDescriptors_GivenValuesWhenValid) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {simpleDesc("old", SettingType::Int, 0, 0, 100)}, nullptr);
+    reg.set("t", "old", 40);
+    int valueEvents = 0;
+    std::vector<nlohmann::json> atSchema;
+    reg.onValueChanged.subscribe([&](const std::pair<std::string, std::string>&) { ++valueEvents; });
+    reg.onSchemaChanged.subscribe([&](const std::string&) { atSchema.push_back(*reg.get("t", "added")); });
+    reg.replaceDescriptors("t",
+                           {simpleDesc("old", SettingType::Int, 0, 0, 100), simpleDesc("added", SettingType::Int, 1, 0, 100),
+                            simpleDesc("bad", SettingType::Int, 3, 0, 100)},
+                           {{"old", 7}, {"added", 60}, {"bad", 500}, {"unknown", 1}});
+    EXPECT_EQ(reg.get("t", "old").value(), 7);
+    EXPECT_EQ(reg.get("t", "added").value(), 60);
+    EXPECT_EQ(reg.get("t", "bad").value(), 3) << "an invalid given value falls back to the default";
+    EXPECT_FALSE(reg.get("t", "unknown").has_value());
+    EXPECT_EQ(atSchema, (std::vector<nlohmann::json>{60}));
+    EXPECT_EQ(valueEvents, 0);
+}
+
 // An owner name can be registered once: a second registration (e.g. an instance named like another module's owner)
 // is refused and leaves the first owner, its handler and its values untouched.
 TEST(SettingsRegistry, DuplicateRegistrationIsRefused) {

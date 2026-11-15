@@ -203,7 +203,8 @@ void SettingsRegistry::unregisterOwner(const std::string& owner) {
     if (it != owners_.end() && it->second.applyMutex == apply) owners_.erase(it);
 }
 
-void SettingsRegistry::replaceDescriptors(const std::string& owner, std::vector<SettingDescriptor> descs) {
+void SettingsRegistry::replaceDescriptors(const std::string& owner, std::vector<SettingDescriptor> descs,
+                                          const std::map<std::string, nlohmann::json>& values) {
     std::map<std::string, bool> flips;
     {
         std::lock_guard<std::recursive_mutex> lk(mtx_);
@@ -214,10 +215,16 @@ void SettingsRegistry::replaceDescriptors(const std::string& owner, std::vector<
         for (const auto& old : it->second.entries) before[old.desc.key] = old.visible;
         for (auto& d : descs) {
             nlohmann::json val = d.defaultValue;
-            for (auto& old : it->second.entries) {  // keep current value if still valid
-                if (old.desc.key == d.key && validate(d, old.value) == SetResult::Ok) {
-                    val = old.value;
-                    break;
+            auto given = values.find(d.key);
+            if (given != values.end() && validate(d, given->second) == SetResult::Ok) {
+                val = given->second;  // the caller's actual value
+            }
+            else {
+                for (auto& old : it->second.entries) {  // keep current value if still valid
+                    if (old.desc.key == d.key && validate(d, old.value) == SetResult::Ok) {
+                        val = old.value;
+                        break;
+                    }
                 }
             }
             fresh.push_back(makeEntry(std::move(d), std::move(val)));

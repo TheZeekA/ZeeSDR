@@ -74,7 +74,11 @@ public:
     // False (nothing changes) if `owner` is already registered.
     bool registerOwner(const std::string& owner, std::vector<SettingDescriptor> descs, ChangeHandler onChange);
     void unregisterOwner(const std::string& owner);
-    void replaceDescriptors(const std::string& owner, std::vector<SettingDescriptor> descs);  // fires onSchemaChanged
+    // Fires onSchemaChanged (no onValueChanged). Each key keeps its current value if that still validates, else gets its
+    // default. `values` overrides both for the keys it names (when the value validates): the module's actual state of
+    // keys it adds, so the schema never shows a default before the real value. Read-only keys stay null.
+    void replaceDescriptors(const std::string& owner, std::vector<SettingDescriptor> descs,
+                            const std::map<std::string, nlohmann::json>& values = {});
     nlohmann::json schema(const std::string& owner) const;  // {"owner":..,"settings":[...]} incl. current values
     std::vector<SettingDescriptor> descriptors(const std::string& owner) const;  // empty for an unknown owner
     bool hasOwner(const std::string& owner) const;

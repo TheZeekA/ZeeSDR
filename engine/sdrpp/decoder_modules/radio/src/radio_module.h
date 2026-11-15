@@ -770,6 +770,13 @@ private:
     bool onSettingChanged(const std::string& key, const nlohmann::json& value) {
         std::lock_guard<std::recursive_mutex> lck(radioMtx);
         InternalUpdate iu(this);
+        // ZeeSDR: before the enabled check. Upstream's volume slider lives in the sidebar, not in the radio's menu: the
+        // stream (and its volume) exists while the radio is disabled.
+        if (key == "volume") {
+            // Upstream's sidebar volume slider for this stream; mirrored to core setting stream.<name>.volume
+            sigpath::sinkManager.setStreamVolume(name, value.get<float>());
+            return true;
+        }
         if (!enabled || !selectedDemod) { return false; }  // the menu was disabled while the module is
 
         if (key == "mode") {
@@ -864,11 +871,6 @@ private:
         if (key == "highPass") {
             if (!highPassAllowed) { return false; }
             setHighPass(value.get<bool>());
-            return true;
-        }
-        if (key == "volume") {
-            // Upstream's sidebar volume slider for this stream; mirrored to core setting stream.<name>.volume
-            sigpath::sinkManager.setStreamVolume(name, value.get<float>());
             return true;
         }
         // Demodulator-specific (formerly selectedDemod->showMenu()); false for other modes' settings
