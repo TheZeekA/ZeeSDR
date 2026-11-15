@@ -54,9 +54,9 @@ defined in `engine/zeesdr/CMakeLists.txt` instead, so `sdrpp_module.cmake` needs
   `ZEESDR_API` (`engine/zeesdr/api.h`) exports ZeeSDR classes. Upstream globals keep using `SDRPP_EXPORT` and
   `WINDOWS_EXPORT_ALL_SYMBOLS` stays on for module linkage.
 - When modules are ported: `ImGui::WaterfallVFO::REF_*` constants and `gui::waterfall` view centre/bandwidth have
-  no header any more; use the SDR++ numbers (0=lower, 1=center, 2=upper) for `VFOManager` and
-  `zeesdr::vfos().viewCenterHz/viewBandwidthHz` for the view. Note `zeesdr::VfoState::reference` uses a different
-  numbering (0=center, 1=lower, 2=upper).
+  no header any more. Map `REF_LOWER/REF_CENTER/REF_UPPER` 1:1 to `zeesdr::VfoRef::Lower/Center/Upper`
+  (`engine/zeesdr/view/vfo_registry.h`, same numbers 0/1/2, also used by `VfoState::reference`) and use
+  `zeesdr::vfos().viewCenterHz/viewBandwidthHz` for the view.
 
 ## Baseline build of unmodified upstream (verification only)
 

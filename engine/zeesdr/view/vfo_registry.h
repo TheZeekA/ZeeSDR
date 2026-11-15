@@ -9,9 +9,9 @@
 
 namespace zeesdr {
 
-// VfoState::reference values. NOTE: these differ from SDR++'s ImGui::WaterfallVFO::REF_* (LOWER=0,
-// CENTER=1, UPPER=2); VFOManager (engine/sdrpp/core/src/signal_path/vfo_manager.cpp) converts.
-enum VfoReference : int { VFO_REF_CENTER = 0, VFO_REF_LOWER = 1, VFO_REF_UPPER = 2 };
+// VfoState::reference values. Same numbering as SDR++'s ImGui::WaterfallVFO::REF_LOWER/REF_CENTER/REF_UPPER
+// and VFOManager's int reference, so ported modules map REF_* 1:1 to VfoRef::*.
+enum VfoRef : int { Lower = 0, Center = 1, Upper = 2 };
 
 struct VfoState {
     std::string name;
@@ -19,7 +19,7 @@ struct VfoState {
     double bandwidthHz = 0;
     double minBw = 0, maxBw = 0;
     double snapInterval = 0;
-    int reference = VFO_REF_CENTER;  // 0=center,1=lower,2=upper
+    int reference = VfoRef::Center;  // VfoRef: 0=lower, 1=center, 2=upper
     bool bandwidthLocked = false;
 };
 
