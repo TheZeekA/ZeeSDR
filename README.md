@@ -11,3 +11,7 @@ to beginners.
 
 ## License
 GPLv3. Built on SDR++ by Alexandre Rouma and contributors.
+
+## Building
+
+Run `scripts/bootstrap.ps1` once, then `. scripts/devshell.ps1` in each shell.
