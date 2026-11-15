@@ -342,3 +342,22 @@ TEST(FileSource, NonFiniteFloatSamplesAreZeroed) {
     }
     EXPECT_GE(checked, 5);
 }
+
+// The shell's file picker filters on the descriptor's extensions (schema "fileExtensions").
+TEST(FileSource, PathHasWavExtensionFilter) {
+    REQUIRE_ENGINE();
+    auto descs = zeesdr::settings().descriptors(kOwner);
+    auto path = std::find_if(descs.begin(), descs.end(), [](const auto& d) { return d.key == "path"; });
+    ASSERT_NE(path, descs.end());
+    EXPECT_EQ(path->fileExtensions, std::vector<std::string>{".wav"});
+    nlohmann::json schema = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_schema(kOwner, b, c, n); });
+    bool found = false;
+    for (const auto& s : schema["settings"]) {
+        if (s["key"] != "path") continue;
+        found = true;
+        EXPECT_EQ(s["fileExtensions"], nlohmann::json::array({".wav"})) << s.dump();
+        EXPECT_EQ(s["readOnly"], false);
+        EXPECT_EQ(s["visible"], true);
+    }
+    EXPECT_TRUE(found) << schema.dump();
+}

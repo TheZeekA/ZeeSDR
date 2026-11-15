@@ -14,7 +14,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -123,6 +125,23 @@ public:
     }
 };
 #define REQUIRE_ABI_ENGINE() ASSERT_EQ(AbiEnv::initResult, ZSE_OK) << "engine failed to initialise"
+
+// config.json of the AbiEnv engine (a discarded value if it cannot be read or parsed).
+inline nlohmann::json readConfig() {
+    std::ifstream f(AbiEnv::root / "config" / "config.json", std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return nlohmann::json::parse(text, nullptr, false);
+}
+
+// config.json is autosaved about once a second: polls it for up to 6 s.
+inline bool waitForConfig(const std::function<bool(const nlohmann::json&)>& pred) {
+    for (int i = 0; i < 60; i++) {
+        nlohmann::json j = readConfig();
+        if (j.is_object() && pred(j)) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return false;
+}
 
 inline zeesdr::SettingDescriptor floatSetting(const std::string& key, double min, double max) {
     zeesdr::SettingDescriptor d;

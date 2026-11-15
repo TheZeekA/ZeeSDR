@@ -10,6 +10,9 @@
 #include <cctype>
 #include <utils/flog.h>
 #include <cmath>
+#include <map>
+#include <variant>
+#include <zeesdr/settings/visible_when.h>
 
 namespace zeesdr {
 
@@ -79,7 +82,7 @@ SetResult validate(const SettingDescriptor& d, const nlohmann::json& v) {
     return SetResult::TypeMismatch;
 }
 
-nlohmann::json describe(const SettingDescriptor& d, const nlohmann::json& value) {
+nlohmann::json describe(const SettingDescriptor& d, const nlohmann::json& value, bool visible) {
     nlohmann::json o;
     o["key"] = d.key;
     o["group"] = d.group;
@@ -93,9 +96,12 @@ nlohmann::json describe(const SettingDescriptor& d, const nlohmann::json& value)
     for (auto& e : d.options) opts.push_back({{"value", e.value}, {"label", e.label}, {"help", e.help}});
     o["options"] = opts;
     o["default"] = d.defaultValue;
-    o["value"] = value;
+    o["value"] = d.readOnly ? nlohmann::json() : value;
     o["tier"] = d.tier == Tier::Simple ? "simple" : "advanced";
     o["visibleWhen"] = d.visibleWhen;
+    o["visible"] = visible;
+    o["readOnly"] = d.readOnly;
+    if (d.type == SettingType::File) o["fileExtensions"] = d.fileExtensions;
     o["help"] = {{"short", d.help.shortText},
                  {"detail", d.help.detail},
                  {"effect", d.help.effect},
@@ -104,7 +110,60 @@ nlohmann::json describe(const SettingDescriptor& d, const nlohmann::json& value)
     return o;
 }
 
+// Visibility changes made on this thread while one of its set() calls is in progress (per registry), held back until
+// the outermost set() has emitted its onValueChanged.
+struct DeferredVisibility {
+    int depth = 0;
+    std::vector<VisibilityChange> pending;
+};
+thread_local std::map<const SettingsRegistry*, DeferredVisibility> tlsDeferred;
+
 }  // namespace
+
+SettingsRegistry::Entry SettingsRegistry::makeEntry(SettingDescriptor d, nlohmann::json value) {
+    Entry e;
+    if (!d.visibleWhen.empty()) {
+        auto parsed = VisibleWhen::parse(d.visibleWhen);
+        // An expression that does not parse stays visible (lint fails the build for it; never hide by accident)
+        if (auto* vw = std::get_if<VisibleWhen>(&parsed)) e.expr = std::make_shared<const VisibleWhen>(std::move(*vw));
+    }
+    e.value = d.readOnly ? nlohmann::json() : std::move(value);
+    e.desc = std::move(d);
+    return e;
+}
+
+std::map<std::string, bool> SettingsRegistry::evaluateLocked(Owner& o) const {
+    std::map<std::string, bool> flips;
+    VisibleWhenContext ctx;
+    ctx.lookup = [&](std::string_view id) -> std::optional<nlohmann::json> {
+        if (!id.empty() && id[0] == '@') {
+            auto it = context_.find(std::string(id));
+            if (it == context_.end()) return std::nullopt;
+            return it->second;
+        }
+        for (const auto& e : o.entries)
+            if (e.desc.key == id) return e.value;
+        return std::nullopt;
+    };
+    for (auto& e : o.entries) {
+        const bool now = e.expr ? e.expr->evaluate(ctx) : true;
+        if (now != e.visible) {
+            e.visible = now;
+            flips[e.desc.key] = now;
+        }
+    }
+    return flips;
+}
+
+void SettingsRegistry::emitVisibility(std::vector<VisibilityChange> changes) {
+    if (changes.empty()) return;
+    auto it = tlsDeferred.find(this);
+    if (it != tlsDeferred.end() && it->second.depth > 0) {
+        for (auto& c : changes) it->second.pending.push_back(std::move(c));
+        return;
+    }
+    for (const auto& c : changes) onVisibilityChanged.emit(c);
+}
 
 bool SettingsRegistry::registerOwner(const std::string& owner, std::vector<SettingDescriptor> descs,
                                      ChangeHandler onChange) {
@@ -119,8 +178,9 @@ bool SettingsRegistry::registerOwner(const std::string& owner, std::vector<Setti
         o.applyMutex = std::make_shared<std::recursive_mutex>();
         for (auto& d : descs) {
             nlohmann::json def = d.defaultValue;
-            o.entries.push_back({std::move(d), std::move(def)});
+            o.entries.push_back(makeEntry(std::move(d), std::move(def)));
         }
+        evaluateLocked(o);  // initial state: no event, the schema carries it
         owners_[owner] = std::move(o);
     }
     onSchemaChanged.emit(owner);
@@ -144,11 +204,14 @@ void SettingsRegistry::unregisterOwner(const std::string& owner) {
 }
 
 void SettingsRegistry::replaceDescriptors(const std::string& owner, std::vector<SettingDescriptor> descs) {
+    std::map<std::string, bool> flips;
     {
         std::lock_guard<std::recursive_mutex> lk(mtx_);
         auto it = owners_.find(owner);
         if (it == owners_.end()) return;
         std::vector<Entry> fresh;
+        std::map<std::string, bool> before;  // visibility of the keys that existed before
+        for (const auto& old : it->second.entries) before[old.desc.key] = old.visible;
         for (auto& d : descs) {
             nlohmann::json val = d.defaultValue;
             for (auto& old : it->second.entries) {  // keep current value if still valid
@@ -157,11 +220,18 @@ void SettingsRegistry::replaceDescriptors(const std::string& owner, std::vector<
                     break;
                 }
             }
-            fresh.push_back({std::move(d), std::move(val)});
+            fresh.push_back(makeEntry(std::move(d), std::move(val)));
         }
         it->second.entries = std::move(fresh);
+        evaluateLocked(it->second);
+        // Report only keys that still exist and whose visibility differs from before (new keys: the schema has them)
+        for (const auto& e : it->second.entries) {
+            auto b = before.find(e.desc.key);
+            if (b != before.end() && b->second != e.visible) flips[e.desc.key] = e.visible;
+        }
     }
     onSchemaChanged.emit(owner);
+    if (!flips.empty()) emitVisibility({VisibilityChange{owner, std::move(flips)}});
 }
 
 std::vector<SettingDescriptor> SettingsRegistry::descriptors(const std::string& owner) const {
@@ -185,7 +255,7 @@ nlohmann::json SettingsRegistry::schema(const std::string& owner) const {
     out["settings"] = nlohmann::json::array();
     auto it = owners_.find(owner);
     if (it == owners_.end()) return out;
-    for (auto& e : it->second.entries) out["settings"].push_back(describe(e.desc, e.value));
+    for (auto& e : it->second.entries) out["settings"].push_back(describe(e.desc, e.value, e.visible));
     return out;
 }
 
@@ -198,7 +268,47 @@ std::optional<nlohmann::json> SettingsRegistry::get(const std::string& owner, co
     return std::nullopt;
 }
 
+std::optional<bool> SettingsRegistry::visible(const std::string& owner, const std::string& key) const {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    auto it = owners_.find(owner);
+    if (it == owners_.end()) return std::nullopt;
+    for (auto& e : it->second.entries)
+        if (e.desc.key == key) return e.visible;
+    return std::nullopt;
+}
+
 SetResult SettingsRegistry::set(const std::string& owner, const std::string& key, const nlohmann::json& value) {
+    // While this set() runs, visibility changes on this thread (the handler calling setContext or setFromModule) are
+    // held back, so none of them overtakes this set's onValueChanged. The outermost set() on the thread delivers
+    // them when it returns, also when it fails or a handler throws.
+    struct DeferScope {
+        SettingsRegistry* reg;
+        explicit DeferScope(SettingsRegistry* r) : reg(r) { tlsDeferred[reg].depth++; }
+        ~DeferScope() {
+            auto it = tlsDeferred.find(reg);
+            if (it == tlsDeferred.end() || --it->second.depth > 0) return;
+            std::vector<VisibilityChange> pending = std::move(it->second.pending);
+            tlsDeferred.erase(it);
+            for (const auto& c : pending) {
+                try {
+                    reg->onVisibilityChanged.emit(c);
+                }
+                catch (...) {
+                    flog::error("Settings: a visibility observer threw for owner '{0}'", c.owner);
+                }
+            }
+        }
+    } scope(this);
+
+    std::map<std::string, bool> flips;
+    const SetResult r = setImpl(owner, key, value, flips);
+    if (r == SetResult::Ok) onValueChanged.emit({owner, key});
+    if (!flips.empty()) emitVisibility({VisibilityChange{owner, std::move(flips)}});  // deferred: scope delivers it
+    return r;
+}
+
+SetResult SettingsRegistry::setImpl(const std::string& owner, const std::string& key, const nlohmann::json& value,
+                                    std::map<std::string, bool>& flips) {
     std::shared_ptr<std::recursive_mutex> apply;
     {
         std::lock_guard<std::recursive_mutex> lk(mtx_);
@@ -206,55 +316,78 @@ SetResult SettingsRegistry::set(const std::string& owner, const std::string& key
         if (it == owners_.end()) return SetResult::UnknownOwner;
         apply = it->second.applyMutex;
     }
+    // Serialise validate -> handler -> store per owner. The map lock is never held while waiting here.
+    std::lock_guard<std::recursive_mutex> applyLk(*apply);
+    ChangeHandler handler;
     {
-        // Serialise validate -> handler -> store per owner. The map lock is never held while waiting here.
-        std::lock_guard<std::recursive_mutex> applyLk(*apply);
-        ChangeHandler handler;
-        {
-            std::lock_guard<std::recursive_mutex> lk(mtx_);
-            auto it = owners_.find(owner);
-            if (it == owners_.end() || it->second.applyMutex != apply) return SetResult::UnknownOwner;  // unregistered/replaced while waiting
-            const Entry* found = nullptr;
-            for (auto& e : it->second.entries)
-                if (e.desc.key == key) { found = &e; break; }
-            if (!found) return SetResult::UnknownKey;
-            SetResult v = validate(found->desc, value);
-            if (v != SetResult::Ok) return v;
-            handler = it->second.handler;
-        }
-        nlohmann::json coerced = value;  // the handler may rewrite it
-        if (handler && !handler(key, coerced)) return SetResult::Rejected;
-        const bool wasCoerced = coerced != value;
-        {
-            std::lock_guard<std::recursive_mutex> lk(mtx_);
-            auto it = owners_.find(owner);
-            if (it == owners_.end() || it->second.applyMutex != apply) return SetResult::UnknownOwner;  // unregistered (and maybe re-registered) by the handler
-            bool stored = false;
-            for (auto& e : it->second.entries)
-                if (e.desc.key == key) {
-                    if (wasCoerced && validate(e.desc, coerced) != SetResult::Ok) return SetResult::Rejected;  // bad coercion
-                    e.value = coerced;
-                    stored = true;
-                    break;
-                }
-            if (!stored) return SetResult::UnknownKey;
-        }
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
+        auto it = owners_.find(owner);
+        if (it == owners_.end() || it->second.applyMutex != apply) return SetResult::UnknownOwner;  // unregistered/replaced while waiting
+        const Entry* found = nullptr;
+        for (auto& e : it->second.entries)
+            if (e.desc.key == key) { found = &e; break; }
+        if (!found) return SetResult::UnknownKey;
+        if (found->desc.readOnly) return SetResult::ReadOnly;
+        SetResult v = validate(found->desc, value);
+        if (v != SetResult::Ok) return v;
+        handler = it->second.handler;
     }
-    onValueChanged.emit({owner, key});
+    nlohmann::json coerced = value;  // the handler may rewrite it
+    if (handler && !handler(key, coerced)) return SetResult::Rejected;
+    const bool wasCoerced = coerced != value;
+    {
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
+        auto it = owners_.find(owner);
+        if (it == owners_.end() || it->second.applyMutex != apply) return SetResult::UnknownOwner;  // unregistered (and maybe re-registered) by the handler
+        bool stored = false;
+        for (auto& e : it->second.entries)
+            if (e.desc.key == key) {
+                if (e.desc.readOnly) return SetResult::ReadOnly;  // the handler replaced the descriptors
+                if (wasCoerced && validate(e.desc, coerced) != SetResult::Ok) return SetResult::Rejected;  // bad coercion
+                e.value = coerced;
+                stored = true;
+                break;
+            }
+        if (!stored) return SetResult::UnknownKey;
+        flips = evaluateLocked(it->second);
+    }
     return SetResult::Ok;
 }
 
 void SettingsRegistry::setFromModule(const std::string& owner, const std::string& key, const nlohmann::json& value) {
+    std::map<std::string, bool> flips;
     {
         std::lock_guard<std::recursive_mutex> lk(mtx_);
         auto it = owners_.find(owner);
         if (it == owners_.end()) return;
         bool stored = false;
         for (auto& e : it->second.entries)
-            if (e.desc.key == key) { e.value = value; stored = true; break; }
+            if (e.desc.key == key) {
+                if (e.desc.readOnly) return;  // a readout's value travels as telemetry, never in the registry
+                e.value = value;
+                stored = true;
+                break;
+            }
         if (!stored) return;
+        flips = evaluateLocked(it->second);
     }
     onValueChanged.emit({owner, key});
+    if (!flips.empty()) emitVisibility({VisibilityChange{owner, std::move(flips)}});
+}
+
+void SettingsRegistry::setContext(const std::string& var, nlohmann::json value) {
+    std::vector<VisibilityChange> changes;
+    {
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
+        nlohmann::json& slot = context_[var];
+        if (slot == value) return;
+        slot = std::move(value);
+        for (auto& [name, o] : owners_) {
+            auto flips = evaluateLocked(o);
+            if (!flips.empty()) changes.push_back({name, std::move(flips)});
+        }
+    }
+    emitVisibility(std::move(changes));
 }
 
 std::vector<std::string> SettingsRegistry::owners() const {

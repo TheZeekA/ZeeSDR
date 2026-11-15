@@ -48,7 +48,7 @@ std::atomic<AbiState> abiState{AbiState::Never};
 thread_local std::string lastError;
 
 struct Subscriptions {
-    uint64_t value = 0, schema = 0, vfo = 0, fft = 0;
+    uint64_t value = 0, schema = 0, visibility = 0, vfo = 0, fft = 0;
     bool active = false;
 };
 Subscriptions subs;  // guarded by apiMutex
@@ -204,6 +204,20 @@ void subscribe() {
     subs.schema = zeesdr::settings().onSchemaChanged.subscribe([](const std::string& owner) {
         noThrow("SCHEMA_CHANGED", [&] { zeesdr::events().emit(ZSE_EVT_SCHEMA_CHANGED, owner, "{}"); });
     });
+    // Like SETTING_CHANGED, each key carries its visibility when the event is queued (re-read here), so if concurrent
+    // changes deliver their events out of order, the last event naming a key still carries its final visibility.
+    // Keys removed meanwhile are left out; nothing is queued if none is left.
+    subs.visibility = zeesdr::settings().onVisibilityChanged.subscribe([](const zeesdr::VisibilityChange& c) {
+        noThrow("VISIBILITY_CHANGED", [&] {
+            json visible = json::object();
+            for (const auto& [key, flipped] : c.visible) {
+                (void)flipped;
+                if (auto now = zeesdr::settings().visible(c.owner, key)) visible[key] = *now;
+            }
+            if (visible.empty()) return;
+            zeesdr::events().emit(ZSE_EVT_VISIBILITY_CHANGED, c.owner, dumpSafe(json{{"visible", visible}}));
+        });
+    });
     subs.vfo = zeesdr::vfos().onChanged.subscribe([](const std::string& name) {
         noThrow("VFO_CHANGED", [&] {
             auto st = zeesdr::vfos().get(name);
@@ -220,6 +234,7 @@ void unsubscribe() {
     if (!subs.active) return;
     zeesdr::settings().onValueChanged.unsubscribe(subs.value);
     zeesdr::settings().onSchemaChanged.unsubscribe(subs.schema);
+    zeesdr::settings().onVisibilityChanged.unsubscribe(subs.visibility);
     zeesdr::vfos().onChanged.unsubscribe(subs.vfo);
     zeesdr::fftRing().onGenerationChanged.unsubscribe(subs.fft);
     subs = Subscriptions{};
@@ -235,6 +250,7 @@ zse_status mapSet(zeesdr::SetResult r, const std::string& owner, const std::stri
         case zeesdr::SetResult::TypeMismatch: return fail(ZSE_ERR_TYPE_MISMATCH, "value " + value + " has the wrong type for " + where);
         case zeesdr::SetResult::OutOfRange: return fail(ZSE_ERR_OUT_OF_RANGE, "value " + value + " is out of range for " + where);
         case zeesdr::SetResult::Rejected: return fail(ZSE_ERR_REJECTED, where + " rejected the value " + value);
+        case zeesdr::SetResult::ReadOnly: return fail(ZSE_ERR_REJECTED, where + " is read-only");
     }
     return fail(ZSE_ERR_INTERNAL, "unexpected SetResult");
 }

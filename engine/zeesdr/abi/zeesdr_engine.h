@@ -56,6 +56,10 @@
  *                                zse_list_vfos, ...).
  *   ZSE_EVT_TELEMETRY            owner = telemetry owner   {"owner": "..", "key": "..", "value": <value or null>}
  *   ZSE_EVT_VISIBILITY_CHANGED   owner = settings owner    {"visible": {"<key>": bool, ...}}  (only the flipped keys)
+ *                                After a change made the "visible" flag of these keys (see zse_get_schema) flip;
+ *                                follows the SETTING_CHANGED / SCHEMA_CHANGED that caused it. Like SETTING_CHANGED,
+ *                                each bool is the key's visibility when the event is queued, so the last event
+ *                                naming a key carries its final visibility. Toggle the controls in place; no refetch.
  *   ZSE_EVT_FREQUENCY_CHANGED    owner = "core"            {"hz": <centre Hz>, "locked": bool}
  *                                On every centre retune (zse_tune, zse_tune_vfo, a source tuning itself) and when only
  *                                "locked" flips (a fixed-centre source selected/deselected). See zse_get_center_frequency.
@@ -143,6 +147,17 @@ ZSE_API zse_status zse_stop(void);
 /* ZSE_ERR_REJECTED while the selected source has a fixed centre frequency (the file source). */
 ZSE_API zse_status zse_tune(double hz);
 ZSE_API zse_status zse_list_owners(char* buf, size_t cap, size_t* needed);
+/* {"owner": "..", "settings": [ {setting}, ... ]}. Each setting: "key", "group", "label", "unit", "type" ("bool"|"int"|
+ * "float"|"enum"|"frequency"|"string"|"file"|"action"|"color"), "min", "max", "step", "options" [{"value","label",
+ * "help"}], "default", "value", "tier" ("simple"|"advanced"), "visibleWhen", "help" {"short","detail","effect",
+ * "whenToChange"}, "related" [keys], and since ABI v2:
+ *   "visible"        bool: the engine's evaluation of visibleWhen against the owner's values and the context
+ *                    variables @source (selected source, "" when none) and @tier (core setting ui.tier). An empty or
+ *                    unparseable expression is visible. Tier filtering is left to the shell. Kept current by
+ *                    ZSE_EVT_VISIBILITY_CHANGED.
+ *   "readOnly"       bool: a readout (e.g. a signal level). Its "value" is always null; the live value arrives as
+ *                    telemetry. zse_set_value on it returns ZSE_ERR_REJECTED ("'<owner>'/'<key>' is read-only").
+ *   "fileExtensions" ["file" settings only] extensions the file picker should offer, e.g. [".wav"]; [] = any file. */
 ZSE_API zse_status zse_get_schema(const char* owner, char* buf, size_t cap, size_t* needed);
 ZSE_API zse_status zse_get_value(const char* owner, const char* key, char* buf, size_t cap, size_t* needed);
 ZSE_API zse_status zse_set_value(const char* owner, const char* key, const char* json_value);

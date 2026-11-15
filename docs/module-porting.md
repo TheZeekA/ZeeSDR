@@ -51,6 +51,24 @@ if (ownerRegistered) zeesdr::settings().setFromModule("source.File", "path", pat
   `sigpath::sourceManager.tune`, which calls back into the module's `tune` handler. `core::setInputSampleRate`
   does not call back, but restarts the DSP chain, so file_source also calls it without the lock.
 
+### Descriptor fields added in ABI v2 (Phase 1a Task 7)
+
+- `visibleWhen` is evaluated by the engine. The schema carries `"visible": bool` per setting, and
+  `ZSE_EVT_VISIBILITY_CHANGED {"visible": {"<key>": bool}}` reports the keys that flip (after `set`,
+  `setFromModule`, `replaceDescriptors`, or a context change). An expression may use the owner's own keys and the
+  context variables `@source` (selected source name, `""` when none) and `@tier` (core setting `ui.tier`:
+  `'simple'` or `'advanced'`). An empty expression, or one that does not parse, counts as visible. Lint still
+  fails the build on a bad expression. `visible` reflects `visibleWhen` only, because the shell does the tier
+  filtering (the user can pin advanced settings into Simple). Do not use `@tier` just to hide advanced settings;
+  that is what `tier` is for.
+- `readOnly = true` marks a readout (signal level, detected device, decoded station name). It is schema only: its
+  `value` is always `null`, `set` returns `SetResult::ReadOnly` (the ABI returns `ZSE_ERR_REJECTED`,
+  `"'<owner>'/'<key>' is read-only"`), and `setFromModule` ignores it. Publish the live value as telemetry. Any type
+  except `Action` (lint error). A read-only setting needs only `help.shortText`, even in the simple tier.
+- `fileExtensions` (File type only, each starting with `.`; lint checks both) lists what the shell's file picker
+  offers, e.g. `{".wav"}` for file_source's `path`. Empty means any file. The schema carries it as
+  `"fileExtensions"` on `file` settings.
+
 ## Mode-dependent settings (radio, Task 10)
 
 When a menu shows different controls depending on a mode (the radio's demodulators), register one stable schema:

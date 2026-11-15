@@ -2,6 +2,8 @@
 #include <gtest/gtest.h>
 #include <zeesdr/settings/registry.h>
 #include <atomic>
+#include <chrono>
+#include <map>
 #include <cmath>
 #include <future>
 #include <thread>
@@ -152,7 +154,11 @@ TEST(SettingsRegistry, ConcurrentSetSameKey_StoredMatchesLastHandler) {
         aInside = false;
         std::thread a([&] { reg.set("t", "n", round * 2); });
         std::thread b([&] {
-            while (!aInside) std::this_thread::yield();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!aInside) {
+                if (std::chrono::steady_clock::now() > deadline) FAIL() << "thread A never entered its handler (round " << round << ")";
+                std::this_thread::yield();
+            }
             reg.set("t", "n", round * 2 + 1);
         });
         a.join(); b.join();
@@ -304,4 +310,199 @@ TEST(SettingsRegistry, InvalidCoercionRejected) {
     });
     EXPECT_EQ(reg.set("t", "gain", 10.0), SetResult::Rejected);
     EXPECT_EQ(reg.get("t", "gain").value(), 30);  // unchanged default
+}
+
+// ---- Engine-evaluated visibility (visibleWhen), context variables, read-only settings ----
+
+namespace {
+SettingDescriptor boolDesc(const std::string& key, bool def, const std::string& visibleWhen = "") {
+    SettingDescriptor d = simpleDesc(key, SettingType::Bool, def);
+    d.visibleWhen = visibleWhen;
+    return d;
+}
+nlohmann::json schemaEntry(const SettingsRegistry& reg, const std::string& owner, const std::string& key) {
+    const nlohmann::json schema = reg.schema(owner);  // not a temporary: range-for over its member would dangle
+    for (const auto& s : schema["settings"])
+        if (s["key"] == key) return s;
+    return nullptr;
+}
+// Records onValueChanged and onVisibilityChanged in one sequence ("value:<owner>/<key>", "visible:<owner>").
+struct SeqRec {
+    std::vector<std::string> seq;
+    std::vector<VisibilityChange> changes;
+    explicit SeqRec(SettingsRegistry& reg) {
+        reg.onValueChanged.subscribe([this](const std::pair<std::string, std::string>& kv) { seq.push_back("value:" + kv.first + "/" + kv.second); });
+        reg.onVisibilityChanged.subscribe([this](const VisibilityChange& c) {
+            seq.push_back("visible:" + c.owner);
+            changes.push_back(c);
+        });
+    }
+};
+}  // namespace
+
+TEST(SettingsRegistry, SchemaHasVisibleFlag) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {boolDesc("a", false), boolDesc("b", false, "a")}, nullptr);
+    EXPECT_EQ(schemaEntry(reg, "t", "a")["visible"], true);
+    EXPECT_EQ(schemaEntry(reg, "t", "b")["visible"], false);
+    EXPECT_EQ(schemaEntry(reg, "t", "b")["readOnly"], false);
+    EXPECT_EQ(reg.visible("t", "b"), std::optional<bool>(false));
+    EXPECT_EQ(reg.visible("t", "a"), std::optional<bool>(true));
+    EXPECT_FALSE(reg.visible("t", "nope").has_value());
+    EXPECT_FALSE(reg.visible("nope", "a").has_value());
+}
+
+TEST(SettingsRegistry, SetFlipsVisibilityAndEmits) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {boolDesc("a", false), boolDesc("b", false, "a"), boolDesc("c", false, "!a")}, nullptr);
+    SeqRec rec(reg);
+    ASSERT_EQ(reg.set("t", "a", true), SetResult::Ok);
+    ASSERT_EQ(rec.changes.size(), 1u);
+    EXPECT_EQ(rec.changes[0].owner, "t");
+    EXPECT_EQ(rec.changes[0].visible, (std::map<std::string, bool>{{"b", true}, {"c", false}}));
+    EXPECT_EQ(rec.seq, (std::vector<std::string>{"value:t/a", "visible:t"}));
+    EXPECT_EQ(schemaEntry(reg, "t", "b")["visible"], true);
+    // No flip, no event
+    ASSERT_EQ(reg.set("t", "a", true), SetResult::Ok);
+    EXPECT_EQ(rec.changes.size(), 1u);
+}
+
+TEST(SettingsRegistry, SetFlipsVisibilityOnlyForFlippedKeys) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {boolDesc("a", false), boolDesc("x", false), boolDesc("b", false, "a || x")}, nullptr);
+    SeqRec rec(reg);
+    ASSERT_EQ(reg.set("t", "x", true), SetResult::Ok);  // b: false -> true
+    ASSERT_EQ(reg.set("t", "a", true), SetResult::Ok);  // b stays true: no event
+    ASSERT_EQ(rec.changes.size(), 1u);
+    EXPECT_EQ(rec.changes[0].visible, (std::map<std::string, bool>{{"b", true}}));
+}
+
+TEST(SettingsRegistry, SetFromModuleFlipsVisibility) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {boolDesc("a", false), boolDesc("b", false, "a")}, nullptr);
+    SeqRec rec(reg);
+    reg.setFromModule("t", "a", true);
+    ASSERT_EQ(rec.changes.size(), 1u);
+    EXPECT_EQ(rec.changes[0].visible, (std::map<std::string, bool>{{"b", true}}));
+    EXPECT_EQ(rec.seq, (std::vector<std::string>{"value:t/a", "visible:t"}));
+    EXPECT_EQ(reg.visible("t", "b"), std::optional<bool>(true));
+}
+
+TEST(SettingsRegistry, ContextVarsReevaluateAllOwners) {
+    SettingsRegistry reg;
+    reg.registerOwner("o1", {boolDesc("x", false, "@tier=='advanced'")}, nullptr);
+    reg.registerOwner("o2", {boolDesc("y", false, "@tier=='advanced'"), boolDesc("z", false)}, nullptr);
+    reg.registerOwner("o3", {boolDesc("w", false, "@source=='A'")}, nullptr);
+    EXPECT_EQ(reg.visible("o1", "x"), std::optional<bool>(false));  // @tier starts as "simple"
+    EXPECT_EQ(reg.visible("o3", "w"), std::optional<bool>(false));  // @source starts as ""
+    SeqRec rec(reg);
+    reg.setContext("@tier", "advanced");
+    ASSERT_EQ(rec.changes.size(), 2u);
+    std::map<std::string, std::map<std::string, bool>> byOwner;
+    for (const auto& c : rec.changes) byOwner[c.owner] = c.visible;
+    EXPECT_EQ(byOwner["o1"], (std::map<std::string, bool>{{"x", true}}));
+    EXPECT_EQ(byOwner["o2"], (std::map<std::string, bool>{{"y", true}}));
+    reg.setContext("@tier", "advanced");  // unchanged: no events
+    EXPECT_EQ(rec.changes.size(), 2u);
+    reg.setContext("@source", "A");
+    ASSERT_EQ(rec.changes.size(), 3u);
+    EXPECT_EQ(rec.changes[2].owner, "o3");
+    EXPECT_EQ(schemaEntry(reg, "o3", "w")["visible"], true);
+    // An owner registered later is evaluated against the current context, without a visibility event
+    reg.registerOwner("o4", {boolDesc("v", false, "@tier=='advanced' && @source=='A'")}, nullptr);
+    EXPECT_EQ(reg.visible("o4", "v"), std::optional<bool>(true));
+    EXPECT_EQ(rec.changes.size(), 3u);
+}
+
+TEST(SettingsRegistry, UnparseableExpressionIsVisible) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {boolDesc("a", false), boolDesc("b", false, "a &&& (")}, nullptr);
+    EXPECT_EQ(reg.visible("t", "b"), std::optional<bool>(true));
+    SeqRec rec(reg);
+    reg.set("t", "a", true);
+    reg.set("t", "a", false);
+    EXPECT_TRUE(rec.changes.empty());
+    EXPECT_EQ(schemaEntry(reg, "t", "b")["visible"], true);
+}
+
+TEST(SettingsRegistry, ReplaceDescriptorsReportsFlippedSurvivingKeys) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {boolDesc("a", false), boolDesc("b", false, "a"), boolDesc("gone", false, "a")}, nullptr);
+    SeqRec rec(reg);
+    reg.onSchemaChanged.subscribe([&](const std::string&) { rec.seq.push_back("schema"); });
+    // b becomes visible (reported), gone is removed and fresh is new (neither reported)
+    reg.replaceDescriptors("t", {boolDesc("a", false), boolDesc("b", false, "!a"), boolDesc("fresh", false, "a")});
+    ASSERT_EQ(rec.changes.size(), 1u);
+    EXPECT_EQ(rec.changes[0].visible, (std::map<std::string, bool>{{"b", true}}));
+    EXPECT_EQ(rec.seq, (std::vector<std::string>{"schema", "visible:t"}));
+    EXPECT_EQ(reg.visible("t", "fresh"), std::optional<bool>(false));
+}
+
+TEST(SettingsRegistry, HandlerSetContextEmitsAfterValueChanged) {
+    // A handler that changes a context variable (as core's ui.tier does) must not let the visibility change overtake
+    // the value change that caused it.
+    SettingsRegistry reg;
+    reg.registerOwner("ctx", {simpleDesc("tier", SettingType::String, "simple")},
+                      [&](const std::string&, nlohmann::json& v) {
+                          reg.setContext("@tier", v);
+                          return true;
+                      });
+    reg.registerOwner("t", {boolDesc("x", false, "@tier=='advanced'")}, nullptr);
+    SeqRec rec(reg);
+    ASSERT_EQ(reg.set("ctx", "tier", "advanced"), SetResult::Ok);
+    EXPECT_EQ(rec.seq, (std::vector<std::string>{"value:ctx/tier", "visible:t"}));
+    // A rejected set still delivers the context change the handler made
+    rec.seq.clear();
+    reg.unregisterOwner("ctx");
+    reg.registerOwner("ctx", {simpleDesc("tier", SettingType::String, "simple")},
+                      [&](const std::string&, nlohmann::json& v) {
+                          reg.setContext("@tier", v);
+                          return false;
+                      });
+    ASSERT_EQ(reg.set("ctx", "tier", "simple"), SetResult::Rejected);
+    EXPECT_EQ(rec.seq, (std::vector<std::string>{"visible:t"}));
+}
+
+TEST(SettingsRegistry, ReadOnlyRejectsSet) {
+    SettingsRegistry reg;
+    SettingDescriptor level = simpleDesc("level", SettingType::Float, -20.0, -100, 0);
+    level.readOnly = true;
+    int handlerCalls = 0;
+    reg.registerOwner("t", {level}, [&](const std::string&, nlohmann::json&) { ++handlerCalls; return true; });
+    EXPECT_EQ(reg.set("t", "level", -10.0), SetResult::ReadOnly);
+    EXPECT_EQ(handlerCalls, 0);
+    ASSERT_TRUE(reg.get("t", "level").has_value());
+    EXPECT_TRUE(reg.get("t", "level")->is_null());
+    auto e = schemaEntry(reg, "t", "level");
+    EXPECT_EQ(e["readOnly"], true);
+    EXPECT_TRUE(e["value"].is_null());
+    EXPECT_EQ(e["default"], -20.0);
+    reg.setFromModule("t", "level", -5.0);  // telemetry carries the value; the registry keeps null
+    EXPECT_TRUE(reg.get("t", "level")->is_null());
+    reg.replaceDescriptors("t", {level});
+    EXPECT_TRUE(reg.get("t", "level")->is_null());
+}
+
+TEST(SettingsRegistry, FileSchemaHasExtensions) {
+    SettingsRegistry reg;
+    SettingDescriptor f = simpleDesc("path", SettingType::File, "");
+    f.fileExtensions = {".wav"};
+    reg.registerOwner("t", {f, simpleDesc("n", SettingType::Int, 0)}, nullptr);
+    EXPECT_EQ(schemaEntry(reg, "t", "path")["fileExtensions"], nlohmann::json::array({".wav"}));
+    EXPECT_FALSE(schemaEntry(reg, "t", "n").contains("fileExtensions"));
+}
+
+// Concurrent setFromModule on the same owner (module worker threads) with visibility flips: the registry's final
+// visibility state matches the final value.
+TEST(SettingsRegistry, ConcurrentFlipsEndConsistent) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {boolDesc("a", false), boolDesc("b", false, "a")}, nullptr);
+    std::atomic<int> events{0};
+    reg.onVisibilityChanged.subscribe([&](const VisibilityChange&) { events++; });
+    std::thread t1([&] { for (int i = 0; i < 2000; i++) reg.setFromModule("t", "a", i % 2 == 0); });
+    std::thread t2([&] { for (int i = 0; i < 2000; i++) reg.setFromModule("t", "a", i % 3 == 0); });
+    t1.join();
+    t2.join();
+    EXPECT_EQ(reg.visible("t", "b"), std::optional<bool>(reg.get("t", "a")->get<bool>()));
+    EXPECT_GT(events.load(), 0);
 }

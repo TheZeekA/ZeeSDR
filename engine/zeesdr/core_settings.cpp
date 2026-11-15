@@ -132,6 +132,30 @@ void appendTuningDescriptors(std::vector<SettingDescriptor>& descs) {
     descs.push_back(std::move(mode));
 }
 
+// ---- UI tier ----
+const char* const kUiTier = "ui.tier";
+
+void appendUiDescriptors(std::vector<SettingDescriptor>& descs) {
+    SettingDescriptor tier;
+    tier.key = kUiTier;
+    tier.group = "Interface";
+    tier.label = "Settings shown";
+    tier.type = SettingType::Enum;
+    tier.options = {{"simple", "Simple", "Only the settings most people need (default)"},
+                    {"advanced", "Advanced", "Every setting, including the ones for experienced users"}};
+    tier.defaultValue = "simple";
+    tier.tier = Tier::Simple;
+    tier.help = {"Show only the essential settings, or all of them",
+                 "Every setting is marked as simple or advanced. Simple covers what you need to listen to a station: "
+                 "the source, frequency, mode, volume and a few more. Advanced adds the fine-tuning controls of the "
+                 "receiver, the display and the decoders.",
+                 "Advanced shows more settings and more choices in each panel. Nothing about reception changes: "
+                 "hidden settings keep their values either way.",
+                 "Stay on Simple while you are getting started. Switch to Advanced when you want to adjust something "
+                 "Simple does not show; you can switch back at any time."};
+    descs.push_back(std::move(tier));
+}
+
 void persist(const char* configKey, const nlohmann::json& v) {
     ::core::configManager.acquire();
     ::core::configManager.conf[configKey] = v;
@@ -175,6 +199,7 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
     std::vector<SettingDescriptor> descs;
     appendFftDescriptors(descs);
     appendTuningDescriptors(descs);
+    appendUiDescriptors(descs);
     for (const auto& [name, apply] : streams) {
         SettingDescriptor vol;
         vol.key = kPrefix + name + kVolume;
@@ -236,6 +261,11 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
 // Registry change handler for owner "core".
 bool onSet(const std::string& key, nlohmann::json& value) {
     if (key.rfind("fft.", 0) == 0) return onFftSet(key, value);
+    if (key == kUiTier) {  // "simple" or "advanced" (validated against the options)
+        persist("uiTier", value);
+        settings().setContext("@tier", value);  // delivered after this set's SETTING_CHANGED (registry.h)
+        return true;
+    }
     if (key == kTuningMode) {  // value is "normal" or "center" (validated against the options)
         const TuningMode m = value.get<std::string>() == "center" ? TuningMode::Center : TuningMode::Normal;
         currentTuningMode.store(m);
@@ -348,6 +378,17 @@ void tuningModeChanged(TuningMode mode) {
     }
     currentTuningMode.store(mode);
     settings().setFromModule(kOwner, kTuningMode, tuningModeName(mode));
+}
+
+void uiTierChanged(const std::string& tier) {
+    State& s = state();
+    {
+        std::lock_guard<std::recursive_mutex> pub(s.publishMtx);
+        if (!s.registered) publishSchema(s);
+    }
+    const std::string valid = tier == "advanced" ? "advanced" : "simple";
+    settings().setFromModule(kOwner, kUiTier, valid);
+    settings().setContext("@tier", valid);
 }
 
 }  // namespace zeesdr::core_settings
