@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <zeesdr/core_settings.h>
 
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -15,11 +16,13 @@ namespace {
 const std::string kPrefix = "stream.";
 const std::string kVolume = ".volume";
 const std::string kMuted = ".muted";
+const std::string kSink = ".sink";
 
 struct State {
     std::recursive_mutex mtx;         // guards streams; taken by onSet
     std::recursive_mutex publishMtx;  // serialises registry publications; guards registered
     std::map<std::string, StreamApply> streams;
+    std::vector<std::string> providers{"None"};  // sink providers, registration order
     bool registered = false;
 };
 
@@ -134,7 +137,14 @@ bool onFftSet(const std::string& key, const nlohmann::json& value) {
     return false;
 }
 
-std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, StreamApply>& streams) {
+// Upstream's default config sends streams to "Audio"; loadStreamConfig falls back to the first provider ("None").
+std::string defaultProvider(const std::vector<std::string>& providers) {
+    if (std::find(providers.begin(), providers.end(), "Audio") != providers.end()) return "Audio";
+    return providers.empty() ? std::string("None") : providers.front();
+}
+
+std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, StreamApply>& streams,
+                                                const std::vector<std::string>& providers) {
     std::vector<SettingDescriptor> descs;
     appendFftDescriptors(descs);
     for (const auto& [name, apply] : streams) {
@@ -152,7 +162,7 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
                     "Scales the audio of this stream before it reaches the selected audio output.",
                     "0 is silent, 1 is full level. It does not change what is received, only how loud it sounds.",
                     "Turn it down if the audio is too loud or distorts; turn it up if it is too quiet."};
-        vol.related = {kPrefix + name + kMuted};
+        vol.related = {kPrefix + name + kMuted, kPrefix + name + kSink};
         descs.push_back(std::move(vol));
 
         SettingDescriptor mute;
@@ -166,8 +176,31 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
                      "Mutes the stream's audio without changing its volume setting.",
                      "When on, nothing from this stream is played; reception keeps running.",
                      "Use it to quickly silence a station without losing your volume level."};
-        mute.related = {kPrefix + name + kVolume};
+        mute.related = {kPrefix + name + kVolume, kPrefix + name + kSink};
         descs.push_back(std::move(mute));
+
+        SettingDescriptor sink;
+        sink.key = kPrefix + name + kSink;
+        sink.group = "Audio";
+        sink.label = name + " output";
+        sink.type = SettingType::Enum;
+        for (const auto& p : providers) {
+            std::string help;
+            if (p == "None") help = "Discard the audio (nothing is played)";
+            else if (p == "Audio") help = "Play through the computer's speakers or headphones";
+            sink.options.push_back({p, p, help});
+        }
+        sink.defaultValue = defaultProvider(providers);
+        sink.tier = Tier::Simple;
+        sink.help = {"Where this audio goes: your speakers, or another program.",
+                     "Each audio stream is sent to one output. The list shows every output that is available "
+                     "right now; modules can add more (for example a network or virtual audio cable output).",
+                     "The stream's sound switches to the chosen output straight away. 'None' keeps receiving "
+                     "but plays nothing.",
+                     "Change it when you want to hear this stream on a different device, or feed it to another "
+                     "program such as a decoder. Leave it on your speakers otherwise."};
+        sink.related = {kPrefix + name + kVolume, kPrefix + name + kMuted};
+        descs.push_back(std::move(sink));
     }
     return descs;
 }
@@ -185,6 +218,10 @@ bool onSet(const std::string& key, const nlohmann::json& value) {
     else if (endsWith(key, kMuted)) {
         field = "muted";
         name = key.substr(kPrefix.size(), key.size() - kPrefix.size() - kMuted.size());
+    }
+    else if (endsWith(key, kSink)) {
+        field = "sink";
+        name = key.substr(kPrefix.size(), key.size() - kPrefix.size() - kSink.size());
     }
     else {
         return false;
@@ -208,7 +245,7 @@ void publishSchema(State& s) {
     std::vector<SettingDescriptor> descs;
     {
         std::lock_guard<std::recursive_mutex> lk(s.mtx);
-        descs = buildDescriptors(s.streams);
+        descs = buildDescriptors(s.streams, s.providers);
     }
     if (!s.registered) {
         s.registered = true;
@@ -221,14 +258,14 @@ void publishSchema(State& s) {
 
 }  // namespace
 
-void addStream(const std::string& stream, float volume, bool muted, StreamApply apply) {
+void addStream(const std::string& stream, float volume, bool muted, const std::string& sink, StreamApply apply) {
     State& s = state();
     {
         std::lock_guard<std::recursive_mutex> lk(s.mtx);
         s.streams[stream] = std::move(apply);
     }
     publishSchema(s);
-    streamChanged(stream, volume, muted);
+    streamChanged(stream, volume, muted, sink);
 }
 
 void removeStream(const std::string& stream) {
@@ -240,9 +277,20 @@ void removeStream(const std::string& stream) {
     publishSchema(s);
 }
 
-void streamChanged(const std::string& stream, float volume, bool muted) {
+void streamChanged(const std::string& stream, float volume, bool muted, const std::string& sink) {
     settings().setFromModule(kOwner, kPrefix + stream + kVolume, static_cast<double>(volume));
     settings().setFromModule(kOwner, kPrefix + stream + kMuted, muted);
+    settings().setFromModule(kOwner, kPrefix + stream + kSink, sink);
+}
+
+void setSinkProviders(const std::vector<std::string>& providers) {
+    State& s = state();
+    {
+        std::lock_guard<std::recursive_mutex> lk(s.mtx);
+        s.providers = providers;
+    }
+    std::lock_guard<std::recursive_mutex> pub(s.publishMtx);
+    if (s.registered) publishSchema(s);
 }
 
 void fftChanged(int size, double rate, int window) {

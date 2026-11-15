@@ -100,6 +100,7 @@ void SinkManager::registerSinkProvider(std::string name, SinkProvider provider) 
     for (auto& [streamName, stream] : streams) {
         stream->providerId = std::distance(providerNames.begin(), std::find(providerNames.begin(), providerNames.end(), stream->providerName));
     }
+    publishProviders();  // ZeeSDR
 
     onSinkProviderRegistered.emit(name);
 }
@@ -129,6 +130,7 @@ void SinkManager::unregisterSinkProvider(std::string name) {
     for (auto& [streamName, stream] : streams) {
         stream->providerId = std::distance(providerNames.begin(), std::find(providerNames.begin(), providerNames.end(), stream->providerName));
     }
+    publishProviders();  // ZeeSDR
 
     onSinkProviderUnregistered.emit(name);
 }
@@ -156,12 +158,17 @@ void SinkManager::registerStream(std::string name, SinkManager::Stream* stream) 
     core::configManager.release();
     if (available) { loadStreamConfig(name); }
 
-    // ZeeSDR: volume/mute as settings (replaces the ImGui volume slider and mute button)
-    zeesdr::core_settings::addStream(name, stream->getVolume(), stream->volumeAjust.getMuted(), [this, name](const std::string& field, const nlohmann::json& value) {
+    // ZeeSDR: volume/mute/sink as settings (replaces the ImGui volume slider, mute button and sink selector)
+    zeesdr::core_settings::addStream(name, stream->getVolume(), stream->volumeAjust.getMuted(), stream->providerName, [this, name](const std::string& field, const nlohmann::json& value) {
         auto it = streams.find(name);
         if (it == streams.end()) { return false; }
         if (field == "volume") { it->second->setVolume(value.get<float>()); }
         else if (field == "muted") { it->second->volumeAjust.setMuted(value.get<bool>()); }
+        else if (field == "sink") {
+            const std::string prov = value.get<std::string>();
+            if (providers.find(prov) == providers.end()) { return false; }
+            setStreamSink(name, prov);
+        }
         else { return false; }
         core::configManager.acquire();
         saveStreamConfig(name);
@@ -271,7 +278,7 @@ void SinkManager::loadStreamConfig(std::string name) {
     }
     stream->setVolume(conf["volume"]);
     stream->volumeAjust.setMuted(conf["muted"]);
-    zeesdr::core_settings::streamChanged(name, stream->getVolume(), stream->volumeAjust.getMuted());
+    zeesdr::core_settings::streamChanged(name, stream->getVolume(), stream->volumeAjust.getMuted(), stream->providerName);
 }
 
 void SinkManager::saveStreamConfig(std::string name) {
@@ -300,5 +307,28 @@ void SinkManager::refreshProviders() {
     for (auto& provName : providerNames) {
         providerNamesTxt += provName;
         providerNamesTxt += '\0';
+    }
+}
+// ZeeSDR: volume of a stream set by a module's own control (e.g. the radio's "volume" setting, upstream's
+// sidebar volume slider). Applies, saves the stream config and reflects the value in the core settings.
+void SinkManager::setStreamVolume(std::string name, float volume) {
+    auto it = streams.find(name);
+    if (it == streams.end()) {
+        flog::error("Cannot set volume of stream '{0}', this stream doesn't exist", name);
+        return;
+    }
+    it->second->setVolume(volume);
+    core::configManager.acquire();
+    saveStreamConfig(name);
+    core::configManager.release(true);
+    zeesdr::core_settings::streamChanged(name, it->second->getVolume(), it->second->volumeAjust.getMuted(), it->second->providerName);
+}
+
+// ZeeSDR: the stream.<name>.sink options follow the registered providers; streams moved to "None" by
+// unregisterSinkProvider are reflected too.
+void SinkManager::publishProviders() {
+    zeesdr::core_settings::setSinkProviders(providerNames);
+    for (auto& [streamName, stream] : streams) {
+        zeesdr::core_settings::streamChanged(streamName, stream->getVolume(), stream->volumeAjust.getMuted(), stream->providerName);
     }
 }
