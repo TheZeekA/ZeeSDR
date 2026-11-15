@@ -15,20 +15,23 @@ if(ZEESDR_REQUIRE_SDR_DEPS)
     target_sources(zeesdr_tests PRIVATE test_deps.cpp)
     target_link_libraries(zeesdr_tests PRIVATE rtlsdr::rtlsdr)
 endif()
-gtest_discover_tests(zeesdr_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_tests>)
+target_sources(zeesdr_tests PRIVATE support/no_crash_dialogs.cpp)
+gtest_discover_tests(zeesdr_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_tests> DISCOVERY_MODE PRE_TEST)
 
 # C ABI against one live engine per process (global gtest environment: zse_init once, zse_shutdown at the end).
 # abi_c_compile.c checks that zeesdr_engine.h compiles as C.
 add_executable(zeesdr_abi_tests test_engine_abi.cpp test_abi_events_v2.cpp test_abi_sources.cpp test_abi_c_compile.cpp abi_c_compile.c)
 set_target_properties(zeesdr_abi_tests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_link_libraries(zeesdr_abi_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
-gtest_discover_tests(zeesdr_abi_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_tests>)
+target_sources(zeesdr_abi_tests PRIVATE support/no_crash_dialogs.cpp)
+gtest_discover_tests(zeesdr_abi_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_tests> DISCOVERY_MODE PRE_TEST)
 
 # Engine lifecycle through the C ABI (before init, init twice, unicode config path checked after shutdown).
 # Each test needs a fresh process; ctest runs every discovered test in its own process.
 add_executable(zeesdr_abi_lifecycle_tests test_engine_abi_lifecycle.cpp)
 target_link_libraries(zeesdr_abi_lifecycle_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
-gtest_discover_tests(zeesdr_abi_lifecycle_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_lifecycle_tests>)
+target_sources(zeesdr_abi_lifecycle_tests PRIVATE support/no_crash_dialogs.cpp)
+gtest_discover_tests(zeesdr_abi_lifecycle_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_lifecycle_tests> DISCOVERY_MODE PRE_TEST)
 
 # Module test support: synthetic IQ recordings (WAV), the "Capture" audio sink provider, tone measurements.
 add_library(zeesdr_test_support STATIC support/iq_wav.cpp support/capture_sink.cpp)
@@ -48,7 +51,8 @@ target_compile_definitions(zeesdr_module_tests PRIVATE ZEESDR_TEST_MODULES_DIR="
 foreach(m IN LISTS ZEESDR_MODULE_TARGETS)
     add_dependencies(zeesdr_module_tests ${m})
 endforeach()
-gtest_discover_tests(zeesdr_module_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_module_tests>)
+target_sources(zeesdr_module_tests PRIVATE support/no_crash_dialogs.cpp)
+gtest_discover_tests(zeesdr_module_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_module_tests> DISCOVERY_MODE PRE_TEST)
 
 # zeesdr-cli (tools/zeesdr-cli) run as a child process.
 add_executable(zeesdr_cli_tests test_cli.cpp)
@@ -59,7 +63,8 @@ add_dependencies(zeesdr_cli_tests zeesdr-cli)
 foreach(m IN LISTS ZEESDR_MODULE_TARGETS)
     add_dependencies(zeesdr_cli_tests ${m})
 endforeach()
-gtest_discover_tests(zeesdr_cli_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_cli_tests>)
+target_sources(zeesdr_cli_tests PRIVATE support/no_crash_dialogs.cpp)
+gtest_discover_tests(zeesdr_cli_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_cli_tests> DISCOVERY_MODE PRE_TEST)
 
 if(MSVC)
     target_compile_options(zeesdr_test_support PRIVATE /utf-8)
