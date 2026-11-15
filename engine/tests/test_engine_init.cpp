@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <gtest/gtest.h>
+#include <core.h>
 #include <signal_path/signal_path.h>
 #include <zeesdr/engine.h>
 #include <zeesdr/settings/registry.h>
@@ -18,13 +19,18 @@ fs::path uniqueTempDir(const char* tag) {
 }
 }  // namespace
 
-// Single test: Engine is one-shot per process (SDR++ modules cannot be unloaded), so init/shutdown/re-init
-// are checked in order here.
+// Single test: Engine is one-shot per process (SDR++ modules cannot be unloaded), so failed init, init,
+// shutdown and re-init are checked in order here.
 TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
     const fs::path root = uniqueTempDir("engine");
     const fs::path configDir = root / "config";   // does not exist yet: init must create it
     const fs::path modulesDir = root / "modules";
     fs::create_directories(modulesDir);           // empty: every default module is skipped
+
+    // A config "dir" that is a file fails with ERR_CONFIG_DIR and leaves the engine unused (retry allowed)
+    const fs::path notADir = root / "file.txt";
+    { std::ofstream(notADir) << "x"; }
+    EXPECT_EQ(zeesdr::Engine::init(notADir, modulesDir), zeesdr::Engine::ERR_CONFIG_DIR);
 
     ASSERT_EQ(zeesdr::Engine::init(configDir, modulesDir), 0);
 
@@ -32,6 +38,10 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
     ASSERT_TRUE(fs::is_regular_file(configFile));
     EXPECT_DOUBLE_EQ(zeesdr::vfos().viewBandwidthHz, 8000000.0);
     EXPECT_DOUBLE_EQ(zeesdr::vfos().viewCenterHz, 100000000.0);
+
+    // core::args is defined as in sdrpp_main (modules read root/server); root is the config directory
+    EXPECT_EQ(fs::path(core::args["root"].s()), fs::absolute(configDir));
+    EXPECT_FALSE(core::args["server"].b());
 
     // VFOManager mirrors VFOs into zeesdr::vfos() and applies UI edits back (replaces gui::waterfall)
     {
@@ -104,13 +114,3 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
     fs::remove_all(root, ec);
 }
 
-TEST(Engine, ConfigDirThatIsAFileIsRejected) {
-    // Runs before any successful init only when filtered alone; either way it must not return OK.
-    const fs::path root = uniqueTempDir("engine_file");
-    fs::create_directories(root);
-    const fs::path notADir = root / "file.txt";
-    { std::ofstream(notADir) << "x"; }
-    EXPECT_NE(zeesdr::Engine::init(notADir, root), 0);
-    std::error_code ec;
-    fs::remove_all(root, ec);
-}

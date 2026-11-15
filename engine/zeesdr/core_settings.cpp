@@ -15,7 +15,8 @@ const std::string kVolume = ".volume";
 const std::string kMuted = ".muted";
 
 struct State {
-    std::recursive_mutex mtx;
+    std::recursive_mutex mtx;         // guards streams; taken by onSet
+    std::recursive_mutex publishMtx;  // serialises registry publications; guards registered
     std::map<std::string, StreamApply> streams;
     bool registered = false;
 };
@@ -92,11 +93,20 @@ bool onSet(const std::string& key, const nlohmann::json& value) {
     return apply ? apply(field, value) : false;
 }
 
+// Publishes the current schema. Descriptors are built under s.mtx (which onSet also takes), but the registry is
+// called after releasing it, so onSchemaChanged never fires under s.mtx. publishMtx serialises publications so a
+// later schema cannot be overtaken by an earlier one; it is recursive so an onSchemaChanged subscriber may
+// re-enter addStream/removeStream on the same thread.
 void publishSchema(State& s) {
-    auto descs = buildDescriptors(s.streams);
+    std::lock_guard<std::recursive_mutex> pub(s.publishMtx);
+    std::vector<SettingDescriptor> descs;
+    {
+        std::lock_guard<std::recursive_mutex> lk(s.mtx);
+        descs = buildDescriptors(s.streams);
+    }
     if (!s.registered) {
-        settings().registerOwner(kOwner, std::move(descs), onSet);
         s.registered = true;
+        settings().registerOwner(kOwner, std::move(descs), onSet);
     }
     else {
         settings().replaceDescriptors(kOwner, std::move(descs));
@@ -106,19 +116,21 @@ void publishSchema(State& s) {
 }  // namespace
 
 void addStream(const std::string& stream, float volume, bool muted, StreamApply apply) {
+    State& s = state();
     {
-        State& s = state();
         std::lock_guard<std::recursive_mutex> lk(s.mtx);
         s.streams[stream] = std::move(apply);
-        publishSchema(s);
     }
+    publishSchema(s);
     streamChanged(stream, volume, muted);
 }
 
 void removeStream(const std::string& stream) {
     State& s = state();
-    std::lock_guard<std::recursive_mutex> lk(s.mtx);
-    if (s.streams.erase(stream) == 0) return;
+    {
+        std::lock_guard<std::recursive_mutex> lk(s.mtx);
+        if (s.streams.erase(stream) == 0) return;
+    }
     publishSchema(s);
 }
 

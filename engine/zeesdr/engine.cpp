@@ -149,10 +149,29 @@ void repairConfig(const json& defConfig) {
     }
 }
 
+// Same list and fallbacks as upstream displaymenu::init: index 0..2 clamped (rectangular, blackman, nuttall).
 IQFrontEnd::FFTWindow fftWindowFromConfig(int w) {
-    if (w == 0) { return IQFrontEnd::FFTWindow::RECTANGULAR; }
-    if (w == 1) { return IQFrontEnd::FFTWindow::BLACKMAN; }
-    return IQFrontEnd::FFTWindow::NUTTALL;
+    const IQFrontEnd::FFTWindow list[] = {IQFrontEnd::FFTWindow::RECTANGULAR, IQFrontEnd::FFTWindow::BLACKMAN, IQFrontEnd::FFTWindow::NUTTALL};
+    return list[std::clamp(w, 0, 2)];
+}
+
+// displaymenu offers powers of two from 1024 to 524288; anything else falls back to 65536.
+int validFFTSize(const json& v) {
+    if (!v.is_number_integer()) { return 65536; }
+    long long s = v.get<long long>();
+    bool ok = s >= 1024 && s <= 524288 && (s & (s - 1)) == 0;
+    if (!ok) { flog::warn("Invalid fftSize {0} in config, using 65536", s); }
+    return ok ? (int)s : 65536;
+}
+
+// displaymenu keeps the FFT rate >= 1.
+double validFFTRate(const json& v) {
+    if (!v.is_number()) { return 20.0; }
+    return (std::max)(1.0, v.get<double>());
+}
+
+int validFFTWindow(const json& v) {
+    return v.is_number_integer() ? std::clamp(v.get<int>(), 0, 2) : 2;
 }
 
 void loadModules(const std::filesystem::path& modulesDir) {
@@ -161,6 +180,10 @@ void loadModules(const std::filesystem::path& modulesDir) {
     json modList = core::configManager.conf["moduleInstances"];
     core::configManager.release();
 
+    if (!modules.is_array() || modules.empty()) {
+        flog::warn("Config \"modules\" list is empty, no modules will be loaded");
+        modules = json::array();
+    }
     for (auto const& entry : modules) {
         if (!entry.is_string()) { continue; }
         std::filesystem::path p = entry.get<std::string>();
@@ -214,6 +237,12 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     engineState = EngineState::Running;
 
     const std::filesystem::path absModules = std::filesystem::absolute(modulesDir, ec);
+    const std::filesystem::path absConfig = std::filesystem::absolute(configDir, ec);
+
+    // Command line args (upstream sdrpp_main defines + parses them). Modules read core::args["root"],
+    // ["server"] etc.; an undefined arg throws. Defaults from defineAll(), root = the config directory.
+    core::args.defineAll();
+    core::args.define('r', "root", "Root directory, where all config files are stored", absConfig.string());
 
     // Load config
     flog::info("Loading config");
@@ -224,9 +253,9 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     core::configManager.acquire();
     repairConfig(defConfig);
     core::configManager.conf["modulesDirectory"] = absModules.string();
-    int fftSize = core::configManager.conf["fftSize"];
-    double fftRate = core::configManager.conf["fftRate"];
-    int fftWindow = core::configManager.conf["fftWindow"];
+    int fftSize = validFFTSize(core::configManager.conf["fftSize"]);
+    double fftRate = validFFTRate(core::configManager.conf["fftRate"]);
+    int fftWindow = validFFTWindow(core::configManager.conf["fftWindow"]);
     double frequency = core::configManager.conf["frequency"];
     core::configManager.release(true);
 

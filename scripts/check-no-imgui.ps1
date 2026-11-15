@@ -19,6 +19,17 @@ if (-not (Test-Path $ccPath)) {
 }
 $engineRoot = [IO.Path]::GetFullPath((Join-Path $repo 'engine')).TrimEnd('\') + '\'
 
+# A compile database older than the CMake files that define the scanned targets may list the wrong sources.
+$ccTime = (Get-Item $ccPath).LastWriteTimeUtc
+$stale = @('engine\CMakeLists.txt', 'engine\zeesdr\CMakeLists.txt') |
+    ForEach-Object { Join-Path $repo $_ } |
+    Where-Object { (Test-Path $_) -and (Get-Item $_).LastWriteTimeUtc -gt $ccTime }
+if ($stale) {
+    Write-Host "check-no-imgui: compile_commands.json is older than: $($stale -join ', ')"
+    Write-Host "  Re-run: cmake --preset $Preset -S engine"
+    exit 2
+}
+
 $forbidden = @(
     @{ Re = '(?i)imgui';   Why = 'ImGui' },
     @{ Re = '(?i)(^|/)gui/'; Why = 'SDR++ gui/' },
