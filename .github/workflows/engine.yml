@@ -38,12 +38,13 @@ jobs:
           doNotCache: true
 
       - name: vcpkg binary cache (restore)
+        id: cache-restore
         uses: actions/cache/restore@v4
         with:
           path: .vcpkg-bincache
-          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**') }}-${{ github.run_id }}
+          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**', 'engine/CMakePresets.json') }}
           restore-keys: |
-            vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**') }}-
+            vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**', 'engine/CMakePresets.json') }}-
             vcpkg-bin-${{ runner.os }}-
 
       - name: Configure
@@ -71,6 +72,13 @@ jobs:
           Copy-Item "$bin/zeesdr-cli.exe" $out
           Get-ChildItem "$bin/*.dll" | Where-Object { $_.Name -notmatch '^gtest' } | Copy-Item -Destination $out
           Copy-Item "$bin/modules" "$out/modules" -Recurse
+          $crt = Get-ChildItem "$env:VCToolsRedistDir/x64/Microsoft.VC14*.CRT" -Directory | Select-Object -First 1
+          if (-not $crt) { throw "VC++ CRT redist dir not found under $env:VCToolsRedistDir" }
+          foreach ($n in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
+            $p = Join-Path $crt.FullName $n
+            if (-not (Test-Path $p)) { throw "$n not found in $($crt.FullName)" }
+            Copy-Item $p $out
+          }
           Get-ChildItem $out -Recurse | Select-Object -ExpandProperty FullName
 
       - name: Upload artifact
@@ -89,8 +97,8 @@ jobs:
         run: Write-Host "::warning::artifact upload failed (likely the account Actions storage quota); build and tests passed"
 
       - name: vcpkg binary cache (save)
-        if: always()
+        if: always() && github.event_name == 'push' && steps.cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .vcpkg-bincache
-          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**') }}-${{ github.run_id }}
+          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**', 'engine/CMakePresets.json') }}
