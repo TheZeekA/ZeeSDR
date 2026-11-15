@@ -38,30 +38,50 @@ namespace demod {
 
         void stop() { demod.stop(); }
 
-        void showMenu() {
-            float menuWidth = ImGui::GetContentRegionAvail().x;
-            if (ImGui::Checkbox(("Carrier AGC##_radio_am_carrier_agc_" + name).c_str(), &carrierAgc)) {
+        // ZeeSDR: showMenu() (Carrier AGC checkbox, AGC Attack/Decay sliders) -> settings
+        std::vector<zeesdr::SettingDescriptor> describe() {
+            zeesdr::SettingDescriptor carrier;
+            carrier.key = "carrierAgc";
+            carrier.group = "Demodulator";
+            carrier.label = "Carrier AGC";
+            carrier.type = zeesdr::SettingType::Bool;
+            carrier.defaultValue = false;
+            carrier.tier = zeesdr::Tier::Advanced;
+            carrier.help = { "Set the automatic volume from the station's carrier instead of from the sound.",
+                             "An AM station sends a steady carrier under the audio. Following the carrier keeps the "
+                             "volume natural: quiet passages stay quiet.",
+                             "On: loud and quiet parts of the programme keep their difference, fading is still "
+                             "evened out. Off: everything is brought to a similar loudness.",
+                             "Turn it on for broadcast stations with a strong carrier; leave it off for weak or "
+                             "fading signals." };
+            carrier.related = { "agcAttack", "agcDecay" };
+            return { carrier, settings::agcAttack(50.0), settings::agcDecay(5.0) };
+        }
+
+        nlohmann::json settingValues() {
+            return { { "carrierAgc", carrierAgc }, { "agcAttack", agcAttack }, { "agcDecay", agcDecay } };
+        }
+
+        bool applySetting(const std::string& key, const nlohmann::json& value) {
+            if (key == "carrierAgc") {
+                carrierAgc = value.get<bool>();
                 demod.setAGCMode(carrierAgc ? dsp::demod::AM<dsp::stereo_t>::AGCMode::CARRIER : dsp::demod::AM<dsp::stereo_t>::AGCMode::AUDIO);
-                _config->acquire();
-                _config->conf[name][getName()]["carrierAgc"] = carrierAgc;
-                _config->release(true);
+                settings::save(_config, name, getName(), "carrierAgc", carrierAgc);
+                return true;
             }
-            ImGui::LeftLabel("AGC Attack");
-            ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-            if (ImGui::SliderFloat(("##_radio_am_agc_attack_" + name).c_str(), &agcAttack, 1.0f, 200.0f)) {
+            if (key == "agcAttack") {
+                agcAttack = std::clamp<float>(value.get<float>(), 1.0f, 200.0f);
                 demod.setAGCAttack(agcAttack / getIFSampleRate());
-                _config->acquire();
-                _config->conf[name][getName()]["agcAttack"] = agcAttack;
-                _config->release(true);
+                settings::save(_config, name, getName(), "agcAttack", agcAttack);
+                return true;
             }
-            ImGui::LeftLabel("AGC Decay");
-            ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-            if (ImGui::SliderFloat(("##_radio_am_agc_decay_" + name).c_str(), &agcDecay, 1.0f, 20.0f)) {
+            if (key == "agcDecay") {
+                agcDecay = std::clamp<float>(value.get<float>(), 1.0f, 20.0f);
                 demod.setAGCDecay(agcDecay / getIFSampleRate());
-                _config->acquire();
-                _config->conf[name][getName()]["agcDecay"] = agcDecay;
-                _config->release(true);
+                settings::save(_config, name, getName(), "agcDecay", agcDecay);
+                return true;
             }
+            return false;
         }
 
         void setBandwidth(double bandwidth) { demod.setBandwidth(bandwidth); }
@@ -80,7 +100,7 @@ namespace demod {
         double getMaxBandwidth() { return getIFSampleRate(); }
         bool getBandwidthLocked() { return false; }
         double getDefaultSnapInterval() { return 1000.0; }
-        int getVFOReference() { return ImGui::WaterfallVFO::REF_CENTER; }
+        int getVFOReference() { return zeesdr::VfoRef::Center; }
         bool getDeempAllowed() { return false; }
         bool getPostProcEnabled() { return true; }
         int getDefaultDeemphasisMode() { return DEEMP_MODE_NONE; }

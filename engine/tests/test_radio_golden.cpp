@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// radio module (engine/sdrpp/decoder_modules/radio): golden-tone tests. A synthetic IQ recording (support/iq_wav)
+// is played by file_source, demodulated by the "Radio" instance and routed to the in-memory "Capture" sink
+// (support/capture_sink) through the core setting stream.Radio.sink. The first 0.5 s of audio is skipped (filters,
+// AGC and de-emphasis settle), then the dominant tone and its SNR (SINAD) are measured (support/goertzel.h).
+// The engine is shared by all module tests (module_env.h).
+#include "module_env.h"
+#include "support/capture_sink.h"
+#include "support/goertzel.h"
+#include "support/iq_wav.h"
+#include <zeesdr/settings/lint.h>
+#include <zeesdr/settings/registry.h>
+#include <zeesdr/settings/visible_when.h>
+#include <zeesdr/view/vfo_registry.h>
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+#include <set>
+#include <thread>
+
+using namespace abitest;
+using namespace std::chrono_literals;
+
+namespace {
+
+constexpr const char* kRadio = "Radio";
+constexpr const char* kSinkKey = "stream.Radio.sink";
+constexpr uint32_t kIqRate = 250000;
+constexpr double kCarrierOffset = 20000;  // carrier 20 kHz above the recording's centre; the VFO is tuned there
+constexpr double kSkipSeconds = 0.5;
+constexpr double kMeasureSeconds = 1.0;
+
+// Start-up state: an earlier run left a radio config (NFM selected, power squelch on at -50 dB, 10 kHz) and a
+// wrong-typed value the module must survive.
+struct RadioEnv {
+    static inline std::string modeAtStartup, bandwidthAtStartup, squelchEnabledAtStartup, squelchLevelAtStartup;
+};
+
+const bool g_preInit = moduletest::onPreInit([](const fs::path& configDir) {
+    nlohmann::json cfg;
+    cfg["Radio"]["selectedDemodId"] = 0;  // upstream id 0 = NFM
+    cfg["Radio"]["FM"] = {{"bandwidth", 10000.0},  {"snapInterval", 2500.0},  {"squelchMode", "power"},
+                          {"squelchLevel", -50.0}, {"squelchEnabled", true}};
+    cfg["Radio"]["AM"] = {{"agcAttack", "fast"}};  // wrong type: ignored, default used
+    std::ofstream f(configDir / "radio_config.json", std::ios::binary);
+    f << cfg.dump();
+});
+
+const bool g_postInit = moduletest::onPostInit([] {
+    RadioEnv::modeAtStartup = moduletest::value(kRadio, "mode");
+    RadioEnv::bandwidthAtStartup = moduletest::value(kRadio, "bandwidth");
+    RadioEnv::squelchEnabledAtStartup = moduletest::value(kRadio, "squelchEnabled");
+    RadioEnv::squelchLevelAtStartup = moduletest::value(kRadio, "squelchLevel");
+    zeesdr::test::registerCaptureSink();
+});
+
+std::string js(const std::string& s) { return nlohmann::json(s).dump(); }
+
+zse_status setRadio(const char* key, const std::string& json) { return zse_set_value(kRadio, key, json.c_str()); }
+zse_status setCore(const char* key, const std::string& json) { return zse_set_value("core", key, json.c_str()); }
+
+struct StopOnExit {
+    ~StopOnExit() { zse_stop(); }
+};
+
+nlohmann::json readJsonFile(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return nlohmann::json::parse(text, nullptr, false);
+}
+
+const zeesdr::SettingDescriptor* findDesc(const std::vector<zeesdr::SettingDescriptor>& descs, const std::string& key) {
+    auto it = std::find_if(descs.begin(), descs.end(), [&](const auto& d) { return d.key == key; });
+    return it == descs.end() ? nullptr : &*it;
+}
+
+// Evaluates a Radio descriptor's visibleWhen against the registry's current Radio values.
+bool visible(const std::string& key) {
+    auto descs = zeesdr::settings().descriptors(kRadio);
+    const zeesdr::SettingDescriptor* d = findDesc(descs, key);
+    EXPECT_NE(d, nullptr) << key;
+    if (!d) return false;
+    auto parsed = zeesdr::VisibleWhen::parse(d->visibleWhen);
+    auto* vw = std::get_if<zeesdr::VisibleWhen>(&parsed);
+    EXPECT_NE(vw, nullptr) << key << ": " << d->visibleWhen;
+    if (!vw) return false;
+    zeesdr::VisibleWhenContext ctx;
+    ctx.lookup = [](std::string_view id) { return zeesdr::settings().get(kRadio, std::string(id)); };
+    return vw->evaluate(ctx);
+}
+
+struct ToneResult {
+    double dominantHz = 0;
+    double snrDb = -400, sinadDb = -400;
+    size_t frames = 0;  // stereo frames captured
+};
+
+// Plays `iq` through file_source -> Radio -> Capture and measures the 1 kHz tone in the demodulated audio.
+ToneResult playAndMeasure(const std::string& tag, const std::vector<std::complex<float>>& iq) {
+    ToneResult r;
+    const fs::path wav = moduletest::root() / (tag + "_100000000Hz.wav");
+    zeesdr::test::writeIqWav(wav, iq, kIqRate, true);
+
+    EXPECT_EQ(setCore(kSinkKey, js(zeesdr::test::kCaptureProvider)), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(setRadio("volume", "1.0"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(setCore("stream.Radio.muted", "false"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_vfo_set_offset(kRadio, kCarrierOffset), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_select_source("File"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_set_value("source.File", "float32", "true"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_set_value("source.File", "path", js(u8(wav)).c_str()), ZSE_OK) << zse_last_error();
+
+    zeesdr::test::takeCapturedAudio(kRadio);  // drop anything left from earlier playback
+    EXPECT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    std::vector<float> audio;
+    const size_t wanted = static_cast<size_t>((kSkipSeconds + kMeasureSeconds + 0.2) * zeesdr::test::kCaptureSampleRate) * 2;
+    const auto deadline = std::chrono::steady_clock::now() + 30s;
+    while (audio.size() < wanted && std::chrono::steady_clock::now() < deadline) {
+        std::vector<float> chunk = zeesdr::test::takeCapturedAudio(kRadio);
+        audio.insert(audio.end(), chunk.begin(), chunk.end());
+        std::this_thread::sleep_for(10ms);
+    }
+    EXPECT_EQ(zse_stop(), ZSE_OK) << zse_last_error();
+    r.frames = audio.size() / 2;
+    EXPECT_GE(audio.size(), wanted) << "not enough audio captured";
+
+    const size_t skip = static_cast<size_t>(kSkipSeconds * zeesdr::test::kCaptureSampleRate);
+    const size_t len = static_cast<size_t>(kMeasureSeconds * zeesdr::test::kCaptureSampleRate);
+    if (r.frames < skip + len) return r;
+    std::vector<float> mono(len);
+    for (size_t i = 0; i < len; i++) mono[i] = 0.5f * (audio[2 * (skip + i)] + audio[2 * (skip + i) + 1]);
+    r.dominantHz = zeesdr::test::dominantToneHz(mono, zeesdr::test::kCaptureSampleRate, 100, 10000);
+    r.snrDb = zeesdr::test::snrDb(mono, zeesdr::test::kCaptureSampleRate, 1000);
+    r.sinadDb = zeesdr::test::sinadDb(mono, zeesdr::test::kCaptureSampleRate, 1000);
+    std::printf("[ measure  ] %s: dominant %.2f Hz, SNR %.1f dB, SINAD %.1f dB, tone %.1f dB\n", tag.c_str(),
+                r.dominantHz, r.snrDb, r.sinadDb, zeesdr::test::tonePowerDb(mono, zeesdr::test::kCaptureSampleRate, 1000));
+    return r;
+}
+
+// SNR > 30 dB as the brief asks. snrDb leaves the tone's harmonics out (they are distortion, not noise): with NFM
+// at 5 kHz deviation in a 12.5 kHz channel the channel filter clips the outer FM sidebands, which shows up as
+// harmonics (SINAD about 27.5 dB, SNR well above 30 dB). SINAD > 20 dB still catches a badly distorting demod.
+void expectTone1k(const ToneResult& r) {
+    EXPECT_NEAR(r.dominantHz, 1000.0, 10.0);
+    EXPECT_GT(r.snrDb, 30.0);
+    EXPECT_GT(r.sinadDb, 20.0);
+}
+
+void commonRadioSetup(const char* mode) {
+    ASSERT_EQ(setRadio("mode", js(mode)), ZSE_OK) << zse_last_error();
+    if (std::string(mode) != "CW" && std::string(mode) != "RAW") {
+        ASSERT_EQ(setRadio("squelchEnabled", "false"), ZSE_OK) << zse_last_error();
+    }
+}
+
+}  // namespace
+
+TEST(Radio, WfmTone1k) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("WFM");
+    ASSERT_EQ(setRadio("bandwidth", "150000"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("stereo", "false"), ZSE_OK) << zse_last_error();
+    expectTone1k(playAndMeasure("wfm", zeesdr::test::makeFmTone(kIqRate, 1000, 75000, 1.0, kCarrierOffset)));
+}
+
+TEST(Radio, NfmTone1k) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("NFM");
+    ASSERT_EQ(setRadio("bandwidth", "12500"), ZSE_OK) << zse_last_error();
+    expectTone1k(playAndMeasure("nfm", zeesdr::test::makeFmTone(kIqRate, 1000, 5000, 1.0, kCarrierOffset)));
+}
+
+TEST(Radio, AmTone1k) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("AM");
+    ASSERT_EQ(setRadio("bandwidth", "10000"), ZSE_OK) << zse_last_error();
+    expectTone1k(playAndMeasure("am", zeesdr::test::makeAmTone(kIqRate, 1000, 1.0, kCarrierOffset)));
+}
+
+TEST(Radio, UsbTone1k) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    commonRadioSetup("USB");
+    ASSERT_EQ(setRadio("bandwidth", "2800"), ZSE_OK) << zse_last_error();
+    // VFO offset = suppressed carrier (USB: the VFO's reference is its lower edge); the tone is 1 kHz above it
+    expectTone1k(playAndMeasure("usb", zeesdr::test::makeUsbTone(kIqRate, 1000, 1.0, kCarrierOffset)));
+}
+
+TEST(Radio, ModeSwitchHidesSettings) {
+    REQUIRE_ENGINE();
+    ASSERT_EQ(setRadio("mode", js("WFM")), ZSE_OK) << zse_last_error();
+    std::set<std::string> keysWfm;
+    for (const auto& d : zeesdr::settings().descriptors(kRadio)) keysWfm.insert(d.key);
+    EXPECT_TRUE(visible("deemphasis"));
+    EXPECT_TRUE(visible("stereo"));
+
+    ASSERT_EQ(setRadio("mode", js("USB")), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(moduletest::value(kRadio, "mode"), js("USB"));
+    EXPECT_FALSE(visible("deemphasis"));
+    EXPECT_FALSE(visible("stereo"));
+    EXPECT_FALSE(visible("rds"));
+    EXPECT_FALSE(visible("cwTone"));
+    EXPECT_TRUE(visible("agcAttack"));
+    EXPECT_TRUE(visible("agcDecay"));
+
+    // One stable schema for every mode (the union of all demodulator settings, gated by visibleWhen)
+    std::set<std::string> keysUsb;
+    for (const auto& d : zeesdr::settings().descriptors(kRadio)) keysUsb.insert(d.key);
+    EXPECT_EQ(keysWfm, keysUsb);
+
+    // Settings of another mode are rejected while hidden
+    EXPECT_EQ(setRadio("stereo", "true"), ZSE_ERR_REJECTED);
+    EXPECT_EQ(setRadio("deemphasis", js("75us")), ZSE_ERR_REJECTED);
+
+    ASSERT_EQ(setRadio("mode", js("CW")), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(visible("cwTone"));
+    EXPECT_FALSE(visible("squelchEnabled"));
+}
+
+TEST(Radio, SchemaLintClean) {
+    REQUIRE_ENGINE();
+    auto descs = zeesdr::settings().descriptors(kRadio);
+    ASSERT_FALSE(descs.empty()) << "owner " << kRadio << " not registered";
+    for (const auto& e : zeesdr::lintOwner(kRadio, descs)) ADD_FAILURE() << e.key << ": " << e.message;
+
+    struct Expect {
+        const char* key;
+        zeesdr::SettingType type;
+        zeesdr::Tier tier;
+        const char* visibleWhen;  // nullptr = not checked
+    };
+    using T = zeesdr::SettingType;
+    const zeesdr::Tier S = zeesdr::Tier::Simple, A = zeesdr::Tier::Advanced;
+    const char* agc = "mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='CW'";
+    const Expect expected[] = {
+        {"mode", T::Enum, S, ""},
+        {"bandwidth", T::Frequency, S, nullptr},
+        {"squelchEnabled", T::Bool, S, nullptr},
+        {"squelchLevel", T::Float, S, nullptr},
+        {"volume", T::Float, S, ""},
+        {"snapInterval", T::Int, A, nullptr},
+        {"deemphasis", T::Enum, A, "mode=='WFM' || mode=='NFM'"},
+        {"stereo", T::Bool, A, "mode=='WFM'"},
+        {"rds", T::Bool, A, "mode=='WFM'"},
+        {"lowPass", T::Bool, A, nullptr},
+        {"highPass", T::Bool, A, nullptr},
+        {"noiseBlankerEnabled", T::Bool, A, nullptr},
+        {"noiseBlankerLevel", T::Float, A, nullptr},
+        {"agcAttack", T::Float, A, agc},
+        {"agcDecay", T::Float, A, agc},
+        {"cwTone", T::Int, A, "mode=='CW'"},
+        // The rest of the upstream menu
+        {"squelchMode", T::Enum, A, nullptr},
+        {"ctcssTone", T::Enum, A, nullptr},
+        {"ifNoiseReduction", T::Bool, A, nullptr},
+        {"ifNoiseReductionPreset", T::Enum, A, nullptr},
+        {"carrierAgc", T::Bool, A, nullptr},
+        {"rdsIncremental", T::Bool, A, nullptr},
+        {"rdsAdvanced", T::Bool, A, nullptr},
+        {"rdsRegion", T::Enum, A, nullptr},
+    };
+    for (const auto& e : expected) {
+        const zeesdr::SettingDescriptor* d = findDesc(descs, e.key);
+        if (!d) {
+            ADD_FAILURE() << "missing setting " << e.key;
+            continue;
+        }
+        EXPECT_EQ(d->type, e.type) << e.key;
+        EXPECT_EQ(d->tier, e.tier) << e.key;
+        if (e.visibleWhen) EXPECT_EQ(d->visibleWhen, e.visibleWhen) << e.key;
+    }
+    EXPECT_EQ(descs.size(), std::size(expected));
+
+    const zeesdr::SettingDescriptor* mode = findDesc(descs, "mode");
+    ASSERT_NE(mode, nullptr);
+    std::vector<std::string> modes;
+    for (const auto& o : mode->options) modes.push_back(o.value);
+    EXPECT_EQ(modes, (std::vector<std::string>{"WFM", "NFM", "AM", "DSB", "USB", "CW", "LSB", "RAW"}));
+
+    const zeesdr::SettingDescriptor* deemp = findDesc(descs, "deemphasis");
+    ASSERT_NE(deemp, nullptr);
+    std::vector<std::string> deemps;
+    for (const auto& o : deemp->options) deemps.push_back(o.value);
+    EXPECT_EQ(deemps, (std::vector<std::string>{"none", "22us", "50us", "75us"}));
+}
+
+TEST(Radio, StreamSinkIsACoreSetting) {
+    REQUIRE_ENGINE();
+    auto descs = zeesdr::settings().descriptors("core");
+    for (const auto& e : zeesdr::lintOwner("core", descs)) ADD_FAILURE() << e.key << ": " << e.message;
+    const zeesdr::SettingDescriptor* sink = findDesc(descs, kSinkKey);
+    ASSERT_NE(sink, nullptr);
+    EXPECT_EQ(sink->type, zeesdr::SettingType::Enum);
+    EXPECT_EQ(sink->tier, zeesdr::Tier::Simple);
+    EXPECT_EQ(sink->help.shortText, "Where this audio goes: your speakers, or another program.");
+    std::vector<std::string> opts;
+    for (const auto& o : sink->options) opts.push_back(o.value);
+    EXPECT_NE(std::find(opts.begin(), opts.end(), "None"), opts.end());
+    EXPECT_NE(std::find(opts.begin(), opts.end(), zeesdr::test::kCaptureProvider), opts.end())
+        << "options follow the registered sink providers";
+
+    ASSERT_EQ(setCore(kSinkKey, js("None")), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setCore(kSinkKey, js(zeesdr::test::kCaptureProvider)), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(moduletest::value("core", kSinkKey), js(zeesdr::test::kCaptureProvider));
+    EXPECT_EQ(setCore(kSinkKey, js("NoSuchSink")), ZSE_ERR_OUT_OF_RANGE);
+
+    // Persisted in the core config like upstream (streams.<name>.sink)
+    const fs::path cfg = moduletest::root() / "config" / "config.json";
+    nlohmann::json j;
+    for (int i = 0; i < 60; i++) {
+        j = readJsonFile(cfg);
+        if (j.is_object() && j["streams"]["Radio"].value("sink", "") == zeesdr::test::kCaptureProvider) break;
+        std::this_thread::sleep_for(100ms);
+    }
+    EXPECT_EQ(j["streams"]["Radio"].value("sink", ""), zeesdr::test::kCaptureProvider) << j.dump();
+}
+
+TEST(Radio, SettingsLoadedFromConfigAtStartup) {
+    REQUIRE_ENGINE();
+    EXPECT_EQ(RadioEnv::modeAtStartup, js("NFM"));
+    EXPECT_EQ(RadioEnv::bandwidthAtStartup, "10000");
+    EXPECT_EQ(RadioEnv::squelchEnabledAtStartup, "true");
+    EXPECT_EQ(RadioEnv::squelchLevelAtStartup, "-50.0");
+    // The wrong-typed AM value was replaced by the default
+    ASSERT_EQ(setRadio("mode", js("AM")), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(moduletest::value(kRadio, "agcAttack"), "50.0");
+}
+
+TEST(Radio, SettingsArePersistedPerMode) {
+    REQUIRE_ENGINE();
+    ASSERT_EQ(setRadio("mode", js("NFM")), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchLevel", "-42.0"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("mode", js("AM")), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchLevel", "-77.0"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("agcAttack", "120.0"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("mode", js("NFM")), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(moduletest::value(kRadio, "squelchLevel"), "-42.0") << "each mode keeps its own values, as upstream";
+
+    // The module's config is autosaved about once a second; until then the file may still hold the seeded values
+    // (including the wrong-typed one), so read numbers defensively.
+    auto num = [](const nlohmann::json& j, const char* demod, const char* key) {
+        const nlohmann::json* p = &j;
+        for (const char* k : {"Radio", demod, key}) {
+            if (!k) continue;
+            if (!p->is_object() || !p->contains(k)) return double(NAN);
+            p = &(*p)[k];
+        }
+        return p->is_number() ? p->get<double>() : double(NAN);
+    };
+    const fs::path cfg = moduletest::root() / "config" / "radio_config.json";
+    nlohmann::json j;
+    for (int i = 0; i < 60; i++) {
+        j = readJsonFile(cfg);
+        if (num(j, "AM", "agcAttack") == 120.0 && num(j, nullptr, "selectedDemodId") == 0) break;
+        std::this_thread::sleep_for(100ms);
+    }
+    EXPECT_EQ(num(j, "AM", "agcAttack"), 120.0) << j.dump();
+    EXPECT_EQ(num(j, "AM", "squelchLevel"), -77.0) << j.dump();
+    EXPECT_EQ(num(j, "FM", "squelchLevel"), -42.0) << j.dump();
+    EXPECT_EQ(num(j, nullptr, "selectedDemodId"), 0) << j.dump();
+}
+
+TEST(Radio, BandwidthFollowsModeLimitsAndVfo) {
+    REQUIRE_ENGINE();
+    ASSERT_EQ(setRadio("mode", js("WFM")), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(setRadio("bandwidth", "5000"), ZSE_ERR_REJECTED) << "below WFM's 50 kHz minimum";
+    ASSERT_EQ(setRadio("bandwidth", "180000"), ZSE_OK) << zse_last_error();
+    auto vfo = zeesdr::vfos().get(kRadio);
+    ASSERT_TRUE(vfo.has_value());
+    EXPECT_EQ(vfo->bandwidthHz, 180000);
+    EXPECT_EQ(vfo->reference, zeesdr::VfoRef::Center);
+
+    // Dragging the VFO edge in the UI changes the radio's bandwidth
+    ASSERT_EQ(zse_vfo_set_bandwidth(kRadio, 120000), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(moduletest::value(kRadio, "bandwidth"), "120000");
+
+    ASSERT_EQ(setRadio("mode", js("USB")), ZSE_OK) << zse_last_error();
+    vfo = zeesdr::vfos().get(kRadio);
+    ASSERT_TRUE(vfo.has_value());
+    EXPECT_EQ(vfo->reference, zeesdr::VfoRef::Lower);
+    ASSERT_EQ(setRadio("mode", js("LSB")), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zeesdr::vfos().get(kRadio)->reference, zeesdr::VfoRef::Upper);
+
+    ASSERT_EQ(setRadio("mode", js("RAW")), ZSE_OK) << zse_last_error();
+    EXPECT_FALSE(visible("bandwidth"));
+    EXPECT_EQ(setRadio("bandwidth", "48000"), ZSE_ERR_REJECTED) << "RAW's bandwidth is fixed";
+}
+
+TEST(Radio, VolumeMirrorsStreamVolume) {
+    REQUIRE_ENGINE();
+    ASSERT_EQ(setRadio("volume", "0.25"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(moduletest::value("core", "stream.Radio.volume"), "0.25");
+    ASSERT_EQ(setCore("stream.Radio.volume", "0.75"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(moduletest::value(kRadio, "volume"), "0.75");
+    ASSERT_EQ(setRadio("volume", "1.0"), ZSE_OK) << zse_last_error();
+}

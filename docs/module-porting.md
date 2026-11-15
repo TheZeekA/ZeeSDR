@@ -42,6 +42,20 @@ zeesdr::settings().setFromModule("source.File", "path", path);   // reflect the 
   `sigpath::sourceManager.tune`, which calls back into the module's `tune` handler. `core::setInputSampleRate`
   does not call back, but restarts the DSP chain, so file_source also calls it without the lock.
 
+## Mode-dependent settings (radio, Task 10)
+
+When a menu shows different controls depending on a mode (the radio's demodulators), register one stable schema:
+the union of every mode's settings, each with `visibleWhen` on the mode key (`mode=='WFM' || mode=='NFM'`). A mode
+change then changes values (`setFromModule`), never the schema, so keys stay stable and the UI need not rebuild.
+The handler rejects a setting the current mode does not have. Sub-objects contribute their part through methods
+such as `Demodulator::describe()` / `settingValues()` / `applySetting()`; the module merges descriptors with the
+same key and builds `visibleWhen` from the modes that have them. Values each mode keeps for itself (upstream stores
+them per demodulator in the config) are pushed with `setFromModule` after the switch.
+
+Audio streams are routed with the core setting `stream.<name>.sink` (options = registered sink providers). Tests
+use the in-memory `Capture` provider (`engine/tests/support/capture_sink.h`) and `support/goertzel.h`.
+Beware `for (auto& [k, v] : f().items())` over a temporary `json`: the temporary dies before the loop runs.
+
 ## View: centre frequency lock
 
 `gui::waterfall.centerFrequencyLocked` is now `zeesdr::vfos().centerFrequencyLocked`. A source whose centre cannot
@@ -99,7 +113,9 @@ Put the rest in `Tier::Advanced`. Fill `related` with keys of the same owner tha
 - Tests go in `zeesdr_module_tests` (`engine/tests/CMakeLists.txt`): one shared `zse_init` per process with
   `modulesDir = ZEESDR_MODULES_DIR` and a non-ASCII config directory; the engine loads the modules from its default
   config list. `ctest` runs each test in its own process, a direct run shares one engine, so every test sets the
-  values it depends on. Synthetic IQ recordings: `engine/tests/support/iq_wav.h`.
+  values it depends on. The shared engine lives in `engine/tests/module_env.h`: a test file seeds module configs
+  before `zse_init` with `moduletest::onPreInit` and reads start-up values with `moduletest::onPostInit`. Synthetic
+  IQ recordings: `engine/tests/support/iq_wav.h`.
 
 ## Checklist
 

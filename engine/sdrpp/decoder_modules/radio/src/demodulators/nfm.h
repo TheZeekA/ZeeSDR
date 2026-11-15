@@ -33,13 +33,17 @@ namespace demod {
 
         void stop() { demod.stop(); }
 
-        void showMenu() {
-            if (ImGui::Checkbox(("Low Pass##_radio_wfm_lowpass_" + name).c_str(), &_lowPass)) {
-                demod.setLowPass(_lowPass);
-                _config->acquire();
-                _config->conf[name][getName()]["lowPass"] = _lowPass;
-                _config->release(true);
-            }
+        // ZeeSDR: showMenu() (Low Pass checkbox) -> settings
+        std::vector<zeesdr::SettingDescriptor> describe() { return { settings::lowPass() }; }
+
+        nlohmann::json settingValues() { return { { "lowPass", _lowPass } }; }
+
+        bool applySetting(const std::string& key, const nlohmann::json& value) {
+            if (key != "lowPass") { return false; }
+            _lowPass = value.get<bool>();
+            demod.setLowPass(_lowPass);
+            settings::save(_config, name, getName(), "lowPass", _lowPass);
+            return true;
         }
 
         void setBandwidth(double bandwidth) {
@@ -60,7 +64,7 @@ namespace demod {
         double getMaxBandwidth() { return getIFSampleRate(); }
         bool getBandwidthLocked() { return false; }
         double getDefaultSnapInterval() { return 2500.0; }
-        int getVFOReference() { return ImGui::WaterfallVFO::REF_CENTER; }
+        int getVFOReference() { return zeesdr::VfoRef::Center; }
         bool getDeempAllowed() { return true; }
         bool getPostProcEnabled() { return true; }
         int getDefaultDeemphasisMode() { return DEEMP_MODE_NONE; }

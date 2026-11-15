@@ -33,7 +33,7 @@ endif()
 # Phase 0 modules (ported in Tasks 9-12). Each stays OFF until it is ported.
 option(OPT_BUILD_FILE_SOURCE "Build the File source module" ON)
 option(OPT_BUILD_RTL_SDR_SOURCE "Build the RTL-SDR source module" OFF)
-option(OPT_BUILD_RADIO "Build the Radio decoder module" OFF)
+option(OPT_BUILD_RADIO "Build the Radio decoder module" ON)
 option(OPT_BUILD_AUDIO_SINK "Build the Audio sink module" OFF)
 
 enable_testing()

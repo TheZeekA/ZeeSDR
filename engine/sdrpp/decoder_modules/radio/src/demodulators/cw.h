@@ -41,33 +41,49 @@ namespace demod {
 
         void stop() { demod.stop(); }
 
-        void showMenu() {
-            float menuWidth = ImGui::GetContentRegionAvail().x;
-            ImGui::LeftLabel("AGC Attack");
-            ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-            if (ImGui::SliderFloat(("##_radio_cw_agc_attack_" + name).c_str(), &agcAttack, 1.0f, 200.0f)) {
+        // ZeeSDR: showMenu() (AGC Attack/Decay sliders, Tone Frequency input) -> settings
+        std::vector<zeesdr::SettingDescriptor> describe() {
+            zeesdr::SettingDescriptor toneDesc;
+            toneDesc.key = "cwTone";  // config key "tone"
+            toneDesc.group = "Demodulator";
+            toneDesc.label = "Tone frequency";
+            toneDesc.unit = "Hz";
+            toneDesc.type = zeesdr::SettingType::Int;
+            toneDesc.min = 250;
+            toneDesc.max = 1250;
+            toneDesc.step = 10;
+            toneDesc.defaultValue = 800;
+            toneDesc.tier = zeesdr::Tier::Advanced;
+            toneDesc.help = { "Pitch of the beep you hear for a Morse code (CW) signal.",
+                              "A Morse signal is a carrier switched on and off; the receiver turns it into a beep "
+                              "of this pitch.",
+                              "Higher values give a higher beep. The signal itself is not changed.",
+                              "Pick the pitch you find easiest to listen to; many operators like 600 to 800 Hz." };
+            return { settings::agcAttack(100.0), settings::agcDecay(5.0), toneDesc };
+        }
+
+        nlohmann::json settingValues() { return { { "agcAttack", agcAttack }, { "agcDecay", agcDecay }, { "cwTone", tone } }; }
+
+        bool applySetting(const std::string& key, const nlohmann::json& value) {
+            if (key == "agcAttack") {
+                agcAttack = std::clamp<float>(value.get<float>(), 1.0f, 200.0f);
                 demod.setAGCAttack(agcAttack / getIFSampleRate());
-                _config->acquire();
-                _config->conf[name][getName()]["agcAttack"] = agcAttack;
-                _config->release(true);
+                settings::save(_config, name, getName(), "agcAttack", agcAttack);
+                return true;
             }
-            ImGui::LeftLabel("AGC Decay");
-            ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-            if (ImGui::SliderFloat(("##_radio_cw_agc_decay_" + name).c_str(), &agcDecay, 1.0f, 20.0f)) {
+            if (key == "agcDecay") {
+                agcDecay = std::clamp<float>(value.get<float>(), 1.0f, 20.0f);
                 demod.setAGCDecay(agcDecay / getIFSampleRate());
-                _config->acquire();
-                _config->conf[name][getName()]["agcDecay"] = agcDecay;
-                _config->release(true);
+                settings::save(_config, name, getName(), "agcDecay", agcDecay);
+                return true;
             }
-            ImGui::LeftLabel("Tone Frequency");
-            ImGui::FillWidth();
-            if (ImGui::InputInt(("Stereo##_radio_cw_tone_" + name).c_str(), &tone, 10, 100)) {
-                tone = std::clamp<int>(tone, 250, 1250);
+            if (key == "cwTone") {
+                tone = std::clamp<int>(value.get<int>(), 250, 1250);
                 demod.setTone(tone);
-                _config->acquire();
-                _config->conf[name][getName()]["tone"] = tone;
-                _config->release(true);
+                settings::save(_config, name, getName(), "tone", tone);
+                return true;
             }
+            return false;
         }
 
         void setBandwidth(double bandwidth) {}
@@ -86,7 +102,7 @@ namespace demod {
         double getMaxBandwidth() { return 500.0; }
         bool getBandwidthLocked() { return false; }
         double getDefaultSnapInterval() { return 10.0; }
-        int getVFOReference() { return ImGui::WaterfallVFO::REF_CENTER; }
+        int getVFOReference() { return zeesdr::VfoRef::Center; }
         bool getDeempAllowed() { return false; }
         bool getPostProcEnabled() { return true; }
         int getDefaultDeemphasisMode() { return DEEMP_MODE_NONE; }

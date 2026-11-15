@@ -38,24 +38,25 @@ namespace demod {
 
         void stop() { demod.stop(); }
 
-        void showMenu() {
-            float menuWidth = ImGui::GetContentRegionAvail().x;
-            ImGui::LeftLabel("AGC Attack");
-            ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-            if (ImGui::SliderFloat(("##_radio_usb_agc_attack_" + name).c_str(), &agcAttack, 1.0f, 200.0f)) {
+        // ZeeSDR: showMenu() (AGC Attack/Decay sliders) -> settings
+        std::vector<zeesdr::SettingDescriptor> describe() { return { settings::agcAttack(50.0), settings::agcDecay(5.0) }; }
+
+        nlohmann::json settingValues() { return { { "agcAttack", agcAttack }, { "agcDecay", agcDecay } }; }
+
+        bool applySetting(const std::string& key, const nlohmann::json& value) {
+            if (key == "agcAttack") {
+                agcAttack = std::clamp<float>(value.get<float>(), 1.0f, 200.0f);
                 demod.setAGCAttack(agcAttack / getIFSampleRate());
-                _config->acquire();
-                _config->conf[name][getName()]["agcAttack"] = agcAttack;
-                _config->release(true);
+                settings::save(_config, name, getName(), "agcAttack", agcAttack);
+                return true;
             }
-            ImGui::LeftLabel("AGC Decay");
-            ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-            if (ImGui::SliderFloat(("##_radio_usb_agc_decay_" + name).c_str(), &agcDecay, 1.0f, 20.0f)) {
+            if (key == "agcDecay") {
+                agcDecay = std::clamp<float>(value.get<float>(), 1.0f, 20.0f);
                 demod.setAGCDecay(agcDecay / getIFSampleRate());
-                _config->acquire();
-                _config->conf[name][getName()]["agcDecay"] = agcDecay;
-                _config->release(true);
+                settings::save(_config, name, getName(), "agcDecay", agcDecay);
+                return true;
             }
+            return false;
         }
 
         void setBandwidth(double bandwidth) { demod.setBandwidth(bandwidth); }
@@ -74,7 +75,7 @@ namespace demod {
         double getMaxBandwidth() { return getIFSampleRate() / 2.0; }
         bool getBandwidthLocked() { return false; }
         double getDefaultSnapInterval() { return 100.0; }
-        int getVFOReference() { return ImGui::WaterfallVFO::REF_LOWER; }
+        int getVFOReference() { return zeesdr::VfoRef::Lower; }
         bool getDeempAllowed() { return false; }
         bool getPostProcEnabled() { return true; }
         int getDefaultDeemphasisMode() { return DEEMP_MODE_NONE; }

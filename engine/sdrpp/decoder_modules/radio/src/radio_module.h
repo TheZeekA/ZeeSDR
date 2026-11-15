@@ -1,8 +1,7 @@
 #pragma once
-#include <imgui.h>
+// ZeeSDR: <imgui.h>, <gui/gui.h> and <gui/style.h> removed; the ImGui menu is replaced by settings descriptors
+// (owner = instance name, e.g. "Radio"), see makeDescriptors() and onSettingChanged().
 #include <module.h>
-#include <gui/gui.h>
-#include <gui/style.h>
 #include <signal_path/signal_path.h>
 #include <config.h>
 #include <dsp/chain.h>
@@ -17,6 +16,12 @@
 #include <utils/optionlist.h>
 #include "radio_interface.h"
 #include "demod.h"
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <mutex>
+#include <zeesdr/settings/registry.h>
+#include <zeesdr/view/vfo_registry.h>
 
 ConfigManager config;
 
@@ -73,14 +78,15 @@ public:
             config.conf[name]["selectedDemodId"] = 1;
             created = true;
         }
+        // ZeeSDR: configs may be old or hand-edited; a wrong-typed value would throw below and take the engine down
+        created |= repairInstanceConfig(config.conf[name]);
         selectedDemodID = config.conf[name]["selectedDemodId"];
         config.release(created);
 
         // Initialize the VFO
-        vfo = sigpath::vfoManager.createVFO(name, ImGui::WaterfallVFO::REF_CENTER, 0, 200000, 200000, 50000, 200000, false);
-        onUserChangedBandwidthHandler.handler = vfoUserChangedBandwidthHandler;
-        onUserChangedBandwidthHandler.ctx = this;
-        vfo->wtfVFO->onUserChangedBandwidth.bindHandler(&onUserChangedBandwidthHandler);
+        // ZeeSDR: ImGui::WaterfallVFO::REF_CENTER -> zeesdr::VfoRef::Center; the waterfall's onUserChangedBandwidth
+        // event is replaced by a zeesdr::vfos() subscription (subscribeCallbacks)
+        vfo = sigpath::vfoManager.createVFO(name, zeesdr::VfoRef::Center, 0, 200000, 200000, 50000, 200000, false);
 
         // Initialize IF DSP chain
         ifChainOutputChanged.ctx = this;
@@ -128,7 +134,11 @@ public:
         stream.start();
 
         // Register the menu
-        gui::menu.registerEntry(name, menuHandler, this, this);
+        // ZeeSDR: gui::menu.registerEntry -> settings owner (same name as the instance)
+        zeesdr::settings().registerOwner(name, makeDescriptors(),
+            [this](const std::string& key, const nlohmann::json& value) { return onSettingChanged(key, value); });
+        publishValues();
+        subscribeCallbacks();
 
         // Register the module interface
         core::modComManager.registerInterface("radio", name, moduleInterfaceHandler, this);
@@ -136,7 +146,9 @@ public:
 
     ~RadioModule() {
         core::modComManager.unregisterInterface(name);
-        gui::menu.removeEntry(name);
+        // ZeeSDR: settings owner and callbacks go first, before the state they use (replaces gui::menu.removeEntry)
+        zeesdr::settings().unregisterOwner(name);
+        unsubscribeCallbacks();
         stream.stop();
         if (enabled) {
             disable();
@@ -147,18 +159,22 @@ public:
     void postInit() {}
 
     void enable() {
+        std::lock_guard<std::recursive_mutex> lck(radioMtx);  // ZeeSDR
+        InternalUpdate iu(this);
         enabled = true;
         if (!vfo) {
-            vfo = sigpath::vfoManager.createVFO(name, ImGui::WaterfallVFO::REF_CENTER, 0, 200000, 200000, 50000, 200000, false);
-            vfo->wtfVFO->onUserChangedBandwidth.bindHandler(&onUserChangedBandwidthHandler);
+            vfo = sigpath::vfoManager.createVFO(name, zeesdr::VfoRef::Center, 0, 200000, 200000, 50000, 200000, false);
         }
         ifChain.setInput(vfo->output, [=](dsp::stream<dsp::complex_t>* out){ ifChainOutputChangeHandler(out, this); });
         ifChain.start();
         selectDemodByID((DemodID)selectedDemodID);
         afChain.start();
+        publishValues();  // ZeeSDR
     }
 
     void disable() {
+        std::lock_guard<std::recursive_mutex> lck(radioMtx);  // ZeeSDR
+        InternalUpdate iu(this);
         enabled = false;
         ifChain.stop();
         if (selectedDemod) { selectedDemod->stop(); }
@@ -186,195 +202,666 @@ public:
     };
 
 private:
-    static void menuHandler(void* ctx) {
-        RadioModule* _this = (RadioModule*)ctx;
+    // ======================= ZeeSDR: settings (replaces menuHandler) =======================
+    //
+    // One stable schema for every mode: the radio's own controls plus the union of all demodulators' settings
+    // (Demodulator::describe()), each gated by visibleWhen on `mode` the way the menu hid them. Changing the mode
+    // never changes the schema, only the values (each mode keeps its own settings in the config, as upstream).
+    // A setting the current mode does not have (hidden by its visibleWhen mode condition) is rejected.
+    //
+    // Threading: the settings handler, the VFO and stream callbacks and the module interface take radioMtx
+    // (recursive: they call back into each other on one thread). Through the C ABI they are all serialised by its
+    // API mutex anyway. Lock order: SinkManager::Stream::setSampleRate holds the stream's ctrlMtx while calling
+    // sampleRateChangeHandler (-> radioMtx), and radio code under radioMtx calls stream.setInput (-> ctrlMtx), as
+    // upstream; the two must not run concurrently on different threads (the API mutex guarantees it).
 
-        if (!_this->enabled) { style::beginDisabled(); }
+    // Modes in the order of the `mode` options, and the order demodulator settings are listed in visibleWhen
+    static constexpr DemodID kModeOrder[] = { RADIO_DEMOD_WFM, RADIO_DEMOD_NFM, RADIO_DEMOD_AM, RADIO_DEMOD_DSB,
+                                              RADIO_DEMOD_USB, RADIO_DEMOD_CW, RADIO_DEMOD_LSB, RADIO_DEMOD_RAW };
+    static constexpr DemodID kDescribeOrder[] = { RADIO_DEMOD_WFM, RADIO_DEMOD_NFM, RADIO_DEMOD_AM, RADIO_DEMOD_USB,
+                                                  RADIO_DEMOD_LSB, RADIO_DEMOD_DSB, RADIO_DEMOD_CW, RADIO_DEMOD_RAW };
 
-        float menuWidth = ImGui::GetContentRegionAvail().x;
-        ImGui::BeginGroup();
-
-        ImGui::Columns(4, CONCAT("RadioModeColumns##_", _this->name), false);
-        if (ImGui::RadioButton(CONCAT("NFM##_", _this->name), _this->selectedDemodID == 0) && _this->selectedDemodID != 0) {
-            _this->selectDemodByID(RADIO_DEMOD_NFM);
+    static const char* modeKey(int id) {
+        switch (id) {
+            case RADIO_DEMOD_NFM: return "NFM";
+            case RADIO_DEMOD_WFM: return "WFM";
+            case RADIO_DEMOD_AM:  return "AM";
+            case RADIO_DEMOD_DSB: return "DSB";
+            case RADIO_DEMOD_USB: return "USB";
+            case RADIO_DEMOD_CW:  return "CW";
+            case RADIO_DEMOD_LSB: return "LSB";
+            case RADIO_DEMOD_RAW: return "RAW";
+            default:              return "WFM";
         }
-        if (ImGui::RadioButton(CONCAT("WFM##_", _this->name), _this->selectedDemodID == 1) && _this->selectedDemodID != 1) {
-            _this->selectDemodByID(RADIO_DEMOD_WFM);
-        }
-        ImGui::NextColumn();
-        if (ImGui::RadioButton(CONCAT("AM##_", _this->name), _this->selectedDemodID == 2) && _this->selectedDemodID != 2) {
-            _this->selectDemodByID(RADIO_DEMOD_AM);
-        }
-        if (ImGui::RadioButton(CONCAT("DSB##_", _this->name), _this->selectedDemodID == 3) && _this->selectedDemodID != 3) {
-            _this->selectDemodByID(RADIO_DEMOD_DSB);
-        }
-        ImGui::NextColumn();
-        if (ImGui::RadioButton(CONCAT("USB##_", _this->name), _this->selectedDemodID == 4) && _this->selectedDemodID != 4) {
-            _this->selectDemodByID(RADIO_DEMOD_USB);
-        }
-        if (ImGui::RadioButton(CONCAT("CW##_", _this->name), _this->selectedDemodID == 5) && _this->selectedDemodID != 5) {
-            _this->selectDemodByID(RADIO_DEMOD_CW);
-        };
-        ImGui::NextColumn();
-        if (ImGui::RadioButton(CONCAT("LSB##_", _this->name), _this->selectedDemodID == 6) && _this->selectedDemodID != 6) {
-            _this->selectDemodByID(RADIO_DEMOD_LSB);
-        }
-        if (ImGui::RadioButton(CONCAT("RAW##_", _this->name), _this->selectedDemodID == 7) && _this->selectedDemodID != 7) {
-            _this->selectDemodByID(RADIO_DEMOD_RAW);
-        };
-        ImGui::Columns(1, CONCAT("EndRadioModeColumns##_", _this->name), false);
-
-        ImGui::EndGroup();
-
-        if (!_this->bandwidthLocked) {
-            ImGui::LeftLabel("Bandwidth");
-            ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-            if (ImGui::InputFloat(("##_radio_bw_" + _this->name).c_str(), &_this->bandwidth, 1, 100, "%.0f")) {
-                _this->bandwidth = std::clamp<float>(_this->bandwidth, _this->minBandwidth, _this->maxBandwidth);
-                _this->setBandwidth(_this->bandwidth);
-            }
-        }
-
-        // VFO snap interval
-        ImGui::LeftLabel("Snap Interval");
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        if (ImGui::InputInt(("##_radio_snap_" + _this->name).c_str(), &_this->snapInterval, 1, 100)) {
-            if (_this->snapInterval < 1) { _this->snapInterval = 1; }
-            _this->vfo->setSnapInterval(_this->snapInterval);
-            config.acquire();
-            config.conf[_this->name][_this->selectedDemod->getName()]["snapInterval"] = _this->snapInterval;
-            config.release(true);
-        }
-
-        // Deemphasis mode
-        if (_this->deempAllowed) {
-            ImGui::LeftLabel("De-emphasis");
-            ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-            if (ImGui::Combo(("##_radio_wfm_deemp_" + _this->name).c_str(), &_this->deempId, _this->deempModes.txt)) {
-                _this->setDeemphasisMode(_this->deempModes[_this->deempId]);
-            }
-        }
-
-        // Squelch
-        if (_this->squelchAllowed) {
-            ImGui::LeftLabel("Squelch Mode");
-            ImGui::FillWidth();
-            if (ImGui::Combo(("##_radio_sqelch_mode_" + _this->name).c_str(), &_this->squelchModeId, _this->squelchModes.txt)) {
-                _this->setSquelchMode(_this->squelchModes[_this->squelchModeId]);
-            }
-            switch (_this->squelchModes[_this->squelchModeId]) {
-            case SQUELCH_MODE_POWER:
-                ImGui::LeftLabel("Squelch Level");
-                ImGui::FillWidth();
-                if (ImGui::SliderFloat(("##_radio_sqelch_lvl_" + _this->name).c_str(), &_this->squelchLevel, _this->MIN_SQUELCH, _this->MAX_SQUELCH, "%.3fdB")) {
-                    _this->setSquelchLevel(_this->squelchLevel);
-                }
-                break;
-
-            case SQUELCH_MODE_CTCSS_MUTE:
-                if (_this->squelchModes[_this->squelchModeId] == SQUELCH_MODE_CTCSS_MUTE) {
-                    ImGui::LeftLabel("CTCSS Tone");
-                    ImGui::FillWidth();
-                    if (ImGui::Combo(("##_radio_ctcss_tone_" + _this->name).c_str(), &_this->ctcssToneId, _this->ctcssTones.txt)) {
-                        _this->setCTCSSTone(_this->ctcssTones[_this->ctcssToneId]);
-                    }
-                }
-            }
-        }
-
-        // Noise blanker
-        if (_this->nbAllowed) {
-            if (ImGui::Checkbox(("Noise blanker (W.I.P.)##_radio_nb_ena_" + _this->name).c_str(), &_this->nbEnabled)) {
-                _this->setNBEnabled(_this->nbEnabled);
-            }
-            if (!_this->nbEnabled && _this->enabled) { style::beginDisabled(); }
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-            if (ImGui::SliderFloat(("##_radio_nb_lvl_" + _this->name).c_str(), &_this->nbLevel, _this->MIN_NB, _this->MAX_NB, "%.3fdB")) {
-                _this->setNBLevel(_this->nbLevel);
-            }
-            if (!_this->nbEnabled && _this->enabled) { style::endDisabled(); }
-        }
-
-        // FM IF Noise Reduction
-        if (_this->FMIFNRAllowed) {
-            if (ImGui::Checkbox(("IF Noise Reduction##_radio_fmifnr_ena_" + _this->name).c_str(), &_this->FMIFNREnabled)) {
-                _this->setFMIFNREnabled(_this->FMIFNREnabled);
-            }
-            if (_this->selectedDemodID == RADIO_DEMOD_NFM) {
-                if (!_this->FMIFNREnabled && _this->enabled) { style::beginDisabled(); }
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-                if (ImGui::Combo(("##_radio_fmifnr_ena_" + _this->name).c_str(), &_this->fmIFPresetId, _this->ifnrPresets.txt)) {
-                    _this->setIFNRPreset(_this->ifnrPresets[_this->fmIFPresetId]);
-                }
-                if (!_this->FMIFNREnabled && _this->enabled) { style::endDisabled(); }
-            }
-        }
-
-        // High pass
-        if (_this->highPassAllowed) {
-            if (ImGui::Checkbox(("High Pass##_radio_hpf_" + _this->name).c_str(), &_this->highPass)) {
-                _this->setHighPass(_this->highPass);
-            }
-        }
-
-        // Demodulator specific menu
-        _this->selectedDemod->showMenu();
-
-        // Display the squelch diagnostics
-        switch (_this->squelchModes[_this->squelchModeId]) {
-        case SQUELCH_MODE_CTCSS_MUTE:
-            ImGui::TextUnformatted("Received Tone:");
-            ImGui::SameLine();
-            {
-                auto ctone = _this->ctcss.getCurrentTone();
-                auto dtone = _this->ctcssTones[_this->ctcssToneId];
-                if (ctone != dsp::noise_reduction::CTCSS_TONE_NONE) {
-                    if (dtone == dsp::noise_reduction::CTCSS_TONE_ANY || ctone == dtone) {
-                        ImGui::TextColored(ImVec4(0, 1, 0, 1), "%.1fHz", dsp::noise_reduction::CTCSS_TONES[_this->ctcss.getCurrentTone()]);
-                    }
-                    else {
-                        ImGui::TextColored(ImVec4(1, 0, 0, 1), "%.1fHz", dsp::noise_reduction::CTCSS_TONES[_this->ctcss.getCurrentTone()]);
-                    }
-                }
-                else {
-                    ImGui::TextUnformatted("None");
-                }
-            }
-            break;
-            
-        case SQUELCH_MODE_CTCSS_DECODE:
-            ImGui::TextUnformatted("Received Tone:");
-            ImGui::SameLine();
-            {
-                auto ctone = _this->ctcss.getCurrentTone();
-                if (ctone != dsp::noise_reduction::CTCSS_TONE_NONE) {
-                    ImGui::TextColored(ImVec4(0, 1, 0, 1), "%.1fHz", dsp::noise_reduction::CTCSS_TONES[_this->ctcss.getCurrentTone()]);
-                }
-                else {
-                    ImGui::TextUnformatted("None");
-                }
-            }
-            break;
-        }
-
-        if (!_this->enabled) { style::endDisabled(); }
     }
 
-    demod::Demodulator* instantiateDemod(DemodID id) {
-        demod::Demodulator* demod = NULL;
-        switch (id) {
-            case DemodID::RADIO_DEMOD_NFM:  demod = new demod::NFM(); break;
-            case DemodID::RADIO_DEMOD_WFM:  demod = new demod::WFM(); break;
-            case DemodID::RADIO_DEMOD_AM:   demod = new demod::AM();  break;
-            case DemodID::RADIO_DEMOD_DSB:  demod = new demod::DSB(); break;
-            case DemodID::RADIO_DEMOD_USB:  demod = new demod::USB(); break;
-            case DemodID::RADIO_DEMOD_CW:   demod = new demod::CW();  break;
-            case DemodID::RADIO_DEMOD_LSB:  demod = new demod::LSB(); break;
-            case DemodID::RADIO_DEMOD_RAW:  demod = new demod::RAW(); break;
-            default:                        demod = NULL;             break;
+    static int modeId(const std::string& key) {
+        for (int i = 0; i < _RADIO_DEMOD_COUNT; i++) {
+            if (key == modeKey(i)) { return i; }
         }
+        return -1;
+    }
+
+    static const char* deempKey(DeemphasisMode m) {
+        switch (m) {
+            case DEEMP_MODE_22US: return "22us";
+            case DEEMP_MODE_50US: return "50us";
+            case DEEMP_MODE_75US: return "75us";
+            default:              return "none";
+        }
+    }
+
+    static const char* ifnrKey(IFNRPreset p) {
+        switch (p) {
+            case IFNR_PRESET_NOAA_APT:    return "noaa_apt";
+            case IFNR_PRESET_NARROW_BAND: return "narrow_band";
+            default:                      return "voice";
+        }
+    }
+
+    // CTCSS tone option value: the tone in Hz with one decimal ("67.0"), or "any"
+    std::string ctcssKey(int id) {
+        if (ctcssTones.value(id) == dsp::noise_reduction::CTCSS_TONE_ANY) { return "any"; }
+        std::string n = ctcssTones.name(id);
+        return n.substr(0, n.size() - 2);  // strip "Hz"
+    }
+
+    int ctcssIdFromKey(const std::string& key) {
+        for (int i = 0; i < ctcssTones.size(); i++) {
+            if (ctcssKey(i) == key) { return i; }
+        }
+        return -1;
+    }
+
+    // Marks radio-initiated VFO changes so onVfoChanged ignores the echo through zeesdr::vfos()
+    struct InternalUpdate {
+        RadioModule* m;
+        explicit InternalUpdate(RadioModule* m) : m(m) { m->internalUpdates++; }
+        ~InternalUpdate() { m->internalUpdates--; }
+    };
+
+    static std::string modesExpr(const std::vector<DemodID>& ids) {
+        std::string e;
+        for (DemodID id : ids) {
+            if (!e.empty()) { e += " || "; }
+            e += std::string("mode=='") + modeKey(id) + "'";
+        }
+        return e;
+    }
+
+    // "(modes) && rest" with the parentheses only when needed
+    static std::string andExpr(const std::vector<DemodID>& ids, const std::string& rest) {
+        std::string m = modesExpr(ids);
+        if (ids.size() > 1) { m = "(" + m + ")"; }
+        return rest.empty() ? m : m + " && " + rest;
+    }
+
+    static demod::Demodulator* createDemod(DemodID id) {
+        switch (id) {
+            case DemodID::RADIO_DEMOD_NFM:  return new demod::NFM();
+            case DemodID::RADIO_DEMOD_WFM:  return new demod::WFM();
+            case DemodID::RADIO_DEMOD_AM:   return new demod::AM();
+            case DemodID::RADIO_DEMOD_DSB:  return new demod::DSB();
+            case DemodID::RADIO_DEMOD_USB:  return new demod::USB();
+            case DemodID::RADIO_DEMOD_CW:   return new demod::CW();
+            case DemodID::RADIO_DEMOD_LSB:  return new demod::LSB();
+            case DemodID::RADIO_DEMOD_RAW:  return new demod::RAW();
+            default:                        return NULL;
+        }
+    }
+
+    // Fixes wrong-typed or out-of-range values in this instance's config (returns true if it changed anything).
+    static bool repairInstanceConfig(json& c) {
+        bool changed = false;
+        if (!c.is_object()) { c = json::object(); changed = true; }
+        if (!c.contains("selectedDemodId") || !c["selectedDemodId"].is_number_integer() ||
+            c["selectedDemodId"].get<int64_t>() < 0 || c["selectedDemodId"].get<int64_t>() >= _RADIO_DEMOD_COUNT) {
+            c["selectedDemodId"] = 1;
+            changed = true;
+        }
+        enum Kind { NUM, INT, BOOL, STR };
+        struct Field { const char* key; Kind kind; double min, max; };  // min == max: no range
+        static const Field fields[] = {
+            { "bandwidth", NUM, 0, 0 }, { "snapInterval", NUM, 1, 1e9 }, { "squelchLevel", NUM, 0, 0 },
+            { "noiseBlankerLevel", NUM, 0, 0 }, { "agcAttack", NUM, 1, 200 }, { "agcDecay", NUM, 1, 20 },
+            { "tone", INT, 250, 1250 }, { "ctcssTone", INT, 0, 0 },
+            { "squelchEnabled", BOOL }, { "highPass", BOOL }, { "FMIFNREnabled", BOOL }, { "noiseBlankerEnabled", BOOL },
+            { "carrierAgc", BOOL }, { "lowPass", BOOL }, { "stereo", BOOL }, { "rds", BOOL }, { "rdsIncremental", BOOL },
+            { "rdsInfo", BOOL },
+            { "squelchMode", STR }, { "squelchType", STR }, { "deempMode", STR }, { "fmifnrPreset", STR }, { "rdsRegion", STR },
+        };
+        for (const char* demodName : { "FM", "WFM", "AM", "DSB", "USB", "CW", "LSB", "RAW" }) {
+            if (!c.contains(demodName)) { continue; }
+            json& d = c[demodName];
+            if (!d.is_object()) { c.erase(demodName); changed = true; continue; }
+            for (const Field& f : fields) {
+                if (!d.contains(f.key)) { continue; }
+                const json& v = d[f.key];
+                bool ok = (f.kind == NUM && v.is_number()) || (f.kind == INT && v.is_number_integer()) ||
+                          (f.kind == BOOL && v.is_boolean()) || (f.kind == STR && v.is_string());
+                if (!ok) { d.erase(f.key); changed = true; continue; }
+                if ((f.kind == NUM || f.kind == INT) && f.max > f.min) {
+                    double x = v.get<double>();
+                    if (x < f.min || x > f.max) {
+                        x = std::clamp(x, f.min, f.max);
+                        if (f.kind == INT) { d[f.key] = (int64_t)std::llround(x); }
+                        else { d[f.key] = x; }
+                        changed = true;
+                    }
+                }
+            }
+        }
+        return changed;
+    }
+
+    std::vector<zeesdr::SettingDescriptor> makeDescriptors() {
+        using zeesdr::SettingDescriptor;
+        using zeesdr::SettingType;
+        using zeesdr::Tier;
+
+        // What each mode offers, from the demodulators themselves (temporary instances, never started)
+        std::vector<DemodID> bwModes, deempModesList, squelchModesList, nbModesList, ifnrModes, hpModes;
+        double minBw = 1e12, maxBw = 0;
+        std::vector<SettingDescriptor> demodDescs;
+        std::vector<std::vector<DemodID>> demodDescModes;
+        {
+            dsp::stream<dsp::complex_t> dummyIn;
+            ConfigManager scratchConfig;  // the temporary demodulators must not touch the real config
+            scratchConfig.conf = json::object();
+            for (DemodID id : kDescribeOrder) {
+                std::unique_ptr<demod::Demodulator> d(createDemod(id));
+                d->init(name, &scratchConfig, &dummyIn, d->getDefaultBandwidth(), audioSampleRate);
+                if (!d->getBandwidthLocked()) {
+                    bwModes.push_back(id);
+                    minBw = (std::min)(minBw, d->getMinBandwidth());
+                    maxBw = (std::max)(maxBw, d->getMaxBandwidth());
+                }
+                if (d->getDeempAllowed()) { deempModesList.push_back(id); }
+                if (d->getSquelchAllowed()) { squelchModesList.push_back(id); }
+                if (d->getNBAllowed()) { nbModesList.push_back(id); }
+                if (d->getFMIFNRAllowed()) { ifnrModes.push_back(id); }
+                if (d->getHighPassAllowed()) { hpModes.push_back(id); }
+                for (auto& desc : d->describe()) {
+                    auto it = std::find_if(demodDescs.begin(), demodDescs.end(), [&](const SettingDescriptor& x) { return x.key == desc.key; });
+                    if (it == demodDescs.end()) {
+                        demodDescs.push_back(desc);
+                        demodDescModes.push_back({ id });
+                    }
+                    else {
+                        demodDescModes[it - demodDescs.begin()].push_back(id);
+                    }
+                }
+            }
+        }
+
+        std::vector<SettingDescriptor> descs;
+
+        SettingDescriptor mode;
+        mode.key = "mode";
+        mode.group = "Radio";
+        mode.label = "Mode";
+        mode.type = SettingType::Enum;
+        for (DemodID id : kModeOrder) {
+            const char* help = "";
+            switch (id) {
+                case RADIO_DEMOD_WFM: help = "Wide FM: FM broadcast radio (music stations, 88-108 MHz)"; break;
+                case RADIO_DEMOD_NFM: help = "Narrow FM: walkie-talkies, repeaters, most VHF/UHF voice"; break;
+                case RADIO_DEMOD_AM:  help = "AM: aircraft, medium and short wave broadcast"; break;
+                case RADIO_DEMOD_DSB: help = "Double sideband: AM without the carrier"; break;
+                case RADIO_DEMOD_USB: help = "Upper sideband: amateur and utility voice, usually above 10 MHz"; break;
+                case RADIO_DEMOD_CW:  help = "CW: Morse code"; break;
+                case RADIO_DEMOD_LSB: help = "Lower sideband: amateur voice, usually below 10 MHz"; break;
+                case RADIO_DEMOD_RAW: help = "Raw: the signal itself as stereo audio (I/Q), for other programs"; break;
+                default: break;
+            }
+            mode.options.push_back({ modeKey(id), modeKey(id), help });
+        }
+        mode.defaultValue = "WFM";
+        mode.tier = Tier::Simple;
+        mode.help = { "How the radio turns the signal into sound, chosen to match the kind of station.",
+                      "Stations transmit in different ways (modulations). The radio must use the same one to make "
+                      "sense of the signal: WFM for FM music stations, NFM for walkie-talkies and most VHF/UHF voice, "
+                      "AM for aircraft and AM broadcast, USB or LSB for shortwave and amateur voice, CW for Morse code.",
+                      "Changes how the signal is decoded and the default bandwidth. The wrong mode sounds like "
+                      "distorted noise or Donald Duck. Each mode remembers its own bandwidth, squelch and other settings, "
+                      "and some settings only exist in some modes.",
+                      "Pick the mode that matches what you are listening to; if a station sounds wrong, try another mode." };
+        mode.related = { "bandwidth" };
+        descs.push_back(mode);
+
+        SettingDescriptor bw;
+        bw.key = "bandwidth";
+        bw.group = "Radio";
+        bw.label = "Bandwidth";
+        bw.unit = "Hz";
+        bw.type = SettingType::Frequency;
+        bw.min = minBw;
+        bw.max = maxBw;
+        bw.step = 1;
+        bw.defaultValue = 150000;
+        bw.tier = Tier::Simple;
+        bw.visibleWhen = modesExpr(bwModes);
+        bw.help = { "How wide a slice of spectrum around the tuned frequency is listened to.",
+                    "It should match the width of the station. Each mode has its own range and remembers its own value: "
+                    "WFM 50-250 kHz, NFM 1-50 kHz, AM 1-15 kHz, USB and LSB 0.5-12 kHz, DSB 1-12 kHz, CW 50-500 Hz. "
+                    "RAW uses a fixed width.",
+                    "Wider lets the whole signal through but also more noise and neighbouring stations; narrower cuts "
+                    "noise and interference but can make voices muffled or distorted. The VFO box on the waterfall "
+                    "changes width too.",
+                    "Narrow it when a nearby station bleeds in or the signal is noisy; widen it if the sound is muffled. "
+                    "Values outside the current mode's range are refused." };
+        bw.related = { "mode", "snapInterval" };
+        descs.push_back(bw);
+
+        SettingDescriptor sqOn;
+        sqOn.key = "squelchEnabled";
+        sqOn.group = "Squelch";
+        sqOn.label = "Squelch";
+        sqOn.type = SettingType::Bool;
+        sqOn.defaultValue = false;
+        sqOn.tier = Tier::Simple;
+        sqOn.visibleWhen = modesExpr(squelchModesList);
+        sqOn.help = { "Silence the audio while no station is transmitting.",
+                      "Squelch mutes the hiss you hear between transmissions. Normally it opens when the signal is "
+                      "stronger than the squelch level; other kinds (CTCSS tones) are under Squelch type.",
+                      "On: quiet until a station transmits, then the sound comes through. Off: you always hear the "
+                      "receiver, including background noise.",
+                      "Turn it on for channels with occasional transmissions (walkie-talkies, aircraft, repeaters). "
+                      "Leave it off for continuous broadcasts or very weak signals that would keep it shut." };
+        sqOn.related = { "squelchLevel", "squelchMode" };
+        descs.push_back(sqOn);
+
+        SettingDescriptor sqLevel;
+        sqLevel.key = "squelchLevel";
+        sqLevel.group = "Squelch";
+        sqLevel.label = "Squelch level";
+        sqLevel.unit = "dB";
+        sqLevel.type = SettingType::Float;
+        sqLevel.min = MIN_SQUELCH;
+        sqLevel.max = MAX_SQUELCH;
+        sqLevel.defaultValue = MIN_SQUELCH;
+        sqLevel.tier = Tier::Simple;
+        sqLevel.visibleWhen = andExpr(squelchModesList, "squelchEnabled && squelchMode=='power'");
+        sqLevel.help = { "How strong a signal must be before the squelch lets the sound through.",
+                         "Signal power inside the bandwidth, in decibels (dB): -100 dB lets almost anything through, "
+                         "values closer to 0 need a stronger signal. Each mode remembers its own level.",
+                         "Higher: only stronger stations are heard. Lower: weaker stations, and eventually noise, open "
+                         "the squelch.",
+                         "While nobody is transmitting, raise it slowly until the hiss just stops. If weak stations get "
+                         "cut off, lower it a little." };
+        sqLevel.related = { "squelchEnabled" };
+        descs.push_back(sqLevel);
+
+        SettingDescriptor vol;
+        vol.key = "volume";
+        vol.group = "Radio";
+        vol.label = "Volume";
+        vol.type = SettingType::Float;
+        vol.min = 0.0;
+        vol.max = 1.0;
+        vol.step = 0.01;
+        vol.defaultValue = 1.0;
+        vol.tier = Tier::Simple;
+        vol.help = { "How loud this radio plays.",
+                     "The volume of this radio's audio stream; it is the same value as the stream volume in the audio "
+                     "settings.",
+                     "0 is silent, 1 is full level. Only the loudness changes, not what is received.",
+                     "Turn it down if the sound is too loud or distorts, up if it is too quiet." };
+        descs.push_back(vol);
+
+        SettingDescriptor snap;
+        snap.key = "snapInterval";
+        snap.group = "Radio";
+        snap.label = "Snap interval";
+        snap.unit = "Hz";
+        snap.type = SettingType::Int;
+        snap.min = 1;
+        snap.max = 1e9;
+        snap.step = 1;
+        snap.defaultValue = 100000;
+        snap.tier = Tier::Advanced;
+        snap.help = { "Step the tuning snaps to when you click or drag on the waterfall.",
+                      "Stations usually sit on a channel grid (100 kHz for FM broadcast, 12.5 or 25 kHz for "
+                      "walkie-talkies). Each mode remembers its own step.",
+                      "Clicking near a station lands exactly on the nearest multiple of this step.",
+                      "Set it to the channel spacing of the band you are exploring; 1 Hz turns snapping off." };
+        snap.related = { "bandwidth" };
+        descs.push_back(snap);
+
+        SettingDescriptor deemph;
+        deemph.key = "deemphasis";
+        deemph.group = "Audio";
+        deemph.label = "De-emphasis";
+        deemph.type = SettingType::Enum;
+        deemph.options = { { "none", "None", "No correction" },
+                           { "22us", "22 \xC2\xB5s", "Light correction" },
+                           { "50us", "50 \xC2\xB5s", "Europe and most of the world" },
+                           { "75us", "75 \xC2\xB5s", "The Americas and South Korea" } };
+        deemph.defaultValue = "50us";
+        deemph.tier = Tier::Advanced;
+        deemph.visibleWhen = modesExpr(deempModesList);
+        deemph.help = { "Restore the natural tone of FM audio and reduce hiss.",
+                        "FM transmitters boost the treble before sending; de-emphasis turns it back down by the same "
+                        "amount. WFM defaults to 50 \xC2\xB5s, NFM to none. Each mode remembers its own value.",
+                        "The wrong value makes the sound too sharp and hissy (too little) or dull (too much).",
+                        "Use 75 \xC2\xB5s for FM broadcast in the Americas, 50 \xC2\xB5s elsewhere; leave NFM on none "
+                        "unless voices sound harsh." };
+        descs.push_back(deemph);
+
+        SettingDescriptor sqMode;
+        sqMode.key = "squelchMode";
+        sqMode.group = "Squelch";
+        sqMode.label = "Squelch type";
+        sqMode.type = SettingType::Enum;
+        sqMode.options = { { "power", "Power", "Opens when the signal is stronger than the squelch level" },
+                           { "ctcss_mute", "CTCSS (mute)", "Opens only for transmissions carrying the chosen CTCSS tone" },
+                           { "ctcss_decode", "CTCSS (decode only)", "Never mutes; detects which CTCSS tone is sent" } };
+        sqMode.defaultValue = "power";
+        sqMode.tier = Tier::Advanced;
+        sqMode.visibleWhen = andExpr(squelchModesList, "squelchEnabled");
+        sqMode.help = { "What opens the squelch: signal strength, or a hidden CTCSS tone.",
+                        "Many walkie-talkies and repeaters send a low tone (CTCSS) you cannot hear, so receivers can "
+                        "ignore other users on the same channel.",
+                        "Power listens to everything above the level. CTCSS (mute) plays only transmissions with the "
+                        "chosen tone. CTCSS (decode only) plays everything and only detects the tone.",
+                        "Leave it on Power unless you want to follow one group on a busy shared channel." };
+        sqMode.related = { "squelchEnabled", "squelchLevel", "ctcssTone" };
+        descs.push_back(sqMode);
+
+        SettingDescriptor ctcssDesc;
+        ctcssDesc.key = "ctcssTone";
+        ctcssDesc.group = "Squelch";
+        ctcssDesc.label = "CTCSS tone";
+        ctcssDesc.unit = "Hz";
+        ctcssDesc.type = SettingType::Enum;
+        for (int i = 0; i < ctcssTones.size(); i++) {
+            std::string k = ctcssKey(i);
+            ctcssDesc.options.push_back({ k, k == "any" ? "Any" : k + " Hz", k == "any" ? "Any CTCSS tone opens the squelch" : "" });
+        }
+        ctcssDesc.defaultValue = ctcssKey(ctcssTones.valueId(dsp::noise_reduction::CTCSS_TONE_67Hz));
+        ctcssDesc.tier = Tier::Advanced;
+        ctcssDesc.visibleWhen = andExpr(squelchModesList, "squelchEnabled && squelchMode=='ctcss_mute'");
+        ctcssDesc.help = { "The hidden tone a transmission must carry to be heard (CTCSS mute).",
+                           "CTCSS tones are standard frequencies between 67 and 254.1 Hz, sent below the voice.",
+                           "Only transmissions with this tone open the squelch; 'Any' accepts every tone.",
+                           "Set it to the tone your group or repeater uses (often printed in repeater lists)." };
+        ctcssDesc.related = { "squelchMode" };
+        descs.push_back(ctcssDesc);
+
+        SettingDescriptor nbOn;
+        nbOn.key = "noiseBlankerEnabled";
+        nbOn.group = "Noise reduction";
+        nbOn.label = "Noise blanker";
+        nbOn.type = SettingType::Bool;
+        nbOn.defaultValue = false;
+        nbOn.tier = Tier::Advanced;
+        nbOn.visibleWhen = modesExpr(nbModesList);
+        nbOn.help = { "Remove short clicks and pops caused by electrical interference.",
+                      "Blanks out very short, strong pulses (car ignitions, electric fences, switching power supplies). "
+                      "Marked work in progress in SDR++.",
+                      "Clicks and crackles get quieter; set too aggressively it can distort strong signals.",
+                      "Turn it on if you hear regular ticking or popping; leave it off otherwise." };
+        nbOn.related = { "noiseBlankerLevel" };
+        descs.push_back(nbOn);
+
+        SettingDescriptor nbLvl;
+        nbLvl.key = "noiseBlankerLevel";
+        nbLvl.group = "Noise reduction";
+        nbLvl.label = "Noise blanker level";
+        nbLvl.unit = "dB";
+        nbLvl.type = SettingType::Float;
+        nbLvl.min = MIN_NB;
+        nbLvl.max = MAX_NB;
+        nbLvl.defaultValue = MIN_NB;
+        nbLvl.tier = Tier::Advanced;
+        nbLvl.visibleWhen = andExpr(nbModesList, "noiseBlankerEnabled");
+        nbLvl.help = { "How far a pulse must stand above the signal before the noise blanker removes it.",
+                       "In decibels above the average signal level.",
+                       "Lower values remove more pulses but can also cut into the wanted signal.",
+                       "Start high and lower it until the clicks go away." };
+        nbLvl.related = { "noiseBlankerEnabled" };
+        descs.push_back(nbLvl);
+
+        SettingDescriptor ifnr;
+        ifnr.key = "ifNoiseReduction";
+        ifnr.group = "Noise reduction";
+        ifnr.label = "IF noise reduction";
+        ifnr.type = SettingType::Bool;
+        ifnr.defaultValue = false;
+        ifnr.tier = Tier::Advanced;
+        ifnr.visibleWhen = modesExpr(ifnrModes);
+        ifnr.help = { "Reduce background noise on FM signals before they are decoded.",
+                      "Removes noise around the FM signal using a spectral filter (FM IF noise reduction).",
+                      "Weak FM stations sound cleaner; it uses more CPU and can add a slightly watery sound.",
+                      "Try it on weak FM signals; leave it off for strong ones." };
+        ifnr.related = { "ifNoiseReductionPreset" };
+        descs.push_back(ifnr);
+
+        SettingDescriptor ifnrPreset;
+        ifnrPreset.key = "ifNoiseReductionPreset";
+        ifnrPreset.group = "Noise reduction";
+        ifnrPreset.label = "IF noise reduction preset";
+        ifnrPreset.type = SettingType::Enum;
+        ifnrPreset.options = { { "noaa_apt", "NOAA APT", "NOAA weather satellite pictures (APT)" },
+                               { "voice", "Voice", "Speech (walkie-talkies, repeaters)" },
+                               { "narrow_band", "Narrow band", "Very narrow signals" } };
+        ifnrPreset.defaultValue = "voice";
+        ifnrPreset.tier = Tier::Advanced;
+        ifnrPreset.visibleWhen = "mode=='NFM' && ifNoiseReduction";
+        ifnrPreset.help = { "What kind of narrow FM signal the IF noise reduction is tuned for.",
+                            "Each preset uses a filter resolution suited to that signal.",
+                            "Changes how strongly noise is removed and how much of the signal is kept.",
+                            "Pick the preset that matches what you are receiving; Voice suits most NFM listening." };
+        ifnrPreset.related = { "ifNoiseReduction" };
+        descs.push_back(ifnrPreset);
+
+        SettingDescriptor hp;
+        hp.key = "highPass";
+        hp.group = "Audio";
+        hp.label = "High pass";
+        hp.type = SettingType::Bool;
+        hp.defaultValue = false;
+        hp.tier = Tier::Advanced;
+        hp.visibleWhen = modesExpr(hpModes);
+        hp.help = { "Cut deep rumble and hum below about 300 Hz from the audio.",
+                    "Removes low audio frequencies, including the hidden CTCSS tones some transmitters send.",
+                    "Voices sound thinner but clearer; music loses its bass.",
+                    "Turn it on for voice channels with a humming or buzzing background." };
+        descs.push_back(hp);
+
+        // Demodulator settings: one descriptor per key, visible in the modes that have it
+        for (size_t i = 0; i < demodDescs.size(); i++) {
+            SettingDescriptor d = demodDescs[i];
+            std::string own = d.visibleWhen;
+            d.visibleWhen = own.empty() ? modesExpr(demodDescModes[i]) : andExpr(demodDescModes[i], own);
+            descs.push_back(d);
+        }
+        return descs;
+    }
+
+    // Reflects the current state into the registry (no handler call)
+    void publishValues() {
+        auto put = [&](const char* key, const nlohmann::json& v) { zeesdr::settings().setFromModule(name, key, v); };
+        put("mode", modeKey(selectedDemodID));
+        put("bandwidth", (int64_t)std::llround(bandwidth));
+        put("snapInterval", snapInterval);
+        put("deemphasis", deempKey(deempModes[deempId]));
+        put("squelchEnabled", squelchModes[squelchModeId] != SQUELCH_MODE_OFF);
+        put("squelchMode", squelchModes.key(squelchModes.valueId(squelchType)));
+        put("squelchLevel", (double)squelchLevel);
+        put("ctcssTone", ctcssKey(ctcssToneId));
+        put("noiseBlankerEnabled", nbEnabled);
+        put("noiseBlankerLevel", (double)nbLevel);
+        put("ifNoiseReduction", FMIFNREnabled);
+        put("ifNoiseReductionPreset", ifnrKey(ifnrPresets[fmIFPresetId]));
+        put("highPass", highPass);
+        put("volume", (double)stream.getVolume());
+        if (selectedDemod) {
+            const nlohmann::json values = selectedDemod->settingValues();  // keep alive: items() refers to it
+            for (auto& [k, v] : values.items()) { put(k.c_str(), v); }
+        }
+    }
+
+    // Settings handler: what each menu control did. Values are type- and range-checked by the registry.
+    bool onSettingChanged(const std::string& key, const nlohmann::json& value) {
+        std::lock_guard<std::recursive_mutex> lck(radioMtx);
+        InternalUpdate iu(this);
+        if (!enabled || !selectedDemod) { return false; }  // the menu was disabled while the module is
+
+        if (key == "mode") {
+            int id = modeId(value.get<std::string>());
+            if (id < 0) { return false; }
+            if (id != selectedDemodID) { selectDemodByID((DemodID)id); }
+            publishValues();
+            return true;
+        }
+        if (key == "bandwidth") {
+            double bw = value.get<double>();
+            if (bandwidthLocked || bw < minBandwidth || bw > maxBandwidth) { return false; }
+            setBandwidth(bw);
+            return true;
+        }
+        if (key == "snapInterval") {
+            snapInterval = (std::max)(1, value.get<int>());
+            if (vfo) { vfo->setSnapInterval(snapInterval); }
+            config.acquire();
+            config.conf[name][selectedDemod->getName()]["snapInterval"] = snapInterval;
+            config.release(true);
+            return true;
+        }
+        if (key == "deemphasis") {
+            if (!deempAllowed) { return false; }
+            const std::string k = value.get<std::string>();
+            for (int i = 0; i < deempModes.size(); i++) {
+                if (k != deempKey(deempModes.value(i))) { continue; }
+                setDeemphasisMode(deempModes.value(i));
+                return true;
+            }
+            return false;
+        }
+        if (key == "squelchEnabled") {
+            if (!squelchAllowed) { return false; }
+            setSquelchMode(value.get<bool>() ? squelchType : SQUELCH_MODE_OFF);
+            return true;
+        }
+        if (key == "squelchMode") {
+            if (!squelchAllowed) { return false; }
+            const std::string k = value.get<std::string>();
+            if (!squelchModes.keyExists(k) || k == "off") { return false; }
+            squelchType = squelchModes.value(squelchModes.keyId(k));
+            config.acquire();
+            config.conf[name][selectedDemod->getName()]["squelchType"] = k;
+            config.release(true);
+            if (squelchModes[squelchModeId] != SQUELCH_MODE_OFF) { setSquelchMode(squelchType); }
+            return true;
+        }
+        if (key == "squelchLevel") {
+            if (!squelchAllowed) { return false; }
+            setSquelchLevel(value.get<float>());
+            return true;
+        }
+        if (key == "ctcssTone") {
+            if (!squelchAllowed) { return false; }
+            int id = ctcssIdFromKey(value.get<std::string>());
+            if (id < 0) { return false; }
+            // Upstream only offers the tone in CTCSS mute mode; it is remembered in the other modes too
+            ctcssToneId = id;
+            if (squelchModes[squelchModeId] == SQUELCH_MODE_CTCSS_MUTE) { ctcss.setRequiredTone(ctcssTones[ctcssToneId]); }
+            config.acquire();
+            config.conf[name][selectedDemod->getName()]["ctcssTone"] = ctcssTones.key(ctcssToneId);
+            config.release(true);
+            return true;
+        }
+        if (key == "noiseBlankerEnabled") {
+            if (!nbAllowed) { return false; }
+            setNBEnabled(value.get<bool>());
+            return true;
+        }
+        if (key == "noiseBlankerLevel") {
+            if (!nbAllowed) { return false; }
+            setNBLevel(value.get<float>());
+            return true;
+        }
+        if (key == "ifNoiseReduction") {
+            if (!FMIFNRAllowed) { return false; }
+            setFMIFNREnabled(value.get<bool>());
+            return true;
+        }
+        if (key == "ifNoiseReductionPreset") {
+            if (selectedDemodID != RADIO_DEMOD_NFM) { return false; }  // the menu only offered it in NFM
+            const std::string k = value.get<std::string>();
+            for (int i = 0; i < ifnrPresets.size(); i++) {
+                if (k != ifnrKey(ifnrPresets.value(i))) { continue; }
+                setIFNRPreset(ifnrPresets.value(i));
+                return true;
+            }
+            return false;
+        }
+        if (key == "highPass") {
+            if (!highPassAllowed) { return false; }
+            setHighPass(value.get<bool>());
+            return true;
+        }
+        if (key == "volume") {
+            // Upstream's sidebar volume slider for this stream; mirrored to core setting stream.<name>.volume
+            sigpath::sinkManager.setStreamVolume(name, value.get<float>());
+            return true;
+        }
+        // Demodulator-specific (formerly selectedDemod->showMenu()); false for other modes' settings
+        return selectedDemod->applySetting(key, value);
+    }
+
+    // Replaces the waterfall's onUserChangedBandwidth: a bandwidth edit made in the UI through zeesdr::vfos()
+    void onVfoChanged(const std::string& vfoName) {
+        if (vfoName != name) { return; }
+        std::lock_guard<std::recursive_mutex> lck(radioMtx);
+        if (internalUpdates > 0 || !vfo || !selectedDemod || bandwidthLocked) { return; }
+        std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(name);
+        if (!st || st->bandwidthHz == (double)bandwidth) { return; }
+        InternalUpdate iu(this);
+        setBandwidth(st->bandwidthHz);
+        zeesdr::settings().setFromModule(name, "bandwidth", (int64_t)std::llround(bandwidth));
+    }
+
+    // Callbacks from zeesdr::vfos() and the registry may still be in flight after unsubscribing; the guard makes
+    // a late one do nothing once the module is being destroyed.
+    struct CallbackGuard {
+        std::recursive_mutex mtx;
+        RadioModule* self = NULL;
+    };
+
+    void subscribeCallbacks() {
+        cbGuard = std::make_shared<CallbackGuard>();
+        cbGuard->self = this;
+        std::shared_ptr<CallbackGuard> g = cbGuard;
+        vfoSub = zeesdr::vfos().onChanged.subscribe([g](const std::string& vfoName) {
+            std::lock_guard<std::recursive_mutex> lk(g->mtx);
+            if (g->self) { g->self->onVfoChanged(vfoName); }
+        });
+        // The stream volume can also change through core setting stream.<name>.volume: keep "volume" in step
+        const std::string volKey = "stream." + name + ".volume";
+        valueSub = zeesdr::settings().onValueChanged.subscribe([g, volKey](const std::pair<std::string, std::string>& ok) {
+            if (ok.first != "core" || ok.second != volKey) { return; }
+            std::lock_guard<std::recursive_mutex> lk(g->mtx);
+            if (!g->self) { return; }
+            std::optional<nlohmann::json> v = zeesdr::settings().get("core", volKey);
+            if (v) { zeesdr::settings().setFromModule(g->self->name, "volume", *v); }
+        });
+    }
+
+    void unsubscribeCallbacks() {
+        zeesdr::vfos().onChanged.unsubscribe(vfoSub);
+        zeesdr::settings().onValueChanged.unsubscribe(valueSub);
+        if (cbGuard) {
+            std::lock_guard<std::recursive_mutex> lk(cbGuard->mtx);
+            cbGuard->self = NULL;
+        }
+    }
+
+    // ======================= end ZeeSDR =======================
+
+    demod::Demodulator* instantiateDemod(DemodID id) {
+        demod::Demodulator* demod = createDemod(id);  // ZeeSDR: switch moved to createDemod()
         if (!demod) { return NULL; }
 
         // Default config
@@ -470,6 +957,18 @@ private:
             std::string squelchModeStr = config.conf[name][selectedDemod->getName()]["squelchMode"];
             if (squelchModes.keyExists(squelchModeStr)) {
                 squelchModeId = squelchModes.keyId(squelchModeStr);
+            }
+        }
+        // ZeeSDR: squelchEnabled + squelchMode (the kind) instead of one combo with "Off"; the kind is remembered
+        // while the squelch is off ("squelchType")
+        squelchType = SQUELCH_MODE_POWER;
+        if (squelchModes[squelchModeId] != SQUELCH_MODE_OFF) {
+            squelchType = squelchModes[squelchModeId];
+        }
+        else if (config.conf[name][selectedDemod->getName()].contains("squelchType")) {
+            std::string typeStr = config.conf[name][selectedDemod->getName()]["squelchType"];
+            if (squelchModes.keyExists(typeStr) && typeStr != "off") {
+                squelchType = squelchModes.value(squelchModes.keyId(typeStr));
             }
         }
         if (config.conf[name][selectedDemod->getName()].contains("squelchLevel")) {
@@ -761,14 +1260,13 @@ private:
         config.release(true);
     }
 
-    static void vfoUserChangedBandwidthHandler(double newBw, void* ctx) {
-        RadioModule* _this = (RadioModule*)ctx;
-        _this->setBandwidth(newBw);
-    }
-
     static void sampleRateChangeHandler(float sampleRate, void* ctx) {
         RadioModule* _this = (RadioModule*)ctx;
+        std::lock_guard<std::recursive_mutex> lck(_this->radioMtx);  // ZeeSDR
+        InternalUpdate iu(_this);
         _this->setAudioSampleRate(sampleRate);
+        // ZeeSDR: RAW's bandwidth follows the audio sample rate
+        zeesdr::settings().setFromModule(_this->name, "bandwidth", (int64_t)std::llround(_this->bandwidth));
     }
 
     static void ifChainOutputChangeHandler(dsp::stream<dsp::complex_t>* output, void* ctx) {
@@ -779,6 +1277,8 @@ private:
 
     static void moduleInterfaceHandler(int code, void* in, void* out, void* ctx) {
         RadioModule* _this = (RadioModule*)ctx;
+        std::lock_guard<std::recursive_mutex> lck(_this->radioMtx);  // ZeeSDR
+        InternalUpdate iu(_this);
 
         // If no demod is selected, reject the command
         if (!_this->selectedDemod) { return; }
@@ -808,6 +1308,7 @@ private:
         else if (code == RADIO_IFACE_CMD_SET_SQUELCH_MODE && in && _this->enabled) {
             SquelchMode* _in = (SquelchMode*)in;
             _this->setSquelchMode(*_in);
+            if (*_in != SQUELCH_MODE_OFF) { _this->squelchType = *_in; }  // ZeeSDR
         }
         else if (code == RADIO_IFACE_CMD_GET_SQUELCH_LEVEL && out) {
             float* _out = (float*)out;
@@ -837,12 +1338,15 @@ private:
             return;
         }
 
+        // ZeeSDR: other modules (scanner, frequency manager, rigctl) change settings through this interface
+        _this->publishValues();
+
         // Success
         return;
     }
 
     // Handlers
-    EventHandler<double> onUserChangedBandwidthHandler;
+    // ZeeSDR: onUserChangedBandwidthHandler (waterfall event) replaced by the zeesdr::vfos() subscription
     EventHandler<float> srChangeHandler;
     EventHandler<dsp::stream<dsp::complex_t>*> ifChainOutputChanged;
     EventHandler<dsp::stream<dsp::stereo_t>*> afChainOutputChanged;
@@ -886,6 +1390,7 @@ private:
     float squelchLevel;
     int ctcssToneId = 0;
     bool squelchAllowed = false;
+    SquelchMode squelchType = SQUELCH_MODE_POWER;  // ZeeSDR: kind of squelch used when squelchEnabled
 
     bool highPass = false;
     bool highPassAllowed = false;
@@ -911,4 +1416,10 @@ private:
     const double MAX_SQUELCH = 0.0;
 
     bool enabled = true;
+
+    // ZeeSDR
+    std::recursive_mutex radioMtx;
+    int internalUpdates = 0;  // > 0 while radio code itself changes the VFO (guarded by radioMtx)
+    std::shared_ptr<CallbackGuard> cbGuard;
+    uint64_t vfoSub = 0, valueSub = 0;
 };

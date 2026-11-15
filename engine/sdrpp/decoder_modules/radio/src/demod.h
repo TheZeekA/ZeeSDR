@@ -1,9 +1,15 @@
 #pragma once
 #include <dsp/stream.h>
 #include <dsp/types.h>
-#include <gui/widgets/waterfall.h>
 #include <config.h>
 #include <utils/event.h>
+// ZeeSDR: <gui/widgets/waterfall.h> removed. The VFO reference constants (ImGui::WaterfallVFO::REF_*) are
+// zeesdr::VfoRef::* (same numbers), and settings descriptors replace the ImGui menus.
+#include <json.hpp>
+#include <string>
+#include <vector>
+#include <zeesdr/settings/descriptor.h>
+#include <zeesdr/view/vfo_registry.h>
 
 enum DeemphasisMode {
     DEEMP_MODE_22US,
@@ -37,7 +43,14 @@ namespace demod {
         virtual void init(std::string name, ConfigManager* config, dsp::stream<dsp::complex_t>* input, double bandwidth, double audioSR) = 0;
         virtual void start() = 0;
         virtual void stop() = 0;
-        virtual void showMenu() = 0;
+        // ZeeSDR: showMenu() (ImGui) replaced by settings. describe() lists the demodulator's own settings (keys
+        // local to the radio's owner; the radio adds visibleWhen for the modes that have them), settingValues()
+        // their current values, applySetting() does what the menu did when a control changed (apply + save
+        // config). applySetting returns false for keys the demodulator does not have. The value is already type-
+        // and range-checked against the descriptor.
+        virtual std::vector<zeesdr::SettingDescriptor> describe() { return {}; }
+        virtual nlohmann::json settingValues() { return nlohmann::json::object(); }
+        virtual bool applySetting(const std::string& key, const nlohmann::json& value) { return false; }
         virtual void setBandwidth(double bandwidth) = 0;
         virtual void setInput(dsp::stream<dsp::complex_t>* input) = 0;
         virtual void AFSampRateChanged(double newSR) = 0;
@@ -59,6 +72,72 @@ namespace demod {
         virtual bool getSquelchAllowed() = 0;
         virtual dsp::stream<dsp::stereo_t>* getOutput() = 0;
     };
+
+    // ZeeSDR: descriptors shared by several demodulators (same key, same meaning).
+    namespace settings {
+        inline zeesdr::SettingDescriptor agcAttack(double def) {
+            zeesdr::SettingDescriptor d;
+            d.key = "agcAttack";
+            d.group = "Demodulator";
+            d.label = "AGC attack";
+            d.type = zeesdr::SettingType::Float;
+            d.min = 1.0;
+            d.max = 200.0;
+            d.defaultValue = def;
+            d.tier = zeesdr::Tier::Advanced;
+            d.help = { "How fast the automatic volume control turns the sound down when the signal gets louder.",
+                       "AGC (automatic gain control) keeps the audio at a steady level while signals fade in and out. "
+                       "Each mode remembers its own value.",
+                       "Higher values react faster to sudden loud signals, so they do not blast you; very high values "
+                       "can make the sound pump. Lower values react more slowly.",
+                       "Leave it alone unless loud bursts are too loud (raise it) or the volume jumps around (lower it)." };
+            d.related = { "agcDecay" };
+            return d;
+        }
+
+        inline zeesdr::SettingDescriptor agcDecay(double def) {
+            zeesdr::SettingDescriptor d;
+            d.key = "agcDecay";
+            d.group = "Demodulator";
+            d.label = "AGC decay";
+            d.type = zeesdr::SettingType::Float;
+            d.min = 1.0;
+            d.max = 20.0;
+            d.defaultValue = def;
+            d.tier = zeesdr::Tier::Advanced;
+            d.help = { "How fast the automatic volume control turns the sound back up after the signal gets quieter.",
+                       "Part of the automatic gain control (AGC). Each mode remembers its own value.",
+                       "Higher values bring quiet signals and background noise back up quickly; lower values keep the "
+                       "level steady through short pauses in speech.",
+                       "Lower it if noise rushes up between words; raise it if weak signals stay too quiet after a "
+                       "loud one." };
+            d.related = { "agcAttack" };
+            return d;
+        }
+
+        inline zeesdr::SettingDescriptor lowPass() {
+            zeesdr::SettingDescriptor d;
+            d.key = "lowPass";
+            d.group = "Demodulator";
+            d.label = "Low pass";
+            d.type = zeesdr::SettingType::Bool;
+            d.defaultValue = true;
+            d.tier = zeesdr::Tier::Advanced;
+            d.help = { "Filter out hiss above the range of speech and music.",
+                       "Removes audio frequencies above what the station transmits (about 15 kHz for broadcast FM, "
+                       "less for narrow FM).",
+                       "Sounds less hissy; turning it off can let high-pitched noise through.",
+                       "Leave it on unless you are listening to data signals that need the full audio range." };
+            return d;
+        }
+
+        // Stores a demodulator setting in the radio's config (config[instance][demodulator][key]), as the menus did.
+        inline void save(ConfigManager* config, const std::string& name, const char* demodName, const char* key, const nlohmann::json& value) {
+            config->acquire();
+            config->conf[name][demodName][key] = value;
+            config->release(true);
+        }
+    }
 }
 
 #include "demodulators/wfm.h"

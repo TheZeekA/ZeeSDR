@@ -2,7 +2,7 @@
 #include "../demod.h"
 #include <dsp/demod/broadcast_fm.h>
 #include "../rds_demod.h"
-#include <gui/widgets/symbol_diagram.h>
+// ZeeSDR: <gui/widgets/symbol_diagram.h> removed (RDS constellation display, ImGui)
 #include <fstream>
 #include <rds.h>
 
@@ -14,15 +14,15 @@ namespace demod {
 
     class WFM : public Demodulator {
     public:
-        WFM() : diag(0.5, 4096)  {}
+        WFM() {}
 
-        WFM(std::string name, ConfigManager* config, dsp::stream<dsp::complex_t>* input, double bandwidth, double audioSR) : diag(0.5, 4096) {
+        WFM(std::string name, ConfigManager* config, dsp::stream<dsp::complex_t>* input, double bandwidth, double audioSR) {
             init(name, config, input, bandwidth, audioSR);
         }
 
         ~WFM() {
             stop();
-            gui::waterfall.onFFTRedraw.unbindHandler(&fftRedrawHandler);
+            // ZeeSDR: no waterfall FFT-redraw handler to unbind (the RDS overlay was ImGui)
         }
 
         void init(std::string name, ConfigManager* config, dsp::stream<dsp::complex_t>* input, double bandwidth, double audioSR) {
@@ -33,10 +33,7 @@ namespace demod {
             rdsRegions.define("eu", "Europe", RDS_REGION_EUROPE);
             rdsRegions.define("na", "North America", RDS_REGION_NORTH_AMERICA);
 
-            // Register FFT draw handler
-            fftRedrawHandler.handler = fftRedraw;
-            fftRedrawHandler.ctx = this;
-            gui::waterfall.onFFTRedraw.bindHandler(&fftRedrawHandler);
+            // ZeeSDR: the FFT draw handler (RDS text overlay on the waterfall, ImGui) is not registered
 
             // Default
             std::string rdsRegionStr = "eu";
@@ -81,9 +78,7 @@ namespace demod {
             reshape.init(&rdsDemod.soft, 4096, (1187 / 30) - 4096);
             diagHandler.init(&reshape.out, _diagHandler, this);
 
-            // Init RDS display
-            diag.lines.push_back(-0.8);
-            diag.lines.push_back(0.8);
+            // ZeeSDR: no RDS symbol diagram to initialise (ImGui display)
         }
 
         void start() {
@@ -102,154 +97,137 @@ namespace demod {
             diagHandler.stop();
         }
 
-        void showMenu() {
-            if (ImGui::Checkbox(("Low Pass##_radio_wfm_lowpass_" + name).c_str(), &_lowPass)) {
+        // ZeeSDR: showMenu() -> settings. The checkboxes (Low Pass, Stereo, Decode RDS, RDS Incremental Update,
+        // Advanced RDS Info) and the RDS region combo are settings. The RDS info table and symbol diagram were
+        // displays, not options; they have no headless equivalent yet (the decoder keeps running).
+        std::vector<zeesdr::SettingDescriptor> describe() {
+            using zeesdr::SettingDescriptor;
+            using zeesdr::SettingType;
+            using zeesdr::Tier;
+            std::vector<SettingDescriptor> d;
+            d.push_back(settings::lowPass());
+
+            SettingDescriptor stereo;
+            stereo.key = "stereo";
+            stereo.group = "Demodulator";
+            stereo.label = "Stereo";
+            stereo.type = SettingType::Bool;
+            stereo.defaultValue = false;
+            stereo.tier = Tier::Advanced;
+            stereo.help = { "Play FM broadcasts in stereo (separate left and right channels).",
+                            "Broadcast FM stations send stereo as an extra signal above the normal audio.",
+                            "On: stereo sound when the station sends it. Weak stations get noticeably more hiss in "
+                            "stereo than in mono.",
+                            "Turn it off if a weak station sounds hissy; turn it on for strong music stations." };
+            d.push_back(stereo);
+
+            SettingDescriptor rds;
+            rds.key = "rds";
+            rds.group = "Demodulator";
+            rds.label = "Decode RDS";
+            rds.type = SettingType::Bool;
+            rds.defaultValue = false;
+            rds.tier = Tier::Advanced;
+            rds.help = { "Decode RDS, the station name and text that many FM broadcast stations send.",
+                         "RDS (Radio Data System) is a slow digital signal sent alongside the audio.",
+                         "Adds a little CPU load. The sound is not affected.",
+                         "Turn it on to see station names and song titles from FM broadcast stations." };
+            rds.related = { "rdsIncremental", "rdsAdvanced", "rdsRegion" };
+            d.push_back(rds);
+
+            SettingDescriptor inc;
+            inc.key = "rdsIncremental";
+            inc.group = "Demodulator";
+            inc.label = "RDS incremental update";
+            inc.type = SettingType::Bool;
+            inc.defaultValue = true;
+            inc.tier = Tier::Advanced;
+            inc.visibleWhen = "rds";
+            inc.help = { "Show RDS text piece by piece as it arrives, instead of only complete messages.",
+                         "RDS text arrives a few characters at a time.",
+                         "On: text appears sooner but can be briefly mixed up while it changes. Off: text changes "
+                         "only once a whole message has been received.",
+                         "Turn it off if the station name or text flickers." };
+            inc.related = { "rds" };
+            d.push_back(inc);
+
+            SettingDescriptor adv;
+            adv.key = "rdsAdvanced";  // config key "rdsInfo"
+            adv.group = "Demodulator";
+            adv.label = "Advanced RDS info";
+            adv.type = SettingType::Bool;
+            adv.defaultValue = false;
+            adv.tier = Tier::Advanced;
+            adv.visibleWhen = "rds";
+            adv.help = { "Also decode the extra RDS details: programme code, country, programme type and signal quality.",
+                         "These details are mostly of interest when identifying distant stations.",
+                         "Adds a little CPU load.",
+                         "Turn it on when you want to identify a station; leave it off otherwise." };
+            adv.related = { "rds", "rdsRegion" };
+            d.push_back(adv);
+
+            SettingDescriptor region;
+            region.key = "rdsRegion";
+            region.group = "Demodulator";
+            region.label = "RDS region";
+            region.type = SettingType::Enum;
+            region.options = { { "eu", "Europe", "RDS as used in Europe and most of the world" },
+                               { "na", "North America", "RBDS: North American programme types and call signs" } };
+            region.defaultValue = "eu";
+            region.tier = Tier::Advanced;
+            region.visibleWhen = "rds";
+            region.help = { "Where you are, so RDS codes are shown with the right meaning.",
+                            "North America uses a variant of RDS (RBDS) with different programme type names and "
+                            "station call signs.",
+                            "Changes how programme types and station codes are named; reception is not affected.",
+                            "Set it to North America in the USA, Canada or Mexico; Europe everywhere else." };
+            region.related = { "rds", "rdsAdvanced" };
+            d.push_back(region);
+            return d;
+        }
+
+        nlohmann::json settingValues() {
+            return { { "lowPass", _lowPass }, { "stereo", _stereo }, { "rds", _rds }, { "rdsIncremental", _rdsIncremental },
+                     { "rdsAdvanced", _rdsInfo }, { "rdsRegion", rdsRegions.key(rdsRegionId) } };
+        }
+
+        bool applySetting(const std::string& key, const nlohmann::json& value) {
+            if (key == "lowPass") {
+                _lowPass = value.get<bool>();
                 demod.setLowPass(_lowPass);
-                _config->acquire();
-                _config->conf[name][getName()]["lowPass"] = _lowPass;
-                _config->release(true);
+                settings::save(_config, name, getName(), "lowPass", _lowPass);
+                return true;
             }
-            if (ImGui::Checkbox(("Stereo##_radio_wfm_stereo_" + name).c_str(), &_stereo)) {
-                setStereo(_stereo);
-                _config->acquire();
-                _config->conf[name][getName()]["stereo"] = _stereo;
-                _config->release(true);
+            if (key == "stereo") {
+                setStereo(value.get<bool>());
+                settings::save(_config, name, getName(), "stereo", _stereo);
+                return true;
             }
-            if (ImGui::Checkbox(("Decode RDS##_radio_wfm_rds_" + name).c_str(), &_rds)) {
+            if (key == "rds") {
+                _rds = value.get<bool>();
                 demod.setRDSOut(_rds);
-                _config->acquire();
-                _config->conf[name][getName()]["rds"] = _rds;
-                _config->release(true);
+                settings::save(_config, name, getName(), "rds", _rds);
+                return true;
             }
-
-            // TODO: This might break when the entire radio module is disabled
-            if (_rds) {
-                if (ImGui::Checkbox(("RDS Incremental Update##_radio_wfm_rds_inc_" + name).c_str(), &_rdsIncremental)) {
-                    _config->acquire();
-                    _config->conf[name][getName()]["rdsIncremental"] = _rdsIncremental;
-                    _config->release(true);
-                }
-                if (ImGui::Checkbox(("Advanced RDS Info##_radio_wfm_rds_info_" + name).c_str(), &_rdsInfo)) {
-                    setAdvancedRds(_rdsInfo);
-                    _config->acquire();
-                    _config->conf[name][getName()]["rdsInfo"] = _rdsInfo;
-                    _config->release(true);
-                }
-                ImGui::SameLine();
-                ImGui::FillWidth();
-                if (ImGui::Combo(("##_radio_wfm_rds_region_" + name).c_str(), &rdsRegionId, rdsRegions.txt)) {
-                    rdsRegion = rdsRegions.value(rdsRegionId);
-                    _config->acquire();
-                    _config->conf[name][getName()]["rdsRegion"] = rdsRegions.key(rdsRegionId);
-                    _config->release(true);
-                }
+            if (key == "rdsIncremental") {
+                _rdsIncremental = value.get<bool>();
+                settings::save(_config, name, getName(), "rdsIncremental", _rdsIncremental);
+                return true;
             }
-
-            float menuWidth = ImGui::GetContentRegionAvail().x;
-
-            if (_rds && _rdsInfo) {
-                ImGui::BeginTable(("##radio_wfm_rds_info_tbl_" + name).c_str(), 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders);
-                if (rdsDecode.piCodeValid()) {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("PI Code");
-                    ImGui::TableSetColumnIndex(1);
-                    if (rdsRegion == RDS_REGION_NORTH_AMERICA) {
-                        ImGui::Text("0x%04X (%s)", rdsDecode.getPICode(), rdsDecode.getCallsign().c_str());
-                    }
-                    else {
-                        ImGui::Text("0x%04X", rdsDecode.getPICode());
-                    }
-                    
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("Country Code");
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::Text("%d", rdsDecode.getCountryCode());
-
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("Program Coverage");
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::Text("%s (%d)", rds::AREA_COVERAGE_TO_STR[rdsDecode.getProgramCoverage()], rdsDecode.getProgramCoverage());
-
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("Reference Number");
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::Text("%d", rdsDecode.getProgramRefNumber());
-                }
-                else {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("PI Code");
-                    ImGui::TableSetColumnIndex(1);
-                    if (rdsRegion == RDS_REGION_NORTH_AMERICA) {
-                        ImGui::TextUnformatted("0x---- (----)");
-                    }
-                    else {
-                        ImGui::TextUnformatted("0x----");
-                    }
-                    
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("Country Code");
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::TextUnformatted("--");  // TODO: String
-
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("Program Coverage");
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::TextUnformatted("------- (--)");
-
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("Reference Number");
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::TextUnformatted("--");
-                }
-
-                if (rdsDecode.programTypeValid()) {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("Program Type");
-                    ImGui::TableSetColumnIndex(1);
-                    if (rdsRegion == RDS_REGION_NORTH_AMERICA) {
-                        ImGui::Text("%s (%d)", rds::PROGRAM_TYPE_US_TO_STR[rdsDecode.getProgramType()], rdsDecode.getProgramType());
-                    }
-                    else {
-                        ImGui::Text("%s (%d)", rds::PROGRAM_TYPE_EU_TO_STR[rdsDecode.getProgramType()], rdsDecode.getProgramType());
-                    }
-                }
-                else {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("Program Type");
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::TextUnformatted("------- (--)");  // TODO: String
-                }
-
-                if (rdsDecode.musicValid()) {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("Music");
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::Text("%s", rdsDecode.getMusic() ? "Yes":"No");
-                }
-                else {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("Music");
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::TextUnformatted("---");
-                }
-
-                ImGui::EndTable();
-
-                ImGui::SetNextItemWidth(menuWidth);
-                diag.draw();
+            if (key == "rdsAdvanced") {
+                setAdvancedRds(value.get<bool>());
+                settings::save(_config, name, getName(), "rdsInfo", _rdsInfo);
+                return true;
             }
+            if (key == "rdsRegion") {
+                const std::string k = value.get<std::string>();
+                if (!rdsRegions.keyExists(k)) { return false; }
+                rdsRegionId = rdsRegions.keyId(k);
+                rdsRegion = rdsRegions.value(rdsRegionId);
+                settings::save(_config, name, getName(), "rdsRegion", rdsRegions.key(rdsRegionId));
+                return true;
+            }
+            return false;
         }
 
         void setBandwidth(double bandwidth) {
@@ -272,7 +250,7 @@ namespace demod {
         double getMaxBandwidth() { return getIFSampleRate(); }
         bool getBandwidthLocked() { return false; }
         double getDefaultSnapInterval() { return 100000.0; }
-        int getVFOReference() { return ImGui::WaterfallVFO::REF_CENTER; }
+        int getVFOReference() { return zeesdr::VfoRef::Center; }
         bool getDeempAllowed() { return true; }
         bool getPostProcEnabled() { return true; }
         int getDefaultDeemphasisMode() { return DEEMP_MODE_50US; }
@@ -301,60 +279,17 @@ namespace demod {
         }
 
         static void _diagHandler(float* data, int count, void* ctx) {
-            WFM* _this = (WFM*)ctx;
-            float* buf = _this->diag.acquireBuffer();
-            memcpy(buf, data, count * sizeof(float));
-            _this->diag.releaseBuffer();
+            // ZeeSDR: fed the RDS symbol diagram (ImGui display); nothing consumes the symbols headless yet
         }
 
-        static void fftRedraw(ImGui::WaterFall::FFTRedrawArgs args, void* ctx) {
-            WFM* _this = (WFM*)ctx;
-            if (!_this->_rds) { return; }
-
-            // Generate string depending on RDS mode
-            char buf[256];
-            if (_this->rdsDecode.PSNameValid() && _this->rdsDecode.radioTextValid()) {
-                sprintf(buf, "RDS: %s - %s", _this->rdsDecode.getPSName(_this->_rdsIncremental).c_str(), _this->rdsDecode.getRadioText(_this->_rdsIncremental).c_str());
-            }
-            else if (_this->rdsDecode.PSNameValid()) {
-                sprintf(buf, "RDS: %s", _this->rdsDecode.getPSName(_this->_rdsIncremental).c_str());
-            }
-            else if (_this->rdsDecode.radioTextValid()) {
-                sprintf(buf, "RDS: %s", _this->rdsDecode.getRadioText(_this->_rdsIncremental).c_str());
-            }
-            else {
-                return;
-            }
-
-            // Calculate paddings
-            ImVec2 min = args.min;
-            min.x += 5.0f * style::uiScale;
-            min.y += 5.0f * style::uiScale;
-            ImVec2 tmin = min;
-            tmin.x += 5.0f * style::uiScale;
-            tmin.y += 5.0f * style::uiScale;
-            ImVec2 tmax = ImGui::CalcTextSize(buf);
-            tmax.x += tmin.x;
-            tmax.y += tmin.y;
-            ImVec2 max = tmax;
-            max.x += 5.0f * style::uiScale;
-            max.y += 5.0f * style::uiScale;
-
-            // Draw back drop
-            args.window->DrawList->AddRectFilled(min, max, IM_COL32(0, 0, 0, 128));
-
-            // Draw text
-            args.window->DrawList->AddText(tmin, IM_COL32(255, 255, 0, 255), buf);
-        }
+        // ZeeSDR: fftRedraw() (RDS station name and text drawn on the waterfall, ImGui) removed
 
         dsp::demod::BroadcastFM demod;
         RDSDemod rdsDemod;
         dsp::sink::Handler<uint8_t> hs;
-        EventHandler<ImGui::WaterFall::FFTRedrawArgs> fftRedrawHandler;
 
         dsp::buffer::Reshaper<float> reshape;
         dsp::sink::Handler<float> diagHandler;
-        ImGui::SymbolDiagram diag;
 
         rds::Decoder rdsDecode;
 
