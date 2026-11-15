@@ -4,7 +4,9 @@
 #include <gtest/gtest.h>
 #include <zeesdr/telemetry/signal_meter.h>
 #include <zeesdr/telemetry/telemetry.h>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <mutex>
 #include <string>
@@ -250,4 +252,64 @@ TEST(SignalMeter, RejectsDegenerateInput) {
     EXPECT_FALSE(meter::vfoSignalInfo(fft.data(), 1024, NAN, 0, 10e3, s, n));
     EXPECT_FALSE(meter::vfoSignalInfo(fft.data(), 1024, 1e6, INFINITY, 10e3, s, n));
     EXPECT_FALSE(meter::vfoSignalInfo(fft.data(), 1024, 1e6, 0, NAN, s, n));
+}
+
+// Fix round 1 ruling: a passband entirely outside the band returns false (no bogus reading from the edge bins), even
+// though one side band still overlaps the band.
+TEST(SignalMeter, PassbandOutsideBandReturnsFalse) {
+    std::vector<float> fft(1024, -100.0f);
+    fft[1023] = -40.0f;
+    fft[0] = -40.0f;
+    float s = 1, n = 1;
+    EXPECT_FALSE(meter::vfoSignalInfo(fft.data(), 1024, 1e6, 507e3, 10e3, s, n));   // passband [502, 512] kHz
+    EXPECT_FALSE(meter::vfoSignalInfo(fft.data(), 1024, 1e6, -507e3, 10e3, s, n));  // passband [-512, -502] kHz
+    EXPECT_FALSE(meter::vfoSignalInfo(fft.data(), 1024, 1e6, 505e3, 10e3, s, n));   // lower edge exactly at +span/2
+    EXPECT_EQ(s, 1.0f);
+    EXPECT_EQ(n, 1.0f);
+}
+
+// Fix round 1: when another thread is the active deliverer (here: stuck inside the sink), publishNow() only queues;
+// waitDelivered() returns only once the value has reached the sink.
+TEST(Telemetry, WaitDeliveredWaitsForOtherDeliverer) {
+    std::mutex m;
+    std::condition_variable cv;
+    bool inSink = false, release = false;
+    std::vector<std::string> order;
+    Telemetry t([&](const std::string& o, const std::string&, const json&) {
+        std::unique_lock<std::mutex> lk(m);
+        order.push_back(o);
+        if (o == "blocker") {
+            inSink = true;
+            cv.notify_all();
+            cv.wait_for(lk, 5s, [&] { return release; });
+        }
+    }, std::chrono::steady_clock::now, 100ms, false);
+
+    std::thread deliverer([&] { t.publish("blocker", "k", 1); });
+    {
+        std::unique_lock<std::mutex> lk(m);
+        ASSERT_TRUE(cv.wait_for(lk, 5s, [&] { return inSink; }));
+    }
+    t.publishNow("vfo", "signalDbfs", 1.0);  // queued behind the blocked deliverer, not delivered by this call
+    {
+        std::lock_guard<std::mutex> lk(m);
+        EXPECT_EQ(order, (std::vector<std::string>{"blocker"}));
+    }
+    std::atomic<bool> waited{false};
+    std::thread waiter([&] {
+        t.waitDelivered();
+        waited = true;
+        std::lock_guard<std::mutex> lk(m);
+        order.push_back("after-wait");
+    });
+    std::this_thread::sleep_for(50ms);
+    EXPECT_FALSE(waited.load()) << "waitDelivered returned before the queued value reached the sink";
+    {
+        std::lock_guard<std::mutex> lk(m);
+        release = true;
+    }
+    cv.notify_all();
+    deliverer.join();
+    waiter.join();
+    EXPECT_EQ(order, (std::vector<std::string>{"blocker", "vfo", "after-wait"}));
 }

@@ -17,7 +17,8 @@ namespace zeesdr::meter {
 // Upstream index math is kept (double -> int truncation, integer bins/2), with two fixes (ZeeSDR preflight P7):
 //  - the passband bounds are inclusive indices: they are clamped to [0, bins-1] (upstream clamps to bins and reads
 //    fftLine[bins] when the VFO reaches the upper band edge); the side-band bounds are exclusive and stay in [0, bins];
-//  - no side bins (VFO entirely outside the band, or the band too narrow) returns false; upstream divides by zero.
+//  - no side bins (the band too narrow) returns false; upstream divides by zero;
+// and false when the passband lies entirely outside the band (its lower edge >= +span/2 or upper edge <= -span/2).
 // Also false for a null frame, bins == 0, a non-positive/non-finite span or non-finite VFO geometry. On false the
 // outputs are left untouched.
 inline bool vfoSignalInfo(const float* fftDb, uint32_t bins, double spanHz, double vfoCenterOffsetHz,
@@ -38,6 +39,9 @@ inline bool vfoSignalInfo(const float* fftDb, uint32_t bins, double spanHz, doub
     const double vfoMinFreq = vfoCenterOffsetHz - (vfoBandwidthHz / 2.0);
     const double vfoMaxFreq = vfoCenterOffsetHz + (vfoBandwidthHz / 2.0);
     const double vfoMaxSizeFreq = vfoCenterOffsetHz + vfoBandwidthHz;
+    // Ruling (fix round 1): a passband entirely outside the band cannot be measured; the clamps would otherwise turn
+    // the band edge bins into a bogus passband and side band.
+    if (vfoMinFreq >= spanHz / 2.0 || vfoMaxFreq <= -spanHz / 2.0) { return false; }
     const int vfoMinSideOffset = index(vfoMinSizeFreq, size);  // first left side bin
     const int vfoMinOffset = index(vfoMinFreq, size - 1);      // inclusive
     const int vfoMaxOffset = index(vfoMaxFreq, size - 1);      // inclusive
