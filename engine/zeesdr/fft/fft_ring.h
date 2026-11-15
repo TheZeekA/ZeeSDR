@@ -21,7 +21,8 @@
 // Writer (FftRing::beginWrite/endWrite): store seq = 2n+1 (relaxed) + release fence; write header fields and
 // floats; store seq = 2n+2 (release); store write_seq = n (release).
 // Reader of frame n (FftRing::readFrom does exactly this):
-//   s1 = acquire-load slot.seq; reject unless s1 == 2n+2; reject if bins > max_bins;
+//   locate the slot from a header pointer r; s1 = acquire-load slot.seq; reject unless s1 == 2n+2;
+//   load bins (relaxed); reject if bins == 0 or bins > r->max_bins (the same header r, never another one);
 //   copy header fields and `bins` floats; acquire fence; s2 = relaxed-load slot.seq; reject unless s2 == s1.
 // A rejected read means the frame is not written yet, was overwritten (the writer lapped the reader), or is
 // being written; the reader simply moves on to a newer frame.
@@ -30,8 +31,8 @@
 //
 // Reallocation: when the maximum bin count changes the engine allocates a new ring, bumps `generation` in both
 // the new header and the retired one, and publishes the new header (zse_fft_attach, Task 8). Retired
-// allocations are never freed while the process runs (they are released when the FftRing is destroyed at
-// process exit), so a reader holding an old header pointer never faults; it detects the reallocation by
+// allocations are never freed: the process-wide fftRing() is deliberately leaked, so not even process detach
+// frees them, and a reader holding an old header pointer never faults. It detects the reallocation by
 // seeing `generation` differ from the value it attached with, and re-attaches.
 #pragma once
 #include <stddef.h>
@@ -109,6 +110,9 @@ public:
     // until destruction), generation is bumped in old and new header, then onGenerationChanged(new generation)
     // is emitted. No-op if maxBins equals the current max_bins.
     void resize(uint32_t maxBins);
+    // resize() without the signal: returns the new generation, or 0 if nothing changed. For callers that must
+    // emit onGenerationChanged themselves after releasing their own locks (Engine::setFFTSize).
+    uint32_t reallocate(uint32_t maxBins);
 
     // Starts the next frame and returns where to write its `bins` floats, or nullptr (nothing started) if
     // bins == 0 or bins > max_bins. A non-null result must be followed by endWrite() on the same thread.
@@ -125,7 +129,8 @@ public:
     // Same, from any allocation (e.g. a retired header a reader still holds).
     static bool readFrom(const zse_fft_ring* ring, int64_t seq, std::vector<float>& out, zse_fft_slot_header& hdr);
 
-    // Emitted (outside internal locks) after resize() reallocated; argument is the new generation.
+    // Emitted (outside internal locks) after resize() reallocated, and by the engine after its own reallocate()
+    // calls; argument is the new generation.
     // Task 8 turns this into ZSE_EVT_FFT_RING_CHANGED.
     Signal<uint32_t> onGenerationChanged;
 

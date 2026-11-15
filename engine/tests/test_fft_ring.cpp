@@ -158,6 +158,13 @@ TEST(FftRing, ResizeBumpsGeneration) {
     ring.resize(8192);  // same size: no reallocation
     EXPECT_EQ(ring.header(), cur);
     EXPECT_EQ(generation(cur), gen0 + 1);
+
+    // reallocate(): same reallocation, no signal; returns the new generation (0 when unchanged)
+    notified = 0;
+    EXPECT_EQ(ring.reallocate(8192), 0u);
+    EXPECT_EQ(ring.reallocate(16384), gen0 + 2);
+    EXPECT_EQ(notified, 0u);
+    EXPECT_EQ(ring.header()->max_bins, 16384u);
 }
 
 TEST(FftRing, ConcurrentReaderWriter) {
@@ -184,10 +191,13 @@ TEST(FftRing, ConcurrentReaderWriter) {
         }
     });
 
-    for (int i = 0; i < kFrames; i++) ASSERT_TRUE(writeFrame(ring, kBins, (float)i));
+    // No ASSERT inside the loop: returning early would destroy the joinable reader thread
+    int refused = 0;
+    for (int i = 0; i < kFrames; i++) refused += writeFrame(ring, kBins, (float)i) ? 0 : 1;
     done.store(true, std::memory_order_release);
     reader.join();
 
+    EXPECT_EQ(refused, 0);
     EXPECT_EQ(mixed.load(), 0);
     EXPECT_GT(good.load(), 0);
     EXPECT_EQ(writeSeq(ring.header()), kFrames - 1);
