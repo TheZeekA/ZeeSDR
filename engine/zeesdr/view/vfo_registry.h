@@ -50,6 +50,12 @@ public:
     // Plain assignment and implicit conversion to double still work; use .load() where a template needs a double.
     std::atomic<double> viewCenterHz{0}, viewBandwidthHz{0};
 
+    // Replaces gui::waterfall.centerFrequencyLocked: set by a source whose centre frequency cannot be changed (the
+    // file source: a recording is played at the frequency it was made at). A UI hint only, as upstream: the UI
+    // should not offer to retune the centre (e.g. by dragging the waterfall) while it is set. The engine does not
+    // enforce it; zse_tune still works (the file source ignores the tune).
+    std::atomic<bool> centerFrequencyLocked{false};
+
 private:
     mutable std::mutex mtx_;
     std::vector<VfoState> vfos_;  // insertion order

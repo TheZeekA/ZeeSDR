@@ -8,7 +8,7 @@ include(GoogleTest)
 # Unit tests that do not go through the C ABI. test_engine_init uses the engine directly (its own one init).
 add_executable(zeesdr_tests
     test_smoke.cpp test_signal.cpp test_registry.cpp test_visible_when.cpp test_lint.cpp
-    test_vfo_registry.cpp test_engine_init.cpp test_fft_ring.cpp)
+    test_vfo_registry.cpp test_engine_init.cpp test_fft_ring.cpp test_event_bus.cpp)
 target_link_libraries(zeesdr_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
 if(ZEESDR_REQUIRE_SDR_DEPS)
     target_sources(zeesdr_tests PRIVATE test_deps.cpp)
@@ -29,8 +29,25 @@ add_executable(zeesdr_abi_lifecycle_tests test_engine_abi_lifecycle.cpp)
 target_link_libraries(zeesdr_abi_lifecycle_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
 gtest_discover_tests(zeesdr_abi_lifecycle_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_lifecycle_tests>)
 
+# Synthetic IQ recordings (WAV) for module tests.
+add_library(zeesdr_test_support STATIC support/iq_wav.cpp)
+target_include_directories(zeesdr_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(zeesdr_test_support PUBLIC cxx_std_20)
+
+# Ported SDR++ modules against one live engine per process that loads the real module DLLs from
+# ZEESDR_MODULES_DIR (engine/CMakeLists.txt). The engine loads the modules named in its default config and skips
+# those not built. Kept apart from zeesdr_abi_tests, whose engine deliberately runs without modules.
+add_executable(zeesdr_module_tests test_file_source.cpp)
+target_link_libraries(zeesdr_module_tests PRIVATE zeesdr_core zeesdr_test_support GTest::gtest GTest::gtest_main)
+target_compile_definitions(zeesdr_module_tests PRIVATE ZEESDR_TEST_MODULES_DIR="${ZEESDR_MODULES_DIR}")
+foreach(m IN LISTS ZEESDR_MODULE_TARGETS)
+    add_dependencies(zeesdr_module_tests ${m})
+endforeach()
+gtest_discover_tests(zeesdr_module_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_module_tests>)
+
 if(MSVC)
-    foreach(t zeesdr_tests zeesdr_abi_tests zeesdr_abi_lifecycle_tests)
+    target_compile_options(zeesdr_test_support PRIVATE /utf-8)
+    foreach(t zeesdr_tests zeesdr_abi_tests zeesdr_abi_lifecycle_tests zeesdr_module_tests)
         target_compile_options(${t} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
     endforeach()
 endif()

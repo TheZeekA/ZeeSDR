@@ -96,6 +96,7 @@ ZSE_API zse_status zse_select_source(const char* name);
 /* ZSE_ERR_DEVICE: no source selected, or the source reported a start failure (see zse_last_error). */
 ZSE_API zse_status zse_start(void);
 ZSE_API zse_status zse_stop(void);
+/* ZSE_ERR_REJECTED while the selected source has a fixed centre frequency (the file source). */
 ZSE_API zse_status zse_tune(double hz);
 ZSE_API zse_status zse_list_owners(char* buf, size_t cap, size_t* needed);
 ZSE_API zse_status zse_get_schema(const char* owner, char* buf, size_t cap, size_t* needed);

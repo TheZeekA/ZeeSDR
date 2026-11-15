@@ -7,6 +7,7 @@
 #include <string>
 #include <thread>
 #include <zeesdr/abi/zeesdr_engine.h>
+#include <json.hpp>
 #include <zeesdr/api.h>
 
 namespace zeesdr {
@@ -30,7 +31,12 @@ public:
 
     // Module-facing entry point (e.g. ZSE_EVT_DEVICE_LOST / ZSE_EVT_OVERLOAD from source modules).
     // payloadJson must be a JSON object ("{}" when there is nothing to say).
+    // Never throws (failures are logged and the event dropped). Invalid UTF-8 in owner or payloadJson is replaced by
+    // U+FFFD, so the C callback always receives valid UTF-8.
     void emit(zse_event_type type, const std::string& owner, const std::string& payloadJson);
+    void emit(zse_event_type type, const std::string& owner, const char* payloadJson);
+    // Dumps payload with invalid UTF-8 strings replaced by U+FFFD (nlohmann error_handler_t::replace).
+    void emit(zse_event_type type, const std::string& owner, const nlohmann::json& payload);
 
     void setCallback(zse_event_cb cb, void* user);
     void start();

@@ -53,13 +53,16 @@ public:
     // zeesdr::reportSourceStartFailed(); `error` receives its message. OK (no-op) if already running.
     static int startSource(std::string& error);
     static int stopSource();                            // OK (no-op) if not running
-    static int tune(double hz);                         // ERR_INVALID_ARG unless finite and >= 0
+    // ERR_INVALID_ARG unless finite and >= 0. ERR_CENTER_LOCKED (nothing changes, config not written) while the
+    // selected source has set vfos().centerFrequencyLocked (a recording plays at the frequency it was made at).
+    static int tune(double hz);
 
     enum SourceResult : int {
         ERR_UNKNOWN_SOURCE = -5,
         ERR_SOURCE_RUNNING = -6,
         ERR_NO_SOURCE = -7,
         ERR_SOURCE_FAILED = -8,
+        ERR_CENTER_LOCKED = -9,
     };
 
     // Stops the source, deletes module instances, ends modules, stops the IQ front end and saves the config.

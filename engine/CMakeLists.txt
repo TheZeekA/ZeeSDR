@@ -30,8 +30,8 @@ if(MSVC)
     set(SDRPP_MODULE_COMPILER_FLAGS /EHsc /utf-8)
 endif()
 
-# Phase 0 modules (ported in Tasks 9-12). OFF until ported so the core builds alone.
-option(OPT_BUILD_FILE_SOURCE "Build the File source module" OFF)
+# Phase 0 modules (ported in Tasks 9-12). Each stays OFF until it is ported.
+option(OPT_BUILD_FILE_SOURCE "Build the File source module" ON)
 option(OPT_BUILD_RTL_SDR_SOURCE "Build the RTL-SDR source module" OFF)
 option(OPT_BUILD_RADIO "Build the Radio decoder module" OFF)
 option(OPT_BUILD_AUDIO_SINK "Build the Audio sink module" OFF)
@@ -39,17 +39,42 @@ option(OPT_BUILD_AUDIO_SINK "Build the Audio sink module" OFF)
 enable_testing()
 add_subdirectory(zeesdr)
 
+# Module DLLs go to bin/modules (the engine's modulesDir in tests; SDR++'s "./modules" layout), each with the
+# third-party DLLs it needs copied next to it so LoadLibraryExW(LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) finds them
+# wherever the host executable lives. zeesdr_core.dll is not copied: the host has already loaded it, and a second
+# copy must never be picked up (it owns the process-wide singletons).
+set(ZEESDR_MODULES_DIR "${CMAKE_BINARY_DIR}/bin/modules")
+set(ZEESDR_MODULE_TARGETS "")
+function(zeesdr_module target)
+    set_target_properties(${target} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${ZEESDR_MODULES_DIR}"
+        LIBRARY_OUTPUT_DIRECTORY "${ZEESDR_MODULES_DIR}")
+    # A custom target, not a POST_BUILD step: the module target belongs to the upstream subdirectory.
+    add_custom_target(${target}_dlls ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${ZEESDR_MODULES_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<FILTER:$<TARGET_RUNTIME_DLLS:${target}>,EXCLUDE,zeesdr_core\\.dll$>" "${ZEESDR_MODULES_DIR}"
+        COMMAND_EXPAND_LISTS
+        COMMENT "Copying ${target} dependency DLLs to ${ZEESDR_MODULES_DIR}")
+    add_dependencies(${target}_dlls ${target})
+    set(ZEESDR_MODULE_TARGETS ${ZEESDR_MODULE_TARGETS} ${target} ${target}_dlls PARENT_SCOPE)
+endfunction()
+
 if(OPT_BUILD_FILE_SOURCE)
     add_subdirectory(sdrpp/source_modules/file_source)
+    zeesdr_module(file_source)
 endif()
 if(OPT_BUILD_RTL_SDR_SOURCE)
     add_subdirectory(sdrpp/source_modules/rtl_sdr_source)
+    zeesdr_module(rtl_sdr_source)
 endif()
 if(OPT_BUILD_RADIO)
     add_subdirectory(sdrpp/decoder_modules/radio)
+    zeesdr_module(radio)
 endif()
 if(OPT_BUILD_AUDIO_SINK)
     add_subdirectory(sdrpp/sink_modules/audio_sink)
+    zeesdr_module(audio_sink)
 endif()
 
 add_subdirectory(tests)

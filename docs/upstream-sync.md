@@ -36,7 +36,9 @@ Then update the pinned commit above and resolve conflicts against the table belo
 | `core/src/signal_path/source.cpp` | Remove `#include <server.h>` (pulls in SmGui) and the `core::args["server"]` branch in `selectSource`; always feeds `sigpath::iqFrontEnd`. | Server mode not built this phase (returns in Phase 3). |
 | `core/src/signal_path/iq_frontend.cpp` | Remove `gui/gui.h` include and the `gui::waterfall.setRawFFTSize()` call in `updateFFTPath()`. | Headless core; FFT consumers are wired in Task 7. |
 | `core/src/config.cpp` | `ConfigManager` treats its `std::string` path as UTF-8: `setPath`/`load`/`save` convert through `std::filesystem::path(std::u8string)` (helpers `zsdrPath`/`zsdrUtf8`) instead of the narrow `std::filesystem`/`fstream` overloads. `config.h` unchanged. Known, not fixed: the UTF-8 conversion in `load()`/`save()` can throw (invalid UTF-8 path) while `lock == true` holds the mutex, which then stays locked; upstream's own code has the same hazard for I/O exceptions. | Task 8: non-ASCII config directory (e.g. a non-ASCII Windows user name). The narrow overloads use the ANSI code page, so neither the core config nor any module config under `core::args["root"]` could be written. |
-| `core/src/module.cpp` | `loadModule` converts its UTF-8 `path` to `std::filesystem::path` and loads with `LoadLibraryExW(absolute path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR \| LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` instead of `LoadLibraryA`. | Task 8: non-ASCII modules directory, and a module's dependency DLLs (librtlsdr, libusb) are found next to the module rather than only on PATH / beside the host exe. |
+| `core/src/module.cpp` | `loadModule` converts its UTF-8 `path` to `std::filesystem::path` and loads with `LoadLibraryExW(absolute path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR \| LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` instead of `LoadLibraryA`; the absolute path is `make_preferred()` (backslashes, Task 9). | Task 8: non-ASCII modules directory, and a module's dependency DLLs (librtlsdr, libusb) are found next to the module rather than only on PATH / beside the host exe. |
+| `source_modules/file_source/src/main.cpp` | ImGui menu replaced by settings owner `source.File` (`path` File/simple, `float32` Bool/advanced) with handler `onSettingChanged`; file opening moved from `menuHandler` to `openFile()` (UTF-8 path, checks existence/RIFF header, error kept in `openError`); `start` calls `zeesdr::reportSourceStartFailed` instead of returning silently; `tuner::tune` -> `sigpath::sourceManager.tune`; `gui::waterfall.centerFrequencyLocked` -> `zeesdr::vfos().centerFrequencyLocked`; a mutex guards reader/running/selected (handler and source callbacks may run on different threads); path changes are rejected while playing; `float32` is persisted in `file_source_config.json` too; `_INIT_` repairs missing/wrong-typed config keys. `worker`/`floatWorker`/`getFrequency` unchanged. | Task 9: headless engine, first module port (pattern in `docs/module-porting.md`). |
+| `source_modules/file_source/src/wavreader.h` | Constructor takes `const std::filesystem::path&` instead of `std::string`. | Task 9: the narrow `std::ifstream(path.c_str())` opened non-ASCII paths in the ANSI code page. |
 
 Not modified, but not built by ZeeSDR: `core/src/core.cpp` (`sdrpp_main`, GUI start-up; globals redefined in
 `engine/zeesdr/core_globals.cpp`, config defaults/migration ported to `engine/zeesdr/engine.cpp`),
@@ -64,7 +66,13 @@ defined in `engine/zeesdr/CMakeLists.txt` instead, so `sdrpp_module.cmake` needs
 - When modules are ported: `ImGui::WaterfallVFO::REF_*` constants and `gui::waterfall` view centre/bandwidth have
   no header any more. Map `REF_LOWER/REF_CENTER/REF_UPPER` 1:1 to `zeesdr::VfoRef::Lower/Center/Upper`
   (`engine/zeesdr/view/vfo_registry.h`, same numbers 0/1/2, also used by `VfoState::reference`) and use
-  `zeesdr::vfos().viewCenterHz/viewBandwidthHz` for the view.
+  `zeesdr::vfos().viewCenterHz/viewBandwidthHz` for the view. `gui::waterfall.centerFrequencyLocked` becomes
+  `zeesdr::vfos().centerFrequencyLocked` (Task 9); while it is set `Engine::tune`/`zse_tune` reject
+  (`ZSE_ERR_REJECTED`) and `Engine::init` skips its start-up retune. `tuner::tune(TUNER_MODE_IQ_ONLY, "", f)`
+  becomes `sigpath::sourceManager.tune(f)`.
+- Module build (Task 9): `engine/CMakeLists.txt` adds each module's upstream directory unchanged and calls
+  `zeesdr_module(<target>)`, which puts the DLL in `build/<preset>/bin/modules` and copies its third-party DLLs
+  (not `zeesdr_core.dll`) next to it. How to port a module: `docs/module-porting.md`.
 
 ## Baseline build of unmodified upstream (verification only)
 

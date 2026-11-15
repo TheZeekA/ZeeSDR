@@ -1,17 +1,20 @@
 #define NOMINMAX
-#include <imgui.h>
 #include <utils/flog.h>
 #include <module.h>
-#include <gui/gui.h>
 #include <signal_path/signal_path.h>
 #include <wavreader.h>
 #include <core.h>
-#include <gui/widgets/file_select.h>
+#include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <regex>
-#include <gui/tuner.h>
 #include <algorithm>
 #include <stdexcept>
+// ZeeSDR: the ImGui menu (imgui.h, gui/gui.h, gui/widgets/file_select.h, gui/tuner.h) is replaced by settings
+// descriptors (owner "source.File") and zeesdr::vfos(); see docs/module-porting.md. Worker code is unchanged.
+#include <zeesdr/engine.h>
+#include <zeesdr/settings/registry.h>
+#include <zeesdr/view/vfo_registry.h>
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -25,16 +28,76 @@ SDRPP_MOD_INFO{
 
 ConfigManager config;
 
+namespace {
+    // ZeeSDR: settings owner and descriptors (replace the file selector and the "Float32 Mode" checkbox)
+    const char* const SOURCE_NAME = "File";
+    const char* const OWNER = "source.File";
+
+    std::vector<zeesdr::SettingDescriptor> makeDescriptors() {
+        zeesdr::SettingDescriptor path;
+        path.key = "path";
+        path.group = "Recording";
+        path.label = "Recording file";
+        path.type = zeesdr::SettingType::File;
+        path.defaultValue = "";
+        path.tier = zeesdr::Tier::Simple;
+        path.help = { "A recording of radio signals to play back instead of a live device.",
+                      "Pick a .wav IQ recording, for example one saved by SDR++ or ZeeSDR. The frequency it was "
+                      "recorded at is read from the file name: a name containing 100000000Hz plays as if the radio "
+                      "were tuned to 100 MHz. The sample rate is read from the file itself.",
+                      "The spectrum, waterfall and audio play the recording instead of live signals, starting over "
+                      "when it reaches the end. The centre frequency is fixed to the recording's and cannot be tuned.",
+                      "When you want to replay a recording, or try ZeeSDR without a radio plugged in. Stop playback "
+                      "first: the file cannot be changed while it plays." };
+        path.related = { "float32" };
+
+        zeesdr::SettingDescriptor f32;
+        f32.key = "float32";
+        f32.group = "Recording";
+        f32.label = "32-bit float samples";
+        f32.type = zeesdr::SettingType::Bool;
+        f32.defaultValue = false;
+        f32.tier = zeesdr::Tier::Advanced;
+        f32.help = { "Read the recording as 32-bit decimal (floating-point) samples instead of 16-bit whole numbers.",
+                     "IQ recordings store each sample either as 16-bit integers (the usual format) or as 32-bit "
+                     "floating-point numbers. This must match how the file was saved.",
+                     "If it does not match the file, playback is loud noise instead of signals. A change takes effect "
+                     "the next time playback starts.",
+                     "Turn it on only if a recording plays as pure noise and you know it was saved as 32-bit float." };
+        f32.related = { "path" };
+        return { path, f32 };
+    }
+
+    // Paths in settings and configs are UTF-8 (see docs/upstream-sync.md)
+    std::filesystem::path fromUtf8(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+    std::string toUtf8(const std::filesystem::path& p) {
+        std::u8string s = p.u8string();
+        return std::string(s.begin(), s.end());
+    }
+}
+
 class FileSourceModule : public ModuleManager::Instance {
 public:
-    FileSourceModule(std::string name) : fileSelect("", { "Wav IQ Files (*.wav)", "*.wav", "All Files", "*" }) {
+    FileSourceModule(std::string name) {
         this->name = name;
 
         if (core::args["server"].b()) { return; }
 
         config.acquire();
-        fileSelect.setPath(config.conf["path"], true);
+        std::string path = config.conf["path"];
+        float32Mode = config.conf["float32"].get<bool>();
         config.release();
+
+        // ZeeSDR: settings replace menuHandler. Register, then reflect the persisted values.
+        zeesdr::settings().registerOwner(OWNER, makeDescriptors(), [this](const std::string& key, const json& value) {
+            return onSettingChanged(key, value);
+        });
+        {
+            std::lock_guard<std::mutex> lck(mtx);
+            openFile(path);
+        }
+        zeesdr::settings().setFromModule(OWNER, "path", path);
+        zeesdr::settings().setFromModule(OWNER, "float32", float32Mode.load());
 
         handler.ctx = this;
         handler.selectHandler = menuSelected;
@@ -44,12 +107,20 @@ public:
         handler.stopHandler = stop;
         handler.tuneHandler = tune;
         handler.stream = &stream;
-        sigpath::sourceManager.registerSource("File", &handler);
+        sigpath::sourceManager.registerSource(SOURCE_NAME, &handler);
     }
 
     ~FileSourceModule() {
+        if (core::args["server"].b()) { return; }
         stop(this);
-        sigpath::sourceManager.unregisterSource("File");
+        sigpath::sourceManager.unregisterSource(SOURCE_NAME);
+        zeesdr::settings().unregisterOwner(OWNER);
+        std::lock_guard<std::mutex> lck(mtx);
+        if (reader != NULL) {
+            reader->close();
+            delete reader;
+            reader = NULL;
+        }
     }
 
     void postInit() {}
@@ -69,28 +140,40 @@ public:
 private:
     static void menuSelected(void* ctx) {
         FileSourceModule* _this = (FileSourceModule*)ctx;
-        core::setInputSampleRate(_this->sampleRate);
-        tuner::tune(tuner::TUNER_MODE_IQ_ONLY, "", _this->centerFreq);
+        double sr, freq;
+        {
+            std::lock_guard<std::mutex> lck(_this->mtx);
+            _this->selected = true;
+            sr = _this->sampleRate;
+            freq = _this->centerFreq;
+        }
+        core::setInputSampleRate(sr);
+        sigpath::sourceManager.tune(freq); // ZeeSDR: was tuner::tune(TUNER_MODE_IQ_ONLY, "", ...)
         sigpath::iqFrontEnd.setBuffering(false);
-        gui::waterfall.centerFrequencyLocked = true;
-        //gui::freqSelect.minFreq = _this->centerFreq - (_this->sampleRate/2);
-        //gui::freqSelect.maxFreq = _this->centerFreq + (_this->sampleRate/2);
-        //gui::freqSelect.limitFreq = true;
+        zeesdr::vfos().centerFrequencyLocked = true; // ZeeSDR: was gui::waterfall.centerFrequencyLocked
         flog::info("FileSourceModule '{0}': Menu Select!", _this->name);
     }
 
     static void menuDeselected(void* ctx) {
         FileSourceModule* _this = (FileSourceModule*)ctx;
+        {
+            std::lock_guard<std::mutex> lck(_this->mtx);
+            _this->selected = false;
+        }
         sigpath::iqFrontEnd.setBuffering(true);
-        //gui::freqSelect.limitFreq = false;
-        gui::waterfall.centerFrequencyLocked = false;
+        zeesdr::vfos().centerFrequencyLocked = false; // ZeeSDR: was gui::waterfall.centerFrequencyLocked
         flog::info("FileSourceModule '{0}': Menu Deselect!", _this->name);
     }
 
     static void start(void* ctx) {
         FileSourceModule* _this = (FileSourceModule*)ctx;
+        std::lock_guard<std::mutex> lck(_this->mtx);
         if (_this->running) { return; }
-        if (_this->reader == NULL) { return; }
+        if (_this->reader == NULL) {
+            // ZeeSDR: upstream returned silently; report it so zse_start fails with a message the user can act on
+            zeesdr::reportSourceStartFailed(SOURCE_NAME, _this->openError.empty() ? "No recording chosen. Pick a .wav file in the Recording file setting." : _this->openError);
+            return;
+        }
         _this->running = true;
         _this->workerThread = _this->float32Mode ? std::thread(floatWorker, _this) : std::thread(worker, _this);
         flog::info("FileSourceModule '{0}': Start!", _this->name);
@@ -98,6 +181,7 @@ private:
 
     static void stop(void* ctx) {
         FileSourceModule* _this = (FileSourceModule*)ctx;
+        std::lock_guard<std::mutex> lck(_this->mtx);
         if (!_this->running) { return; }
         if (_this->reader == NULL) { return; }
         _this->stream.stopWriter();
@@ -113,42 +197,81 @@ private:
         flog::info("FileSourceModule '{0}': Tune: {1}!", _this->name, freq);
     }
 
-    static void menuHandler(void* ctx) {
-        FileSourceModule* _this = (FileSourceModule*)ctx;
+    // ZeeSDR: no menu any more (SourceManager::showSelectedMenu is never called headless)
+    static void menuHandler(void* ctx) {}
 
-        if (_this->fileSelect.render("##file_source_" + _this->name)) {
-            if (_this->fileSelect.pathIsValid()) {
-                if (_this->reader != NULL) {
-                    _this->reader->close();
-                    delete _this->reader;
-                }
-                try {
-                    _this->reader = new WavReader(_this->fileSelect.path);
-                    if (_this->reader->getSampleRate() == 0) {
-                        _this->reader->close();
-                        delete _this->reader;
-                        _this->reader = NULL;
-                        throw std::runtime_error("Sample rate may not be zero");
-                    }
-                    _this->sampleRate = _this->reader->getSampleRate();
-                    core::setInputSampleRate(_this->sampleRate);
-                    std::string filename = std::filesystem::path(_this->fileSelect.path).filename().string();
-                    _this->centerFreq = _this->getFrequency(filename);
-                    tuner::tune(tuner::TUNER_MODE_IQ_ONLY, "", _this->centerFreq);
-                    //gui::freqSelect.minFreq = _this->centerFreq - (_this->sampleRate/2);
-                    //gui::freqSelect.maxFreq = _this->centerFreq + (_this->sampleRate/2);
-                    //gui::freqSelect.limitFreq = true;
-                }
-                catch (const std::exception& e) {
-                    flog::error("Error: {}", e.what());
-                }
-                config.acquire();
-                config.conf["path"] = _this->fileSelect.path;
-                config.release(true);
+    // ZeeSDR: settings handler (replaces menuHandler). Runs inside SettingsRegistry::set(); the registry still holds
+    // the old value during the call and stores the new one only if this returns true.
+    bool onSettingChanged(const std::string& key, const json& value) {
+        if (key == "path") {
+            const std::string path = value.get<std::string>();
+            bool apply;
+            double sr, freq;
+            {
+                std::lock_guard<std::mutex> lck(mtx);
+                if (running) { return false; } // the worker is reading the current file
+                openFile(path);
+                apply = selected && reader != NULL;
+                sr = sampleRate;
+                freq = centerFreq;
             }
+            if (apply) {
+                // What upstream's menuHandler did after opening a file. Only while this source is selected, now
+                // that the setting can change at any time.
+                core::setInputSampleRate(sr);
+                sigpath::sourceManager.tune(freq);
+            }
+            config.acquire();
+            config.conf["path"] = path;
+            config.release(true);
+            return true;
         }
+        if (key == "float32") {
+            float32Mode = value.get<bool>(); // used at the next start, as upstream's checkbox
+            config.acquire();
+            config.conf["float32"] = float32Mode.load();
+            config.release(true);
+            return true;
+        }
+        return false;
+    }
 
-        ImGui::Checkbox("Float32 Mode##_file_source", &_this->float32Mode);
+    // ZeeSDR: opens `path` (UTF-8) as the current recording, replacing the previous one (upstream did this in
+    // menuHandler). On failure there is no reader and openError says why; start() reports it. Caller holds mtx and
+    // has checked !running.
+    void openFile(const std::string& path) {
+        if (reader != NULL) {
+            reader->close();
+            delete reader;
+            reader = NULL;
+        }
+        openError.clear();
+        if (path.empty()) { return; }
+        try {
+            const std::filesystem::path fsPath = fromUtf8(path); // throws on invalid UTF-8
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(fsPath, ec)) {
+                throw std::runtime_error("Recording not found: " + path + ". Check that the file still exists, or pick another one.");
+            }
+            reader = new WavReader(fsPath);
+            if (!reader->isValid()) {
+                throw std::runtime_error("This file is not a WAV recording: " + path + ". Pick a .wav IQ recording.");
+            }
+            if (reader->getSampleRate() == 0) {
+                throw std::runtime_error("The recording's sample rate is zero, so it cannot be played: " + path + ". The file may be damaged.");
+            }
+            sampleRate = reader->getSampleRate();
+            centerFreq = getFrequency(toUtf8(fsPath.filename()));
+        }
+        catch (const std::exception& e) {
+            if (reader != NULL) {
+                reader->close();
+                delete reader;
+                reader = NULL;
+            }
+            openError = e.what();
+            flog::error("FileSourceModule '{0}': {1}", name, openError);
+        }
     }
 
     static void worker(void* ctx) {
@@ -189,7 +312,6 @@ private:
         return std::atof(freqStr.substr(0, freqStr.size() - 2).c_str());
     }
 
-    FileSelect fileSelect;
     std::string name;
     dsp::stream<dsp::complex_t> stream;
     SourceManager::SourceHandler handler;
@@ -201,14 +323,28 @@ private:
 
     double centerFreq = 100000000;
 
-    bool float32Mode = false;
+    std::atomic<bool> float32Mode = false; // ZeeSDR: atomic, set by the settings handler on any thread
+
+    // ZeeSDR: guards reader, sampleRate, centerFreq, running, selected and openError between the settings handler,
+    // the source handlers and the destructor, which may now run on different threads. Not held while calling
+    // core::setInputSampleRate or sourceManager.tune (they call back into the source).
+    std::mutex mtx;
+    std::string openError;
+    bool selected = false;
 };
 
 MOD_EXPORT void _INIT_() {
     json def = json({});
     def["path"] = "";
+    def["float32"] = false; // ZeeSDR: persisted too (upstream kept it for the session only)
     config.setPath(core::args["root"].s() + "/file_source_config.json");
     config.load(def);
+    // ZeeSDR: repair missing keys and wrong types (older or hand-edited configs) so the constructor cannot throw
+    config.acquire();
+    if (!config.conf.is_object()) { config.conf = def; }
+    if (!config.conf["path"].is_string()) { config.conf["path"] = ""; }
+    if (!config.conf["float32"].is_boolean()) { config.conf["float32"] = false; }
+    config.release(true);
     config.enableAutoSave();
 }
 
