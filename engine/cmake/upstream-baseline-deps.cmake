@@ -8,6 +8,11 @@ if(NOT ZEESDR_POTHOS_ROOT)
     message(FATAL_ERROR "Set -DZEESDR_POTHOS_ROOT=<PothosSDR install/extract dir>")
 endif()
 
+foreach(_f lib/volk.lib bin/volk.dll lib/rtlsdr.lib bin/rtlsdr.dll include)
+    if(NOT EXISTS "${ZEESDR_POTHOS_ROOT}/${_f}")
+        message(FATAL_ERROR "Missing ${ZEESDR_POTHOS_ROOT}/${_f}; run scripts/fetch-pothos.ps1")
+    endif()
+endforeach()
 if(NOT TARGET volk)
     add_library(volk SHARED IMPORTED GLOBAL)
     set_target_properties(volk PROPERTIES
@@ -26,8 +31,5 @@ if(NOT TARGET rtaudio)
     find_package(RtAudio CONFIG REQUIRED)
     add_library(rtaudio INTERFACE IMPORTED GLOBAL)
     target_link_libraries(rtaudio INTERFACE RtAudio::rtaudio)
-    if(VCPKG_INSTALLED_DIR AND VCPKG_TARGET_TRIPLET)
-        target_include_directories(rtaudio INTERFACE
-            "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include/rtaudio")
-    endif()
 endif()
+
