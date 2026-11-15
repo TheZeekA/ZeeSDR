@@ -122,8 +122,19 @@ void SettingsRegistry::registerOwner(const std::string& owner, std::vector<Setti
 }
 
 void SettingsRegistry::unregisterOwner(const std::string& owner) {
+    std::shared_ptr<std::recursive_mutex> apply;
+    {
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
+        auto it = owners_.find(owner);
+        if (it == owners_.end()) return;
+        apply = it->second.applyMutex;
+    }
+    // Wait for an in-flight handler of this owner (it may capture state the caller is about to destroy). The map
+    // lock is not held while waiting. Recursive, so a handler may unregister its own owner.
+    std::lock_guard<std::recursive_mutex> applyLk(*apply);
     std::lock_guard<std::recursive_mutex> lk(mtx_);
-    owners_.erase(owner);
+    auto it = owners_.find(owner);
+    if (it != owners_.end() && it->second.applyMutex == apply) owners_.erase(it);
 }
 
 void SettingsRegistry::replaceDescriptors(const std::string& owner, std::vector<SettingDescriptor> descs) {
@@ -196,7 +207,7 @@ SetResult SettingsRegistry::set(const std::string& owner, const std::string& key
         {
             std::lock_guard<std::recursive_mutex> lk(mtx_);
             auto it = owners_.find(owner);
-            if (it == owners_.end()) return SetResult::UnknownOwner;
+            if (it == owners_.end() || it->second.applyMutex != apply) return SetResult::UnknownOwner;  // unregistered/replaced while waiting
             const Entry* found = nullptr;
             for (auto& e : it->second.entries)
                 if (e.desc.key == key) { found = &e; break; }

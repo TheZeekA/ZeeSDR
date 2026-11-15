@@ -173,3 +173,36 @@ TEST(AudioSink, DeviceNonePersistsAndPlaysSilently) {
     EXPECT_EQ(zse_stop(), ZSE_OK);
     EXPECT_EQ(currentString("device"), "none");
 }
+
+// The sink is destroyed (provider switch) while set() calls on its owner are in flight: the registry must not run a
+// handler of a destroyed sink.
+TEST(AudioSink, ProviderSwitchDuringSetIsSafe) {
+    REQUIRE_ENGINE();
+    RestoreSink restore;
+    ASSERT_EQ(selectProvider("Audio"), ZSE_OK);
+    std::atomic<bool> stop{false};
+    std::atomic<int> sets{0};
+    std::vector<std::thread> workers;
+    for (int w = 0; w < 3; w++) {
+        workers.emplace_back([&, w] {
+            const char* keys[] = {"device", "refresh", "sampleRate"};
+            const char* vals[] = {"\"none\"", "true", "\"48000\""};
+            int i = w;
+            while (!stop) {
+                zeesdr::settings().set(kOwner, keys[i % 3], nlohmann::json::parse(vals[i % 3]));
+                sets++;
+                i++;
+            }
+        });
+    }
+    for (int i = 0; i < 40; i++) {
+        EXPECT_EQ(selectProvider(i % 2 ? "Audio" : "None"), ZSE_OK) << zse_last_error();
+        std::this_thread::sleep_for(5ms);
+    }
+    stop = true;
+    for (auto& t : workers) t.join();
+    EXPECT_GT(sets.load(), 0);
+    ASSERT_EQ(selectProvider("None"), ZSE_OK);
+    EXPECT_FALSE(zeesdr::settings().hasOwner(kOwner)) << "dangling owner";
+    EXPECT_EQ(zeesdr::settings().set(kOwner, "device", "none"), zeesdr::SetResult::UnknownOwner);
+}

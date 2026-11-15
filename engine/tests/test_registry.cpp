@@ -160,23 +160,70 @@ TEST(SettingsRegistry, ConcurrentSetSameKey_StoredMatchesLastHandler) {
 }
 
 TEST(SettingsRegistry, UnregisterDuringHandler) {
+    // unregisterOwner waits for the in-flight handler; the handler completes; later set() is UnknownOwner.
     SettingsRegistry reg;
     std::promise<void> entered, release;
     auto releaseFut = release.get_future().share();
+    std::atomic<bool> handlerDone{false}, unregistered{false};
     reg.registerOwner("t", {simpleDesc("n", SettingType::Int, 0)},
                       [&](const std::string&, const nlohmann::json&) {
                           entered.set_value();
                           releaseFut.wait();
+                          handlerDone = true;
                           return true;
                       });
-    SetResult result = SetResult::Ok;
+    SetResult result = SetResult::Rejected;
     std::thread t([&] { result = reg.set("t", "n", 1); });
-    entered.get_future().wait();
-    reg.unregisterOwner("t");
+    ASSERT_EQ(entered.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    std::thread u([&] {
+        reg.unregisterOwner("t");
+        unregistered = true;
+        EXPECT_TRUE(handlerDone.load()) << "unregisterOwner returned while the handler was running";
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    EXPECT_FALSE(unregistered.load()) << "unregisterOwner did not wait for the handler";
     release.set_value();
     t.join();
-    EXPECT_EQ(result, SetResult::UnknownOwner);
+    u.join();
+    EXPECT_TRUE(handlerDone.load());
+    EXPECT_TRUE(unregistered.load());
+    EXPECT_EQ(result, SetResult::Ok);  // the in-flight set() completes with its handler
+    EXPECT_EQ(reg.set("t", "n", 2), SetResult::UnknownOwner);
     EXPECT_FALSE(reg.get("t", "n").has_value());
+}
+
+TEST(SettingsRegistry, HandlerMayUnregisterItsOwnOwner) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {simpleDesc("n", SettingType::Int, 0)},
+                      [&](const std::string&, const nlohmann::json&) {
+                          reg.unregisterOwner("t");
+                          return true;
+                      });
+    EXPECT_EQ(reg.set("t", "n", 1), SetResult::UnknownOwner);
+    EXPECT_FALSE(reg.hasOwner("t"));
+}
+
+TEST(SettingsRegistry, SetWaitingWhileUnregisteredDoesNotCallHandler) {
+    SettingsRegistry reg;
+    std::promise<void> entered, release;
+    auto releaseFut = release.get_future().share();
+    std::atomic<int> calls{0};
+    reg.registerOwner("t", {simpleDesc("n", SettingType::Int, 0)},
+                      [&](const std::string&, const nlohmann::json&) {
+                          if (calls++ == 0) { entered.set_value(); releaseFut.wait(); }
+                          return true;
+                      });
+    std::thread a([&] { reg.set("t", "n", 1); });
+    ASSERT_EQ(entered.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    SetResult second = SetResult::Ok;
+    std::thread b([&] { second = reg.set("t", "n", 2); });  // waits on the owner's apply mutex
+    std::thread u([&] { reg.unregisterOwner("t"); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    release.set_value();
+    a.join(); b.join(); u.join();
+    // b either ran before the unregistration (calls==2, Ok) or was cut off (UnknownOwner, handler not called)
+    EXPECT_TRUE(second == SetResult::UnknownOwner ? calls == 1 : (second == SetResult::Ok && calls == 2)) << calls;
+    EXPECT_FALSE(reg.hasOwner("t"));
 }
 
 TEST(SettingsRegistry, ReplaceDescriptors_KeepsValidValueResetsInvalid_FiresSchemaChanged) {
