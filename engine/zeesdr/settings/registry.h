@@ -43,6 +43,8 @@ public:
     void unregisterOwner(const std::string& owner);
     void replaceDescriptors(const std::string& owner, std::vector<SettingDescriptor> descs);  // fires onSchemaChanged
     nlohmann::json schema(const std::string& owner) const;  // {"owner":..,"settings":[...]} incl. current values
+    std::vector<SettingDescriptor> descriptors(const std::string& owner) const;  // empty for an unknown owner
+    bool hasOwner(const std::string& owner) const;
     std::optional<nlohmann::json> get(const std::string& owner, const std::string& key) const;
     SetResult set(const std::string& owner, const std::string& key, const nlohmann::json& value);
     void setFromModule(const std::string& owner, const std::string& key, const nlohmann::json& value);  // no handler call

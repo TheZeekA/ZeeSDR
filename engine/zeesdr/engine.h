@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <filesystem>
+#include <string>
 #include <zeesdr/api.h>
 
 namespace zeesdr {
@@ -35,8 +36,41 @@ public:
     // The ring is never shrunk. Does not write the config. Must not be called from the FFT thread.
     static int setFFTSize(int size);
 
-    // Deletes module instances, ends modules, stops the IQ front end and saves the config. Idempotent.
+    // FFT rate (frames per second, 1..200) and window (0 rectangular, 1 blackman, 2 nuttall, as SDR++'s config
+    // "fftWindow"). Do not write the config. ERR_NOT_RUNNING / ERR_INVALID_ARG.
+    static int setFFTRate(double fps);
+    static int setFFTWindow(int window);
+
+    // ---- Source control (replaces SDR++'s source menu and play button) ----
+    // SDR++'s SourceManager has no "selected source" getter and its start() returns nothing, so the engine tracks
+    // the selection and running state here. selectSource stores conf["source"], tune stores conf["frequency"].
+    // startSource/stopSource emit ZSE_EVT_SOURCE_STARTED / ZSE_EVT_SOURCE_STOPPED (owner = source name).
+    // Callers serialise these calls (the C ABI holds its API mutex); they all return ERR_NOT_RUNNING when the
+    // engine is not running.
+    static int selectSource(const std::string& name);  // ERR_UNKNOWN_SOURCE; ERR_SOURCE_RUNNING while started
+    static std::string selectedSource();                // "" if none
+    // ERR_NO_SOURCE: nothing selected. ERR_SOURCE_FAILED: the source's start handler called
+    // zeesdr::reportSourceStartFailed(); `error` receives its message. OK (no-op) if already running.
+    static int startSource(std::string& error);
+    static int stopSource();                            // OK (no-op) if not running
+    static int tune(double hz);                         // ERR_INVALID_ARG unless finite and >= 0
+
+    enum SourceResult : int {
+        ERR_UNKNOWN_SOURCE = -5,
+        ERR_SOURCE_RUNNING = -6,
+        ERR_NO_SOURCE = -7,
+        ERR_SOURCE_FAILED = -8,
+    };
+
+    // Stops the source, deletes module instances, ends modules, stops the IQ front end and saves the config.
+    // Idempotent.
     static void shutdown();
 };
+
+// Source modules call this from their start handler (SourceManager's startHandler, which runs synchronously inside
+// Engine::startSource) when the device cannot be started -- upstream SDR++ sources just log and return. The engine
+// then reports ERR_SOURCE_FAILED (C ABI: ZSE_ERR_DEVICE, `message` in zse_last_error) and emits no
+// ZSE_EVT_SOURCE_STARTED. Called outside a start, it only logs. `source` is the name the source registered with.
+ZEESDR_API void reportSourceStartFailed(const std::string& source, const std::string& message);
 
 }  // namespace zeesdr
