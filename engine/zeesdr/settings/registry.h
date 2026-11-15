@@ -22,9 +22,11 @@ enum class SetResult { Ok, UnknownOwner, UnknownKey, TypeMismatch, OutOfRange, R
 //    set() calls cannot interleave handler/store order; a handler may call set() on the same owner from its thread.
 //    The registry map lock is never held while the handler runs or while waiting for applyMutex.
 //  - During the handler, get() still returns the OLD value; the value is stored only if the handler returns true.
-//  - onValueChanged is emitted after all locks are released. Handler captured state must outlive unregisterOwner,
-//    because a set() already inside the handler keeps running after the owner is removed; such a set() then returns
-//    UnknownOwner (the new value is not stored). A set() starting after unregisterOwner returns UnknownOwner.
+//  - onValueChanged is emitted after all locks are released.
+//  - unregisterOwner blocks until in-flight handlers of that owner return; never call it while holding a lock that
+//    the owner's handler takes. A handler may unregister its own owner (recursive mutex). The in-flight set() then
+//    returns UnknownOwner (value not stored); a set() that was waiting or starts later also returns UnknownOwner
+//    without calling the handler. So handler-captured state may be destroyed right after unregisterOwner returns.
 //  - setFromModule() represents the module's own authoritative state: it does NOT take applyMutex (module worker
 //    threads must never block on a UI handler), does NOT validate, and does not call the handler. Unknown owner/key
 //    is silently ignored. It stores under the map lock only, then emits onValueChanged.

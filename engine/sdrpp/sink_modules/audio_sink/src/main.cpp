@@ -34,7 +34,8 @@ namespace {
     //   "default"  whatever the system's default output is when playback starts (the default value)
     //   <name>     a specific device: its RtAudio name, made valid UTF-8 (invalid bytes -> U+FFFD) and made
     //              unique ("name (2)") so it can be a registry key and survive a JSON round trip. RtAudio device
-    //              ids are not stable between runs, names are.
+    //              ids are not stable between runs, names are. Limit: two devices with the identical name get
+    //              "name", "name (2)" in enumeration order, so after a re-plug the pair can swap their keys.
     const char* const KEY_NONE = "none";
     const char* const KEY_DEFAULT = "default";
     const unsigned int FALLBACK_RATE = 48000;
@@ -137,8 +138,11 @@ public:
     ~AudioSink() {
         // ZeeSDR: no setting may reach a half-destroyed sink
         zeesdr::settings().unregisterOwner(owner);
-        // Stop the sink
-        stop();
+        // Stop the sink (must not throw out of a destructor)
+        try {
+            stop();
+        }
+        catch (...) {}
     }
 
     // ZeeSDR: only the device enumeration and reselection; publishing the result is up to the callers.
@@ -197,8 +201,13 @@ public:
     void stop() {
         std::lock_guard<std::recursive_mutex> lck(mtx);
         if (!running) { return; }
-        doStop();
-        running = false;
+        running = false;  // ZeeSDR: cleared first, so an error below cannot leave a half-stopped sink "running"
+        try {
+            doStop();
+        }
+        catch (const std::exception& e) {
+            flog::error("AudioSinkModule Error stopping: {}", e.what());
+        }
     }
 
     void selectFirst() {
@@ -216,10 +225,13 @@ public:
         for (int i = 0; i < (int)deviceKeys.size(); i++) {
             if (name != KEY_DEFAULT && deviceKeys[i] == name) {
                 selectById(i);
+                effectiveKey = name;
                 return;
             }
         }
         selectFirst();
+        // The default device is in use: report "default" ("none" only when there is no device at all)
+        if (devId >= 0) { effectiveKey = KEY_DEFAULT; }
     }
 
     void selectById(int id) {
@@ -227,6 +239,7 @@ public:
         if (id < 0 || id >= (int)devList.size()) {
             const bool changed = devId != -1 || sampleRate != FALLBACK_RATE;
             effectiveKey = KEY_NONE;
+            curDeviceKey.clear();
             devId = -1;
             devRtId = 0;
             sampleRate = FALLBACK_RATE;
@@ -239,7 +252,7 @@ public:
         const bool sameDevice = (devId == id && devRtId == rtId);
         devId = id;
         devRtId = rtId;
-        effectiveKey = deviceKeys[id];
+        curDeviceKey = deviceKeys[id];
 
         const unsigned int defaultSr = devList[id].preferredSampleRate ? devList[id].preferredSampleRate : FALLBACK_RATE;
         sampleRates = devList[id].sampleRates;
@@ -248,11 +261,11 @@ public:
         bool created = false;
         config.acquire();
         json& rates = config.conf[_streamName]["devices"];
-        if (!rates.contains(effectiveKey) || !rates[effectiveKey].is_number_integer()) {
+        if (!rates.contains(curDeviceKey) || !rates[curDeviceKey].is_number_integer()) {
             created = true;
-            rates[effectiveKey] = defaultSr;
+            rates[curDeviceKey] = defaultSr;
         }
-        unsigned int wanted = rates[effectiveKey].get<unsigned int>();
+        unsigned int wanted = rates[curDeviceKey].get<unsigned int>();
         config.release(created);
         if (std::find(sampleRates.begin(), sampleRates.end(), wanted) == sampleRates.end()) { wanted = defaultSr; }
 
@@ -276,9 +289,15 @@ public:
             flog::warn("AudioSinkModule Warning: {} ({})", errorText, (int)type);
             break;
         default:
-            throw std::runtime_error(errorText);
+            // ZeeSDR: upstream throws so doStart's catch can report a failed open. Anywhere else (device
+            // listing, stop/close, RtAudio's own threads) a throw would escape through code that does not expect
+            // it, so those errors are only logged.
+            if (throwOnError) { throw std::runtime_error(errorText); }
+            flog::error("AudioSinkModule Error: {} ({})", errorText, (int)type);
+            break;
         }
     }
+    static inline thread_local bool throwOnError = false;
 #endif
 
 private:
@@ -409,7 +428,7 @@ private:
             applyRate();
             if (devId >= 0) {
                 config.acquire();
-                config.conf[_streamName]["devices"][effectiveKey] = sampleRate;
+                config.conf[_streamName]["devices"][curDeviceKey] = sampleRate;
                 config.release(true);
             }
             return true;
@@ -434,6 +453,12 @@ private:
         opts.streamName = _streamName;
 
         // Start the stream
+#if RTAUDIO_VERSION_MAJOR >= 6
+        struct ThrowScope {
+            ThrowScope() { throwOnError = true; }
+            ~ThrowScope() { throwOnError = false; }
+        } throwScope;
+#endif
         try {
             audio->openStream(&parameters, NULL, RTAUDIO_FLOAT32, sampleRate, &bufferFrames, &callback, this, &opts);
             stereoPacker.setSampleCount(bufferFrames);
@@ -449,7 +474,7 @@ private:
             }
             catch (const std::exception&) {}
             zeesdr::events().emit(ZSE_EVT_DEVICE_LOST, owner,
-                                  json{ { "message", "Could not open the audio device \"" + effectiveKey + "\": " + sanitizeUtf8(e.what()) +
+                                  json{ { "message", "Could not open the audio device \"" + curDeviceKey + "\": " + sanitizeUtf8(e.what()) +
                                                          ". Pick another output device, or press Refresh devices. Sound stays off until then." } });
             ns.start();
             return true;
@@ -459,6 +484,8 @@ private:
         return true;
     }
 
+    // ZeeSDR: never throws. A device that vanished can make stopStream/closeStream fail; log it and finish the
+    // teardown so the packers end in the stopped state and running can be cleared by the caller.
     void doStop() {
         ns.stop();
         s2m.stop();
@@ -466,8 +493,20 @@ private:
         stereoPacker.stop();
         monoPacker.out.stopReader();
         stereoPacker.out.stopReader();
-        if (audio && audio->isStreamRunning()) { audio->stopStream(); }
-        if (audio && audio->isStreamOpen()) { audio->closeStream(); }
+        if (audio) {
+            try {
+                if (audio->isStreamRunning()) { audio->stopStream(); }
+            }
+            catch (const std::exception& e) {
+                flog::error("AudioSinkModule Error stopping the audio stream: {}", e.what());
+            }
+            try {
+                if (audio->isStreamOpen()) { audio->closeStream(); }
+            }
+            catch (const std::exception& e) {
+                flog::error("AudioSinkModule Error closing the audio stream: {}", e.what());
+            }
+        }
         monoPacker.out.clearReadStop();
         stereoPacker.out.clearReadStop();
     }
@@ -490,6 +529,7 @@ private:
 
     std::string selectedKey;   // ZeeSDR: what the user chose ("none", "default" or a device key; also in the config)
     std::string effectiveKey = KEY_NONE;  // ZeeSDR: what is in use (the chosen device may be unplugged)
+    std::string curDeviceKey;  // ZeeSDR: key of the device in use (rates are stored per device key); "" for none
     std::string _streamName;
     std::string owner;         // ZeeSDR: settings owner "sink.<stream>.Audio"
     std::recursive_mutex mtx;  // ZeeSDR: settings handler, stream callbacks and destructor run on different threads
