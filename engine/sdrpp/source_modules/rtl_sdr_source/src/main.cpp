@@ -20,6 +20,7 @@
 #include <zeesdr/engine.h>
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/settings/registry.h>
+#include "device_list.h"
 #include "overload_meter.h"
 
 SDRPP_MOD_INFO{
@@ -73,12 +74,7 @@ namespace {
     const std::vector<int> DEFAULT_GAINS = { 0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254,
                                              280, 297, 328, 338, 364, 372, 386, 402, 421, 434, 439, 445, 480, 496 };
 
-    thread_local bool tlSnapWorker = false; // true on the gain snap worker thread (see onSettingChanged "gain")
-
-    struct DevInfo {
-        std::string key;   // setting value: the serial number, or "index:N" when it has none
-        std::string label; // for the user
-    };
+    using DevInfo = zeesdr::RtlDevInfo;
 
     // Everything the settings schema and values are built from, copied under the module mutex.
     struct Snapshot {
@@ -134,9 +130,9 @@ namespace {
         for (int i = 0; i < count; i++) {
             char venBuf[256] = {}, prodBuf[256] = {}, snBuf[256] = {};
             const char* devName = rtlsdr_get_device_name(i);
-            if (rtlsdr_get_device_usb_strings(i, venBuf, prodBuf, snBuf) != 0) {
-                venBuf[0] = prodBuf[0] = snBuf[0] = 0;
-            }
+            // Fails when the dongle cannot be opened, typically because another program holds it
+            const bool identified = rtlsdr_get_device_usb_strings(i, venBuf, prodBuf, snBuf) == 0;
+            if (!identified) { venBuf[0] = prodBuf[0] = snBuf[0] = 0; }
             venBuf[255] = prodBuf[255] = snBuf[255] = 0;
 
             std::string ven = sanitize(venBuf), prod = sanitize(prodBuf), serial = sanitize(snBuf);
@@ -151,7 +147,10 @@ namespace {
                 used.insert(key);
                 label += " #" + std::to_string(i) + " (same serial as another dongle)";
             }
-            devs.push_back({ key, label });
+            if (!identified) {
+                label = "RTL-SDR #" + std::to_string(i) + " (details unreadable: may be in use by another program)";
+            }
+            devs.push_back({ key, label, identified });
         }
         return devs;
     }
@@ -167,7 +166,16 @@ namespace {
         device.group = "Device";
         device.label = "RTL-SDR dongle";
         device.type = SettingType::Enum;
-        for (const auto& d : s.devs) { device.options.push_back({ d.key, d.label, "" }); }
+        bool selectedListed = s.selectedKey.empty();
+        for (const auto& d : s.devs) {
+            device.options.push_back({ d.key, d.label, "" });
+            if (d.key == s.selectedKey) { selectedListed = true; }
+        }
+        if (!selectedListed) {
+            // The chosen dongle is not in the list (unplugged, or held by another program): keep it as an option so
+            // the published value is always one of the options
+            device.options.push_back({ s.selectedKey, s.selectedKey + " (not found: unplugged or in use by another program)", "" });
+        }
         if (device.options.empty()) {
             device.options.push_back({ "", "No RTL-SDR found. Plug one in and use Refresh devices.", "" });
         }
@@ -304,16 +312,14 @@ namespace {
         biasT.type = SettingType::Bool;
         biasT.defaultValue = false;
         biasT.tier = Tier::Advanced;
-        biasT.help = { "Powers an antenna amplifier through the antenna cable. Sends power up the antenna cable "
-                       "- only enable for powered antennas/LNAs.",
+        biasT.help = { "Powers an antenna amplifier through the antenna cable.",
                        "A bias tee puts 4.5 V on the antenna connector so an active antenna or low noise amplifier "
                        "(LNA) can be powered through the same cable. Only dongles with the feature, such as the "
                        "RTL-SDR Blog V3 and V4, support it.",
-                       "Sends power up the antenna cable. Connecting an antenna that does not expect power (a "
-                       "passive antenna with a DC path to ground, or another receiver) can damage it or the dongle. "
-                       "Takes effect immediately.",
-                       "Only enable for powered antennas/LNAs that are designed to take power from the cable. "
-                       "Leave off otherwise." };
+                       "Sends power up the antenna cable — only enable for powered antennas/LNAs. Connecting an "
+                       "antenna that does not expect power (a passive antenna with a DC path to ground, or another "
+                       "receiver) can damage it or the dongle. Takes effect immediately.",
+                       "Only for antennas/LNAs that are designed to take power from the cable. Leave off otherwise." };
 
         SettingDescriptor offset;
         offset.key = "offsetTuning";
@@ -398,11 +404,10 @@ public:
             selectByKeyLocked(want);
             snap = snapshotLocked();
         }
-        snapThread = std::thread(&RTLSDRSourceModule::snapWorker, this);
-        zeesdr::settings().registerOwner(OWNER, makeDescriptors(snap), [this](const std::string& key, const json& value) {
+        zeesdr::settings().registerOwner(OWNER, makeDescriptors(snap), [this](const std::string& key, json& value) {
             return onSettingChanged(key, value);
         });
-        pushValues(snap);
+        pushValues(snap, PUSH_ALL);
 
         sigpath::sourceManager.registerSource(SOURCE_NAME, &handler);
     }
@@ -410,12 +415,6 @@ public:
     ~RTLSDRSourceModule() {
         stop(this);
         sigpath::sourceManager.unregisterSource(SOURCE_NAME);
-        {
-            std::lock_guard<std::mutex> lck(snapMtx);
-            snapStop = true;
-        }
-        snapCv.notify_all();
-        if (snapThread.joinable()) { snapThread.join(); }
         zeesdr::settings().unregisterOwner(OWNER); // not under mtx: waits for in-flight handlers, which take it
     }
 
@@ -452,33 +451,53 @@ private:
         return s;
     }
 
-    // Replaces the registered schema (gain range, device list) and then the values.
-    void publish(const Snapshot& s) {
+    enum { PUSH_DEVICE = 1, PUSH_GAIN = 2, PUSH_REST = 4, PUSH_ALL = 7 };
+
+    // Replaces the registered schema (gain range, device list; current values that stay valid are kept) and then
+    // pushes the values selected by what.
+    void publish(const Snapshot& s, int what) {
         zeesdr::settings().replaceDescriptors(OWNER, makeDescriptors(s));
-        pushValues(s);
+        pushValues(s, what);
     }
 
-    void pushValues(const Snapshot& s) {
+    // The device value is always one of the options (makeDescriptors lists the selected key even when it is missing).
+    void pushValues(const Snapshot& s, int what) {
         auto& reg = zeesdr::settings();
-        reg.setFromModule(OWNER, "device", s.devs.empty() ? std::string() : s.selectedKey);
-        reg.setFromModule(OWNER, "sampleRate", std::to_string((long long)sampleRates[s.srId]));
-        reg.setFromModule(OWNER, "directSampling", DIRECT_VALUES[s.directSampling]);
-        reg.setFromModule(OWNER, "ppm", s.ppm);
-        reg.setFromModule(OWNER, "gainMode", s.tunerAgc ? "auto" : "manual");
-        reg.setFromModule(OWNER, "gain", s.gains[s.gainId] / 10.0);
-        reg.setFromModule(OWNER, "biasT", s.biasT);
-        reg.setFromModule(OWNER, "offsetTuning", s.offsetTuning);
-        reg.setFromModule(OWNER, "rtlAgc", s.rtlAgc);
-        reg.setFromModule(OWNER, "tunerAgc", s.tunerAgc);
+        if (what & PUSH_DEVICE) {
+            reg.setFromModule(OWNER, "device", !s.selectedKey.empty() ? s.selectedKey : (s.devs.empty() ? std::string() : s.devs[0].key));
+        }
+        if (what & PUSH_GAIN) { reg.setFromModule(OWNER, "gain", s.gains[s.gainId] / 10.0); }
+        if (what & PUSH_REST) {
+            reg.setFromModule(OWNER, "sampleRate", std::to_string((long long)sampleRates[s.srId]));
+            reg.setFromModule(OWNER, "directSampling", DIRECT_VALUES[s.directSampling]);
+            reg.setFromModule(OWNER, "ppm", s.ppm);
+            reg.setFromModule(OWNER, "gainMode", s.tunerAgc ? "auto" : "manual");
+            reg.setFromModule(OWNER, "biasT", s.biasT);
+            reg.setFromModule(OWNER, "offsetTuning", s.offsetTuning);
+            reg.setFromModule(OWNER, "rtlAgc", s.rtlAgc);
+            reg.setFromModule(OWNER, "tunerAgc", s.tunerAgc);
+        }
     }
 
-    // Selects the device with this key (or the first one if it is not connected, or none) and loads its settings.
+    // Selects the device with this key (or the first identified one if it is not connected, or none) and loads its
+    // settings. When the key is not listed but a device exists that could not be identified, that is probably the
+    // saved dongle held by another program: keep the saved key and leave the values alone, so the settings of the
+    // saved serial are not replaced by the defaults of "index:N". start() loads them once the dongle can be read.
     void selectByKeyLocked(const std::string& key) {
         int idx = -1;
         for (int i = 0; i < (int)devs.size(); i++) {
             if (devs[i].key == key) { idx = i; break; }
         }
-        if (idx < 0 && !devs.empty()) { idx = 0; }
+        if (idx < 0 && !key.empty() && zeesdr::hasUnidentified(devs)) {
+            selectedKey = key;
+            return;
+        }
+        if (idx < 0) {
+            for (int i = 0; i < (int)devs.size(); i++) {
+                if (devs[i].identified) { idx = i; break; }
+            }
+            if (idx < 0 && !devs.empty()) { idx = 0; }
+        }
         if (idx < 0) {
             // Nothing connected: keep the current values and the default gain table
             selectedKey = "";
@@ -493,6 +512,7 @@ private:
     void selectById(int id) {
         devId = id;
         selectedKey = devs[id].key;
+        loadedKey = selectedKey;
 
         rtlsdr_dev_t* dev = NULL;
         int oret = rtlsdr_open(&dev, id);
@@ -541,7 +561,13 @@ private:
         tunerAgc = true; // ZeeSDR: automatic gain for a device not seen before (upstream: manual at 0 dB, which hears nothing)
         flag("tunerAgc", tunerAgc);
         gainId = nearestGainId(gainList, 300);
-        if (num("gain", v)) { gainId = std::clamp((int)v, 0, (int)gainList.size() - 1); }
+        if (num("gainDb", v)) {
+            gainId = nearestGainId(gainList, (int)std::lround(v * 10.0)); // snapped to this device's table
+        }
+        else if (num("gain", v) && v == std::floor(v)) {
+            // config written by upstream SDR++: "gain" is an index into the gain table
+            gainId = std::clamp((int)v, 0, (int)gainList.size() - 1);
+        }
 
         d["sampleRate"] = sampleRate;
         d["directSampling"] = directSamplingMode;
@@ -550,12 +576,13 @@ private:
         d["offsetTuning"] = offsetTuning;
         d["rtlAgc"] = rtlAgc;
         d["tunerAgc"] = tunerAgc;
-        d["gain"] = gainId;
+        d.erase("gain");
+        d["gainDb"] = gainList[gainId] / 10.0;
         config.release(true);
     }
 
     void saveDeviceConfig(const char* key, const json& value) {
-        if (selectedKey.empty()) { return; }
+        if (selectedKey.empty() || loadedKey != selectedKey) { return; } // the values belong to another device
         config.acquire();
         if (!config.conf["devices"].is_object()) { config.conf["devices"] = json::object(); }
         config.conf["devices"][selectedKey][key] = value;
@@ -575,7 +602,7 @@ private:
 
     // ---- settings handler (replaces menuHandler); runs inside SettingsRegistry::set() ----
 
-    bool onSettingChanged(const std::string& key, const json& value) {
+    bool onSettingChanged(const std::string& key, json& value) {
         if (key == "refresh") { return doRefresh(); }
 
         if (key == "device") {
@@ -599,7 +626,7 @@ private:
             config.acquire();
             config.conf["device"] = newKey;
             config.release(true);
-            publish(snap); // the gain range and the values belong to this device now
+            publish(snap, PUSH_ALL); // the gain range and the values belong to this device now
             if (sel) { core::setInputSampleRate(sr); }
             return true;
         }
@@ -654,7 +681,7 @@ private:
             return true;
         }
 
-        if (key == "gain") { return onGain(value.get<double>()); }
+        if (key == "gain") { return onGain(value); }
 
         if (key == "gainMode" || key == "tunerAgc") {
             const bool agc = (key == "gainMode") ? (value.get<std::string>() == "auto") : value.get<bool>();
@@ -697,50 +724,16 @@ private:
         return false;
     }
 
-    // The tuner only has a few gain steps: apply the nearest one. The registry stores what the caller asked for once
-    // this handler returns, so the snap worker corrects the stored value to the real step afterwards (from another
-    // thread: set() calls on this owner are serialised, so it runs after the store).
-    bool onGain(double db) {
-        bool needSnap = false;
-        uint64_t seq;
-        double snappedDb;
-        {
-            std::lock_guard<std::mutex> lck(mtx);
-            if (tlSnapWorker && snapTicket.load() != gainSeq) { return false; } // the user set another gain meanwhile
-            if (!tlSnapWorker) { gainSeq++; }
-            gainId = nearestGainId(gainList, (int)std::lround(db * 10.0));
-            snappedDb = gainList[gainId] / 10.0;
-            if (running && !tunerAgc) { rtlsdr_set_tuner_gain(openDev, gainList[gainId]); }
-            saveDeviceConfig("gain", gainId);
-            needSnap = !tlSnapWorker && std::fabs(snappedDb - db) > 1e-6;
-            seq = gainSeq;
-        }
-        if (needSnap) {
-            {
-                std::lock_guard<std::mutex> lck(snapMtx);
-                snapPending = true;
-                snapPendingSeq = seq;
-                snapPendingDb = snappedDb;
-            }
-            snapCv.notify_one();
-        }
+    // The tuner only has a few gain steps: apply the nearest one and rewrite value, so the registry stores (and
+    // announces) the step the device really uses.
+    bool onGain(json& value) {
+        const double db = value.get<double>();
+        std::lock_guard<std::mutex> lck(mtx);
+        gainId = nearestGainId(gainList, (int)std::lround(db * 10.0));
+        value = gainList[gainId] / 10.0;
+        if (running && !tunerAgc) { rtlsdr_set_tuner_gain(openDev, gainList[gainId]); }
+        saveDeviceConfig("gainDb", value);
         return true;
-    }
-
-    void snapWorker() {
-        tlSnapWorker = true;
-        std::unique_lock<std::mutex> lk(snapMtx);
-        while (true) {
-            snapCv.wait(lk, [this] { return snapStop || snapPending; });
-            if (snapStop) { return; }
-            snapPending = false;
-            const uint64_t seq = snapPendingSeq;
-            const double db = snapPendingDb;
-            lk.unlock();
-            snapTicket = seq;
-            zeesdr::settings().set(OWNER, "gain", db);
-            lk.lock();
-        }
     }
 
     bool doRefresh() {
@@ -756,7 +749,7 @@ private:
             sel = selected;
             sr = sampleRate;
         }
-        publish(snap);
+        publish(snap, PUSH_ALL);
         if (sel) { core::setInputSampleRate(sr); }
         return true;
     }
@@ -784,24 +777,33 @@ private:
         flog::info("RTLSDRSourceModule '{0}': Menu Deselect!", _this->name);
     }
 
+    struct StartChanges {
+        bool schema = false;    // descriptors must be rebuilt
+        bool device = false;    // device list or selection changed
+        bool gain = false;      // gain table changed
+        bool reloaded = false;  // another device's settings were loaded
+    };
+
     static void start(void* ctx) {
         RTLSDRSourceModule* _this = (RTLSDRSourceModule*)ctx;
         std::string error;
         Snapshot snap;
-        bool republish = false, applyRate = false;
+        StartChanges ch;
+        bool applyRate = false;
         double sr = 0;
         {
             std::lock_guard<std::mutex> lck(_this->mtx);
             if (_this->running) { return; }
-            error = _this->startLocked(republish);
-            if (republish) {
+            error = _this->startLocked(ch);
+            if (ch.schema) {
                 snap = _this->snapshotLocked();
-                applyRate = _this->selected;
+                applyRate = _this->selected && ch.reloaded;
                 sr = _this->sampleRate;
             }
         }
-        if (republish) {
-            _this->publish(snap);
+        if (ch.schema) {
+            // push only what changed: the device list / selection, the gain, or everything after loading another device
+            _this->publish(snap, (ch.device ? PUSH_DEVICE : 0) | (ch.gain ? PUSH_GAIN : 0) | (ch.reloaded ? PUSH_ALL : 0));
             if (applyRate) { core::setInputSampleRate(sr); }
         }
         if (!error.empty()) {
@@ -814,52 +816,46 @@ private:
     }
 
     // Opens and configures the device and starts the worker. Returns "" or the message for the user. Caller holds mtx.
-    // `republish` is set when the device list, selection or gain table changed (the caller updates the registry).
-    std::string startLocked(bool& republish) {
+    // `ch` reports what changed (device list or selection, gain table, another device loaded) so the caller updates the registry.
+    std::string startLocked(StartChanges& ch) {
         // ZeeSDR: the dongle may have been plugged in, or moved to another USB index, since the last scan
         std::vector<DevInfo> found = enumerateDevices();
         auto sameList = [&] {
             if (found.size() != devs.size()) { return false; }
             for (size_t i = 0; i < found.size(); i++) {
-                if (found[i].key != devs[i].key || found[i].label != devs[i].label) { return false; }
+                if (found[i].key != devs[i].key || found[i].label != devs[i].label || found[i].identified != devs[i].identified) { return false; }
             }
             return true;
         };
         if (!sameList()) {
             devs = found;
-            republish = true;
+            ch.schema = ch.device = true;
         }
-        if (devs.empty()) {
-            return "No RTL-SDR found. Plug it in, and if this is the first time, install the WinUSB driver (Zadig).";
-        }
-        if (selectedKey.empty()) {
-            selectByKeyLocked("");
-            republish = true;
-        }
-        else {
-            int idx = -1;
-            for (int i = 0; i < (int)devs.size(); i++) {
-                if (devs[i].key == selectedKey) { idx = i; break; }
-            }
-            if (idx < 0) {
-                return "The selected RTL-SDR (" + selectedKey + ") is not connected. Plug it back in, or choose another one in Device.";
-            }
-            devId = idx;
+        const zeesdr::StartChoice choice = zeesdr::chooseForStart(devs, selectedKey);
+        if (choice.index < 0) { return choice.error; }
+        if (selectedKey != devs[choice.index].key) { ch.device = ch.schema = true; }
+        selectedKey = devs[choice.index].key;
+        devId = choice.index;
+        if (loadedKey != selectedKey) {
+            selectById(devId); // the settings of this dongle have not been loaded yet (it was missing or busy before)
+            ch.reloaded = ch.schema = ch.device = true;
         }
 
         int oret = rtlsdr_open(&openDev, devId);
         if (oret < 0) {
             openDev = NULL;
-            return "Could not open the RTL-SDR (error " + std::to_string(oret) + "). Close other programs that may be using it "
-                   "(SDR#, SDR++, rtl_tcp), unplug and replug it, and if this is the first time, install the WinUSB driver (Zadig).";
+            return "Could not open the RTL-SDR (error " + std::to_string(oret) + "). It may be in use by another program (SDR#, SDR++, rtl_tcp): "
+                   "close it and press Start again. Otherwise unplug and replug it, and if this is the first time, install the WinUSB driver (Zadig).";
         }
 
         // The device's own gain table is the truth
         std::vector<int> gains = queryGains(openDev);
         if (gains != gainList) {
+            const int oldTenths = gainList[gainId];
             gainList = gains;
-            gainId = std::clamp(gainId, 0, (int)gainList.size() - 1);
-            republish = true;
+            gainId = nearestGainId(gainList, oldTenths); // keep the dB value as far as the new table allows
+            saveDeviceConfig("gainDb", gainList[gainId] / 10.0);
+            ch.schema = ch.gain = true;
         }
 
         flog::info("RTL-SDR Sample Rate: {0}", sampleRate);
@@ -996,19 +992,11 @@ private:
     std::mutex mtx;
     std::vector<DevInfo> devs;
     std::string selectedKey;
+    std::string loadedKey; // device whose settings the members above currently hold ("" = defaults only)
     bool selected = false;
     std::atomic<bool> stopping{ false };
     zeesdr::OverloadMeter overload; // owned by the sample worker while running
 
-    // Gain snapping (see onGain)
-    uint64_t gainSeq = 0; // under mtx
-    std::atomic<uint64_t> snapTicket{ 0 };
-    std::thread snapThread;
-    std::mutex snapMtx;
-    std::condition_variable snapCv;
-    bool snapStop = false, snapPending = false;
-    uint64_t snapPendingSeq = 0;
-    double snapPendingDb = 0;
 };
 
 MOD_EXPORT void _INIT_() {

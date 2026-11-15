@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <zeesdr/settings/registry.h>
 #include <atomic>
+#include <cmath>
 #include <future>
 #include <thread>
 
@@ -26,7 +27,7 @@ SettingDescriptor modeDesc() {
 }
 struct Rec { std::vector<std::pair<std::string, nlohmann::json>> calls; bool ret = true; };
 SettingsRegistry::ChangeHandler recorder(Rec& r) {
-    return [&r](const std::string& k, const nlohmann::json& v) { r.calls.emplace_back(k, v); return r.ret; };
+    return [&r](const std::string& k, nlohmann::json& v) { r.calls.emplace_back(k, v); return r.ret; };
 }
 }
 
@@ -122,7 +123,7 @@ SettingDescriptor simpleDesc(const std::string& key, SettingType t, nlohmann::js
 TEST(SettingsRegistry, Reentrancy_HandlerSetsAnotherKey) {
     SettingsRegistry reg;
     reg.registerOwner("t", {simpleDesc("a", SettingType::Int, 0), simpleDesc("b", SettingType::Int, 0)},
-                      [&](const std::string& k, const nlohmann::json& v) {
+                      [&](const std::string& k, nlohmann::json& v) {
                           if (k == "a") reg.set("t", "b", v.get<int>() + 1);
                           return true;
                       });
@@ -138,7 +139,7 @@ TEST(SettingsRegistry, ConcurrentSetSameKey_StoredMatchesLastHandler) {
     std::atomic<int> lastSeen{-1};
     std::atomic<bool> aInside{false};
     reg.registerOwner("t", {simpleDesc("n", SettingType::Int, 0)},
-                      [&](const std::string&, const nlohmann::json& v) {
+                      [&](const std::string&, nlohmann::json& v) {
                           int x = v.get<int>();
                           lastSeen = x;
                           if (x % 2 == 0) {  // slow handler (thread A)
@@ -166,7 +167,7 @@ TEST(SettingsRegistry, UnregisterDuringHandler) {
     auto releaseFut = release.get_future().share();
     std::atomic<bool> handlerDone{false}, unregistered{false};
     reg.registerOwner("t", {simpleDesc("n", SettingType::Int, 0)},
-                      [&](const std::string&, const nlohmann::json&) {
+                      [&](const std::string&, nlohmann::json&) {
                           entered.set_value();
                           releaseFut.wait();
                           handlerDone = true;
@@ -195,7 +196,7 @@ TEST(SettingsRegistry, UnregisterDuringHandler) {
 TEST(SettingsRegistry, HandlerMayUnregisterItsOwnOwner) {
     SettingsRegistry reg;
     reg.registerOwner("t", {simpleDesc("n", SettingType::Int, 0)},
-                      [&](const std::string&, const nlohmann::json&) {
+                      [&](const std::string&, nlohmann::json&) {
                           reg.unregisterOwner("t");
                           return true;
                       });
@@ -209,7 +210,7 @@ TEST(SettingsRegistry, SetWaitingWhileUnregisteredDoesNotCallHandler) {
     auto releaseFut = release.get_future().share();
     std::atomic<int> calls{0};
     reg.registerOwner("t", {simpleDesc("n", SettingType::Int, 0)},
-                      [&](const std::string&, const nlohmann::json&) {
+                      [&](const std::string&, nlohmann::json&) {
                           if (calls++ == 0) { entered.set_value(); releaseFut.wait(); }
                           return true;
                       });
@@ -267,4 +268,28 @@ TEST(SettingsRegistry, PositiveTypeCases) {
     EXPECT_EQ(reg.get("t", "i").value(), 7);
     EXPECT_EQ(reg.get("t", "b").value(), true);
     EXPECT_EQ(reg.get("t", "c").value(), "#1A2b3C");
+}
+
+TEST(SettingsRegistry, CoercedValueIsStoredAndEmitted) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {gainDesc()}, [](const std::string&, nlohmann::json& v) {
+        v = std::round(v.get<double>() * 2) / 2;  // snap to 0.5 steps
+        return true;
+    });
+    std::vector<nlohmann::json> seen;
+    reg.onValueChanged.subscribe([&](const std::pair<std::string, std::string>& kv) { seen.push_back(*reg.get(kv.first, kv.second)); });
+    EXPECT_EQ(reg.set("t", "gain", 20.3), SetResult::Ok);
+    EXPECT_EQ(reg.get("t", "gain").value(), 20.5);
+    ASSERT_EQ(seen.size(), 1u);
+    EXPECT_EQ(seen[0], 20.5);
+}
+
+TEST(SettingsRegistry, InvalidCoercionRejected) {
+    SettingsRegistry reg;
+    reg.registerOwner("t", {gainDesc()}, [](const std::string&, nlohmann::json& v) {
+        v = 500.0;  // outside [0, 49.6]
+        return true;
+    });
+    EXPECT_EQ(reg.set("t", "gain", 10.0), SetResult::Rejected);
+    EXPECT_EQ(reg.get("t", "gain").value(), 30);  // unchanged default
 }

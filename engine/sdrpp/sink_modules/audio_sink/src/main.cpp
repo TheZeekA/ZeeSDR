@@ -129,7 +129,7 @@ public:
             refresh();
             if (devId < 0) { _stream->setSampleRate(sampleRate); }
         }
-        zeesdr::settings().registerOwner(owner, makeDescriptors(), [this](const std::string& key, const json& value) {
+        zeesdr::settings().registerOwner(owner, makeDescriptors(), [this](const std::string& key, json& value) {
             return onSettingChanged(key, value);
         });
         publishValues();

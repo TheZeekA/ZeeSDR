@@ -206,7 +206,7 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
 }
 
 // Registry change handler for owner "core".
-bool onSet(const std::string& key, const nlohmann::json& value) {
+bool onSet(const std::string& key, nlohmann::json& value) {
     if (key.rfind("fft.", 0) == 0) return onFftSet(key, value);
     if (key.rfind(kPrefix, 0) != 0) return false;
     std::string field;
