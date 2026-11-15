@@ -37,12 +37,14 @@ jobs:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
           doNotCache: true
 
-      - name: vcpkg binary cache
-        uses: actions/cache@v4
+      - name: vcpkg binary cache (restore)
+        uses: actions/cache/restore@v4
         with:
           path: .vcpkg-bincache
-          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**') }}
-          restore-keys: vcpkg-bin-${{ runner.os }}-
+          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**') }}-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**') }}-
+            vcpkg-bin-${{ runner.os }}-
 
       - name: Configure
         shell: pwsh
@@ -71,8 +73,24 @@ jobs:
           Copy-Item "$bin/modules" "$out/modules" -Recurse
           Get-ChildItem $out -Recurse | Select-Object -ExpandProperty FullName
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload artifact
+        id: upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
         with:
           name: zeesdr-engine-${{ github.sha }}
           path: stage
+          retention-days: 3
           if-no-files-found: error
+
+      - name: Warn if artifact upload failed
+        if: steps.upload.outcome == 'failure'
+        shell: pwsh
+        run: Write-Host "::warning::artifact upload failed (likely the account Actions storage quota); build and tests passed"
+
+      - name: vcpkg binary cache (save)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .vcpkg-bincache
+          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**') }}-${{ github.run_id }}
