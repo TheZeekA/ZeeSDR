@@ -4,6 +4,8 @@
 #include <thread>
 #include <utils/flog.h>
 #include <zeesdr/events/event_bus.h>
+#include <zeesdr/telemetry/telemetry.h>
+#include <zeesdr/view/vfo_registry.h>
 
 using namespace abitest;
 
@@ -74,4 +76,131 @@ TEST(EngineAbiLog, LogFromInsideEmitPathDoesNotDeadlock) {
     t.join();
     auto dropped = rec.waitFor([](const Recorder::Event& e) { return e.type == ZSE_EVT_EVENTS_DROPPED; }, std::chrono::seconds(60));  // drains 65k queued events
     EXPECT_EQ(dropped.type, ZSE_EVT_EVENTS_DROPPED);
+}
+
+// ---- ZSE_EVT_TELEMETRY / zse_get_telemetry -------------------------------------------------------------------
+
+namespace {
+
+bool isTelemetry(const Recorder::Event& e, const std::string& owner, const std::string& key) {
+    return e.type == ZSE_EVT_TELEMETRY && e.owner == owner && e.payload.value("key", std::string()) == key;
+}
+bool isNullTelemetry(const Recorder::Event& e, const std::string& owner, const std::string& key) {
+    return isTelemetry(e, owner, key) && e.payload.contains("value") && e.payload["value"].is_null();
+}
+
+nlohmann::json getTelemetry(const char* owner) {
+    return fetchJson([owner](char* b, size_t c, size_t* n) { return zse_get_telemetry(owner, b, c, n); });
+}
+
+// A VFO in the engine's registry for the duration of a test.
+struct TestVfo {
+    std::string name;
+    explicit TestVfo(std::string n) : name(std::move(n)) {
+        zeesdr::VfoState v;
+        v.name = name;
+        v.bandwidthHz = 10000;
+        zeesdr::vfos().add(v);
+    }
+    ~TestVfo() { zeesdr::vfos().remove(name); }
+};
+
+}  // namespace
+
+TEST(EngineAbiTelemetry, PublishBecomesEventAndSnapshot) {
+    REQUIRE_ABI_ENGINE();
+    Recorder rec;
+    zeesdr::telemetry().publish("core", "x", 1.5);
+    auto ev = rec.waitFor([](const Recorder::Event& e) { return isTelemetry(e, "core", "x"); });
+    ASSERT_EQ(ev.type, ZSE_EVT_TELEMETRY);
+    EXPECT_EQ(ev.payload, (nlohmann::json{{"owner", "core"}, {"key", "x"}, {"value", 1.5}}));
+    EXPECT_EQ(getTelemetry("core")["x"], nlohmann::json(1.5));
+
+    size_t needed = 0;
+    EXPECT_EQ(zse_get_telemetry("no such owner", nullptr, 0, &needed), ZSE_ERR_NOT_FOUND);
+    EXPECT_NE(std::string(zse_last_error()).find("no such owner"), std::string::npos) << zse_last_error();
+    EXPECT_EQ(zse_get_telemetry(nullptr, nullptr, 0, &needed), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_get_telemetry("\xC0\x80", nullptr, 0, &needed), ZSE_ERR_INVALID_ARG);
+    char buf[8];
+    EXPECT_EQ(zse_get_telemetry("core", buf, sizeof buf, nullptr), ZSE_ERR_INVALID_ARG);
+
+    zeesdr::telemetry().clearOwner("core");
+    EXPECT_EQ(getTelemetry("core"), nlohmann::json::object());  // still a settings owner: {} not NOT_FOUND
+}
+
+TEST(EngineAbiTelemetry, OwnersWithoutTelemetryGiveEmptyObject) {
+    REQUIRE_ABI_ENGINE();
+    TestVfo vfo("TelemetryVfoOnly");
+    EXPECT_EQ(getTelemetry("TelemetryVfoOnly"), nlohmann::json::object());  // a VFO, not a settings owner
+    TestOwner owner("TelemetrySettingsOnly");
+    EXPECT_EQ(getTelemetry("TelemetrySettingsOnly"), nlohmann::json::object());
+    // A telemetry-only owner is found too
+    zeesdr::telemetry().publish("TelemetryOnly", "k", 2);
+    EXPECT_EQ(getTelemetry("TelemetryOnly"), (nlohmann::json{{"k", 2}}));
+    zeesdr::telemetry().clearOwner("TelemetryOnly");
+    size_t needed = 0;
+    EXPECT_EQ(zse_get_telemetry("TelemetryOnly", nullptr, 0, &needed), ZSE_ERR_NOT_FOUND);
+}
+
+// Review focus 5: a stopped source must not leave stale meters behind. Every SOURCE_STOPPED (user stop, device lost)
+// publishes null for signalDbfs/snrDb of every VFO; the snapshot becomes {}.
+TEST(EngineAbiTelemetry, SourceStopNullsVfoMeters) {
+    REQUIRE_ABI_ENGINE();
+    Recorder rec;
+    TestVfo vfo("MeterVfo");
+    FakeSource src("MeterFake");
+    ASSERT_EQ(zse_select_source("MeterFake"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    zeesdr::telemetry().publish("MeterVfo", "signalDbfs", -42.0);
+    zeesdr::telemetry().publish("MeterVfo", "snrDb", 30.0);
+    zeesdr::telemetry().publish("MeterVfo", "other", 7);  // not a meter key: left alone
+    ASSERT_EQ(zse_stop(), ZSE_OK) << zse_last_error();
+
+    for (const char* key : {"signalDbfs", "snrDb"}) {
+        auto ev = rec.waitFor([&](const Recorder::Event& e) { return isNullTelemetry(e, "MeterVfo", key); });
+        EXPECT_EQ(ev.type, ZSE_EVT_TELEMETRY) << "no null for " << key;
+    }
+    EXPECT_EQ(getTelemetry("MeterVfo"), (nlohmann::json{{"other", 7}}));
+    // The nulls are queued before SOURCE_STOPPED
+    auto stopped = rec.waitFor([](const Recorder::Event& e) { return e.type == ZSE_EVT_SOURCE_STOPPED && e.owner == "MeterFake"; });
+    ASSERT_EQ(stopped.type, ZSE_EVT_SOURCE_STOPPED);
+    auto events = rec.snapshot();
+    int nullAt = -1, stopAt = -1;
+    for (int i = 0; i < (int)events.size(); i++) {
+        if (nullAt < 0 && isNullTelemetry(events[i], "MeterVfo", "signalDbfs")) nullAt = i;
+        if (stopAt < 0 && events[i].type == ZSE_EVT_SOURCE_STOPPED && events[i].owner == "MeterFake") stopAt = i;
+    }
+    EXPECT_LT(nullAt, stopAt);
+    zeesdr::telemetry().clearOwner("MeterVfo");
+}
+
+TEST(EngineAbiTelemetry, DeviceLostNullsVfoMeters) {
+    REQUIRE_ABI_ENGINE();
+    Recorder rec;
+    TestVfo vfo("LostMeterVfo");
+    FakeLost src("LostMeterFake");
+    ASSERT_EQ(zse_select_source("LostMeterFake"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    zeesdr::telemetry().publish("LostMeterVfo", "signalDbfs", -42.0);
+    zeesdr::telemetry().publish("LostMeterVfo", "snrDb", 30.0);
+    src.loseNextRun = true;
+    auto ev = rec.waitFor([](const Recorder::Event& e) { return isNullTelemetry(e, "LostMeterVfo", "snrDb"); });
+    EXPECT_EQ(ev.type, ZSE_EVT_TELEMETRY);
+    ev = rec.waitFor([](const Recorder::Event& e) { return isNullTelemetry(e, "LostMeterVfo", "signalDbfs"); });
+    EXPECT_EQ(ev.type, ZSE_EVT_TELEMETRY);
+    EXPECT_EQ(getTelemetry("LostMeterVfo"), nlohmann::json::object());
+}
+
+TEST(EngineAbiTelemetry, VfoRemovalClearsOwner) {
+    REQUIRE_ABI_ENGINE();
+    Recorder rec;
+    {
+        TestVfo vfo("RemovedMeterVfo");
+        zeesdr::telemetry().publish("RemovedMeterVfo", "signalDbfs", -42.0);
+    }
+    auto ev = rec.waitFor([](const Recorder::Event& e) { return isNullTelemetry(e, "RemovedMeterVfo", "signalDbfs"); });
+    EXPECT_EQ(ev.type, ZSE_EVT_TELEMETRY);
+    EXPECT_FALSE(zeesdr::telemetry().hasOwner("RemovedMeterVfo"));
+    size_t needed = 0;
+    EXPECT_EQ(zse_get_telemetry("RemovedMeterVfo", nullptr, 0, &needed), ZSE_ERR_NOT_FOUND);
 }

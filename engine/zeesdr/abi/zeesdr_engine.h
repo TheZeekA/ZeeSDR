@@ -203,6 +203,15 @@ ZSE_API zse_status zse_tune_vfo(const char* vfo, double hz);
 ZSE_API zse_status zse_set_view(double offset_hz, double span_hz);
 /* ABI v2: the effective view window ({0, band} when none is set). ZSE_ERR_INVALID_ARG if a pointer is NULL. */
 ZSE_API zse_status zse_get_view(double* offset_hz, double* span_hz);
+/* ABI v2: latest telemetry of `owner` as a JSON object {"<key>": value, ...} ({} when none yet). Keys whose value is
+ * currently null (unavailable) are left out. ZSE_ERR_NOT_FOUND if owner is neither a settings owner, a VFO nor has
+ * published telemetry. ZSE_EVT_TELEMETRY carries every change (at most 10 per second per key; the last value of a burst
+ * always arrives; a value equal to the previous one is not sent again).
+ * Engine telemetry: every VFO (owner = VFO name) publishes "signalDbfs" (strongest FFT bin in its passband, dBFS) and
+ * "snrDb" (that minus the mean of one bandwidth on either side, dB), rounded to 0.1, at most every 100 ms while a
+ * source runs. Both go null when the source stops (any reason, before ZSE_EVT_SOURCE_STOPPED) and when the VFO
+ * cannot be measured (outside the band); a deleted VFO's telemetry is cleared (null for every key). */
+ZSE_API zse_status zse_get_telemetry(const char* owner, char* buf, size_t cap, size_t* needed);
 
 #ifdef __cplusplus
 }

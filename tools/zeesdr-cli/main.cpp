@@ -213,7 +213,11 @@ const char* eventName(zse_event_type t) {
 // Event numbers are contiguous from 1 (pinned by the ABI), so every type can be enumerated.
 constexpr int kEventCount = ZSE_EVT_MODULES_CHANGED;
 
+// --telemetry: TELEMETRY events are frequent (two per VFO up to 10 times a second), so they are hidden by default.
+std::atomic<bool> g_printTelemetry{false};
+
 void onEvent(zse_event_type type, const char* owner, const char* payload, void*) {
+    if (type == ZSE_EVT_TELEMETRY && !g_printTelemetry.load()) return;
     printLine(std::string("[") + eventName(type) + "] " + (owner ? owner : "") + " " + (payload ? payload : ""));
 }
 
@@ -268,7 +272,7 @@ bool latestPeakDbfs(double& peak, uint32_t& bins) {
 struct Options {
     std::string source, file, mode, configDir, modulesDir;
     bool haveFreq = false, haveBandwidth = false, haveSeconds = false, dumpSchema = false, help = false;
-    bool gainAuto = false, haveGain = false, listEventNames = false;
+    bool gainAuto = false, haveGain = false, listEventNames = false, telemetry = false;
     double freq = 0, bandwidth = 0, gainDb = 0, seconds = 0;
     std::vector<std::string> sets;  // raw "owner.key=json"
 };
@@ -288,8 +292,9 @@ const char* kHelp =
     "                       the last '.', the owner the text before it; if the owner is not a known settings\n"
     "                       owner, the longest known owner that prefixes the text is used instead (so\n"
     "                       core.stream.Radio.sink=\"Audio\" works). The value is JSON: quote strings.\n"
+    "  --telemetry          also print TELEMETRY events (per-VFO signal/SNR meters; hidden by default)\n"
     "  --dump-schema        print the owners and every schema as JSON and exit\n"
-    "  --config DIR         config directory (default %APPDATA%\\ZeeSDR)\n"
+    "  --config DIR        config directory (default %APPDATA%\\ZeeSDR)\n"
     "  --modules DIR        module DLL directory (default <exe dir>\\modules)\n"
     "  --help               this text\n"
     "\n"
@@ -330,6 +335,7 @@ bool parseArgs(int argc, wchar_t** wargv, Options& o) {
         if (f == "--help" || f == "-h") o.help = true;
         else if (f == "--dump-schema") o.dumpSchema = true;
         else if (f == "--list-event-names") o.listEventNames = true;
+        else if (f == "--telemetry") o.telemetry = true;
         else if (f == "--source") { if (!value(o.source)) return bad("missing value after --source"); }
         else if (f == "--file") { if (!value(o.file)) return bad("missing value after --file"); }
         else if (f == "--mode") { if (!value(o.mode)) return bad("missing value after --mode"); }
@@ -500,6 +506,7 @@ int run(const Options& o) {
     std::string cfg = o.configDir.empty() ? defaultConfigDir() : o.configDir;
     std::string mods = o.modulesDir.empty() ? defaultModulesDir() : o.modulesDir;
 
+    g_printTelemetry = o.telemetry;
     if (!o.dumpSchema) zse_set_event_callback(&onEvent, nullptr);  // --dump-schema stdout is pure JSON
     if (zse_init(cfg.c_str(), mods.c_str()) != ZSE_OK) {
         printErr("zeesdr-cli: zse_init failed: " + lastError());

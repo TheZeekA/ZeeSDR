@@ -28,6 +28,9 @@
 #include <zeesdr/log_sink.h>
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
+#include <zeesdr/telemetry/signal_meter.h>
+#include <zeesdr/telemetry/telemetry.h>
+#include <zeesdr/tuning/tuner.h>
 #include <zeesdr/view/vfo_registry.h>
 
 namespace zeesdr {
@@ -64,13 +67,64 @@ dsp::stream<dsp::complex_t> dummyStream;  // IQ front end input until a source i
 // Frame metadata: center_hz = vfos().viewCenterHz (the engine's view centre, which replaces gui::waterfall's
 // centre frequency; kept current by onRetune below), sample_rate = iqFrontEnd.getEffectiveSamplerate() (rate after
 // decimation, i.e. the FFT span; a plain double inside upstream IQFrontEnd, read here as upstream's GUI did).
+// The frame fields after `holding` are FFT-thread-only too: the frame being written (null if beginWrite refused it)
+// and its labels, for the signal meter, which runs in release on the frame just written.
 struct FftFeed {
     std::atomic<uint32_t> bins{0};
     std::atomic<bool> paused{false};
     std::atomic<int> inFlight{0};
     bool holding = false;
+    float* frame = nullptr;
+    uint32_t frameBins = 0;
+    double frameSpanHz = 0;
+    std::chrono::steady_clock::time_point lastMeter{};
 };
 FftFeed fftFeed;
+
+// ---- Per-VFO signal meter (telemetry "signalDbfs" / "snrDb", owner = VFO name) ----
+// The FFT thread measures every VFO on the frame it just wrote, at most every kMeterInterval, and publishes the values
+// rounded to 0.1 (equal values then dedupe in Telemetry). meterMtx is held by the FFT thread for the whole measure +
+// publish step and by every path that nulls or clears VFO meters (clearVfoMeters, the VFO removal handler), so no
+// value can be published after the null that a stop or removal just published. meterActive (guarded by meterMtx) is
+// set by Engine::startSource before the source starts and cleared by clearVfoMeters.
+// Lock order: meterMtx -> VfoRegistry lock (list/get, released before publishing) / Telemetry lock -> EventBus lock.
+// Nothing that holds one of those ever takes meterMtx, and the FFT thread never takes an API lock (engineMtx,
+// apiMutex, sourceMtx, config lock), so the meter cannot block the API and the API never waits on the meter for long.
+constexpr auto kMeterInterval = std::chrono::milliseconds(100);
+constexpr const char* kSignalKey = "signalDbfs";
+constexpr const char* kSnrKey = "snrDb";
+std::mutex meterMtx;
+bool meterActive = false;
+uint64_t vfoMeterSub = 0;  // vfos().onChanged subscription (VFO removal -> clearOwner); 0 = none
+
+double round1(double v) { return std::round(v * 10.0) / 10.0; }
+
+void publishMeters(const float* frame, uint32_t bins, double spanHz) {
+    std::lock_guard<std::mutex> lk(meterMtx);
+    if (!meterActive) { return; }
+    for (const VfoState& v : vfos().list()) {
+        float strength = 0, snr = 0;
+        nlohmann::json s, n;  // null: cannot be measured (outside the band)
+        if (meter::vfoSignalInfo(frame, bins, spanHz, tuning::centerOffsetOf(v), v.bandwidthHz, strength, snr) &&
+            std::isfinite(strength) && std::isfinite(snr)) {
+            s = round1(strength);
+            n = round1(snr);
+        }
+        telemetry().publish(v.name, kSignalKey, std::move(s));
+        telemetry().publish(v.name, kSnrKey, std::move(n));
+    }
+}
+
+// Stops metering and publishes null (unthrottled) for both meter keys of every VFO. Called on every SOURCE_STOPPED
+// (emitSourceStopped, before the event) and after a failed start.
+void clearVfoMeters() {
+    std::lock_guard<std::mutex> lk(meterMtx);
+    meterActive = false;
+    for (const VfoState& v : vfos().list()) {
+        telemetry().publishNow(v.name, kSignalKey, nullptr);
+        telemetry().publishNow(v.name, kSnrKey, nullptr);
+    }
+}
 
 float* acquireFFTBuffer(void* ctx) {
     auto* feed = static_cast<FftFeed*>(ctx);
@@ -81,12 +135,33 @@ float* acquireFFTBuffer(void* ctx) {
     }
     feed->holding = true;
     const double centerHz = vfos().viewCenterHz.load(std::memory_order_relaxed);
-    return fftRing().beginWrite(feed->bins.load(), centerHz, sigpath::iqFrontEnd.getEffectiveSamplerate());
+    feed->frameBins = feed->bins.load();
+    feed->frameSpanHz = sigpath::iqFrontEnd.getEffectiveSamplerate();
+    feed->frame = fftRing().beginWrite(feed->frameBins, centerHz, feed->frameSpanHz);
+    return feed->frame;
 }
 void releaseFFTBuffer(void* ctx) {
     auto* feed = static_cast<FftFeed*>(ctx);
     if (!feed->holding) { return; }  // acquire saw paused
     fftRing().endWrite();            // no-op if beginWrite refused the frame
+    // Meter on the frame just written. Still "in flight": Engine::setFFTSize cannot reallocate the ring meanwhile, and
+    // only this thread writes the slot (again 32 frames later). Retired allocations are never freed anyway.
+    if (feed->frame != nullptr) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - feed->lastMeter >= kMeterInterval) {
+            feed->lastMeter = now;
+            try {
+                publishMeters(feed->frame, feed->frameBins, feed->frameSpanHz);
+            }
+            catch (const std::exception& e) {
+                flog::error("Signal meter failed: {0}", e.what());
+            }
+            catch (...) {
+                flog::error("Signal meter failed");
+            }
+        }
+        feed->frame = nullptr;
+    }
     feed->holding = false;
     feed->inFlight.fetch_sub(1);
 }
@@ -138,7 +213,10 @@ bool startFailed = false;
 std::string startFailMessage;
 
 // Every ZSE_EVT_SOURCE_STOPPED goes through here: {} for a stop, {"reason": reason} otherwise ("lost").
+// The VFO meters are nulled first (P10), so every stop reason (user stop, device lost, unregister, shutdown) clears them
+// and the UI sees the nulls before SOURCE_STOPPED.
 void emitSourceStopped(const std::string& name, const char* reason = nullptr) {
+    clearVfoMeters();
     if (reason != nullptr) {
         events().emit(ZSE_EVT_SOURCE_STOPPED, name, nlohmann::json{{"reason", reason}});
     }
@@ -614,6 +692,17 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     sigpath::sourceManager.onSourceUnregister.bindHandler(&sourceUnregisterHandler);
     centerLockSub = vfos().onCenterLockChanged.subscribe([](const bool&) { detail::emitFrequencyChanged(); });
     detail::bindVfoOffsets();  // before modules create their VFOs
+    // A removed VFO's telemetry is cleared (null for every key). Under meterMtx, so an FFT-thread measurement that listed
+    // the VFO before its removal has published before the clear; get() re-checks that it was not added again since.
+    vfoMeterSub = vfos().onChanged.subscribe([](const std::string& name) {
+        try {
+            std::lock_guard<std::mutex> lk(meterMtx);
+            if (!vfos().get(name)) { telemetry().clearOwner(name); }
+        }
+        catch (const std::exception& e) {
+            flog::error("Clearing telemetry of VFO '{0}' failed: {1}", name, e.what());
+        }
+    });
     const uint32_t ringGen = fftRing().reallocate((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
     fftFeed.bins.store((uint32_t)fftSize, std::memory_order_release);
     sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, &fftFeed);
@@ -703,6 +792,7 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
     }
     engineState = EngineState::Running;
     flog::zeesdrSetSink(&forwardLog);  // before modules load, so their warnings reach the UI
+    telemetry();  // construct the hub (and start its flusher) here rather than on the FFT thread's first frame
 
     const std::filesystem::path absModules = std::filesystem::absolute(modulesDir, ec);
     const std::filesystem::path absConfig = std::filesystem::absolute(configDir, ec);
@@ -818,6 +908,10 @@ int Engine::startSource(std::string& error) {
         startFailed = false;
         startFailMessage.clear();
     }
+    {
+        std::lock_guard<std::mutex> lk(meterMtx);
+        meterActive = true;  // before the start handler: the first frames are metered
+    }
     sigpath::sourceManager.start();  // runs the source's start handler on this thread
     bool failed;
     {
@@ -831,7 +925,10 @@ int Engine::startSource(std::string& error) {
         sourceStarting = false;
         sourceIsRunning = !failed;
     }
-    if (failed) { return ERR_SOURCE_FAILED; }
+    if (failed) {
+        clearVfoMeters();  // no SOURCE_STOPPED for a start that failed; drop anything metered meanwhile
+        return ERR_SOURCE_FAILED;
+    }
     events().emit(ZSE_EVT_SOURCE_STARTED, name, "{}");
     return OK;
 }
@@ -948,7 +1045,12 @@ void Engine::shutdown() {
     vfos().onCenterLockChanged.unsubscribe(centerLockSub);
     centerLockSub = 0;
     detail::unbindVfoOffsets();  // after the instances (and their VFOs) are gone
+    vfos().onChanged.unsubscribe(vfoMeterSub);  // likewise: their removal has cleared their telemetry
+    vfoMeterSub = 0;
     sigpath::iqFrontEnd.stop();
+    // After the FFT thread and every telemetry producer of the engine have stopped: join the flusher (never from
+    // DllMain: the hub is leaked) and emit what is still pending, before zse_shutdown drains the event queue.
+    telemetry().stopFlusher();
 
     core::configManager.disableAutoSave();
     core::configManager.save();

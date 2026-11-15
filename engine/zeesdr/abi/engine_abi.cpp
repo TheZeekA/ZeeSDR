@@ -32,6 +32,7 @@
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
+#include <zeesdr/telemetry/telemetry.h>
 #include <zeesdr/view/vfo_registry.h>
 
 using nlohmann::json;
@@ -616,6 +617,16 @@ zse_status zse_get_view(double* offset_hz, double* span_hz) {
         *offset_hz = v.offsetHz;
         *span_hz = v.spanHz;
         return ok();
+    });
+}
+
+zse_status zse_get_telemetry(const char* owner, char* buf, size_t cap, size_t* needed) {
+    return call("zse_get_telemetry", [&] {
+        if (argBad(owner)) return fail(ZSE_ERR_INVALID_ARG, "zse_get_telemetry: owner must be a UTF-8 string");
+        if (needed == nullptr) return fail(ZSE_ERR_INVALID_ARG, "needed must not be NULL");
+        if (!zeesdr::settings().hasOwner(owner) && !zeesdr::vfos().get(owner) && !zeesdr::telemetry().hasOwner(owner))
+            return fail(ZSE_ERR_NOT_FOUND, "unknown owner " + quoted(owner) + " (no settings, VFO or telemetry)");
+        return writeOut(dumpSafe(zeesdr::telemetry().snapshot(owner)), buf, cap, needed);
     });
 }
 
