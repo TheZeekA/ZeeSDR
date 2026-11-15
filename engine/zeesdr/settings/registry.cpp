@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <zeesdr/settings/registry.h>
+
+#include <cctype>
+#include <cmath>
+
+namespace zeesdr {
+
+namespace {
+
+const char* typeName(SettingType t) {
+    switch (t) {
+        case SettingType::Bool: return "bool";
+        case SettingType::Int: return "int";
+        case SettingType::Float: return "float";
+        case SettingType::Enum: return "enum";
+        case SettingType::Frequency: return "frequency";
+        case SettingType::String: return "string";
+        case SettingType::File: return "file";
+        case SettingType::Action: return "action";
+        case SettingType::Color: return "color";
+    }
+    return "unknown";
+}
+
+bool isIntegral(const nlohmann::json& v) {
+    if (v.is_number_integer()) return true;
+    if (v.is_number_float()) {
+        double d = v.get<double>();
+        return std::isfinite(d) && d == std::floor(d);
+    }
+    return false;
+}
+
+bool isHexColor(const std::string& s) {
+    if (s.size() != 7 || s[0] != '#') return false;
+    for (size_t i = 1; i < 7; i++)
+        if (!std::isxdigit(static_cast<unsigned char>(s[i]))) return false;
+    return true;
+}
+
+// Returns Ok, TypeMismatch or OutOfRange.
+SetResult validate(const SettingDescriptor& d, const nlohmann::json& v) {
+    switch (d.type) {
+        case SettingType::Bool:
+            return v.is_boolean() ? SetResult::Ok : SetResult::TypeMismatch;
+        case SettingType::Int:
+        case SettingType::Frequency:
+        case SettingType::Float: {
+            if (!v.is_number()) return SetResult::TypeMismatch;
+            if (d.type != SettingType::Float && !isIntegral(v)) return SetResult::TypeMismatch;
+            double x = v.get<double>();
+            if (!std::isfinite(x)) return SetResult::OutOfRange;
+            if (d.min != d.max && (x < d.min || x > d.max)) return SetResult::OutOfRange;
+            return SetResult::Ok;
+        }
+        case SettingType::Enum: {
+            if (!v.is_string()) return SetResult::TypeMismatch;
+            for (auto& o : d.options)
+                if (o.value == v.get<std::string>()) return SetResult::Ok;
+            return SetResult::OutOfRange;
+        }
+        case SettingType::String:
+        case SettingType::File:
+            return v.is_string() ? SetResult::Ok : SetResult::TypeMismatch;
+        case SettingType::Color:
+            if (!v.is_string()) return SetResult::TypeMismatch;
+            return isHexColor(v.get<std::string>()) ? SetResult::Ok : SetResult::OutOfRange;
+        case SettingType::Action:
+            return SetResult::Ok;
+    }
+    return SetResult::TypeMismatch;
+}
+
+nlohmann::json describe(const SettingDescriptor& d, const nlohmann::json& value) {
+    nlohmann::json o;
+    o["key"] = d.key;
+    o["group"] = d.group;
+    o["label"] = d.label;
+    o["unit"] = d.unit;
+    o["type"] = typeName(d.type);
+    o["min"] = d.min;
+    o["max"] = d.max;
+    o["step"] = d.step;
+    nlohmann::json opts = nlohmann::json::array();
+    for (auto& e : d.options) opts.push_back({{"value", e.value}, {"label", e.label}, {"help", e.help}});
+    o["options"] = opts;
+    o["default"] = d.defaultValue;
+    o["value"] = value;
+    o["tier"] = d.tier == Tier::Simple ? "simple" : "advanced";
+    o["visibleWhen"] = d.visibleWhen;
+    o["help"] = {{"short", d.help.shortText},
+                 {"detail", d.help.detail},
+                 {"effect", d.help.effect},
+                 {"whenToChange", d.help.whenToChange}};
+    o["related"] = d.related;
+    return o;
+}
+
+}  // namespace
+
+void SettingsRegistry::registerOwner(const std::string& owner, std::vector<SettingDescriptor> descs,
+                                     ChangeHandler onChange) {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    Owner o;
+    o.handler = std::move(onChange);
+    for (auto& d : descs) {
+        nlohmann::json def = d.defaultValue;
+        o.entries.push_back({std::move(d), std::move(def)});
+    }
+    owners_[owner] = std::move(o);
+}
+
+void SettingsRegistry::unregisterOwner(const std::string& owner) {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    owners_.erase(owner);
+}
+
+void SettingsRegistry::replaceDescriptors(const std::string& owner, std::vector<SettingDescriptor> descs) {
+    {
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
+        auto it = owners_.find(owner);
+        if (it == owners_.end()) return;
+        std::vector<Entry> fresh;
+        for (auto& d : descs) {
+            nlohmann::json val = d.defaultValue;
+            for (auto& old : it->second.entries) {  // keep current value if still valid
+                if (old.desc.key == d.key && validate(d, old.value) == SetResult::Ok) {
+                    val = old.value;
+                    break;
+                }
+            }
+            fresh.push_back({std::move(d), std::move(val)});
+        }
+        it->second.entries = std::move(fresh);
+    }
+    onSchemaChanged.emit(owner);
+}
+
+nlohmann::json SettingsRegistry::schema(const std::string& owner) const {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    nlohmann::json out;
+    out["owner"] = owner;
+    out["settings"] = nlohmann::json::array();
+    auto it = owners_.find(owner);
+    if (it == owners_.end()) return out;
+    for (auto& e : it->second.entries) out["settings"].push_back(describe(e.desc, e.value));
+    return out;
+}
+
+std::optional<nlohmann::json> SettingsRegistry::get(const std::string& owner, const std::string& key) const {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    auto it = owners_.find(owner);
+    if (it == owners_.end()) return std::nullopt;
+    for (auto& e : it->second.entries)
+        if (e.desc.key == key) return e.value;
+    return std::nullopt;
+}
+
+SetResult SettingsRegistry::set(const std::string& owner, const std::string& key, const nlohmann::json& value) {
+    ChangeHandler handler;
+    {
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
+        auto it = owners_.find(owner);
+        if (it == owners_.end()) return SetResult::UnknownOwner;
+        const Entry* found = nullptr;
+        for (auto& e : it->second.entries)
+            if (e.desc.key == key) { found = &e; break; }
+        if (!found) return SetResult::UnknownKey;
+        SetResult v = validate(found->desc, value);
+        if (v != SetResult::Ok) return v;
+        handler = it->second.handler;
+    }
+    // Handler runs without the lock held.
+    if (handler && !handler(key, value)) return SetResult::Rejected;
+    {
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
+        auto it = owners_.find(owner);
+        if (it == owners_.end()) return SetResult::UnknownOwner;
+        bool stored = false;
+        for (auto& e : it->second.entries)
+            if (e.desc.key == key) { e.value = value; stored = true; break; }
+        if (!stored) return SetResult::UnknownKey;
+    }
+    onValueChanged.emit({owner, key});
+    return SetResult::Ok;
+}
+
+void SettingsRegistry::setFromModule(const std::string& owner, const std::string& key, const nlohmann::json& value) {
+    {
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
+        auto it = owners_.find(owner);
+        if (it == owners_.end()) return;
+        bool stored = false;
+        for (auto& e : it->second.entries)
+            if (e.desc.key == key) { e.value = value; stored = true; break; }
+        if (!stored) return;
+    }
+    onValueChanged.emit({owner, key});
+}
+
+std::vector<std::string> SettingsRegistry::owners() const {
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
+    std::vector<std::string> out;
+    for (auto& [name, o] : owners_) out.push_back(name);
+    return out;
+}
+
+SettingsRegistry& settings() {
+    static SettingsRegistry instance;
+    return instance;
+}
+
+}  // namespace zeesdr
