@@ -124,6 +124,32 @@ TEST(Lint, DefaultOutOfRange) {
     EXPECT_TRUE(lintOwner("m", {d}).empty());
 }
 
+TEST(Lint, IntDefaultOutOfRange) {
+    auto d = good("n");
+    d.type = SettingType::Int;
+    d.min = 1;
+    d.max = 8;
+    d.defaultValue = 9;
+    EXPECT_TRUE(hasError(lintOwner("m", {d}), "n", "outside"));
+    d.defaultValue = 0;
+    EXPECT_TRUE(hasError(lintOwner("m", {d}), "n", "outside"));
+    d.defaultValue = 8;
+    EXPECT_TRUE(lintOwner("m", {d}).empty());
+}
+
+TEST(Lint, FrequencyDefaultOutOfRange) {
+    auto d = good("f");
+    d.type = SettingType::Frequency;
+    d.min = 24e6;
+    d.max = 1766e6;
+    d.defaultValue = 10e6;
+    EXPECT_TRUE(hasError(lintOwner("m", {d}), "f", "outside"));
+    d.defaultValue = 2e9;
+    EXPECT_TRUE(hasError(lintOwner("m", {d}), "f", "outside"));
+    d.defaultValue = 100e6;
+    EXPECT_TRUE(lintOwner("m", {d}).empty());
+}
+
 TEST(Lint, DuplicateKey) {
     auto errs = lintOwner("m", {good("a"), good("a")});
     ASSERT_EQ(errs.size(), 1u);

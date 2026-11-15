@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Engine config repair (pure function) and ConfigManager saving. The live-engine checks with a corrupt config.json
+// are in test_engine_abi_lifecycle.cpp (the engine is one-shot per process).
+#include <gtest/gtest.h>
+#include <config.h>
+#include <zeesdr/config_repair.h>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <json.hpp>
+#include <memory>
+#include <thread>
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+using zeesdr::config::defaultConfig;
+using zeesdr::config::repair;
+
+namespace {
+
+json repaired(json conf) {
+    repair(conf, defaultConfig());
+    return conf;
+}
+
+fs::path tempDir(const char* tag) {
+    auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    fs::path p = fs::temp_directory_path() / ("zeesdr_cfg_" + std::string(tag) + "_" + std::to_string(stamp));
+    fs::create_directories(p);
+    return p;
+}
+
+std::string u8(const fs::path& p) {
+    std::u8string s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+}  // namespace
+
+TEST(ConfigRepair, DefaultsOnlyGetLegacyInstancesConverted) {
+    json conf = defaultConfig();
+    // Legacy string module instances are converted (as upstream sdrpp_main does), so the defaults change once
+    EXPECT_TRUE(repair(conf, defaultConfig()));
+    json expected = defaultConfig();
+    expected["moduleInstances"]["Radio"] = {{"module", "radio"}, {"enabled", true}};
+    expected["moduleInstances"]["Audio Sink"] = {{"module", "audio_sink"}, {"enabled", true}};
+    EXPECT_EQ(conf, expected);
+    EXPECT_FALSE(repair(conf, defaultConfig()));  // idempotent
+    EXPECT_EQ(conf, expected);
+}
+
+TEST(ConfigRepair, WrongTypedTopLevelValuesGetDefaults) {
+    json c = repaired({{"frequency", "abc"}, {"source", 7}, {"fftSize", "big"}, {"invertIQ", 1}, {"modules", "x"}});
+    EXPECT_EQ(c["frequency"], defaultConfig()["frequency"]);
+    EXPECT_EQ(c["source"], "");
+    EXPECT_EQ(c["fftSize"], 65536);
+    EXPECT_EQ(c["invertIQ"], false);
+    EXPECT_EQ(c["modules"], defaultConfig()["modules"]);
+}
+
+TEST(ConfigRepair, AnyNumberIsAcceptedForANumericDefault) {
+    json c = repaired({{"frequency", 145000000}, {"fftRate", 30.5}, {"decimation", 2u}});
+    EXPECT_EQ(c["frequency"], 145000000);
+    EXPECT_EQ(c["fftRate"], 30.5);
+    EXPECT_EQ(c["decimation"], 2u);
+}
+
+TEST(ConfigRepair, NonObjectRootIsReset) {
+    for (json bad : {json::array({1}), json("text"), json(5), json(nullptr), json(true)}) {
+        json c = repaired(bad);
+        ASSERT_TRUE(c.is_object()) << bad.dump();
+        EXPECT_EQ(c["frequency"], defaultConfig()["frequency"]) << bad.dump();
+        EXPECT_EQ(c["moduleInstances"]["Radio"]["module"], "radio") << bad.dump();
+    }
+}
+
+TEST(ConfigRepair, ModuleInstancesShape) {
+    // Not an object at all: defaults
+    EXPECT_EQ(repaired({{"moduleInstances", "radio"}})["moduleInstances"]["Radio"]["module"], "radio");
+
+    json c = repaired({{"moduleInstances",
+                        {{"Radio", {{"module", "radio"}, {"enabled", "yes"}}},  // bad enabled -> true
+                         {"Off", {{"module", "radio"}, {"enabled", false}}},    // kept
+                         {"Legacy", "audio_sink"},                              // upstream string form
+                         {"NoModule", {{"enabled", true}}},                     // dropped
+                         {"NumModule", {{"module", 5}}},                        // dropped
+                         {"Number", 7},                                         // dropped
+                         {"Array", json::array()},                              // dropped
+                         {"NoEnabled", {{"module", "radio"}}}}}});              // enabled added
+    const json& mi = c["moduleInstances"];
+    EXPECT_EQ(mi["Radio"], (json{{"module", "radio"}, {"enabled", true}}));
+    EXPECT_EQ(mi["Off"], (json{{"module", "radio"}, {"enabled", false}}));
+    EXPECT_EQ(mi["Legacy"], (json{{"module", "audio_sink"}, {"enabled", true}}));
+    EXPECT_EQ(mi["NoEnabled"], (json{{"module", "radio"}, {"enabled", true}}));
+    for (const char* gone : {"NoModule", "NumModule", "Number", "Array"}) EXPECT_FALSE(mi.contains(gone)) << gone;
+}
+
+TEST(ConfigRepair, UnknownKeysRemovedMissingKeysAdded) {
+    json c = repaired({{"bogus", 1}});
+    EXPECT_FALSE(c.contains("bogus"));
+    EXPECT_TRUE(c.contains("streams"));
+    EXPECT_TRUE(c["streams"].is_object());
+}
+
+TEST(ConfigRepair, StreamsMustBeAnObjectOfObjects) {
+    json c = repaired({{"streams", {{"Radio", 5}, {"Ok", {{"sink", "None"}}}}}});
+    EXPECT_FALSE(c["streams"].contains("Radio"));  // dropped: SinkManager would index into it
+    EXPECT_EQ(c["streams"]["Ok"]["sink"], "None");
+    EXPECT_TRUE(repaired({{"streams", json::array()}})["streams"].is_object());
+}
+
+// ConfigManager::save serialises before touching the file (invalid UTF-8 is replaced, never thrown) and replaces the
+// file atomically through a temporary that does not outlive a successful save.
+TEST(ConfigManagerSave, InvalidUtf8IsReplacedAndTempFileRemoved) {
+    const fs::path dir = tempDir("save");
+    const fs::path file = dir / "config.json";
+    {
+        std::ofstream(file) << R"({"old": true})";
+    }
+    ConfigManager cm;
+    cm.setPath(u8(dir / "config.json"));
+    cm.conf = {{"name", "R\xFF\xFE"}, {"n", 1}};
+    ASSERT_NO_THROW(cm.save());
+
+    json back;
+    {
+        std::ifstream f(file);
+        ASSERT_NO_THROW(f >> back);
+    }
+    EXPECT_EQ(back["n"], 1);
+    EXPECT_EQ(back["name"], "R\xEF\xBF\xBD\xEF\xBF\xBD");
+    EXPECT_FALSE(fs::exists(dir / "config.json.tmp"));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// A save that cannot write (the target is a directory) logs instead of throwing or destroying anything.
+TEST(ConfigManagerSave, FailedSaveDoesNotThrow) {
+    const fs::path dir = tempDir("savefail");
+    fs::create_directories(dir / "config.json");  // a directory where the file should be
+    ConfigManager cm;
+    cm.setPath(u8(dir / "config.json"));
+    cm.conf = {{"n", 1}};
+    EXPECT_NO_THROW(cm.save());
+    EXPECT_TRUE(fs::is_directory(dir / "config.json"));
+    EXPECT_FALSE(fs::exists(dir / "config.json.tmp"));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// load() of a path that is not a regular file must not leave the config mutex locked.
+TEST(ConfigManagerSave, LoadOfDirectoryReleasesLock) {
+    const fs::path dir = tempDir("loaddir");
+    fs::create_directories(dir / "config.json");
+    auto* cm = new ConfigManager();  // leaked: a thread may stay blocked on its mutex if the test fails
+    cm->setPath(u8(dir / "config.json"));
+    cm->load(json::object());
+    auto acquired = std::make_shared<std::atomic<bool>>(false);
+    std::thread([cm, acquired] {
+        cm->acquire();
+        cm->release();
+        *acquired = true;
+    }).detach();
+    for (int i = 0; i < 500 && !*acquired; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    EXPECT_TRUE(*acquired) << "load() returned with the config mutex held";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}

@@ -13,6 +13,11 @@ namespace zeesdr {
 //   Any later init() -- while running or after shutdown() -- returns ERR_ALREADY_USED (-2) and does nothing,
 //   because SDR++ modules cannot be unloaded and the IQ front end cannot be re-initialised.
 //   A failed init() with ERR_CONFIG_DIR (-1) leaves the engine unused, so init() may be retried.
+//   A wrong-typed or corrupt config.json never fails init(): it is repaired (zeesdr/config_repair.h). If init() still
+//   throws, the exception propagates (the C ABI returns ZSE_ERR_INTERNAL) and the state is rolled back: when the
+//   failure came before anything irreversible (SDR++ handlers bound, IQ front end started, modules loaded) the engine
+//   is unused again and init() may be retried; after that, init() returns ERR_ALREADY_USED and shutdown() is a
+//   no-op (restart the process).
 //   To restart the engine, restart the process.
 class ZEESDR_API Engine {
 public:
@@ -75,5 +80,11 @@ public:
 // then reports ERR_SOURCE_FAILED (C ABI: ZSE_ERR_DEVICE, `message` in zse_last_error) and emits no
 // ZSE_EVT_SOURCE_STARTED. Called outside a start, it only logs. `source` is the name the source registered with.
 ZEESDR_API void reportSourceStartFailed(const std::string& source, const std::string& message);
+
+// Why `name` cannot be used as a module instance name, or "" if it can. Instance names become settings owners (a radio
+// instance's owner is its name), so they must not collide with owners the engine or other modules use: "core",
+// names starting with "source.", "sink." or "stream.", and every currently registered owner are refused. Used by
+// zse_create_instance and for the instances listed in the config. Does not check UTF-8 (the C ABI does).
+ZEESDR_API std::string instanceNameProblem(const std::string& name);
 
 }  // namespace zeesdr

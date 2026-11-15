@@ -8,6 +8,7 @@
 #include "support/capture_sink.h"
 #include "support/goertzel.h"
 #include "support/iq_wav.h"
+#include <core.h>
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/settings/visible_when.h>
@@ -395,4 +396,49 @@ TEST(Radio, VolumeMirrorsStreamVolume) {
     ASSERT_EQ(setCore("stream.Radio.volume", "0.75"), ZSE_OK) << zse_last_error();
     EXPECT_EQ(moduletest::value(kRadio, "volume"), "0.75");
     ASSERT_EQ(setRadio("volume", "1.0"), ZSE_OK) << zse_last_error();
+}
+
+// A stream's saved config (streams.<name>) with wrong types or an absurd volume must not take the engine down when
+// the stream registers (SinkManager::loadStreamConfig): wrong types fall back, the volume is clamped to [0, 1].
+TEST(Radio, StreamConfigWithWrongTypesIsRepaired) {
+    REQUIRE_ENGINE();
+    core::configManager.acquire();
+    core::configManager.conf["streams"]["Vol A"] = {{"sink", 5}, {"volume", 30}, {"muted", "yes"}};
+    core::configManager.conf["streams"]["Vol B"] = {{"sink", "None"}, {"volume", 1e30}, {"muted", true}};
+    core::configManager.conf["streams"]["Vol C"] = {{"volume", -2.0}};
+    core::configManager.release(true);
+    auto num = [](const std::string& stream, const char* field) {
+        return nlohmann::json::parse(moduletest::value("core", ("stream." + stream + "." + field).c_str()), nullptr, false);
+    };
+    for (const char* name : {"Vol A", "Vol B", "Vol C"}) ASSERT_EQ(zse_create_instance("radio", name), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(num("Vol A", "volume"), 1.0);
+    EXPECT_EQ(num("Vol A", "muted"), false);
+    EXPECT_TRUE(num("Vol A", "sink").is_string());
+    EXPECT_EQ(num("Vol B", "volume"), 1.0);
+    EXPECT_EQ(num("Vol B", "muted"), true);
+    EXPECT_EQ(num("Vol B", "sink"), "None");
+    EXPECT_EQ(num("Vol C", "volume"), 0.0);
+    // A radio's own volume setting stays within the stream range too
+    EXPECT_EQ(nlohmann::json::parse(moduletest::value("Vol A", "volume"), nullptr, false), 1.0);
+    for (const char* name : {"Vol A", "Vol B", "Vol C"}) EXPECT_EQ(zse_delete_instance(name), ZSE_OK) << zse_last_error();
+}
+
+// An instance name that is not UTF-8 is refused before it reaches the module, the registry or config.json.
+TEST(Radio, NonUtf8InstanceNameIsRejected) {
+    REQUIRE_ENGINE();
+    EXPECT_EQ(zse_create_instance("radio", "R\xFF\xFE"), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_create_instance("radio\xFF", "R"), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_delete_instance("R\xFF\xFE"), ZSE_ERR_INVALID_ARG);
+    // config.json is still valid JSON after the next save
+    ASSERT_EQ(zse_create_instance("radio", "Utf8 Check"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_delete_instance("Utf8 Check"), ZSE_OK) << zse_last_error();
+    const fs::path cfg = moduletest::root() / "config" / "config.json";
+    nlohmann::json j;
+    for (int i = 0; i < 60; i++) {
+        j = readJsonFile(cfg);
+        if (j.is_object() && j["moduleInstances"].is_object() && !j["moduleInstances"].contains("Utf8 Check")) break;
+        std::this_thread::sleep_for(100ms);
+    }
+    ASSERT_TRUE(j.is_object());
+    EXPECT_FALSE(j["moduleInstances"].contains("Utf8 Check"));
 }

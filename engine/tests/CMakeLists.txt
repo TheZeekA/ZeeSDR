@@ -8,7 +8,7 @@ include(GoogleTest)
 # Unit tests that do not go through the C ABI. test_engine_init uses the engine directly (its own one init).
 add_executable(zeesdr_tests
     test_smoke.cpp test_signal.cpp test_registry.cpp test_visible_when.cpp test_lint.cpp
-    test_vfo_registry.cpp test_engine_init.cpp test_fft_ring.cpp test_event_bus.cpp)
+    test_vfo_registry.cpp test_engine_init.cpp test_fft_ring.cpp test_event_bus.cpp test_config.cpp)
 target_link_libraries(zeesdr_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
 if(ZEESDR_REQUIRE_SDR_DEPS)
     target_sources(zeesdr_tests PRIVATE test_deps.cpp)
@@ -38,7 +38,8 @@ target_compile_features(zeesdr_test_support PUBLIC cxx_std_20)
 # Ported SDR++ modules against one live engine per process that loads the real module DLLs from
 # ZEESDR_MODULES_DIR (engine/CMakeLists.txt). The engine loads the modules named in its default config and skips
 # those not built. Kept apart from zeesdr_abi_tests, whose engine deliberately runs without modules.
-add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radio_golden.cpp test_audio_sink.cpp test_rtl_sdr.cpp)
+add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radio_golden.cpp test_audio_sink.cpp test_rtl_sdr.cpp
+    test_module_schemas.cpp)
 # overload_meter.h is private to the rtl_sdr_source module sources; the test includes it directly.
 target_include_directories(zeesdr_module_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/rtl_sdr_source/src)
 target_link_libraries(zeesdr_module_tests PRIVATE zeesdr_core zeesdr_test_support GTest::gtest GTest::gtest_main)

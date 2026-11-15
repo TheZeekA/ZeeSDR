@@ -60,6 +60,7 @@ void EventBus::emit(zse_event_type type, const std::string& owner, const std::st
                     overflowWarned_ = true;
                     flog::warn("Event queue full ({0} events), dropping events until the callback catches up", queue_.size());
                 }
+                ++dropped_;  // reported by run() as ZSE_EVT_EVENTS_DROPPED once there is room
                 return;
             }
             overflowWarned_ = false;
@@ -124,6 +125,7 @@ void EventBus::stop() {
     stopping_ = false;
     threadId_ = std::thread::id();
     queue_.clear();  // events emitted after the dispatcher exited (none are expected)
+    dropped_ = 0;
 }
 
 bool EventBus::onDispatcherThread() const {
@@ -138,6 +140,11 @@ void EventBus::run() {
         if (queue_.empty()) break;  // stopping and drained
         Event ev = std::move(queue_.front());
         queue_.pop_front();
+        if (dropped_ != 0) {
+            // Room again: tell the callback how many events it missed, after everything queued before the drop
+            queue_.push_back(Event{ZSE_EVT_EVENTS_DROPPED, "core", "{\"dropped\":" + std::to_string(dropped_) + "}"});
+            dropped_ = 0;
+        }
         zse_event_cb cb = cb_;
         void* user = user_;
         if (cb == nullptr) continue;  // callback cleared after the event was queued

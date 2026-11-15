@@ -3,6 +3,8 @@
 #include <zeesdr/core_settings.h>
 
 #include <core.h>
+#include <algorithm>
+#include <cmath>
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -48,6 +50,8 @@ void SinkManager::Stream::stop() {
 }
 
 void SinkManager::Stream::setVolume(float volume) {
+    // ZeeSDR: every path (config, settings, modules) ends here; keep the gain finite and within the slider range
+    volume = std::isfinite(volume) ? std::clamp(volume, 0.0f, 1.0f) : 1.0f;
     guiVolume = volume;
     volumeAjust.setVolume(volume);
 }
@@ -260,8 +264,10 @@ void SinkManager::setStreamSink(std::string name, std::string providerName) {
 
 void SinkManager::loadStreamConfig(std::string name) {
     json conf = core::configManager.conf["streams"][name];
+    if (!conf.is_object()) { conf = json::object(); } // ZeeSDR: hand-edited or corrupt config
     SinkManager::Stream* stream = streams[name];
-    std::string provName = conf["sink"];
+    // ZeeSDR: wrong-typed fields fall back (unknown sink -> first provider, volume -> 1, muted -> false)
+    std::string provName = conf.contains("sink") && conf["sink"].is_string() ? conf["sink"].get<std::string>() : std::string();
     if (providers.find(provName) == providers.end()) {
         provName = providerNames[0];
     }
@@ -276,8 +282,9 @@ void SinkManager::loadStreamConfig(std::string name) {
     if (stream->running) {
         stream->sink->start();
     }
-    stream->setVolume(conf["volume"]);
-    stream->volumeAjust.setMuted(conf["muted"]);
+    double volume = conf.contains("volume") && conf["volume"].is_number() ? conf["volume"].get<double>() : 1.0;
+    stream->setVolume(std::isfinite(volume) ? (float)std::clamp(volume, 0.0, 1.0) : 1.0f);
+    stream->volumeAjust.setMuted(conf.contains("muted") && conf["muted"].is_boolean() && conf["muted"].get<bool>());
     zeesdr::core_settings::streamChanged(name, stream->getVolume(), stream->volumeAjust.getMuted(), stream->providerName);
 }
 

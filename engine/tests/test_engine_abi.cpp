@@ -453,6 +453,17 @@ TEST(EngineAbi, VfoListControlAndEvents) {
 
     EXPECT_EQ(zse_vfo_set_offset("Abi VFO", 2000), ZSE_OK);
     EXPECT_EQ(vfo->getOffset(), 2000);
+    // Clamped to +-half the effective sample rate; non-finite offsets are refused
+    const double half = sigpath::iqFrontEnd.getEffectiveSamplerate() / 2.0;
+    ASSERT_GT(half, 0);
+    EXPECT_EQ(zse_vfo_set_offset("Abi VFO", 1e12), ZSE_OK);
+    EXPECT_DOUBLE_EQ(vfo->getOffset(), half);
+    EXPECT_EQ(zse_vfo_set_offset("Abi VFO", -1e12), ZSE_OK);
+    EXPECT_DOUBLE_EQ(vfo->getOffset(), -half);
+    EXPECT_EQ(zse_vfo_set_offset("Abi VFO", INFINITY), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_vfo_set_offset("Abi VFO", std::nan("")), ZSE_ERR_INVALID_ARG);
+    EXPECT_DOUBLE_EQ(vfo->getOffset(), -half);
+    EXPECT_EQ(zse_vfo_set_offset("Abi VFO", 2000), ZSE_OK);
     EXPECT_EQ(zse_vfo_set_bandwidth("Abi VFO", 15000), ZSE_OK);
     EXPECT_EQ(vfo->getBandwidth(), 15000);
     EXPECT_EQ(zse_vfo_set_offset("No VFO", 1), ZSE_ERR_NOT_FOUND);
@@ -480,18 +491,98 @@ TEST(EngineAbi, ModulesAndInstances) {
     EXPECT_EQ(zse_create_instance(nullptr, "x"), ZSE_ERR_INVALID_ARG);
 }
 
-// Formerly a Task 5 placeholder in zeesdr_tests: every owner of the live engine lints clean.
-TEST(ModuleSchemas, AllLoadedModulesLintClean) {
+// Every string argument must be valid UTF-8: anything else is refused before it reaches the engine (it could never
+// be written to config.json or returned in JSON, and would end up in zse_last_error).
+TEST(EngineAbi, StringArgumentsMustBeUtf8) {
     REQUIRE_ENGINE();
-    // One instance of every loaded module (none are built yet, so this only covers owner "core" for now)
-    for (auto& [name, mod] : core::moduleManager.modules) {
-        if (core::moduleManager.countModuleInstances(name) == 0)
-            EXPECT_EQ(zse_create_instance(name.c_str(), (name + " lint").c_str()), ZSE_OK) << zse_last_error();
+    TestOwner owner("abi.strings");
+    const char* bad = "R\xFF\xFE";
+    size_t needed = 0;
+    char buf[64];
+    EXPECT_EQ(zse_create_instance("radio", bad), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_create_instance(bad, "x"), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_delete_instance(bad), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_select_source(bad), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_get_schema(bad, buf, sizeof buf, &needed), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_get_value(bad, "gain", buf, sizeof buf, &needed), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_get_value("abi.strings", bad, buf, sizeof buf, &needed), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_set_value(bad, "gain", "1"), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_set_value("abi.strings", bad, "1"), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_set_value("abi.strings", "gain", "\"\xFF\""), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_invoke_action(bad, "reset"), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_invoke_action("abi.strings", bad), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_vfo_set_offset(bad, 0), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_vfo_set_bandwidth(bad, 1000), ZSE_ERR_INVALID_ARG);
+    // The message itself is valid UTF-8 (it does not echo the bad bytes)
+    const std::string msg = zse_last_error();
+    EXPECT_EQ(msg.find('\xFF'), std::string::npos);
+}
+
+// Instance names become settings owners: names the engine or other modules use as owners are refused.
+TEST(EngineAbi, InstanceNamesCannotTakeOwnerNames) {
+    REQUIRE_ENGINE();
+    TestOwner owner("Abi Owner");
+    for (const char* name : {"core", "source.File", "source.x", "sink.Radio.Audio", "stream.Radio", "Abi Owner"}) {
+        EXPECT_EQ(zse_create_instance("radio", name), ZSE_ERR_INVALID_ARG) << name;
+        EXPECT_NE(std::string(zse_last_error()).find(name), std::string::npos) << zse_last_error();
     }
-    auto owners = zeesdr::settings().owners();
-    EXPECT_NE(std::find(owners.begin(), owners.end(), "core"), owners.end());
-    for (const auto& owner : owners) {
-        for (const auto& err : zeesdr::lintOwner(owner, zeesdr::settings().descriptors(owner)))
-            ADD_FAILURE() << err.owner << "/" << err.key << ": " << err.message;
+    // An ordinary name gets as far as the module lookup (no modules are loaded here)
+    EXPECT_EQ(zse_create_instance("radio", "Radio 3"), ZSE_ERR_NOT_FOUND);
+    EXPECT_EQ(zeesdr::instanceNameProblem("Radio 3"), "");
+    EXPECT_NE(zeesdr::instanceNameProblem(""), "");
+}
+
+// Selecting a source without a fixed centre after one with a fixed centre (the file source) tunes it to the configured
+// frequency, as at start-up: the view (and every FFT frame's center_hz) must not keep the previous source's centre.
+TEST(EngineAbi, SelectingUnlockedSourceRetunesToConfiguredFrequency) {
+    REQUIRE_ENGINE();
+    ASSERT_EQ(zse_stop(), ZSE_OK);
+    double configured;
+    core::configManager.acquire();
+    configured = core::configManager.conf["frequency"].get<double>();
+    core::configManager.release();
+
+    FakeSource locked("Fake Locked");
+    // Like file_source: selecting it locks the centre and tunes the view to the recording's frequency
+    locked.handler.selectHandler = [](void*) {
+        zeesdr::vfos().centerFrequencyLocked = true;
+        sigpath::sourceManager.onRetune.emit(433.92e6);
+    };
+    locked.handler.deselectHandler = [](void*) { zeesdr::vfos().centerFrequencyLocked = false; };
+    FakeSource unlocked("Fake Unlocked");
+
+    ASSERT_EQ(zse_select_source("Fake Locked"), ZSE_OK) << zse_last_error();
+    EXPECT_DOUBLE_EQ(zeesdr::vfos().viewCenterHz.load(), 433.92e6);
+    ASSERT_EQ(zse_select_source("Fake Unlocked"), ZSE_OK) << zse_last_error();
+    EXPECT_FALSE(zeesdr::vfos().centerFrequencyLocked.load());
+    EXPECT_DOUBLE_EQ(unlocked.tuned.load(), configured);
+    EXPECT_DOUBLE_EQ(zeesdr::vfos().viewCenterHz.load(), configured);
+
+    // FFT frames computed from the unlocked source are labelled with the configured frequency
+    const zse_fft_ring* ring = nullptr;
+    ASSERT_EQ(zse_fft_attach(&ring), ZSE_OK);
+    const int64_t before = std::atomic_ref<int64_t>(const_cast<int64_t&>(ring->write_seq)).load();
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    std::atomic<bool> stop{false};
+    std::thread feeder([&] {
+        while (!stop) {
+            std::fill(unlocked.stream.writeBuf, unlocked.stream.writeBuf + 8192, dsp::complex_t{0.1f, 0.0f});
+            if (!unlocked.stream.swap(8192)) break;
+        }
+    });
+    zse_fft_slot_header hdr{};
+    std::vector<float> bins;
+    bool got = false;
+    for (int i = 0; i < 500 && !got; i++) {
+        const int64_t seq = std::atomic_ref<int64_t>(const_cast<int64_t&>(ring->write_seq)).load();
+        if (seq > before) got = zeesdr::FftRing::readFrom(ring, seq, bins, hdr);
+        if (!got) std::this_thread::sleep_for(10ms);
     }
+    stop = true;
+    unlocked.stream.stopWriter();
+    feeder.join();
+    unlocked.stream.clearWriteStop();
+    ASSERT_EQ(zse_stop(), ZSE_OK);
+    ASSERT_TRUE(got) << "no FFT frame was produced";
+    EXPECT_DOUBLE_EQ(hdr.center_hz, configured);
 }

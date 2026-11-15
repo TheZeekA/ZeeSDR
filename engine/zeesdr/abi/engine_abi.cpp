@@ -13,6 +13,7 @@
 // Events emitted by the engine while apiMutex is held are only queued (EventBus::emit never calls the callback).
 #include <zeesdr/abi/zeesdr_engine.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -162,6 +163,8 @@ zse_status call(const char* fn, F&& body) {
 }
 
 bool argMissing(const char* s) { return s == nullptr; }
+// NULL, or not valid UTF-8 (such a name could never be stored in config.json or returned in JSON).
+bool argBad(const char* s) { return s == nullptr || !validUtf8(s); }
 
 json vfoJson(const zeesdr::VfoState& v, bool selected) {
     return {{"name", v.name},       {"offsetHz", v.offsetHz},         {"bandwidthHz", v.bandwidthHz},
@@ -363,8 +366,10 @@ zse_status zse_list_modules(char* buf, size_t cap, size_t* needed) {
 
 zse_status zse_create_instance(const char* module, const char* instance) {
     return call("zse_create_instance", [&] {
-        if (argMissing(module) || argMissing(instance) || !*instance)
-            return fail(ZSE_ERR_INVALID_ARG, "zse_create_instance: module and a non-empty instance name are required");
+        if (argBad(module) || argBad(instance) || !*instance)
+            return fail(ZSE_ERR_INVALID_ARG, "zse_create_instance: module and a non-empty instance name are required (UTF-8)");
+        const std::string problem = zeesdr::instanceNameProblem(instance);
+        if (!problem.empty()) return fail(ZSE_ERR_INVALID_ARG, "zse_create_instance: cannot use " + quoted(instance) + " as an instance name: " + problem);
         auto mit = core::moduleManager.modules.find(module);
         if (mit == core::moduleManager.modules.end()) return fail(ZSE_ERR_NOT_FOUND, "module " + quoted(module) + " is not loaded");
         if (core::moduleManager.instances.count(instance))
@@ -382,7 +387,7 @@ zse_status zse_create_instance(const char* module, const char* instance) {
 
 zse_status zse_delete_instance(const char* instance) {
     return call("zse_delete_instance", [&] {
-        if (argMissing(instance)) return fail(ZSE_ERR_INVALID_ARG, "zse_delete_instance: instance must not be NULL");
+        if (argBad(instance)) return fail(ZSE_ERR_INVALID_ARG, "zse_delete_instance: instance must be a UTF-8 string");
         if (!core::moduleManager.instances.count(instance)) return fail(ZSE_ERR_NOT_FOUND, "no instance named " + quoted(instance));
         if (core::moduleManager.deleteInstance(instance) != 0)
             return fail(ZSE_ERR_INTERNAL, "could not delete instance " + quoted(instance));
@@ -397,7 +402,7 @@ zse_status zse_list_sources(char* buf, size_t cap, size_t* needed) {
 
 zse_status zse_select_source(const char* name) {
     return call("zse_select_source", [&] {
-        if (argMissing(name)) return fail(ZSE_ERR_INVALID_ARG, "zse_select_source: name must not be NULL");
+        if (argBad(name)) return fail(ZSE_ERR_INVALID_ARG, "zse_select_source: name must be a UTF-8 string");
         switch (Engine::selectSource(name)) {
             case Engine::OK: return ok();
             case Engine::ERR_UNKNOWN_SOURCE: return fail(ZSE_ERR_NOT_FOUND, "no source named " + quoted(name));
@@ -443,7 +448,7 @@ zse_status zse_list_owners(char* buf, size_t cap, size_t* needed) {
 
 zse_status zse_get_schema(const char* owner, char* buf, size_t cap, size_t* needed) {
     return call("zse_get_schema", [&] {
-        if (argMissing(owner)) return fail(ZSE_ERR_INVALID_ARG, "zse_get_schema: owner must not be NULL");
+        if (argBad(owner)) return fail(ZSE_ERR_INVALID_ARG, "zse_get_schema: owner must be a UTF-8 string");
         if (!zeesdr::settings().hasOwner(owner)) return fail(ZSE_ERR_NOT_FOUND, "unknown settings owner " + quoted(owner));
         return writeOut(dumpSafe(zeesdr::settings().schema(owner)), buf, cap, needed);
     });
@@ -451,7 +456,7 @@ zse_status zse_get_schema(const char* owner, char* buf, size_t cap, size_t* need
 
 zse_status zse_get_value(const char* owner, const char* key, char* buf, size_t cap, size_t* needed) {
     return call("zse_get_value", [&] {
-        if (argMissing(owner) || argMissing(key)) return fail(ZSE_ERR_INVALID_ARG, "zse_get_value: owner and key must not be NULL");
+        if (argBad(owner) || argBad(key)) return fail(ZSE_ERR_INVALID_ARG, "zse_get_value: owner and key must be UTF-8 strings");
         if (!zeesdr::settings().hasOwner(owner)) return fail(ZSE_ERR_NOT_FOUND, "unknown settings owner " + quoted(owner));
         auto v = zeesdr::settings().get(owner, key);
         if (!v) return fail(ZSE_ERR_NOT_FOUND, "owner " + quoted(owner) + " has no setting " + quoted(key));
@@ -461,8 +466,9 @@ zse_status zse_get_value(const char* owner, const char* key, char* buf, size_t c
 
 zse_status zse_set_value(const char* owner, const char* key, const char* json_value) {
     return call("zse_set_value", [&] {
-        if (argMissing(owner) || argMissing(key) || argMissing(json_value))
-            return fail(ZSE_ERR_INVALID_ARG, "zse_set_value: owner, key and json_value must not be NULL");
+        if (argBad(owner) || argBad(key) || argMissing(json_value))
+            return fail(ZSE_ERR_INVALID_ARG, "zse_set_value: owner and key must be UTF-8 strings and json_value must not be NULL");
+        if (!validUtf8(json_value)) return fail(ZSE_ERR_INVALID_ARG, "zse_set_value: json_value must be UTF-8 text");
         if (nestsDeeperThan(json_value, kMaxJsonDepth))
             return fail(ZSE_ERR_INVALID_ARG, "zse_set_value: json_value nests deeper than " + std::to_string(kMaxJsonDepth) + " levels");
         json v = json::parse(json_value, nullptr, false);
@@ -474,7 +480,7 @@ zse_status zse_set_value(const char* owner, const char* key, const char* json_va
 
 zse_status zse_invoke_action(const char* owner, const char* key) {
     return call("zse_invoke_action", [&] {
-        if (argMissing(owner) || argMissing(key)) return fail(ZSE_ERR_INVALID_ARG, "zse_invoke_action: owner and key must not be NULL");
+        if (argBad(owner) || argBad(key)) return fail(ZSE_ERR_INVALID_ARG, "zse_invoke_action: owner and key must be UTF-8 strings");
         if (!zeesdr::settings().hasOwner(owner)) return fail(ZSE_ERR_NOT_FOUND, "unknown settings owner " + quoted(owner));
         for (const auto& d : zeesdr::settings().descriptors(owner)) {
             if (d.key != key) continue;
@@ -497,8 +503,11 @@ zse_status zse_list_vfos(char* buf, size_t cap, size_t* needed) {
 
 zse_status zse_vfo_set_offset(const char* vfo, double hz) {
     return call("zse_vfo_set_offset", [&] {
-        if (argMissing(vfo) || !std::isfinite(hz)) return fail(ZSE_ERR_INVALID_ARG, "zse_vfo_set_offset: a VFO name and a finite offset are required");
+        if (argBad(vfo) || !std::isfinite(hz)) return fail(ZSE_ERR_INVALID_ARG, "zse_vfo_set_offset: a VFO name (UTF-8) and a finite offset are required");
         if (!zeesdr::vfos().get(vfo)) return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(vfo));
+        // A VFO cannot leave the received band: clamp to +-half the effective sample rate (the FFT span)
+        const double half = sigpath::iqFrontEnd.getEffectiveSamplerate() / 2.0;
+        if (std::isfinite(half) && half > 0) hz = std::clamp(hz, -half, half);
         zeesdr::vfos().setOffset(vfo, hz);
         return ok();
     });
@@ -506,8 +515,8 @@ zse_status zse_vfo_set_offset(const char* vfo, double hz) {
 
 zse_status zse_vfo_set_bandwidth(const char* vfo, double hz) {
     return call("zse_vfo_set_bandwidth", [&] {
-        if (argMissing(vfo) || !std::isfinite(hz) || hz <= 0)
-            return fail(ZSE_ERR_INVALID_ARG, "zse_vfo_set_bandwidth: a VFO name and a finite bandwidth > 0 are required");
+        if (argBad(vfo) || !std::isfinite(hz) || hz <= 0)
+            return fail(ZSE_ERR_INVALID_ARG, "zse_vfo_set_bandwidth: a VFO name (UTF-8) and a finite bandwidth > 0 are required");
         auto st = zeesdr::vfos().get(vfo);
         if (!st) return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(vfo));
         if (st->bandwidthLocked) return fail(ZSE_ERR_REJECTED, "the bandwidth of VFO " + quoted(vfo) + " is fixed by its decoder");
