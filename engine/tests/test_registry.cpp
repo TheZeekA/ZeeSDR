@@ -132,16 +132,31 @@ TEST(SettingsRegistry, Reentrancy_HandlerSetsAnotherKey) {
 }
 
 TEST(SettingsRegistry, ConcurrentSetSameKey_StoredMatchesLastHandler) {
+    // Each round: thread A enters its (slow) handler first, thread B then runs a fast one. Without per-owner
+    // serialisation B stores first and A stores last while lastSeen == B, so stored != lastSeen.
     SettingsRegistry reg;
     std::atomic<int> lastSeen{-1};
+    std::atomic<bool> aInside{false};
     reg.registerOwner("t", {simpleDesc("n", SettingType::Int, 0)},
-                      [&](const std::string&, const nlohmann::json& v) { lastSeen = v.get<int>(); return true; });
-    auto worker = [&](int base) {
-        for (int i = 0; i < 1000; i++) reg.set("t", "n", base + i);
-    };
-    std::thread a(worker, 0), b(worker, 100000);
-    a.join(); b.join();
-    EXPECT_EQ(reg.get("t", "n").value(), lastSeen.load());
+                      [&](const std::string&, const nlohmann::json& v) {
+                          int x = v.get<int>();
+                          lastSeen = x;
+                          if (x % 2 == 0) {  // slow handler (thread A)
+                              aInside = true;
+                              for (int y = 0; y < 200; y++) std::this_thread::yield();
+                          }
+                          return true;
+                      });
+    for (int round = 0; round < 50; round++) {
+        aInside = false;
+        std::thread a([&] { reg.set("t", "n", round * 2); });
+        std::thread b([&] {
+            while (!aInside) std::this_thread::yield();
+            reg.set("t", "n", round * 2 + 1);
+        });
+        a.join(); b.join();
+        ASSERT_EQ(reg.get("t", "n").value(), lastSeen.load()) << "round " << round;
+    }
 }
 
 TEST(SettingsRegistry, UnregisterDuringHandler) {

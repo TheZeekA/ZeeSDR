@@ -29,6 +29,9 @@ enum class SetResult { Ok, UnknownOwner, UnknownKey, TypeMismatch, OutOfRange, R
 //    is silently ignored. It stores under the map lock only, then emits onValueChanged.
 //  - Numeric types: min == max means unbounded.
 //  - registerOwner (including re-registering an existing owner, which replaces it) emits onSchemaChanged.
+//  - A handler must not set() on a DIFFERENT owner: per-owner locks could then deadlock (ABBA). Same-owner is fine.
+//  - Re-registering an owner while a set() on it is in flight is unsupported (the in-flight set() holds the old
+//    applyMutex, so it is no longer serialised against sets on the new registration).
 class SettingsRegistry {
 public:
     using ChangeHandler = std::function<bool(const std::string& key, const nlohmann::json& value)>;  // false = Rejected
