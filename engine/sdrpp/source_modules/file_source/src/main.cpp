@@ -5,6 +5,7 @@
 #include <wavreader.h>
 #include <core.h>
 #include <atomic>
+#include <cmath>
 #include <filesystem>
 #include <mutex>
 #include <regex>
@@ -32,6 +33,8 @@ namespace {
     // ZeeSDR: settings owner and descriptors (replace the file selector and the "Float32 Mode" checkbox)
     const char* const SOURCE_NAME = "File";
     const char* const OWNER = "source.File";
+    const uint32_t MIN_SAMPLE_RATE = 1000;      // ZeeSDR: plausible WAV header range (1 kHz .. 100 MS/s)
+    const uint32_t MAX_SAMPLE_RATE = 100000000;
 
     std::vector<zeesdr::SettingDescriptor> makeDescriptors() {
         zeesdr::SettingDescriptor path;
@@ -44,7 +47,9 @@ namespace {
         path.help = { "A recording of radio signals to play back instead of a live device.",
                       "Pick a .wav IQ recording, for example one saved by SDR++ or ZeeSDR. The frequency it was "
                       "recorded at is read from the file name: a name containing 100000000Hz plays as if the radio "
-                      "were tuned to 100 MHz. The sample rate is read from the file itself.",
+                      "were tuned to 100 MHz. The sample rate is read from the file itself. The file is checked when "
+                      "you press play: if it is missing or not a usable IQ recording, playback does not start and "
+                      "you are told why.",
                       "The spectrum, waterfall and audio play the recording instead of live signals, starting over "
                       "when it reaches the end. The centre frequency is fixed to the recording's and cannot be tuned.",
                       "When you want to replay a recording, or try ZeeSDR without a radio plugged in. Stop playback "
@@ -174,6 +179,11 @@ private:
             zeesdr::reportSourceStartFailed(SOURCE_NAME, _this->openError.empty() ? "No recording chosen. Pick a .wav file in the Recording file setting." : _this->openError);
             return;
         }
+        if ((_this->reader->getBitDepth() == 32) != _this->float32Mode.load()) {
+            // ZeeSDR: plays anyway (the header may be wrong), but the result is probably noise
+            flog::warn("FileSourceModule '{0}': the recording has {1}-bit samples but the 32-bit float setting is {2}; playback will probably be noise",
+                       _this->name, _this->reader->getBitDepth(), _this->float32Mode.load() ? "on" : "off");
+        }
         _this->running = true;
         _this->workerThread = _this->float32Mode ? std::thread(floatWorker, _this) : std::thread(worker, _this);
         flog::info("FileSourceModule '{0}': Start!", _this->name);
@@ -257,11 +267,23 @@ private:
             if (!reader->isValid()) {
                 throw std::runtime_error("This file is not a WAV recording: " + path + ". Pick a .wav IQ recording.");
             }
-            if (reader->getSampleRate() == 0) {
-                throw std::runtime_error("The recording's sample rate is zero, so it cannot be played: " + path + ". The file may be damaged.");
+            // ZeeSDR: the header is untrusted input; reject what the workers cannot play before it reaches the DSP
+            // (a rate under 200 Hz would give the worker a block size of 0 and make it spin).
+            if (reader->getChannelCount() != 2) {
+                throw std::runtime_error("This recording has " + std::to_string(reader->getChannelCount()) + " channel(s), but an IQ recording needs exactly 2 (I and Q). It is probably an ordinary audio file: " + path);
+            }
+            if (reader->getBitDepth() != 16 && reader->getBitDepth() != 32) {
+                throw std::runtime_error("This recording uses " + std::to_string(reader->getBitDepth()) + "-bit samples; only 16-bit and 32-bit float recordings can be played: " + path);
+            }
+            if (reader->getSampleRate() < MIN_SAMPLE_RATE || reader->getSampleRate() > MAX_SAMPLE_RATE) {
+                throw std::runtime_error("The recording's sample rate (" + std::to_string(reader->getSampleRate()) + " Hz) is outside what can be played (1 kHz to 100 MHz). The file may be damaged: " + path);
             }
             sampleRate = reader->getSampleRate();
             centerFreq = getFrequency(toUtf8(fsPath.filename()));
+            if (!std::isfinite(centerFreq)) { // ZeeSDR: an absurdly long number in the name overflows atof
+                flog::warn("FileSourceModule '{0}': frequency in file name is out of range, using 0 Hz", name);
+                centerFreq = 0;
+            }
         }
         catch (const std::exception& e) {
             if (reader != NULL) {

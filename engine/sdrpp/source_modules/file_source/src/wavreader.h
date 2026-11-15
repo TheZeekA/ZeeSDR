@@ -19,6 +19,8 @@ public:
         file = std::ifstream(path, std::ios::binary);
         file.read((char*)&hdr, sizeof(WavHeader_t));
         valid = false;
+        // ZeeSDR: a missing or truncated header is invalid (hdr is zero-initialised, never read uninitialised)
+        if (!file || file.gcount() != (std::streamsize)sizeof(WavHeader_t)) { return; }
         if (memcmp(hdr.signature, "RIFF", 4) != 0) { return; }
         if (memcmp(hdr.fileType, "WAVE", 4) != 0) { return; }
         valid = true;
@@ -80,5 +82,5 @@ private:
     bool valid = false;
     std::ifstream file;
     size_t bytesRead = 0;
-    WavHeader_t hdr;
+    WavHeader_t hdr{}; // ZeeSDR: zero-initialised
 };

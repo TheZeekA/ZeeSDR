@@ -197,6 +197,73 @@ TEST(FileSource, StartWithInvalidFileFails) {
     EXPECT_NE(std::string(zse_last_error()).find("WAV"), std::string::npos) << zse_last_error();
 }
 
+// Hostile or broken WAV headers: playback must refuse to start with a helpful message, never hang or crash.
+namespace {
+
+template <class T>
+void putLe(std::string& s, T v) {
+    s.append(reinterpret_cast<const char*>(&v), sizeof v);
+}
+
+// 44-byte WAV header + 4096 zero bytes of data
+std::string wavBytes(uint16_t channels, uint32_t sampleRate, uint16_t bits) {
+    std::string s = "RIFF";
+    putLe<uint32_t>(s, 36 + 4096);
+    s += "WAVEfmt ";
+    putLe<uint32_t>(s, 16);
+    putLe<uint16_t>(s, bits == 32 ? 3 : 1);
+    putLe<uint16_t>(s, channels);
+    putLe<uint32_t>(s, sampleRate);
+    putLe<uint32_t>(s, static_cast<uint32_t>(uint64_t(sampleRate) * channels * bits / 8));
+    putLe<uint16_t>(s, static_cast<uint16_t>(channels * bits / 8));
+    putLe<uint16_t>(s, bits);
+    s += "data";
+    putLe<uint32_t>(s, 4096);
+    s.append(4096, '\0');
+    return s;
+}
+
+struct BadWav {
+    const char* name;
+    std::string bytes;
+    const char* expect;  // substring of zse_last_error
+};
+
+void PrintTo(const BadWav& b, std::ostream* os) { *os << b.name; }
+
+class FileSourceBadWav : public ::testing::TestWithParam<BadWav> {};
+
+}  // namespace
+
+TEST_P(FileSourceBadWav, StartFailsWithHelpfulMessage) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    const BadWav& p = GetParam();
+    const fs::path wav = FileSourceEnv::root / (std::string("bad_") + p.name + "_100000000Hz.wav");
+    {
+        std::ofstream f(wav, std::ios::binary);
+        f.write(p.bytes.data(), static_cast<std::streamsize>(p.bytes.size()));
+    }
+    ASSERT_EQ(zse_select_source("File"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setValue("float32", "false"), ZSE_OK);
+    ASSERT_EQ(setValue("path", jsonString(u8(wav))), ZSE_OK) << zse_last_error();
+    const auto t0 = std::chrono::steady_clock::now();
+    EXPECT_EQ(zse_start(), ZSE_ERR_DEVICE);
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 2s);
+    const std::string err = zse_last_error();
+    EXPECT_NE(err.find(p.expect), std::string::npos) << err;
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    FileSource, FileSourceBadWav,
+    ::testing::Values(BadWav{"truncated", std::string("RIFF\0\0\0\0WAVEfmt \0\0\0\0", 20), "not a WAV recording"},
+                      BadWav{"rate100Hz", wavBytes(2, 100, 16), "sample rate"},
+                      BadWav{"rate0", wavBytes(2, 0, 16), "sample rate"},
+                      BadWav{"rate200MHz", wavBytes(2, 200000000, 16), "sample rate"},
+                      BadWav{"mono", wavBytes(1, 250000, 16), "channel"},
+                      BadWav{"bits8", wavBytes(2, 250000, 8), "bit"}),
+    [](const ::testing::TestParamInfo<BadWav>& i) { return std::string(i.param.name); });
+
 TEST(FileSource, PathChangeWhilePlayingIsRejected) {
     REQUIRE_ENGINE();
     StopOnExit stop;
