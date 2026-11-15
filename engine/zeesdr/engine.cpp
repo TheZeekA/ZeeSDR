@@ -17,6 +17,8 @@
 #include <zeesdr/config_repair.h>
 #include <zeesdr/core_settings.h>
 #include <zeesdr/events/event_bus.h>
+#include <zeesdr/events/log_forwarder.h>
+#include <zeesdr/log_sink.h>
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
@@ -26,6 +28,15 @@ namespace zeesdr {
 namespace {
 
 enum class EngineState { Never, Running, Failed, ShutDown };  // Failed: init threw after an irreversible step
+
+// flog warnings/errors -> ZSE_EVT_LOG. The forwarder is leaked: flog can be called during static destruction.
+void forwardLog(flog::Type type, const std::string& message) {
+    static LogForwarder* fwd = new LogForwarder([](const std::string& level, const std::string& msg, uint64_t suppressed) {
+        nlohmann::json p = {{"level", level}, {"message", truncateUtf8(msg, 1024)}, {"suppressed", suppressed}};
+        events().emit(ZSE_EVT_LOG, "core", p);
+    });
+    fwd->onLog(type, message);
+}
 std::mutex engineMtx;
 EngineState engineState = EngineState::Never;
 
@@ -494,6 +505,7 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
         return ERR_CONFIG_DIR;
     }
     engineState = EngineState::Running;
+    flog::zeesdrSetSink(&forwardLog);  // before modules load, so their warnings reach the UI
 
     const std::filesystem::path absModules = std::filesystem::absolute(modulesDir, ec);
     const std::filesystem::path absConfig = std::filesystem::absolute(configDir, ec);
@@ -509,6 +521,7 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
         else {
             core::configManager.disableAutoSave();
             engineState = EngineState::Never;  // nothing irreversible happened yet: init may be retried
+            flog::zeesdrSetSink(nullptr);
         }
         throw;
     }
@@ -695,6 +708,7 @@ void Engine::shutdown() {
     core::configManager.save();
     engineState = EngineState::ShutDown;
     flog::info("Engine shut down");
+    flog::zeesdrSetSink(nullptr);  // after the last log line
 }
 
 }  // namespace zeesdr

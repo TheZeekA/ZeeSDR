@@ -121,7 +121,7 @@ public:
         fs::remove_all(root, ec);
     }
 };
-#define REQUIRE_ENGINE() ASSERT_EQ(AbiEnv::initResult, ZSE_OK) << "engine failed to initialise"
+#define REQUIRE_ABI_ENGINE() ASSERT_EQ(AbiEnv::initResult, ZSE_OK) << "engine failed to initialise"
 
 inline zeesdr::SettingDescriptor floatSetting(const std::string& key, double min, double max) {
     zeesdr::SettingDescriptor d;
