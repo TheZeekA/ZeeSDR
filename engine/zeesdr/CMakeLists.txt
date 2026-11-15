@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(zeesdr_support STATIC
+    settings/lint.cpp
     settings/registry.cpp
     settings/visible_when.cpp
 )
