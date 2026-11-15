@@ -69,7 +69,7 @@ struct TestOwner {
         reset.type = zeesdr::SettingType::Action;
         reset.help.shortText = "Test action";
         zeesdr::settings().registerOwner(name, {floatSetting("gain", 0, 50), floatSetting("other", 0, 10), reset},
-                                         [this](const std::string& key, const nlohmann::json& v) {
+                                         [this](const std::string& key, nlohmann::json& v) {
                                              std::lock_guard<std::mutex> lk(m);
                                              applied.emplace_back(key, v);
                                              return !reject;

@@ -22,6 +22,9 @@ enum class SetResult { Ok, UnknownOwner, UnknownKey, TypeMismatch, OutOfRange, R
 //    set() calls cannot interleave handler/store order; a handler may call set() on the same owner from its thread.
 //    The registry map lock is never held while the handler runs or while waiting for applyMutex.
 //  - During the handler, get() still returns the OLD value; the value is stored only if the handler returns true.
+//  - The handler receives `value` by non-const reference and may rewrite it (snap to a device table, clamp, round).
+//    set() then re-validates the rewritten value against the descriptor: if it no longer validates, set() returns
+//    Rejected and nothing is stored. The coerced value is what is stored and what onValueChanged observers read.
 //  - onValueChanged is emitted after all locks are released.
 //  - unregisterOwner blocks until in-flight handlers of that owner return; never call it while holding a lock that
 //    the owner's handler takes. A handler may unregister its own owner (recursive mutex). The in-flight set() then
@@ -37,7 +40,7 @@ enum class SetResult { Ok, UnknownOwner, UnknownKey, TypeMismatch, OutOfRange, R
 //    applyMutex, so it is no longer serialised against sets on the new registration).
 class ZEESDR_API SettingsRegistry {
 public:
-    using ChangeHandler = std::function<bool(const std::string& key, const nlohmann::json& value)>;  // false = Rejected
+    using ChangeHandler = std::function<bool(const std::string& key, nlohmann::json& value)>;  // false = Rejected; may rewrite value (coercion)
 
     SettingsRegistry() = default;
 

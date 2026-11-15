@@ -216,14 +216,21 @@ SetResult SettingsRegistry::set(const std::string& owner, const std::string& key
             if (v != SetResult::Ok) return v;
             handler = it->second.handler;
         }
-        if (handler && !handler(key, value)) return SetResult::Rejected;
+        nlohmann::json coerced = value;  // the handler may rewrite it
+        if (handler && !handler(key, coerced)) return SetResult::Rejected;
+        const bool wasCoerced = coerced != value;
         {
             std::lock_guard<std::recursive_mutex> lk(mtx_);
             auto it = owners_.find(owner);
             if (it == owners_.end()) return SetResult::UnknownOwner;
             bool stored = false;
             for (auto& e : it->second.entries)
-                if (e.desc.key == key) { e.value = value; stored = true; break; }
+                if (e.desc.key == key) {
+                    if (wasCoerced && validate(e.desc, coerced) != SetResult::Ok) return SetResult::Rejected;  // bad coercion
+                    e.value = coerced;
+                    stored = true;
+                    break;
+                }
             if (!stored) return SetResult::UnknownKey;
         }
     }

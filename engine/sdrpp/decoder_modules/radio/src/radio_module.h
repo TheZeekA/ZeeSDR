@@ -136,7 +136,7 @@ public:
         // Register the menu
         // ZeeSDR: gui::menu.registerEntry -> settings owner (same name as the instance)
         zeesdr::settings().registerOwner(name, makeDescriptors(),
-            [this](const std::string& key, const nlohmann::json& value) { return onSettingChanged(key, value); });
+            [this](const std::string& key, nlohmann::json& value) { return onSettingChanged(key, value); });
         publishValues();
         subscribeCallbacks();
 

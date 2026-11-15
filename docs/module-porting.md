@@ -34,6 +34,9 @@ zeesdr::settings().setFromModule("source.File", "path", path);   // reflect the 
   - Return `false` to reject (the C ABI returns `ZSE_ERR_REJECTED`, nothing is stored). Reject what the device or
     module cannot do right now, e.g. changing the file while it plays.
   - While it runs, `get()` still returns the old value; the new one is stored only after it returns `true`.
+  - Snap/coerce by rewriting `value`: the handler takes `nlohmann::json& value` and may change it (snap a gain to a
+    device table, clamp, round). `set()` re-validates the rewritten value against the descriptor, stores and emits
+    that one, and returns `ZSE_ERR_REJECTED` if it no longer validates. No helper threads needed.
   - Never `set()` a different owner from inside the handler (deadlock risk). The same owner is fine.
   - Report state the module changed by itself (device found, rate clamped) with `setFromModule()`: no handler
     call, no validation, safe from worker threads.

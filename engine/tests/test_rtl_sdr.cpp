@@ -4,7 +4,8 @@
 // LiveReceives, which needs ZEESDR_HW_RTLSDR=1 and a dongle.
 #define _CRT_SECURE_NO_WARNINGS
 #include "module_env.h"
-#include <overload_meter.h>  // module-private header, see tests/CMakeLists.txt
+#include <device_list.h>     // module-private headers, see tests/CMakeLists.txt
+#include <overload_meter.h>
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
 #include <algorithm>
@@ -35,6 +36,24 @@ bool hasDongle() {
         if (d.key == "device") return !d.options.empty() && !d.options[0].value.empty();
     return false;
 }
+
+// The engine is shared by all module tests: put every setting a test changed back when it ends.
+struct RestoreSettings {
+    std::vector<std::pair<std::string, std::string>> saved;
+    RestoreSettings() {
+        for (const auto& d : zeesdr::settings().descriptors(kOwner)) {
+            if (d.type == zeesdr::SettingType::Action || d.key == "device") continue;
+            saved.emplace_back(d.key, moduletest::value(kOwner, d.key.c_str()));
+        }
+    }
+    ~RestoreSettings() {
+        // gainMode first, then the rest; every value was valid when saved
+        for (const auto& [k, v] : saved)
+            if (k == "gainMode") zse_set_value(kOwner, k.c_str(), v.c_str());
+        for (const auto& [k, v] : saved)
+            if (k != "gainMode") zse_set_value(kOwner, k.c_str(), v.c_str());
+    }
+};
 
 struct StopOnExit {
     ~StopOnExit() { zse_stop(); }
@@ -97,8 +116,7 @@ TEST(RtlSdrSource, SchemaLintClean) {
     EXPECT_EQ(find("gain").visibleWhen, "gainMode=='manual'");
     auto biasT = find("biasT");
     const std::string all = biasT.help.shortText + biasT.help.detail + biasT.help.effect + biasT.help.whenToChange;
-    EXPECT_NE(all.find("Sends power up the antenna cable"), std::string::npos) << all;
-    EXPECT_NE(all.find("only enable for powered antennas/LNAs"), std::string::npos) << all;
+    EXPECT_NE(all.find("Sends power up the antenna cable \u2014 only enable for powered antennas/LNAs."), std::string::npos) << all;
 }
 
 TEST(RtlSdrSource, DeviceOptionsAreKeysNotIndices) {
@@ -136,6 +154,7 @@ TEST(RtlSdrSource, StartWithoutDeviceFails) {
 TEST(RtlSdrSource, GainRangeDefaultsAndSnapsToTable) {
     REQUIRE_ENGINE();
     if (hasDongle()) GTEST_SKIP() << "table comes from the attached device";
+    RestoreSettings restore;
     auto g = find("gain");
     EXPECT_DOUBLE_EQ(g.min, 0.0);
     EXPECT_DOUBLE_EQ(g.max, 49.6);
@@ -144,8 +163,8 @@ TEST(RtlSdrSource, GainRangeDefaultsAndSnapsToTable) {
     EXPECT_EQ(setValue("gainMode", "\"manual\""), ZSE_OK) << zse_last_error();
     ASSERT_EQ(setValue("gain", "30.0"), ZSE_OK) << zse_last_error();
     // 30.0 dB is not in the R820T table; the nearest entry is 29.7. The setting shows what the device really uses.
-    EXPECT_TRUE(waitUntil([] { return moduletest::value(kOwner, "gain") == "29.7"; }))
-        << moduletest::value(kOwner, "gain");
+    // The handler rewrites the value, so the registry holds (and announced) the real step immediately
+    EXPECT_EQ(moduletest::value(kOwner, "gain"), "29.7");
     EXPECT_EQ(setValue("gain", "60.0"), ZSE_ERR_OUT_OF_RANGE);  // outside the table range
     EXPECT_EQ(setValue("gain", "49.6"), ZSE_OK);
     EXPECT_EQ(moduletest::value(kOwner, "gain"), "49.6");
@@ -153,6 +172,7 @@ TEST(RtlSdrSource, GainRangeDefaultsAndSnapsToTable) {
 
 TEST(RtlSdrSource, GainModeAndTunerAgcStayInSync) {
     REQUIRE_ENGINE();
+    RestoreSettings restore;
     ASSERT_EQ(setValue("gainMode", "\"manual\""), ZSE_OK) << zse_last_error();
     EXPECT_EQ(moduletest::value(kOwner, "tunerAgc"), "false");
     ASSERT_EQ(setValue("tunerAgc", "true"), ZSE_OK) << zse_last_error();
@@ -163,6 +183,7 @@ TEST(RtlSdrSource, GainModeAndTunerAgcStayInSync) {
 
 TEST(RtlSdrSource, FlagsAndRatesAcceptedWithoutDevice) {
     REQUIRE_ENGINE();
+    RestoreSettings restore;
     EXPECT_EQ(setValue("sampleRate", "\"1024000\""), ZSE_OK) << zse_last_error();
     EXPECT_EQ(moduletest::value(kOwner, "sampleRate"), "\"1024000\"");
     EXPECT_EQ(setValue("sampleRate", "\"12345\""), ZSE_ERR_OUT_OF_RANGE);
@@ -176,6 +197,22 @@ TEST(RtlSdrSource, FlagsAndRatesAcceptedWithoutDevice) {
     EXPECT_EQ(setValue("rtlAgc", "true"), ZSE_OK);
     EXPECT_EQ(setValue("rtlAgc", "false"), ZSE_OK);
     EXPECT_EQ(setValue("sampleRate", "\"2400000\""), ZSE_OK);
+}
+
+TEST(RtlSdrSource, GainSnapIsAnnouncedOnce) {
+    REQUIRE_ENGINE();
+    if (hasDongle()) GTEST_SKIP() << "table comes from the attached device";
+    RestoreSettings restore;
+    ASSERT_EQ(setValue("gainMode", "\"manual\""), ZSE_OK);
+    ASSERT_EQ(setValue("gain", "0.0"), ZSE_OK);
+    std::vector<double> seen;
+    auto id = zeesdr::settings().onValueChanged.subscribe([&](const std::pair<std::string, std::string>& kv) {
+        if (kv.first == kOwner && kv.second == "gain") seen.push_back(zeesdr::settings().get(kOwner, "gain")->get<double>());
+    });
+    ASSERT_EQ(setValue("gain", "20.0"), ZSE_OK);
+    zeesdr::settings().onValueChanged.unsubscribe(id);
+    ASSERT_EQ(seen.size(), 1u);
+    EXPECT_DOUBLE_EQ(seen[0], 19.7);  // nearest table entry to 20.0 (not 20.0 itself)
 }
 
 TEST(RtlSdrSource, LiveReceives) {
@@ -282,4 +319,43 @@ TEST(OverloadMeter, AbsurdSampleRatesAndOddLengthsAreSafe) {
         m.process(one, 0, 0);
     }
     SUCCEED();
+}
+
+// ---- choosing the device at start (device_list.h) ----
+
+namespace {
+using zeesdr::RtlDevInfo;
+RtlDevInfo ident(const char* key) { return {key, key, true}; }
+RtlDevInfo busy(int i) { return {"index:" + std::to_string(i), "RTL-SDR (unreadable)", false}; }
+}  // namespace
+
+TEST(DeviceChoice, NothingPluggedIn) {
+    auto c = zeesdr::chooseForStart({}, "");
+    EXPECT_EQ(c.index, -1);
+    EXPECT_NE(c.error.find("No RTL-SDR found"), std::string::npos);
+    EXPECT_NE(c.error.find("Zadig"), std::string::npos);
+    EXPECT_EQ(zeesdr::chooseForStart({}, "00000001").index, -1);  // a saved serial does not change that
+}
+
+TEST(DeviceChoice, SelectedPresentOrFirstIdentified) {
+    std::vector<RtlDevInfo> devs = {busy(0), ident("AAA"), ident("BBB")};
+    EXPECT_EQ(zeesdr::chooseForStart(devs, "BBB").index, 2);
+    EXPECT_EQ(zeesdr::chooseForStart(devs, "BBB").error, "");
+    EXPECT_EQ(zeesdr::chooseForStart(devs, "").index, 1);  // nothing chosen: first identified, not the busy one
+    EXPECT_EQ(zeesdr::chooseForStart({busy(0)}, "").index, 0);
+}
+
+TEST(DeviceChoice, SavedSerialMissingButUnidentifiedDeviceMeansInUse) {
+    auto c = zeesdr::chooseForStart({busy(0)}, "00000001");
+    EXPECT_EQ(c.index, -1);
+    EXPECT_NE(c.error.find("in use by another program"), std::string::npos) << c.error;
+    EXPECT_NE(c.error.find("Close it and press Start again"), std::string::npos) << c.error;
+    EXPECT_EQ(c.error.find("Plug it back in"), std::string::npos) << "wrong advice for a busy dongle";
+}
+
+TEST(DeviceChoice, SavedSerialMissingAmongIdentifiedDevicesMeansNotConnected) {
+    auto c = zeesdr::chooseForStart({ident("AAA")}, "00000001");
+    EXPECT_EQ(c.index, -1);
+    EXPECT_NE(c.error.find("00000001"), std::string::npos) << c.error;
+    EXPECT_NE(c.error.find("not connected"), std::string::npos) << c.error;
 }

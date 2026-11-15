@@ -94,7 +94,7 @@ public:
         config.release();
 
         // ZeeSDR: settings replace menuHandler. Register, then reflect the persisted values.
-        zeesdr::settings().registerOwner(OWNER, makeDescriptors(), [this](const std::string& key, const json& value) {
+        zeesdr::settings().registerOwner(OWNER, makeDescriptors(), [this](const std::string& key, json& value) {
             return onSettingChanged(key, value);
         });
         {
