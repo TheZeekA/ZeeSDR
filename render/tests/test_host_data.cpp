@@ -210,5 +210,18 @@ TEST(HostData, BookmarkAndBandNamesTruncated) {
     ASSERT_EQ(bands.size(), 1u);
     EXPECT_EQ(bands[0].name, name.substr(0, 126));
     EXPECT_EQ(bands[0].type, name.substr(0, 126));
-    EXPECT_EQ(bands[0].hint, name.substr(0, 126));
+    EXPECT_EQ(bands[0].hint, name);  // hints are capped at 512 bytes, not 127 (Task 11: hover-card text)
+    // A hint over 512 bytes is cut at a UTF-8 boundary: 300 two-byte characters (600 bytes) -> 256 characters.
+    std::string hint;
+    for (int i = 0; i < 300; ++i) hint += "\xC3\xA9";
+    ASSERT_TRUE(parseBandPlan("{\"bands\":[{\"name\":\"b\",\"hint\":\"" + hint + "\",\"start\":1,\"end\":2}]}", bands,
+                              err))
+        << err;
+    ASSERT_EQ(bands.size(), 1u);
+    EXPECT_EQ(bands[0].hint, hint.substr(0, 512));
+    // "a" + 300 x U+00E9 = 601 bytes: byte 512 is a continuation byte, so the cut is at 511.
+    ASSERT_TRUE(parseBandPlan("{\"bands\":[{\"name\":\"b\",\"hint\":\"a" + hint + "\",\"start\":1,\"end\":2}]}",
+                              bands, err))
+        << err;
+    EXPECT_EQ(bands[0].hint, ("a" + hint).substr(0, 511));
 }

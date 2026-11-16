@@ -34,7 +34,8 @@ struct Bookmark {
 bool parseBookmarks(std::string_view json, std::vector<Bookmark>& out, std::string& err);
 
 struct BandSegment {
-    std::string name, type, hint;
+    std::string name, type;  // at most 127 bytes each
+    std::string hint;        // at most 512 bytes (the hover card), cut at a UTF-8 boundary
     double startHz, endHz;
 };
 bool parseBandPlan(std::string_view json, std::vector<BandSegment>& out, std::string& err);
