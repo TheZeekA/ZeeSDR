@@ -33,6 +33,7 @@ namespace zsr::gpu {
 struct RenderOptions {
     bool drawText = true;          // false for goldens (P18)
     bool drawHandles = true;       // false skips the VFO bandwidth handles (Overlay.LockedVfoHasNoHandles)
+    bool forcePostFallback = false;  // true draws as if the post targets were unavailable (no overlays, opaque)
 };
 
 // The documented defaults of zsr_display_defaults.

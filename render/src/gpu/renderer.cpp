@@ -408,8 +408,10 @@ void Renderer::draw(int64_t nowNs) {
     ID3D11DeviceContext* ctx = gpu_.ctx.Get();
     // Task 10: the passes draw into the float scene target and the composite writes the backbuffer. Should the post
     // targets fail to allocate (e.g. out of memory at 16384 px), the passes draw straight into the backbuffer and
-    // the overlays are skipped for that frame (retried every frame).
-    const bool post = SUCCEEDED(post_.ensure(gpu_.dev.Get(), target_->width(), target_->height()));
+    // the overlays are skipped; PostPass remembers the failed size and retries only after the size (or the device)
+    // changes (M1). RenderOptions::forcePostFallback forces this path for tests.
+    const bool post = !cur_.opts.forcePostFallback &&
+                      SUCCEEDED(post_.ensure(gpu_.dev.Get(), target_->width(), target_->height()));
     ID3D11RenderTargetView* rtv = post ? post_.sceneRtv() : rtv_.Get();
     ctx->OMSetRenderTargets(1, &rtv, nullptr);
     D3D11_VIEWPORT vp{};
@@ -421,6 +423,9 @@ void Renderer::draw(int64_t nowNs) {
     // pass (I1); the backbuffer (fallback) clears opaque.
     static constexpr float kNightLevel0[4] = {kNightRgba[0], kNightRgba[1], kNightRgba[2], 0.0f};
     ctx->ClearRenderTargetView(rtv, post ? kNightLevel0 : kNightRgba);
+    // Fallback: the waterfall writes its palette level to alpha (the bloom key); keep the opaque clear's alpha in the
+    // backbuffer so zsr_read_pixels and PNG snapshots stay opaque.
+    if (!post) ctx->OMSetBlendState(post_.rgbOnlyBlend(), nullptr, 0xFFFFFFFFu);
     // step() computed layout_ from the latched size, which the target has by now (a failed resize returns before
     // draw): ingest and draw size the spectrum pass from this one layout (M3).
     const Layout& lay = layout_;
@@ -432,7 +437,10 @@ void Renderer::draw(int64_t nowNs) {
     waterfallPass_.draw(ctx, history_, view, center, lay.waterfall, minDb, maxDb, cur_.display.contrast, lut_.Get(),
                         nowNs);
     drawSpectrum(lay.spectrum, view, center, minDb, maxDb);
-    if (!post) return;
+    if (!post) {
+        ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+        return;
+    }
     buildCompositeInputs(view, center, nowNs);
     bool frost = false;
     for (const VfoBand& v : compositeIn_.vfoBands) frost |= v.x1 > v.x0 && v.x1 > 0 && v.x0 < lay.freqAxis.w;
