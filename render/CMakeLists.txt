@@ -54,11 +54,16 @@ target_include_directories(zsr_shaders INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/sh
 zsr_add_shader(zsr_shaders FILE shaders/fullscreen_vs.hlsl ENTRY main PROFILE vs_5_0 VAR g_fullscreen_vs)
 zsr_add_shader(zsr_shaders FILE shaders/clear_ps.hlsl ENTRY main PROFILE ps_5_0 VAR g_clear_ps)
 
+# ---- zsr_core: pure C++ (no D3D) -- view maths, motion, clock, and later layout/ticks/levels/palettes/interaction ----
+add_library(zsr_core STATIC src/core/view.cpp src/core/motion.cpp src/core/clock.cpp)
+target_include_directories(zsr_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(zsr_core PUBLIC zsr_compile_options)
+
 # ---- zeesdr_render.dll -----------------------------------------------------------------------------------------
 add_library(zeesdr_render SHARED src/abi/render_abi.cpp)
 target_include_directories(zeesdr_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_definitions(zeesdr_render PRIVATE ZEESDR_BUILDING_RENDER)
-target_link_libraries(zeesdr_render PRIVATE zsr_compile_options zsr_engine_headers zsr_shaders)
+target_link_libraries(zeesdr_render PRIVATE zsr_compile_options zsr_engine_headers zsr_shaders zsr_core)
 
 if(ZSR_BUILD_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/zeesdr-waterfall-demo/CMakeLists.txt")
     add_subdirectory(../tools/zeesdr-waterfall-demo ${CMAKE_CURRENT_BINARY_DIR}/tools/zeesdr-waterfall-demo)
