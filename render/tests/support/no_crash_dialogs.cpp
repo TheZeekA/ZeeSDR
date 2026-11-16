@@ -18,6 +18,7 @@ struct NoCrashDialogs {
         for (int type : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
             _CrtSetReportMode(type, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
             _CrtSetReportFile(type, _CRTDBG_FILE_STDERR);
+            static_cast<void>(type);  // the _Crt* report calls are empty macros in Release (C4189 under /W4 /WX)
         }
     }
 };
