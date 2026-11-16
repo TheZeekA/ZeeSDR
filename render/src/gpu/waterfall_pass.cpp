@@ -94,6 +94,12 @@ void WaterfallPass::draw(ID3D11DeviceContext* ctx, const History& h, const View&
                          int64_t nowNs) {
     if (!ctx || !ps_ || !lut || h.head() < 0 || h.levels() == 0 || !h.rowMeta()) return;
     if (!(wf.w >= 1.0f) || !(wf.h >= 1.0f) || !(view.spanHz > 0)) return;
+    // waterfall_ps combines at most 3 texels of a level, which covers any pixel only if the pyramid reaches a
+    // one-texel level within the shader's 15 level slots (see the comment in waterfall_ps.hlsl).
+    if (h.levels() > kMaxShaderLevels || h.levelWidth(h.levels() - 1) != 1) {
+        OutputDebugStringA("zeesdr_render: history pyramid does not end in a 1-texel level; waterfall not drawn\n");
+        return;
+    }
 
     WaterfallCb c{};
     c.rect[0] = wf.x;

@@ -74,6 +74,7 @@ public:
     double rowIntervalSec() const { return emaSec_; }
 
     ID3D11ShaderResourceView* level(int i) const;
+    uint32_t levelWidth(int i) const;  // 0 outside [0, levels())
     int levels() const { return static_cast<int>(levels_.size()); }
     ID3D11ShaderResourceView* rowMeta() const { return metaSrv_.Get(); }
     // The full-resolution frame of the last ingest (R8); valid until the next ingest.
@@ -93,7 +94,8 @@ private:
     HRESULT ensureFrameCapacity(uint32_t bins);
     void uploadMeta(int64_t firstRow, int64_t count);  // count rows starting at firstRow (no wrap)
     void dispatchPyramid(ID3D11DeviceContext* ctx, uint32_t firstRow, uint32_t rowCount, int reduction);
-    void writeCb(ID3D11DeviceContext* ctx, const void* data, size_t size);
+    // False (nothing written) when Map fails; the caller then skips its dispatch rather than run with stale constants.
+    bool writeCb(ID3D11DeviceContext* ctx, const void* data, size_t size);
     void unbindCs(ID3D11DeviceContext* ctx);
 
     Microsoft::WRL::ComPtr<ID3D11Device> dev_;
