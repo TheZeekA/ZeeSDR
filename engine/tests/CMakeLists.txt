@@ -48,8 +48,10 @@ target_compile_features(zeesdr_test_support PUBLIC cxx_std_20)
 # those not built. Kept apart from zeesdr_abi_tests, whose engine deliberately runs without modules.
 add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radio_golden.cpp test_audio_sink.cpp test_rtl_sdr.cpp
     test_module_schemas.cpp test_instances.cpp)
-# overload_meter.h is private to the rtl_sdr_source module sources; the test includes it directly.
-target_include_directories(zeesdr_module_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/rtl_sdr_source/src)
+# overload_meter.h (rtl_sdr_source) and network_path.h (file_source) are private to the module sources; the tests
+# include them directly.
+target_include_directories(zeesdr_module_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/rtl_sdr_source/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/file_source/src)
 target_link_libraries(zeesdr_module_tests PRIVATE zeesdr_core zeesdr_test_support GTest::gtest GTest::gtest_main)
 target_compile_definitions(zeesdr_module_tests PRIVATE ZEESDR_TEST_MODULES_DIR="${ZEESDR_MODULES_DIR}")
 foreach(m IN LISTS ZEESDR_MODULE_TARGETS)

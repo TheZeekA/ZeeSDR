@@ -4,6 +4,7 @@
 // The engine is shared by all module tests (module_env.h).
 #include "module_env.h"
 #include "support/iq_wav.h"
+#include <network_path.h>  // file_source module source dir (tests/CMakeLists.txt)
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
@@ -396,4 +397,17 @@ TEST(FileSource, RadioVfoMeterTelemetry) {
     nlohmann::json snap = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_telemetry("Radio", b, c, n); });
     EXPECT_FALSE(snap.contains("signalDbfs")) << snap.dump();
     EXPECT_FALSE(snap.contains("snrDb")) << snap.dump();
+}
+
+// A stored network (UNC) path is not opened at start-up (Windows would connect to the host and offer the user's
+// credentials); the file source opens it on the first Start instead. Only network paths are deferred.
+TEST(FileSource, NetworkPathsAreRecognised) {
+    for (const char* p : {"\\\\host\\share\\x.wav", "//host/share/x.wav", "\\/host/x.wav", "\\\\?\\UNC\\host\\share\\x.wav",
+                          "//?/UNC/host/x.wav", "\\\\.\\pipe\\x", "\\\\?\\Volume{0}\\x.wav", "\\\\", "\\\\?\\"}) {
+        EXPECT_TRUE(zeesdr::isNetworkPath(p)) << p;
+    }
+    for (const char* p : {"", "C:\\rec\\x.wav", "C:/rec/x.wav", "x.wav", "\\rec\\x.wav", "/rec/x.wav", "\\\\?\\C:\\rec\\x.wav",
+                          "//?/c:/rec/x.wav", "\\\\.\\D:\\x.wav"}) {
+        EXPECT_FALSE(zeesdr::isNetworkPath(p)) << p;
+    }
 }
