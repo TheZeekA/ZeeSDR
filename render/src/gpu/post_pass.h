@@ -78,6 +78,8 @@ public:
     void blurChain(ID3D11DeviceContext* ctx, bool bloom, bool frost);
     // Writes the composited frame into `backbuffer` (the whole target). Uses the chains from this frame's blurChain.
     void composite(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* backbuffer, const CompositeInputs& in);
+    // An opaque blend state that writes RGB only (the fallback path keeps the backbuffer's alpha at 1).
+    ID3D11BlendState* rgbOnlyBlend() const { return rgbOnly_.Get(); }
     int width() const { return w_; }
     int height() const { return h_; }
 
@@ -104,6 +106,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> blurCb_, compCb_;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> linear_;
     Microsoft::WRL::ComPtr<ID3D11BlendState> additive_;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> rgbOnly_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> colBuf_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> colSrv_;
     uint32_t colCap_ = 0;

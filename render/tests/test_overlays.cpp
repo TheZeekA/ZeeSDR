@@ -269,6 +269,46 @@ TEST(Overlay, GoldenBloom) {
     expectMatchesGolden(img, "overlay_bloom");
 }
 
+// Fix round 2: a wide strong signal keeps its hue. Bloom is masked by the pixel's own palette level, so the interior
+// of a ~40-column block at -45 dB (t = 0.81) changes by at most 3/255 per channel with bloom on.
+TEST(Overlay, BloomKeepsWidePlateauHue) {
+    Offscreen o(kW, kH, 1.0f);
+    ASSERT_NE(o.r, nullptr);
+    FakeRing ring(4096, 120);
+    ASSERT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK);
+    // Bins [2048 + 512, 2048 + 768) = +256..+384 kHz: 256 bins = 40 columns at 6.4 bins per column.
+    const uint32_t b0 = 2048 + 512, b1 = 2048 + 768;
+    std::vector<float> d(4096);
+    for (int row = 0; row < 120; ++row) {
+        for (uint32_t b = 0; b < 4096; ++b) d[b] = (b >= b0 && b < b1) ? -45.0f : -100.0f;
+        ring.write(d, 100e6, kSceneSpanHz, sceneTs(row));
+    }
+    const int64_t now = sceneTs(119) + 100 * kMs;
+    o.drain(now);
+    const Image plain = o.frame(now);
+    setDisplay(o.r, [](zsr_display_settings& s) { s.features = ZSR_FEAT_BLOOM; });
+    const Image img = o.frame(now);
+    const zsr::Rect wf = o.layout().waterfall;
+    const int x0 = static_cast<int>(std::ceil(b0 / 6.4)) + 6, x1 = static_cast<int>(std::floor(b1 / 6.4)) - 6;
+    ASSERT_GT(x1 - x0, 20);
+    int worst = 0;
+    for (int y = static_cast<int>(wf.y) + 10; y < static_cast<int>(wf.y) + 100; ++y)
+        for (int x = x0; x < x1; ++x) {
+            const Px a = px(img, x, y), b = px(plain, x, y);
+            worst = std::max({worst, std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+        }
+    std::printf("[bloom] plateau interior max change: %d / 255 per channel\n", worst);
+    EXPECT_LE(worst, 3) << "bloom washes a wide strong signal toward white";
+    // Next to the block, on the noise, the glow is still there.
+    long gain = 0;
+    for (int y = static_cast<int>(wf.y) + 10; y < static_cast<int>(wf.y) + 100; ++y) {
+        const int x = static_cast<int>(std::floor(b1 / 6.4)) + 4;
+        const Px a = px(img, x, y), b = px(plain, x, y);
+        gain += (a.r + a.g + a.b) - (b.r + b.g + b.b);
+    }
+    EXPECT_GT(gain, 90 * 15);
+}
+
 TEST(Overlay, GoldenBands) {
     Offscreen o(kW, kH, 1.0f);
     ASSERT_NE(o.r, nullptr);
@@ -511,9 +551,10 @@ TEST(Overlay, HostDataSettersRaceRenderThread) {
                   ZSR_OK);
         EXPECT_EQ(zsr_set_vfos_json(r, "[{"), ZSR_ERR_PARSE);  // a rejected update in the mix
     }
+    const uint64_t framesAtEnd = getStats(r).frames_rendered;  // sampled right at the end of the setter loop
     EXPECT_GT(i, 10);
-    // The render thread kept drawing during the loop.
-    EXPECT_TRUE(waitFor([&] { return getStats(r).frames_rendered > framesBefore + 2; }, std::chrono::seconds(5)));
+    // The render thread kept drawing during the loop (not only after it).
+    EXPECT_GT(framesAtEnd, framesBefore + 2) << "the render thread stalled while the setters ran";
     const std::vector<zsr::VfoInfo> v = zsr::internalRenderer(r)->vfos();
     ASSERT_EQ(v.size(), 1u);
     const int last = i - 1;
@@ -521,4 +562,33 @@ TEST(Overlay, HostDataSettersRaceRenderThread) {
     EXPECT_EQ(v[0].geom.bandwidthHz, 60000.0);
     EXPECT_EQ(v[0].label, (last & 2) ? "WFM" : "NFM");
     zsr_destroy(r);
+}
+
+// Fix round 2: when the post targets are unavailable the passes draw straight into the backbuffer. The waterfall
+// writes its palette level to alpha for the bloom key, but the backbuffer must stay opaque (zsr_read_pixels, PNG).
+// RenderOptions::forcePostFallback forces that path (an allocation failure can't be provoked on WARP).
+TEST(Overlay, FallbackWithoutPostTargetsIsOpaque) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    const Image post = s.frame();
+    zsr::gpu::RenderOptions o = s.o.impl()->options();
+    o.forcePostFallback = true;
+    s.o.impl()->setOptions(o);
+    const Image fb = s.frame();
+    const zsr::Layout lay = s.o.layout();
+    // The fallback really ran: no splitter (a composite step) at the top of the freq axis.
+    const int ys = static_cast<int>(lay.spectrum.bottom());
+    EXPECT_TRUE(nearPx(px(post, 5, ys), 0x14, 0x1B, 0x33, 0.0));
+    EXPECT_FALSE(nearPx(px(fb, 5, ys), 0x14, 0x1B, 0x33, 0.0)) << "the fallback path was not taken";
+    // Every pixel is opaque, including the waterfall rows (alpha would be t there).
+    int translucent = 0;
+    for (size_t i = 3; i < fb.bgra.size(); i += 4) translucent += fb.bgra[i] != 255 ? 1 : 0;
+    EXPECT_EQ(translucent, 0);
+    // The colours are the scene's: the waterfall matches the post path (which copies the scene through composite).
+    const int y = static_cast<int>(lay.waterfall.y) + 20;
+    for (int x = 0; x < kW; x += 23) {
+        const Px a = px(fb, x, y);
+        const Px b = px(post, x, y);
+        EXPECT_TRUE(nearPx(a, b.r, b.g, b.b, 1.0)) << "x " << x;
+    }
 }

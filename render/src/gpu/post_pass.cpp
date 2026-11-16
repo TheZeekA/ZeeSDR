@@ -127,6 +127,13 @@ HRESULT PostPass::init(ID3D11Device* dev) {
         b.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         hr = dev->CreateBlendState(&b, &additive_);
     }
+    if (SUCCEEDED(hr)) {
+        D3D11_BLEND_DESC b{};
+        b.RenderTarget[0].BlendEnable = FALSE;
+        b.RenderTarget[0].RenderTargetWriteMask =
+            D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+        hr = dev->CreateBlendState(&b, &rgbOnly_);
+    }
     if (FAILED(hr)) {
         *this = PostPass{};
         return hr;

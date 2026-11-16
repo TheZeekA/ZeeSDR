@@ -3,7 +3,8 @@
    opaque (fullscreen_vs, viewport = the whole target), in this order:
      1 scene, plus bloom (ZSR_FEAT_BLOOM), screen-blended: c += gain x bloom x (1 - c), gain 1.0, where bloom is the
        normalised weighted sum of the five upsampled bright-pass levels (tent of level 0); the bright pass keys on the
-       waterfall's palette level (scene alpha) with a smoothstep(0.60, 0.85) knee
+       waterfall's palette level (scene alpha) with a smoothstep(0.60, 0.85) knee; the result is masked by the pixel's own
+       level, x (1 - smoothstep(0.55, 0.80, t_self)), so strong signals keep their hue (fully at t >= 0.80)
      2 every VFO with a width, over spectrum + freq axis + band strip + waterfall: frosted fill
        lerp(base, blur level 2, 0.85) * 0.82 + accent * 0.18 inside [x0, x1), and 1 DIP edge lines at x0 and x1 in the
        accent at alpha 0.9
@@ -83,11 +84,14 @@ float4 main(FullscreenVsOut i) : SV_Target {
     float2 p = i.pos.xy;
     int2 ip = (int2)floor(p);
     float2 uv = p / gTargetSize;
-    float3 c = gScene.Load(int3(ip, 0)).rgb;
+    float4 scene = gScene.Load(int3(ip, 0));
+    float3 c = scene.rgb;
+    float tSelf = scene.a; /* the waterfall's palette level here (0 elsewhere) */
 
     if ((gFeatures & kFeatBloom) != 0 && (gFlags & 1) != 0) {
         float3 b = gBloomGain * tent(gBloom, uv, gTexels.xy);
-        c += b * saturate(1.0 - c);
+        /* Self-masked: a pixel that is itself strong keeps its hue (a wide high-t area isn't washed toward white). */
+        c += b * saturate(1.0 - c) * (1.0 - smoothstep(0.55, 0.80, tSelf));
     }
 
     if (p.y >= gSpectrum.y && p.y < gWaterfall.y + gWaterfall.w) {
