@@ -44,3 +44,16 @@ target_include_directories(zsr_bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(zsr_bench PRIVATE zsr_abi_static zsr_gpu zsr_engine_headers zsr_compile_options
     GTest::gtest GTest::gtest_main)
 zsr_add_gtest(zsr_bench LABELS bench TIMEOUT 600)
+
+# The Win32 waterfall demo's self-test (Task 15, R12, R32): a fresh config dir (fixture), the synthetic IQ file, an
+# offscreen WARP target, and a double-click that must come back from the engine as a VFO_CHANGED near +200 kHz.
+# Registered only when the demo is built (superbuild; tools/zeesdr-waterfall-demo is added before this directory).
+# ZEESDR_MODULES_DIR is engine-directory scope, so the modules path is spelled out.
+if(TARGET zeesdr-waterfall-demo)
+    add_test(NAME Demo.CleanConfig COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_CURRENT_BINARY_DIR}/demo_cfg)
+    set_tests_properties(Demo.CleanConfig PROPERTIES FIXTURES_SETUP DemoCfg TIMEOUT 30)
+    add_test(NAME Demo.SelfTest
+        COMMAND $<TARGET_FILE:zeesdr-waterfall-demo> --synth --offscreen --adapter warp --self-test 60
+            --config ${CMAKE_CURRENT_BINARY_DIR}/demo_cfg --modules ${CMAKE_BINARY_DIR}/bin/modules)
+    set_tests_properties(Demo.SelfTest PROPERTIES FIXTURES_REQUIRED DemoCfg TIMEOUT 120)
+endif()
