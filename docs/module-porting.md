@@ -179,13 +179,6 @@ Put the rest in `Tier::Advanced`. Fill `related` with keys of the same owner tha
 - [ ] File/device data validated before it reaches the DSP, with a broken-input test for each check.
 - [ ] Every upstream edit logged in `docs/upstream-sync.md`.
 
-## Reporting device availability
-
-A source that can tell whether a usable device is present (RTL-SDR after enumeration) must call
-`zeesdr::reportSourceAvailability(name, hasDevice)` synchronously in its constructor, before `registerSource` returns
-control to the engine: `Engine::init` picks the default source on a fresh config right after the modules load, and a
-report made later (another thread, a deferred scan) is too late. The report is forgotten at shutdown.
-
 ## Lost devices
 
 A running device that disappears is reported with `zeesdr::reportSourceLost(name, message, extra)` (`engine/zeesdr/engine.h`).
@@ -198,9 +191,11 @@ Write the message for the user ("The RTL-SDR was unplugged. Plug it back in and 
 
 ## Device availability
 
-Call `zeesdr::reportSourceAvailability(name, hasDevice)` synchronously in the source's constructor, and again after a
-re-scan. On a fresh config the engine picks the first source that reported a device; with none it falls back to `File`.
-A report made later from another thread is too late for that choice.
+A source that can tell whether a usable device is present (RTL-SDR after enumeration) must call
+`zeesdr::reportSourceAvailability(name, hasDevice)` synchronously in its constructor, before `registerSource` returns
+control to the engine, and again after a re-scan. `Engine::init` picks the default source on a fresh config right after
+the modules load: the first source that reported a device wins, with none it falls back to `File`. A report made later
+(another thread, a deferred scan) is too late for that choice. The report is forgotten at shutdown.
 
 ## Telemetry
 
@@ -228,7 +223,7 @@ Live readouts (levels, detected tones, decoded station names) are published with
 A source whose centre frequency cannot change (the file source: a recording plays at the frequency it was made at) calls
 `zeesdr::vfos().setCenterLocked(true)` when it is selected and `setCenterLocked(false)` when it is deselected. Never assign
 `centerFrequencyLocked` directly: the setter emits `ZSE_EVT_FREQUENCY_CHANGED {"locked"}`. While locked, `zse_tune`
-returns `ZSE_ERR_REJECTED`, and `zse_tune_vfo` accepts only frequencies inside the recording. See "View: centre frequency lock".
+returns `ZSE_ERR_REJECTED`, and `zse_tune_vfo` accepts only frequencies inside the recording. See [View: centre frequency lock](#view-centre-frequency-lock).
 
 ## File settings
 

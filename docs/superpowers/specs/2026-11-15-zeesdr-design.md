@@ -131,13 +131,17 @@ must look dramatically better than SDR++'s and feel fluid.
   libad9361, libbladeRF, UHD; SDRplay API loaded dynamically.
 - Exposes a C ABI (`include/zeesdr_engine.h`, prefix `zse_`):
   - lifecycle: `zse_init(configDir)`, `zse_shutdown()`
-  - modules: list, instantiate, delete, enable
-  - sources: enumerate devices, select, start/stop, tune
-  - VFOs: create/delete, set offset/bandwidth/mode, snap
+  - modules: list, instantiate, delete, enable/disable an instance (`zse_enable_instance`, `ZSE_EVT_MODULES_CHANGED`)
+  - sources: enumerate devices, select, start/stop, tune, centre-frequency and running-state getters
+  - VFOs: create/delete, set offset/bandwidth/mode, snap, tune a VFO to an absolute frequency (`zse_tune_vfo`)
+  - view: renderer zoom window (`zse_set_view`, `zse_get_view`, `ZSE_EVT_VIEW_CHANGED`)
   - settings: `zse_get_schema(moduleId) -> JSON`, `zse_get_value`,
     `zse_set_value(moduleId, settingId, jsonValue)`, `zse_invoke_action`
   - events: register one callback receiving `{type, moduleId, payload JSON}`
     (device lost, setting changed, schema changed, overload detected, …)
+    Also `ZSE_EVT_VISIBILITY_CHANGED` (`visibleWhen` is evaluated by the engine), log lines and telemetry.
+  - telemetry: `zse_get_telemetry(owner)` snapshot plus `ZSE_EVT_TELEMETRY` (§6.3)
+  - the header is `zeesdr_engine.h`; the library it exports from is `zeesdr_core.dll`
   - FFT: `zse_fft_attach()` returns a handle to the shared ring buffer
   - custom views: pull frames for constellation/image/video views (§6.3)
 - All callbacks are marshalled to the UI thread by the C# side; the engine
@@ -233,8 +237,8 @@ the shell renders them. No module draws its own UI.
 Telemetry (Phase 1a) is the generic read-only channel behind `meter` views: modules publish
 live values (signal level, SNR, squelch state, RDS text, overload fraction) as `readOnly`
 setting descriptors, `ZSE_EVT_TELEMETRY` carries every change (throttled) and
-`zse_get_telemetry` returns the current snapshot; a value is `null` (absent from the snapshot)
-when unavailable, for example after the source stops. `signalDbfs` and `snrDb` are reserved
+`zse_get_telemetry` returns the current snapshot; an unavailable value (for example after the source stops) is sent as `null` in the event and left
+out of the snapshot. `signalDbfs` and `snrDb` are reserved
 engine keys of each VFO.
 
 
