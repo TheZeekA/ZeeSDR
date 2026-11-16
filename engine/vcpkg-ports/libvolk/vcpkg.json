@@ -1,6 +1,7 @@
 {
   "name": "libvolk",
   "version": "3.1.2",
+  "port-version": 1,
   "description": "VOLK (gnuradio/volk): Vector-Optimized Library of Kernels. Not the Vulkan loader port named 'volk'.",
   "homepage": "https://github.com/gnuradio/volk",
   "license": "LGPL-3.0-or-later",

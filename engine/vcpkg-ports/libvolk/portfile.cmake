@@ -11,7 +11,7 @@ vcpkg_from_github(
 # Kernels are generated from Mako templates at build time.
 x_vcpkg_get_python_packages(
     PYTHON_VERSION 3
-    PACKAGES mako==1.3.5
+    PACKAGES mako==1.3.5 MarkupSafe==3.0.2
     OUT_PYTHON_VAR PYTHON3
 )
 
