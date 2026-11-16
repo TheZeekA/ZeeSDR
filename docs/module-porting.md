@@ -9,7 +9,8 @@
 - Edit the upstream file in place under `engine/sdrpp/`. Mark each change with a `// ZeeSDR:` comment and add a
   row to the table in `docs/upstream-sync.md`.
 - Replace only the UI: `imgui.h`, `gui/*`, `SmGui`, `menuHandler` bodies, `gui::waterfall`, `gui::freqSelect`,
-  `tuner::`. Worker threads and DSP code stay as they are. Never touch `engine/sdrpp/core/src/dsp/`.
+  `tuner::`. Worker threads and DSP code stay as they are. Never touch `engine/sdrpp/core/src/dsp/` (the only
+  exception is the recorded ZeeSDR lost-wakeup patch in `dsp/buffer/ring_buffer.h`; see `docs/upstream-sync.md`).
 - Paths in settings and configs are UTF-8 `std::string`s. Open files through
   `std::filesystem::path(std::u8string(s.begin(), s.end()))`, never the narrow `fstream`/`fopen` overloads.
 
@@ -169,7 +170,8 @@ Put the rest in `Tier::Advanced`. Fill `related` with keys of the same owner tha
 
 - [ ] `zeesdr::lintOwner` clean for the owner (a test checks it).
 - [ ] No `imgui.h`, `gui/*`, `smgui.h`, GLFW or OpenGL includes: `scripts/check-no-imgui.ps1` exits 0.
-- [ ] DSP and worker code untouched; `git diff --stat engine/sdrpp/core/src/dsp` is empty.
+- [ ] DSP and worker code untouched; `git diff --stat engine/sdrpp/core/src/dsp` is empty (against the
+  commit you started from; the recorded `dsp/buffer/ring_buffer.h` patch is already committed).
 - [ ] Start failures call `reportSourceStartFailed`; runtime faults emit events.
 - [ ] Settings persist in the module config and are loaded back at start-up (tested).
 - [ ] File paths handled as UTF-8.
