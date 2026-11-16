@@ -31,8 +31,13 @@ public:
         ERR_NOT_RUNNING = -4,      // engine not initialised, or shut down
     };
 
-    // configDir: holds config.json (created if missing). modulesDir: relative entries of the "modules" config
-    // list are resolved against it; missing module files are skipped with a warning.
+    // Highest absolute frequency accepted by tune()/tuneVfo() and read from the config (1 THz, far above any
+    // receiver): larger values are rejected (ERR_INVALID_ARG) and never applied or saved.
+    static constexpr double kMaxFrequencyHz = 1e12;
+
+    // configDir: holds config.json (created if missing). modulesDir: the entries of the "modules" config list are
+    // bare file names inside it (others are refused, see moduleFileNameProblem); missing module files are skipped
+    // with a warning.
     // One init per process: SDR++ cannot unload modules or re-initialise the IQ front end, so a second
     // init() (also after shutdown()) returns ERR_ALREADY_USED.
     static int init(const std::filesystem::path& configDir, const std::filesystem::path& modulesDir);
@@ -149,5 +154,10 @@ ZEESDR_API void reportSourceAvailability(const std::string& source, bool hasDevi
 // names starting with "source.", "sink." or "stream.", and every currently registered owner are refused. Used by
 // zse_create_instance and for the instances listed in the config. Does not check UTF-8 (the C ABI does).
 ZEESDR_API std::string instanceNameProblem(const std::string& name);
+
+// Why `name` (an entry of the config "modules" list) cannot be loaded, or "" if it can. Only bare file names are
+// accepted, resolved inside the modules directory: no '/' or '\', no ':' (drive, stream), no "..", no control
+// characters, not empty. A config file must not make the engine load a DLL from another directory or a UNC share.
+ZEESDR_API std::string moduleFileNameProblem(const std::string& name);
 
 }  // namespace zeesdr

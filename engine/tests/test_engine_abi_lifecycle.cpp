@@ -346,3 +346,31 @@ TEST(SourceLost, ShutdownWhileTaskPendingDoesNotHang) {
     std::error_code ec;
     fs::remove_all(root, ec);
 }
+
+// Config "modules" entries must be bare file names inside the modules directory: anything with a path separator,
+// "..", a drive or a UNC prefix is skipped with a warning (it would load a DLL from anywhere).
+TEST(AbiLifecycle, ModulePathsOutsideModulesDirAreSkipped) {
+    REQUIRE_FRESH_PROCESS();
+    Recorder rec;  // before init
+    zse_status r;
+    const fs::path root = initWithConfigText("modpaths", R"({"modules": [
+        "..\\evil.dll", "../evil.dll", "C:\\evil.dll", "C:evil.dll", "\\\\host\\share\\evil.dll", "//host/share/evil.dll",
+        "sub/radio.dll", "sub\\radio.dll", "..", "missing.dll"]})", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    rec.waitFor([](const Recorder::Event& e) {
+        return e.type == ZSE_EVT_LOG && e.payload.value("message", std::string()).find("missing.dll") != std::string::npos;
+    });
+    int refused = 0;
+    bool missingNotFound = false;
+    for (const auto& e : rec.snapshot()) {
+        if (e.type != ZSE_EVT_LOG) continue;
+        const std::string m = e.payload.value("message", std::string());
+        if (m.find("not a bare file name") != std::string::npos) refused++;
+        if (m.find("missing.dll") != std::string::npos && m.find("not found") != std::string::npos) missingNotFound = true;
+    }
+    EXPECT_EQ(refused, 9);
+    EXPECT_TRUE(missingNotFound) << "a bare name is still looked up in the modules directory";
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}

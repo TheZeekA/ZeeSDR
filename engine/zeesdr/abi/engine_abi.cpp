@@ -34,6 +34,7 @@
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/telemetry/telemetry.h>
+#include <zeesdr/tuning/tuner.h>
 #include <zeesdr/view/vfo_registry.h>
 
 using nlohmann::json;
@@ -473,7 +474,7 @@ zse_status zse_tune(double hz) {
     return call("zse_tune", [&] {
         switch (Engine::tune(hz)) {
             case Engine::OK: return ok();
-            case Engine::ERR_INVALID_ARG: return fail(ZSE_ERR_INVALID_ARG, "zse_tune: frequency must be a finite number >= 0 Hz");
+            case Engine::ERR_INVALID_ARG: return fail(ZSE_ERR_INVALID_ARG, "zse_tune: frequency must be a finite number from 0 to 1e12 Hz");
             case Engine::ERR_CENTER_LOCKED:
                 return fail(ZSE_ERR_REJECTED, "the selected source plays at a fixed centre frequency (" + quoted(Engine::selectedSource()) + "); select another source to tune");
             default: return fail(ZSE_ERR_INTERNAL, "zse_tune failed");
@@ -543,10 +544,11 @@ zse_status zse_list_vfos(char* buf, size_t cap, size_t* needed) {
 zse_status zse_vfo_set_offset(const char* vfo, double hz) {
     return call("zse_vfo_set_offset", [&] {
         if (argBad(vfo) || !std::isfinite(hz)) return fail(ZSE_ERR_INVALID_ARG, "zse_vfo_set_offset: a VFO name (UTF-8) and a finite offset are required");
-        if (!zeesdr::vfos().get(vfo)) return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(vfo));
-        // A VFO cannot leave the received band: clamp to +-half the effective sample rate (the FFT span)
-        const double half = sigpath::iqFrontEnd.getEffectiveSamplerate() / 2.0;
-        if (std::isfinite(half) && half > 0) hz = std::clamp(hz, -half, half);
+        const std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(vfo);
+        if (!st) return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(vfo));
+        // A VFO cannot leave the received band: the same clamp as tuning, offset restore and the re-clamp after a
+        // sample rate change (its whole passband inside the band; the band span is the effective sample rate)
+        hz = zeesdr::tuning::clampOffsetIntoBand(*st, hz, zeesdr::vfos().viewBandwidthHz.load());
         zeesdr::vfos().setOffset(vfo, hz);
         return ok();
     });
@@ -580,9 +582,9 @@ zse_status zse_tune_vfo(const char* vfo, double hz) {
         switch (Engine::tuneVfo(name, hz)) {
             case Engine::OK: return ok();
             case Engine::ERR_INVALID_ARG:
-                return fail(ZSE_ERR_INVALID_ARG, std::isfinite(hz) && hz >= 0
-                                                     ? "zse_tune_vfo: tuning there would move the centre frequency below 0 Hz"
-                                                     : "zse_tune_vfo: frequency must be a finite number >= 0 Hz");
+                return fail(ZSE_ERR_INVALID_ARG, std::isfinite(hz) && hz >= 0 && hz <= Engine::kMaxFrequencyHz
+                                                     ? "zse_tune_vfo: tuning there would move the centre frequency below 0 Hz or above 1e12 Hz"
+                                                     : "zse_tune_vfo: frequency must be a finite number from 0 to 1e12 Hz");
             case Engine::ERR_UNKNOWN_VFO: return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(name));
             case Engine::ERR_CENTER_LOCKED:
                 return fail(ZSE_ERR_REJECTED, name.empty()

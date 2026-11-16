@@ -230,7 +230,7 @@ int Engine::setView(double offsetHz, double spanHz) {
 
 int Engine::tuneVfo(const std::string& name, double hz) {
     if (!detail::engineRunning()) return ERR_NOT_RUNNING;
-    if (!std::isfinite(hz) || hz < 0) return ERR_INVALID_ARG;
+    if (!std::isfinite(hz) || hz < 0 || hz > kMaxFrequencyHz) return ERR_INVALID_ARG;
     const View v = view();
 
     // Centre tuning (upstream tuner::centerTuning with no VFO): the band moves, the view goes back to its middle
@@ -260,7 +260,7 @@ int Engine::tuneVfo(const std::string& name, double hz) {
     }
 
     if (plan.retune) {
-        if (!std::isfinite(plan.centerHz) || plan.centerHz < 0) return ERR_INVALID_ARG;
+        if (!std::isfinite(plan.centerHz) || plan.centerHz < 0 || plan.centerHz > kMaxFrequencyHz) return ERR_INVALID_ARG;
         const int r = tune(plan.centerHz);  // writes conf["frequency"]; onRetune emits FREQUENCY_CHANGED
         if (r != OK) return r;
     }

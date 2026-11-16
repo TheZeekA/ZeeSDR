@@ -432,7 +432,7 @@ json defaultConfig() {
     defConfig["uiScale"] = 1.0f;
     defConfig["uiTier"] = "simple";  // core setting ui.tier: "simple" or "advanced" (validated by initLocked)
 
-    // Module files to load (relative names resolve against Engine::init's modulesDir)
+    // Module files to load: bare file names inside Engine::init's modulesDir (moduleFileNameProblem)
     defConfig["modules"] = json::array();
     for (const char* m : kDefaultModules) { defConfig["modules"].push_back(m); }
 
@@ -631,8 +631,13 @@ void loadModules(const std::filesystem::path& modulesDir) {
     }
     for (auto const& entry : modules) {
         if (!entry.is_string()) { continue; }
-        std::filesystem::path p = fromU8(entry.get<std::string>());
-        if (p.is_relative()) { p = modulesDir / p; }
+        const std::string name = entry.get<std::string>();
+        const std::string problem = moduleFileNameProblem(name);
+        if (!problem.empty()) {
+            flog::warn("Module '{0}' in the config is not a bare file name in the modules directory ({1}), skipping", name, problem);
+            continue;
+        }
+        const std::filesystem::path p = modulesDir / fromU8(name);
         if (!std::filesystem::is_regular_file(p)) {
             flog::warn("Module {0} not found, skipping", u8str(p));
             continue;
@@ -691,7 +696,7 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
         fftRate = validFFTRate(cfg.conf()["fftRate"]);
         fftWindow = validFFTWindow(cfg.conf()["fftWindow"]);
         frequency = cfg.conf()["frequency"].get<double>();  // a number after repair
-        if (!std::isfinite(frequency) || frequency < 0) { frequency = defConfig["frequency"].get<double>(); }
+        if (!std::isfinite(frequency) || frequency < 0 || frequency > Engine::kMaxFrequencyHz) { frequency = defConfig["frequency"].get<double>(); }
         centerTuning = cfg.conf()["centerTuning"].get<bool>();  // a bool after repair (upstream MainWindow::init)
         uiTier = cfg.conf()["uiTier"].get<std::string>();       // a string after repair, but maybe not a known tier
         if (uiTier != "simple" && uiTier != "advanced") {
@@ -788,6 +793,17 @@ std::string instanceNameProblem(const std::string& name) {
         if (name.rfind(prefix, 0) == 0) { return std::string("names starting with '") + prefix + "' are reserved for engine settings"; }
     }
     if (settings().hasOwner(name)) { return "a settings owner named '" + name + "' already exists"; }
+    return "";
+}
+
+std::string moduleFileNameProblem(const std::string& name) {
+    if (name.empty() || name == ".") { return "the name is empty"; }
+    if (name.find("..") != std::string::npos) { return "it contains \"..\""; }
+    for (unsigned char c : name) {
+        if (c == '/' || c == '\\') { return "it contains a path separator"; }
+        if (c == ':') { return "it contains ':' (drive or stream)"; }
+        if (c < 0x20 || c == 0x7F) { return "it contains a control character"; }
+    }
     return "";
 }
 
@@ -903,7 +919,7 @@ int Engine::selectSource(const std::string& name) {
     }
     // As Engine::init: a source without a fixed centre is tuned to the configured frequency (otherwise it keeps
     // whatever it was tuned to before, and the view centre still shows the previous source's fixed frequency).
-    if (!vfos().centerFrequencyLocked.load() && std::isfinite(frequency) && frequency >= 0) { sigpath::sourceManager.tune(frequency); }
+    if (!vfos().centerFrequencyLocked.load() && std::isfinite(frequency) && frequency >= 0 && frequency <= kMaxFrequencyHz) { sigpath::sourceManager.tune(frequency); }
     return OK;
 }
 
@@ -999,7 +1015,7 @@ std::recursive_mutex& Engine::apiMutex() {
 
 int Engine::tune(double hz) {
     if (!engineRunning()) { return ERR_NOT_RUNNING; }
-    if (!std::isfinite(hz) || hz < 0) { return ERR_INVALID_ARG; }
+    if (!std::isfinite(hz) || hz < 0 || hz > kMaxFrequencyHz) { return ERR_INVALID_ARG; }
     if (vfos().centerFrequencyLocked.load()) { return ERR_CENTER_LOCKED; }
     if (selectedSource().empty()) {
         detail::setCenterFrequency(hz);  // the source is tuned to conf["frequency"] when one is selected

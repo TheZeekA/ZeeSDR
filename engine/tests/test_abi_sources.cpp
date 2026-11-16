@@ -707,3 +707,24 @@ TEST(VfoOffsets, ReturnsOnSampleRateRise) {
     });
     EXPECT_EQ(ev.type, ZSE_EVT_VFO_CHANGED) << "no VFO_CHANGED back at the saved offset";
 }
+
+// Absolute frequencies above 1e12 Hz (1 THz, far above any receiver) are rejected, never applied or saved.
+TEST(TuneVfo, AbsurdFrequenciesRejectedNotSaved) {
+    REQUIRE_ABI_ENGINE();
+    Band band(2.4e6);
+    TestVfo vfo;
+    ASSERT_NE(vfo.vfo, nullptr);
+    ASSERT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();
+    for (double hz : {1.0000001e12, 1e13, 1e300, (double)INFINITY, (double)NAN, -(double)INFINITY}) {
+        EXPECT_EQ(zse_tune(hz), ZSE_ERR_INVALID_ARG) << hz;
+        EXPECT_EQ(zse_tune_vfo(kTuneVfo, hz), ZSE_ERR_INVALID_ARG) << hz;
+        EXPECT_EQ(zse_tune_vfo(nullptr, hz), ZSE_ERR_INVALID_ARG) << hz;
+    }
+    EXPECT_EQ(centre(), 100e6);
+    core::configManager.acquire();
+    const double saved = core::configManager.conf["frequency"].get<double>();
+    core::configManager.release();
+    EXPECT_EQ(saved, 100e6);
+    EXPECT_EQ(zse_tune(1e12), ZSE_OK) << zse_last_error();  // the limit itself is accepted
+    EXPECT_EQ(zse_tune(100e6), ZSE_OK) << zse_last_error();
+}
