@@ -172,6 +172,14 @@ HRESULT Renderer::createGpu(std::string& err) {
         OutputDebugStringA("zeesdr_render: text layer unavailable; drawing without text\n");
     // GPU timing is not essential either: without queries the timings stay at -1.
     if (FAILED(timer_.init(gpu_.dev.Get()))) OutputDebugStringA("zeesdr_render: GPU timestamp queries unavailable\n");
+    {
+        // The timings belong to the previous device (zsr_recover): restart the window, so gpu_ms_* never mixes devices.
+        std::lock_guard<std::mutex> g(statsMutex_);
+        gpuCount_ = gpuNext_ = 0;
+        gpuLast_ = -1.0f;
+        passCount_ = 0;
+        lastPresentQpcNs_ = 0;  // no frame interval across the recovery
+    }
     adapterName_.clear();
     {
         ComPtr<IDXGIDevice> dxgiDev;
@@ -389,9 +397,15 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         history_.rebuildPyramid(gpu_.ctx.Get(), appliedReduction_);
         dirty = true;
     }
-    if (gpu_.ctx) timer_.beginFrame(gpu_.ctx.Get());
-    const size_t n = reader_.poll([this](const FrameView& f) { ingestFrame(f); }, kMaxFramesPerPoll);
-    if (gpu_.ctx) timer_.mark(gpu_.ctx.Get(), "ingest");
+    // The timer frame opens with the first ingested FFT frame (its GPU work is timed as "ingest"), otherwise right before
+    // draw(): an idle or hidden iteration never opens one and so never flushes.
+    const size_t n = reader_.poll(
+        [this](const FrameView& f) {
+            if (gpu_.ctx && !timer_.frameOpen()) timer_.beginFrame(gpu_.ctx.Get());
+            ingestFrame(f);
+        },
+        kMaxFramesPerPoll);
+    if (gpu_.ctx && timer_.frameOpen()) timer_.mark(gpu_.ctx.Get(), "ingest");
     historyWidth_ = history_.width();
     historyRows_ = history_.rows();
     if (n) {
@@ -411,6 +425,8 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     if (rseq != appliedResizeSeq_) {
         const int w = clampTargetDim(cur_.w), h = clampTargetDim(cur_.h);
         if (w != target_->width() || h != target_->height() || cur_.scale != target_->scale()) {
+            // The resize ClearState/Flush is not a timed pass: drop the open timer frame (this one goes unmeasured).
+            if (timer_.frameOpen()) timer_.abortFrame(gpu_.ctx.Get());
             // ResizeBuffers needs every reference to the buffers released (spike R4).
             text_.unbindTarget();  // the D2D bitmap holds the backbuffer too
             rtv_.Reset();
@@ -441,6 +457,10 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     if (!rtv_) return Step::Idle;
     if (!dirty && !force) return Step::Idle;
 
+    if (!timer_.frameOpen()) {  // nothing was ingested: the frame starts here, with an empty ingest pass
+        timer_.beginFrame(gpu_.ctx.Get());
+        timer_.mark(gpu_.ctx.Get(), "ingest");
+    }
     draw(nowNs);
     if (textLost_) {  // EndDraw: D2DERR_RECREATE_TARGET or a removed device (P13)
         markLost();
@@ -975,6 +995,12 @@ void Renderer::sampleThreadCpu(int64_t nowQpcNs) {
     cpuQpc0_ = nowQpcNs;
 }
 
+// Interval ring and DXGI present statistics, after each presented frame. GetFrameStatistics is called while holding
+// statsMutex_ (at most every 100 ms): it is a cheap DXGI query, and the lock only ever blocks a zsr_get_stats caller for
+// that long; keeping both under one lock keeps the sample ring consistent for the reader. When the call fails (the spike saw
+// DISJOINT / INVALID_CALL), the samples are dropped and the deltas report -1 until a sample succeeds again; while the
+// presents stop (idle renderer) no new sample is taken, so the 10 s delta stays frozen at its last value until the next
+// frame instead of decaying to 0.
 void Renderer::recordPresent(int64_t nowQpcNs) {
     std::lock_guard<std::mutex> g(statsMutex_);
     if (lastPresentQpcNs_ != 0) {
@@ -1050,6 +1076,11 @@ std::vector<std::pair<std::string, float>> Renderer::debugPassMeansMs() const {
 }
 
 std::string Renderer::debugAdapterName() const { return adapterName_; }
+
+size_t Renderer::debugCollectedFrames() const {
+    std::lock_guard<std::mutex> g(statsMutex_);
+    return gpuCount_;
+}
 
 // ---- Test seams -------------------------------------------------------------------------------------------------
 

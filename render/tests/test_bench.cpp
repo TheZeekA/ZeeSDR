@@ -151,6 +151,11 @@ TEST(Bench, FrameTime4K) {
     std::printf("ZSR_BENCH_ALLOC allocs_per_frame=%.1f bytes_per_frame=%.0f\n", static_cast<double>(tAllocs) / frames,
                 static_cast<double>(tBytes) / frames);
     std::fflush(stdout);
+    // Timing-independent, so enforced on WARP too: the per-frame allocation reduction must not silently regress. Release
+    // only: the Debug STL allocates iterator proxies (about 160 per frame), which says nothing about this code.
+#ifdef NDEBUG
+    EXPECT_LE(static_cast<double>(tAllocs) / frames, 16.0) << "heap allocations per steady frame";
+#endif
     EXPECT_EQ(st.history_width, std::min<uint32_t>(kBins, 16384u));  // the history keeps at most 16384 columns
     EXPECT_GE(st.fft_frames_ingested, static_cast<uint64_t>(frames));
     if (envInt("ZSR_BENCH_ENFORCE", 0, 0) == 1 && !st.adapter_is_warp) EXPECT_LE(st.gpu_ms_p95, 2.0f);

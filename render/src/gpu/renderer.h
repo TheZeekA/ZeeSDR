@@ -139,6 +139,8 @@ public:
     std::vector<std::pair<std::string, float>> debugPassMeansMs() const;
     // The adapter description (UTF-8) of the current device; empty before creation.
     std::string debugAdapterName() const;
+    // Frames in the GPU timing window (0 right after the device was (re)created, at most 240).
+    size_t debugCollectedFrames() const;
 
 private:
     Renderer() = default;

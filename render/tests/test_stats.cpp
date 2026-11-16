@@ -101,10 +101,15 @@ TEST(Stats, TimersSurviveRecover) {
     for (int i = 0; i < 6; ++i) ASSERT_EQ(zsr_render_frame(o.r, now += 16 * kMs), ZSR_OK);
     o.impl()->debugSimulateDeviceLoss();
     EXPECT_EQ(zsr_render_frame(o.r, now += 16 * kMs), ZSR_ERR_DEVICE_LOST);
+    EXPECT_GT(o.impl()->debugCollectedFrames(), 0u);
+    // Timings of the old device must not survive: the window restarts with the new queries.
     ASSERT_EQ(zsr_recover(o.r), ZSR_OK) << zsr_last_error();
-    const float before = getStats(o.r).gpu_ms_last;
-    EXPECT_GT(before, 0.0f);  // history of the old device is kept
+    EXPECT_EQ(o.impl()->debugCollectedFrames(), 0u);
+    EXPECT_EQ(getStats(o.r).gpu_ms_last, -1.0f);
+    EXPECT_EQ(getStats(o.r).gpu_ms_p50, -1.0f);
     for (int i = 0; i < 6; ++i) ASSERT_EQ(zsr_render_frame(o.r, now += 16 * kMs), ZSR_OK) << zsr_last_error();
+    EXPECT_GT(o.impl()->debugCollectedFrames(), 0u);  // grows from post-recover frames only
+    EXPECT_LE(o.impl()->debugCollectedFrames(), 6u);
     EXPECT_GT(getStats(o.r).gpu_ms_last, 0.0f);
     bool seen = false;
     for (const auto& p : o.impl()->debugPassMeansMs()) seen |= p.first == "waterfall";
@@ -147,6 +152,12 @@ TEST(GpuTimer, CollectIsNonBlockingAndPerPass) {
     EXPECT_STREQ(passes[0].first, "a");
     EXPECT_STREQ(passes[1].first, "b");
     EXPECT_GE(total, 0.0f);
+    float sum = 0;
+    for (const auto& p : passes) {
+        EXPECT_GE(p.second, 0.0f);
+        sum += p.second;
+    }
+    EXPECT_LE(sum, total + 1e-3f);
     EXPECT_FALSE(t.collect(d.b.ctx.Get(), total, passes));
 }
 
