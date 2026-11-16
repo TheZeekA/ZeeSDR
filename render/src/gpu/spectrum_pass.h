@@ -14,8 +14,10 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 #include "core/layout.h"
 #include "core/view.h"
@@ -33,7 +35,8 @@ constexpr uint32_t kSpectrumBgDark = 0x0B1020FFu;   // Night
 constexpr uint32_t kSpectrumBgLight = 0xF8FAFCFFu;  // P21
 constexpr uint32_t kSpectrumLineDark = 0x22D3EEFFu; // Signal cyan
 constexpr uint32_t kSpectrumLineLight = 0x0E7490FFu;
-constexpr uint32_t kSpectrumPeakHold = 0xFFF7EDFFu; // Warm white (drawn at alpha 0.5)
+constexpr uint32_t kSpectrumPeakHold = 0xFFF7EDFFu; // Warm white (drawn at alpha 0.5), dark theme
+constexpr uint32_t kSpectrumPeakHoldLight = 0x475569FFu;  // light theme, alpha 0.6 (ruling, fix round 1)
 
 class SpectrumPass {
 public:
@@ -64,13 +67,28 @@ public:
     // Clears the persistence density before its next use.
     void resetPersistence() { persistResetPending_ = true; }
     // The next accumulate() is a first frame again (history cleared, ring re-attached).
-    void resetAccumulation() { first_ = true; hasData_ = false; }
+    void resetAccumulation() {
+        first_ = true;
+        hasData_ = false;
+        columnsDirty_ = true;
+    }
 
     bool hasData() const { return hasData_; }
     uint32_t bins() const { return bins_; }
 
+    // ---- Test seams (read back through a staging copy on the device's immediate context; rendering thread) ----
+    std::vector<float> debugReadAvg() const;
+    std::vector<float> debugReadPeak() const;
+    std::vector<std::array<float, 4>> debugReadColumns() const;  // cols() entries of the last columns()
+    double debugPersistenceSum() const;                            // sum of the density texture (0 without one)
+    uint32_t cols() const { return cols_; }
+    uint64_t debugColumnsDispatches() const { return columnsDispatches_; }
+
 private:
     void applyPersistenceReset(ID3D11DeviceContext* ctx);
+    // Pixels per dB of the P22 range over the rect height of the last ensure(): one float for persistence_cs and
+    // spectrum_ps (M4).
+    float pxPerDb(const DbRange& r) const;
     bool writeCb(ID3D11DeviceContext* ctx, ID3D11Buffer* cb, const void* data, size_t size);
 
     Microsoft::WRL::ComPtr<ID3D11Device> dev_;
@@ -82,6 +100,10 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> avgBuf_, peakBuf_;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> avgUav_, peakUav_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> avgSrv_, peakSrv_;
+    // Block level: float4(max avg, min avg, sum avg, max peak) per 64 bins, written by spectrum_accum_cs (I1).
+    Microsoft::WRL::ComPtr<ID3D11Buffer> blockBuf_;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> blockUav_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> blockSrv_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> colBuf_;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> colUav_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> colSrv_;
@@ -96,6 +118,8 @@ private:
     bool first_ = true;
     bool hasData_ = false;
     bool columnsValid_ = false;      // columns() has filled colBuf_ since the last (re)allocation
+    bool columnsDirty_ = true;       // a new frame, reallocation or reset since the last columns() dispatch
+    float rectH_ = 0.0f;             // spectrum rect height of the last ensure() (px, float)
     bool persistResetPending_ = true;
     // The geometry of the last columns() (persistence resets when it changes).
     View lastView_{0, 0};
@@ -104,6 +128,7 @@ private:
     // setTraceStyle.
     float styleMinDb_ = -110.0f, styleMaxDb_ = -30.0f, styleScale_ = 1.0f;
     int styleReduction_ = 0;
+    uint64_t columnsDispatches_ = 0;
 };
 
 }  // namespace zsr::gpu

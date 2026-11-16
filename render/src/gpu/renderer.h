@@ -85,6 +85,8 @@ public:
     void setReduction(int reduction);
     // The history, for inspection by tests on the rendering thread (offscreen: the zsr_render_frame caller).
     const History& history() const { return history_; }
+    // The spectrum pass, for inspection by tests on the rendering thread.
+    const SpectrumPass& spectrum() const { return spectrum_; }
     // R15: a copy of the latched display settings (the last successful zsr_set_display).
     zsr_display_settings displaySettings() const;
     // R14: Present sync interval for the latched max_fps and the refresh rate (DWM, 60 Hz when unavailable).
@@ -186,6 +188,7 @@ private:
     int64_t spectrumLastTsNs_ = 0;    // timestamp of the last accumulated frame (peak-hold dt)
     bool spectrumHaveTs_ = false;
     bool persistenceOn_ = false;      // ZSR_FEAT_PERSISTENCE in the last iteration (turning it on starts clean)
+    std::vector<float> gridX_, gridY_;  // spectrum grid line positions, reused every frame (M6)
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> lut_;  // the selected palette
     double frameCenterHz_ = 0, frameSpanHz_ = 0;  // of the latest ingested frame (P7a fallback)
     bool generationSeen_ = false;  // the current ring's generation change has already cleared the history
