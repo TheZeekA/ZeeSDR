@@ -3,10 +3,13 @@
 // flag without holding the condition variable's mutex, so a writer (reader) that had just evaluated the wait predicate
 // missed the wakeup and blocked forever; Reshaper::doStop then joined forever (IQFrontEnd::setFFTSize hang).
 // Each cycle blocks a thread in the ring buffer and stops it after a varying delay that lands around the moment the
-// thread starts waiting. A lost wakeup leaves the thread blocked: the cycle fails after a deadline instead of hanging.
+// thread starts waiting. A lost wakeup leaves the thread blocked: the cycle counts as stuck after a deadline instead
+// of hanging the test. Fails on pre-fix code: 21/2000 (writer) and 37/2000 (reader) cycles stuck, observed with the
+// patch reverted (Debug build, counting every cycle with a 100 ms deadline).
 #include <gtest/gtest.h>
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <thread>
 #include <vector>
 #include <dsp/buffer/ring_buffer.h>
@@ -15,32 +18,37 @@ namespace {
 
 enum class Side { Writer, Reader };
 
-// Runs `cycles` block+stop+join cycles. Returns the number of cycles whose thread did not return within 2 s
-// (it is then detached with its ring buffer leaked, so the test can report instead of hanging).
-int runCycles(Side side, int cycles) {
+// Everything the cycle's thread touches. Held by a shared_ptr captured by value, so a thread that is detached after
+// the deadline (late or lost) never touches a dead stack frame; on a stuck cycle the state and the ring are leaked.
+struct CycleState {
+    dsp::buffer::RingBuffer<float> rb{16};  // writable = RING_BUF_SZ, maxLatency 16: a 64-sample write blocks after 16
+    std::vector<float> data = std::vector<float>(64, 1.0f);
+    std::atomic<bool> started{false}, done{false};
+};
+
+// Runs `cycles` block+stop+join cycles, stopping early after `maxStuck` stuck cycles. Returns the stuck count
+// (cycles whose thread did not return within `deadline`).
+int runCycles(Side side, int cycles, int maxStuck = 3, std::chrono::milliseconds deadline = std::chrono::seconds(2)) {
     int stuck = 0;
-    std::vector<float> data(64, 1.0f);
-    for (int i = 0; i < cycles && stuck == 0; i++) {
-        // The ring buffer starts with writable = RING_BUF_SZ; maxLatency 16 makes a 64-sample write block after 16.
-        auto* rb = new dsp::buffer::RingBuffer<float>(16);
-        std::atomic<bool> started{false}, done{false};
-        std::thread t([&, rb] {
-            started.store(true);
-            if (side == Side::Writer) rb->write(data.data(), (int)data.size());
-            else rb->read(data.data(), (int)data.size());  // empty: blocks at once
-            done.store(true);
+    for (int i = 0; i < cycles && stuck < maxStuck; i++) {
+        auto st = std::make_shared<CycleState>();
+        std::thread t([st, side] {
+            st->started.store(true);
+            if (side == Side::Writer) st->rb.write(st->data.data(), (int)st->data.size());
+            else st->rb.read(st->data.data(), (int)st->data.size());  // empty: blocks at once
+            st->done.store(true);
         });
-        while (!started.load()) std::this_thread::yield();
+        while (!st->started.load()) std::this_thread::yield();
         for (int spin = 0, n = i % 64; spin < n; spin++) std::this_thread::yield();  // sweep the stop across the wait
-        if (side == Side::Writer) rb->stopWriter();
-        else rb->stopReader();
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (!done.load() && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
-        if (done.load()) {
+        if (side == Side::Writer) st->rb.stopWriter();
+        else st->rb.stopReader();
+        const auto until = std::chrono::steady_clock::now() + deadline;
+        while (!st->done.load() && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+        if (st->done.load()) {
             t.join();
-            delete rb;
         } else {
-            t.detach();  // blocked forever on rb: leak rb so the thread never touches freed memory
+            new std::shared_ptr<CycleState>(st);  // leak: the detached thread may still be blocked on st->rb
+            t.detach();
             stuck++;
         }
     }
