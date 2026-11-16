@@ -10,11 +10,14 @@ namespace zsr {
 namespace {
 constexpr size_t kMaxSamples = 16384;
 constexpr double kFloorTau = 1.0, kPeakUpTau = 0.25, kPeakDownTau = 2.0;
-double alpha(double dt, double tau) { return 1.0 - std::exp(-std::max(dt, 0.0) / tau); }
+double alpha(double dt, double tau) {
+    if (!(dt > 0.0) || !std::isfinite(dt)) return 0.0;  // NaN, negative, zero or infinite dt: no step
+    return 1.0 - std::exp(-dt / tau);
+}
 
 // p in [0,1] over s (finite-only, non-empty); reorders s.
 float pctReorder(std::vector<float>& s, double p) {
-    p = std::clamp(p, 0.0, 1.0);
+    p = std::clamp(p, 0.0, 1.0);  // callers guarantee p is not NaN
     const double pos = p * static_cast<double>(s.size() - 1);
     const size_t lo = static_cast<size_t>(pos);
     const size_t hi = std::min(lo + 1, s.size() - 1);
@@ -28,6 +31,7 @@ float pctReorder(std::vector<float>& s, double p) {
 
 float percentile(std::span<const float> v, double p, std::vector<float>& scratch) {
     scratch.clear();
+    if (std::isnan(p)) return std::numeric_limits<float>::quiet_NaN();
     for (float x : v)
         if (std::isfinite(x)) scratch.push_back(x);
     if (scratch.empty()) return std::numeric_limits<float>::quiet_NaN();
@@ -35,11 +39,15 @@ float percentile(std::span<const float> v, double p, std::vector<float>& scratch
 }
 
 void AutoLevels::update(std::span<const float> bins, double dtSec) {
-    if (bins.empty()) return;
+    if (bins.empty()) {
+        lastCount_ = 0;
+        return;
+    }
     const size_t stride = (bins.size() + kMaxSamples - 1) / kMaxSamples;
     samples_.clear();
     for (size_t i = 0; i < bins.size(); i += stride)
         if (std::isfinite(bins[i])) samples_.push_back(bins[i]);
+    lastCount_ = samples_.size();
     if (samples_.empty()) return;
     const double fl = pctReorder(samples_, 0.20);
     const double pk = pctReorder(samples_, 0.995);

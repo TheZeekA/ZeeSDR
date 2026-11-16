@@ -93,3 +93,113 @@ TEST(Palette, JsonGuard) {
     EXPECT_FALSE(checkJsonInput(R"([[[]]])", 1024, 2, err));
     EXPECT_FALSE(checkJsonInput("[]", 1, 8, err));
 }
+
+namespace {
+std::string stopsJson(size_t n) {
+    std::string j = R"({"name":"N","colors":[)";
+    for (size_t i = 0; i < n; ++i) j += (i ? ",\"#102030\"" : "\"#102030\"");
+    return j + "]}";
+}
+bool parses(const std::string& j, std::string* errOut = nullptr) {
+    Palette p;
+    std::string err;
+    bool ok = parsePaletteJson(j, p, err);
+    if (!ok) EXPECT_FALSE(err.empty());
+    if (errOut) *errOut = err;
+    return ok;
+}
+std::string withPos(const std::string& first, const std::string& last) {
+    return R"({"name":"x","stops":[{"pos":)" + first + R"(,"color":"#000000"},{"pos":)" + last +
+           R"(,"color":"#FFFFFF"}]})";
+}
+}  // namespace
+
+TEST(Palette, StopCountBoundaries) {
+    EXPECT_TRUE(parses(stopsJson(1024)));
+    EXPECT_FALSE(parses(stopsJson(1025)));
+    EXPECT_FALSE(parses(stopsJson(1)));
+    EXPECT_TRUE(parses(stopsJson(2)));
+}
+
+TEST(Palette, DepthBoundaries) {
+    // Unknown keys are ignored; the object itself is depth 1.
+    auto nested = [](int arrays) {
+        return R"({"name":"x","colors":["#000000","#FFFFFF"],"extra":)" + std::string(static_cast<size_t>(arrays), '[') +
+               std::string(static_cast<size_t>(arrays), ']') + "}";
+    };
+    EXPECT_TRUE(parses(nested(7)));   // depth 8
+    EXPECT_FALSE(parses(nested(8)));  // depth 9
+}
+
+TEST(Palette, SizeBoundaries) {
+    std::string base = stopsJson(2);
+    std::string exact = base + std::string((1u << 20) - base.size(), ' ');
+    ASSERT_EQ(exact.size(), 1u << 20);
+    EXPECT_TRUE(parses(exact));
+    EXPECT_FALSE(parses(exact + " "));
+}
+
+TEST(Palette, PositionValidation) {
+    EXPECT_TRUE(parses(withPos("0", "1")));
+    EXPECT_FALSE(parses(withPos("0", "1e999")));
+    EXPECT_FALSE(parses(withPos("-1e999", "1")));
+    EXPECT_FALSE(parses(withPos("-0.5", "1")));
+    EXPECT_FALSE(parses(withPos("0", "1.5")));
+    EXPECT_FALSE(parses(withPos("0", "null")));
+    // Duplicate positions are not strictly increasing.
+    EXPECT_FALSE(parses(
+        R"({"name":"x","stops":[{"pos":0,"color":"#000000"},{"pos":0.5,"color":"#111111"},{"pos":0.5,"color":"#222222"},{"pos":1,"color":"#FFFFFF"}]})"));
+}
+
+TEST(Palette, NameAndColourValidation) {
+    EXPECT_FALSE(parses(R"({"name":5,"colors":["#000000","#FFFFFF"]})"));
+    EXPECT_FALSE(parses(R"({"name":null,"colors":["#000000","#FFFFFF"]})"));
+    EXPECT_TRUE(parses(std::string(R"({"name":")") + std::string(64, 'a') + R"(","colors":["#000000","#FFFFFF"]})"));
+    EXPECT_FALSE(parses(R"({"name":"x","colors":["#GGGGGG","#FFFFFF"]})"));
+    EXPECT_FALSE(parses(R"({"name":"x","colors":["#000000ZZ","#FFFFFF"]})"));
+    EXPECT_FALSE(parses(R"({"name":"x","colors":["000000","#FFFFFF"]})"));
+    EXPECT_FALSE(parses(R"({"name":"x","colors":[5,"#FFFFFF"]})"));
+    EXPECT_FALSE(parses(R"({"name":"x","colors":["#0000000","#FFFFFF"]})"));
+}
+
+TEST(Palette, JsonGuardUtf8) {
+    std::string err;
+    auto ok = [&](const std::string& s) { return checkJsonInput(s, 1024, 8, err); };
+    EXPECT_TRUE(ok("\"\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80\""));  // 2, 3 and 4-byte sequences
+    for (const char* bad : {"\"\xC3\x28\"",          // bad continuation
+                            "\"\xC0\xAF\"",          // overlong '/'
+                            "\"\xC1\xBF\"",          // overlong
+                            "\"\xE0\x80\xAF\"",      // overlong 3-byte
+                            "\"\xF0\x80\x80\xAF\"",  // overlong 4-byte
+                            "\"\xED\xA0\x80\"",      // surrogate U+D800
+                            "\"\xED\xBF\xBF\"",      // surrogate U+DFFF
+                            "\"\xF4\x90\x80\x80\"",  // > U+10FFFF
+                            "\"\xF5\x80\x80\x80\"",  // invalid lead
+                            "\"\x80\"",              // stray continuation
+                            "\"\xE2\x82\"",          // truncated
+                            "\"\xFF\""}) {
+        err.clear();
+        EXPECT_FALSE(ok(bad)) << bad;
+        EXPECT_FALSE(err.empty());
+    }
+}
+
+TEST(Palette, JsonGuardDepthAndFlood) {
+    std::string err;
+    EXPECT_TRUE(checkJsonInput(std::string(8, '[') + std::string(8, ']'), 1 << 20, 8, err));
+    err.clear();
+    EXPECT_FALSE(checkJsonInput(std::string(9, '[') + std::string(9, ']'), 1 << 20, 8, err));
+    EXPECT_FALSE(err.empty());
+    err.clear();
+    EXPECT_FALSE(checkJsonInput(std::string(10000, '['), 1 << 20, 8, err));  // flood without closers
+    EXPECT_FALSE(err.empty());
+    err.clear();
+    EXPECT_FALSE(checkJsonInput(std::string(10000, '{'), 1 << 20, 8, err));
+    // Sequential (not nested) containers do not accumulate depth.
+    std::string flat;
+    for (int i = 0; i < 100; ++i) flat += "[]";
+    EXPECT_TRUE(checkJsonInput(flat, 1 << 20, 8, err));
+    // Size boundary.
+    EXPECT_TRUE(checkJsonInput(std::string(16, ' '), 16, 8, err));
+    EXPECT_FALSE(checkJsonInput(std::string(17, ' '), 16, 8, err));
+}

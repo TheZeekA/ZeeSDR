@@ -127,3 +127,49 @@ TEST(AutoLevels, StridedSamplingOver16384) {
     EXPECT_TRUE(a.valid());
 #endif
 }
+
+TEST(AutoLevels, NanDtDoesNotPoison) {
+    AutoLevels a;
+    auto v = flat(-100.0f, -60.0f);
+    a.update(v, 0.02);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    a.update(v, nan);
+    a.update(v, -1.0);
+    a.update(v, std::numeric_limits<double>::infinity() * 0.0);
+    auto l = a.levels();
+    EXPECT_TRUE(std::isfinite(l.minDb));
+    EXPECT_TRUE(std::isfinite(l.maxDb));
+    a.update(flat(-80.0f, -80.0f), 0.02);
+    EXPECT_TRUE(std::isfinite(a.levels().minDb));
+    EXPECT_GT(a.levels().minDb, l.minDb);  // still tracking
+}
+
+TEST(AutoLevels, PercentileNanPIsSafe) {
+    std::vector<float> v{1.0f, 2.0f, 3.0f};
+    std::vector<float> scratch;
+    float r = percentile(v, std::nan(""), scratch);
+    EXPECT_TRUE(std::isnan(r));
+    EXPECT_NEAR(percentile(v, -3.0, scratch), 1.0, 1e-6);
+    EXPECT_NEAR(percentile(v, 7.0, scratch), 3.0, 1e-6);
+}
+
+TEST(AutoLevels, FirstUpdatePinsInitialPeak) {
+    AutoLevels a;
+    a.update(uniformWithPeaks(), 0.02);
+    // 1 % of bins at -40 dB: p99.5 is -40, so max = -40 + 3.
+    EXPECT_NEAR(a.levels().maxDb, -37.0f, 0.01);
+}
+
+TEST(AutoLevels, SampleCountCapped) {
+    AutoLevels a;
+    std::vector<float> v(524288, -90.0f);
+    a.update(v, 0.02);
+    EXPECT_LE(a.lastSampleCount(), 16384u);
+    EXPECT_GE(a.lastSampleCount(), 8192u);
+    std::vector<float> small(1000, -90.0f);
+    a.update(small, 0.02);
+    EXPECT_EQ(a.lastSampleCount(), 1000u);
+    std::vector<float> edge(16385, -90.0f);
+    a.update(edge, 0.02);
+    EXPECT_LE(a.lastSampleCount(), 16384u);
+}

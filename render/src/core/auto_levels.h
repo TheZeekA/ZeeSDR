@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Percentile-based automatic level tracking for the spectrum/waterfall (P9). Pure C++.
 #pragma once
+#include <cstddef>
 #include <span>
 #include <vector>
 
@@ -21,11 +22,14 @@ public:
     void update(std::span<const float> visibleBins, double dtSec);
     Levels levels() const;
     bool valid() const { return valid_; }
+    // Finite bins sampled by the last update() (<= 16384); for tests.
+    size_t lastSampleCount() const { return lastCount_; }
     void reset();
 
 private:
     bool valid_ = false;
     double floor_ = 0.0, peak_ = 0.0;
+    size_t lastCount_ = 0;
     std::vector<float> samples_;
 };
 
