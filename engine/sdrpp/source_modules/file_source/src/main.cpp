@@ -102,11 +102,12 @@ public:
         });
         {
             std::lock_guard<std::mutex> lck(mtx);
-            // ZeeSDR: never open a network (UNC) path from the config at start-up: Windows would connect to that host
-            // and offer the user's credentials. It is opened by the first start (an explicit user action) instead.
-            if (zeesdr::isNetworkPath(path)) {
+            // ZeeSDR: at start-up only a local drive path from the config is opened (allowlist): a UNC or other
+            // namespace path would make Windows connect to that host and offer the user's credentials. Anything else
+            // is opened by the first start (an explicit user action) instead.
+            if (!path.empty() && !zeesdr::isLocalDrivePath(path)) {
                 deferredPath = path;
-                flog::info("FileSourceModule '{0}': the recording is on a network path; it is opened when the source starts", name);
+                flog::info("FileSourceModule '{0}': the recording path is not a local drive path; it is opened when the source starts", name);
             }
             else {
                 openFile(path);
@@ -185,16 +186,17 @@ private:
 
     static void start(void* ctx) {
         FileSourceModule* _this = (FileSourceModule*)ctx;
-        // ZeeSDR: open a network path deferred at start-up now, and apply its rate/centre as selecting it would have
+        // ZeeSDR: open a path deferred at start-up now, and apply its rate/centre as selecting it would have. If it
+        // fails (share offline), it stays deferred and the next start tries again, until the user picks a path.
         {
             bool apply = false;
             double sr = 0, freq = 0;
             {
                 std::lock_guard<std::mutex> lck(_this->mtx);
                 if (!_this->running && _this->reader == NULL && !_this->deferredPath.empty()) {
-                    const std::string path = std::move(_this->deferredPath);
-                    _this->deferredPath.clear();
-                    _this->openFile(path);
+                    const std::string path = _this->deferredPath;
+                    _this->openFile(path); // clears deferredPath
+                    if (_this->reader == NULL) { _this->deferredPath = path; }
                     apply = _this->selected && _this->reader != NULL;
                     sr = _this->sampleRate;
                     freq = _this->centerFreq;
@@ -400,7 +402,7 @@ private:
     // core::setInputSampleRate or sourceManager.tune (they call back into the source).
     std::mutex mtx;
     std::string openError;
-    std::string deferredPath; // ZeeSDR: network path from the config, opened by the first start (see isNetworkPath)
+    std::string deferredPath; // ZeeSDR: config path that is not a local drive path, opened by the first start (see isLocalDrivePath)
     bool selected = false;
 };
 
