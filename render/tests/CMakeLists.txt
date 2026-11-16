@@ -4,11 +4,15 @@
 find_package(GTest CONFIG REQUIRED)
 
 # The C ABI through zeesdr_render.dll only. abi_c_compile.c checks that zeesdr_render.h compiles as C11.
-# test_shaders.cpp moves to zsr_unit_tests in Task 2.
-add_executable(zsr_abi_tests test_abi_basics.cpp abi_c_compile.c test_shaders.cpp)
+add_executable(zsr_abi_tests test_abi_basics.cpp abi_c_compile.c)
 set_target_properties(zsr_abi_tests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-target_link_libraries(zsr_abi_tests PRIVATE zeesdr_render zsr_shaders zsr_compile_options GTest::gtest GTest::gtest_main)
+target_link_libraries(zsr_abi_tests PRIVATE zeesdr_render zsr_compile_options GTest::gtest GTest::gtest_main)
 zsr_add_gtest(zsr_abi_tests)
+
+# Pure-C++ core (no D3D, no GPU) and the embedded shader bytecode.
+add_executable(zsr_unit_tests test_shaders.cpp test_view.cpp test_motion.cpp)
+target_link_libraries(zsr_unit_tests PRIVATE zsr_core zsr_shaders zsr_compile_options GTest::gtest GTest::gtest_main)
+zsr_add_gtest(zsr_unit_tests LABELS unit)
 
 # zeesdr_render.dll must not import zeesdr_core.dll or d3dcompiler (dumpbin found at configure time, R21).
 find_program(ZSR_DUMPBIN dumpbin)
