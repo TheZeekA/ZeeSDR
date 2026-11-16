@@ -14,8 +14,11 @@ struct Tick {
 // Absolute-frequency ticks over [lowAbsHz, highAbsHz]: step from {1,2,5}*10^k Hz, the smallest whose pixel
 // spacing is >= minSpacingPx. Labels are MHz with max(0, ceil(-log10(step / 1e6))) decimals.
 std::vector<Tick> frequencyTicks(double lowAbsHz, double highAbsHz, double widthPx, double minSpacingPx);
+// The same into `out` (cleared first; its capacity and the labels' buffers are reused).
+void frequencyTicks(double lowAbsHz, double highAbsHz, double widthPx, double minSpacingPx, std::vector<Tick>& out);
 // Steps {1,2,5,10,20} dB (the largest if none is wide enough).
 std::vector<Tick> dbTicks(double minDb, double maxDb, double heightPx, double minSpacingPx);
+void dbTicks(double minDb, double maxDb, double heightPx, double minSpacingPx, std::vector<Tick>& out);
 // Smallest of {1,2,5,10,15,30,60,120,300,600} s with interval / secondsPerPx >= minSpacingPx.
 double timeTickIntervalSec(double secondsPerPx, double minSpacingPx);
 

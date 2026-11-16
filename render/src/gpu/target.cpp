@@ -93,6 +93,13 @@ public:
     ID3D11Texture2D* backbuffer() override { return backbuffer_.Get(); }
     HRESULT present(int syncInterval) override { return swap_->Present(static_cast<UINT>(syncInterval), 0); }
     HANDLE waitable() override { return waitable_; }
+    bool frameStatistics(uint32_t& presentCount, uint32_t& syncRefreshCount) override {
+        DXGI_FRAME_STATISTICS fs{};
+        if (FAILED(swap_->GetFrameStatistics(&fs))) return false;
+        presentCount = fs.PresentCount;
+        syncRefreshCount = fs.SyncRefreshCount;
+        return true;
+    }
 
 private:
     // Backbuffer pixels map 1:1 to physical pixels on a panel laid out in DIPs (spike R2).

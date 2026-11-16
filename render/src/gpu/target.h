@@ -35,6 +35,12 @@ public:
     // Swap chains: Present(syncInterval, 0); may return DXGI_STATUS_OCCLUDED. Offscreen: S_OK.
     virtual HRESULT present(int syncInterval) = 0;
     virtual HANDLE waitable() = 0;  // the frame-latency waitable object; null offscreen
+    // DXGI_FRAME_STATISTICS (PresentCount, SyncRefreshCount) of the swap chain; false offscreen or when GetFrameStatistics
+    // fails (the spike saw DXGI_ERROR_FRAME_STATISTICS_DISJOINT and DXGI_ERROR_INVALID_CALL).
+    virtual bool frameStatistics(uint32_t& presentCount, uint32_t& syncRefreshCount) {
+        presentCount = syncRefreshCount = 0;
+        return false;
+    }
     int width() const { return w_; }
     int height() const { return h_; }
     float scale() const { return scale_; }

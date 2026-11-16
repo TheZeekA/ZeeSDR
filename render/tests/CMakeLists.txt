@@ -26,7 +26,7 @@ set_tests_properties(Render.NoForbiddenImports PROPERTIES TIMEOUT 60)
 # D3D11 device, targets, render thread and goldens on WARP (ZSR_TEST_ADAPTER). The ABI (zsr_abi_static, ZSR_STATIC)
 # and the internal seams (zsr::internalRenderer) together. Labels are per executable, so the whole exe is
 # gpu;golden and scripts/update-render-goldens.ps1 selects by -R (R18).
-add_executable(zsr_gpu_tests test_device.cpp test_waterfall.cpp test_levels_gpu.cpp test_spectrum.cpp test_overlays.cpp test_text.cpp test_snapshot.cpp support/golden.cpp support/scene.cpp)
+add_executable(zsr_gpu_tests test_device.cpp test_waterfall.cpp test_levels_gpu.cpp test_spectrum.cpp test_overlays.cpp test_text.cpp test_snapshot.cpp test_stats.cpp support/golden.cpp support/scene.cpp)
 target_include_directories(zsr_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(zsr_gpu_tests PRIVATE
     ZSR_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
@@ -35,3 +35,12 @@ target_compile_definitions(zsr_gpu_tests PRIVATE
 target_link_libraries(zsr_gpu_tests PRIVATE zsr_abi_static zsr_gpu zsr_engine_headers zsr_compile_options
     GTest::gtest GTest::gtest_main)
 zsr_add_gtest(zsr_gpu_tests LABELS gpu golden)
+
+# The 4K frame-time benchmark (P19, R30): its own executable so `ctest -L bench` runs it alone. It is not excluded from the
+# default invocation: CI runs it on WARP with ZSR_BENCH_FRAMES=60 (report only; the 2 ms threshold needs
+# ZSR_BENCH_ENFORCE=1 on a hardware adapter).
+add_executable(zsr_bench test_bench.cpp)
+target_include_directories(zsr_bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(zsr_bench PRIVATE zsr_abi_static zsr_gpu zsr_engine_headers zsr_compile_options
+    GTest::gtest GTest::gtest_main)
+zsr_add_gtest(zsr_bench LABELS bench TIMEOUT 600)

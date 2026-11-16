@@ -21,6 +21,7 @@
 #include <limits>
 #include <list>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -54,20 +55,24 @@ struct TextFrame {
     std::vector<std::pair<float, std::string>> timeLabels;  // target y of the tick line, local HH:MM:SS
     struct Chip {
         float x;  // target x the chip is centred on (VFO: the passband centre; bookmark: its frequency)
-        std::string text;
+        std::string_view text;  // not owned: the host snapshot (bookmarks) or vfoTexts, alive for the frame
         uint32_t accent;  // border colour, 0xRRGGBBAA
     };
+    std::vector<std::string> vfoTexts;  // backing store of the VFO chip texts (filled before the chips are built)
     // VFO chips sit at the top of the spectrum; bookmark chips in up to 2 rows at the top of the waterfall. An empty
     // text (or a non-finite x) is not drawn but keeps its index in placed().bookmarkChips.
     std::vector<Chip> vfoChips, bookmarkChips;
     int primaryVfoChip = -1;  // the vfoChips index whose rect is placed().vfoChip (the selected VFO, else the first)
-    std::vector<std::pair<Rect, std::string>> bandLabels;  // visible band-strip segments
+    std::vector<std::pair<Rect, std::string_view>> bandLabels;  // visible band-strip segments (names are not owned)
     bool crosshair = false;
     float cx = 0, cy = 0;  // the cursor (crosshair, readout card and hover card position)
     std::vector<std::string> readoutLines;
     bool hoverCard = false;
     std::string cardTitle, cardHint;
     float cardX = std::numeric_limits<float>::quiet_NaN();  // the x the card is anchored to (Task 12); NaN = cx
+    // Back to a default frame keeping every vector's capacity (and the strings' buffers), so a frame built into a
+    // reused TextFrame allocates nothing in steady state.
+    void reset();
 };
 
 class TextLayer {
@@ -124,9 +129,9 @@ private:
     // How a layout fits its width: one unbounded line; one line ellipsis-trimmed (character granularity) at maxWidth;
     // or wrapped at maxWidth with emergency breaks inside words that don't fit.
     enum class Fit : uint8_t { Line, Trim, Wrap };
-    // The cached layout of utf8 in `font`. C0 control characters are replaced with spaces first (untrusted host
-    // strings: a newline must not add a line). nullptr on failure.
-    IDWriteTextLayout* layoutFor(const std::string& utf8, Font font, Fit fit = Fit::Line, float maxWidth = 0);
+    // The cached layout of utf8 in `font`, keyed on the raw string. On a miss the C0 control characters, U+0085, U+2028
+    // and U+2029 become spaces (untrusted host strings: a break must not add a line). nullptr on failure.
+    IDWriteTextLayout* layoutFor(std::string_view utf8, Font font, Fit fit = Fit::Line, float maxWidth = 0);
     Size sizeOf(IDWriteTextLayout* l) const;
     void text(IDWriteTextLayout* l, float x, float y, uint32_t rgba);
     void card(const Rect& r, float radius, uint32_t fill, float fillAlpha, uint32_t border, float borderW);
@@ -148,6 +153,7 @@ private:
     float targetW_ = 0, targetH_ = 0;
     std::list<Entry> lru_;  // most recently used first
     std::unordered_map<std::string, std::list<Entry>::iterator> index_;
+    std::string keyScratch_;  // layoutFor's lookup key, reused so a cache hit allocates nothing
     PlacedRects placed_;
 };
 
