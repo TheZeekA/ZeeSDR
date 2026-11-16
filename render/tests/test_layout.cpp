@@ -63,3 +63,10 @@ TEST(Layout, RectHelpers) {
     EXPECT_TRUE(r.contains(10, 20));
     EXPECT_FALSE(r.contains(40, 30));
 }
+
+TEST(Layout, DpiScalesSpectrumMinimum) {
+    Layout l = computeLayout(1000, 800, 1.5f, 0.01f, true);  // 1% of 800 is below the minimum
+    EXPECT_FLOAT_EQ(l.spectrum.h, 72.f);                      // 48 DIP * 1.5
+    Layout m = computeLayout(1000, 800, 1.0f, 0.01f, true);
+    EXPECT_FLOAT_EQ(m.spectrum.h, 48.f);
+}

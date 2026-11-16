@@ -105,3 +105,23 @@ TEST(Passband, HitTestZones) {
     EXPECT_EQ(hitTestVfo(locked, 600, v, 1000, 1.0), VfoHit::Body);
     EXPECT_EQ(hitTestVfo(locked, 700, v, 1000, 1.0), VfoHit::None);
 }
+
+TEST(Passband, DragLowerRefLowEdgeClampedByMaxBw) {
+    EdgeDrag d = dragEdge(geom(0, 3e3, 0, 0, 4e3), Edge::Low, -10e3);  // high edge fixed at 3k
+    EXPECT_DOUBLE_EQ(d.bandwidthHz, 4e3);
+    EXPECT_DOUBLE_EQ(d.offsetHz, -1e3);  // o = high - bw
+}
+
+TEST(Passband, DragUpperRefAcrossFixedEdgeGivesZero) {
+    // passband [7k, 10k], o = 10k, bw 3k
+    EdgeDrag hi = dragEdge(geom(10e3, 3e3, 2), Edge::High, 5e3);  // past the fixed low edge
+    EXPECT_DOUBLE_EQ(hi.bandwidthHz, 0);
+    EXPECT_DOUBLE_EQ(hi.offsetHz, 7e3);
+    EdgeDrag lo = dragEdge(geom(10e3, 3e3, 2), Edge::Low, 12e3);  // past the fixed high edge
+    EXPECT_DOUBLE_EQ(lo.bandwidthHz, 0);
+    EXPECT_DOUBLE_EQ(lo.offsetHz, 10e3);
+}
+
+TEST(Passband, MinBwIgnoredWhenMaxBwZero) {
+    EXPECT_DOUBLE_EQ(dragEdge(geom(0, 2e3, 1, 5000, 0), Edge::High, 100).bandwidthHz, 200);
+}

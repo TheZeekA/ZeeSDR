@@ -55,3 +55,31 @@ TEST(Format, SecondsAgo) {
     EXPECT_EQ(formatSecondsAgo(12.3), "12 s ago");
     EXPECT_EQ(formatSecondsAgo(125), "2 min 05 s ago");
 }
+
+TEST(Format, DbTicksSmallSteps) {
+    auto a = dbTicks(-30, -10, 200, 30);  // 5 dB is the smallest step >= 30 px
+    ASSERT_GE(a.size(), 2u);
+    EXPECT_DOUBLE_EQ(a[1].value - a[0].value, 5.0);
+    EXPECT_DOUBLE_EQ(a[0].value, -30.0);
+    auto b = dbTicks(-30, -10, 200, 15);  // 2 dB
+    ASSERT_GE(b.size(), 2u);
+    EXPECT_DOUBLE_EQ(b[1].value - b[0].value, 2.0);
+}
+
+TEST(Format, RoundingBoundaries) {
+    EXPECT_EQ(formatBandwidth(999.6), "1 kHz");
+    EXPECT_EQ(formatBandwidth(999.4), "999 Hz");
+    EXPECT_EQ(formatBandwidth(999960), "1 MHz");
+    EXPECT_EQ(formatSecondsAgo(9.96), "10 s ago");
+    EXPECT_EQ(formatSecondsAgo(10), "10 s ago");
+    EXPECT_EQ(formatSecondsAgo(59.6), "1 min 00 s ago");
+    EXPECT_EQ(formatSecondsAgo(60), "1 min 00 s ago");
+}
+
+TEST(Format, AbsurdValuesDoNotOverflow) {
+    EXPECT_FALSE(formatChipFrequency(1e300).empty());
+    EXPECT_FALSE(formatChipFrequency(-1e300).empty());
+    EXPECT_FALSE(formatReadoutFrequency(1e300, 1).empty());
+    EXPECT_FALSE(formatSecondsAgo(1e300).empty());
+    EXPECT_FALSE(formatBandwidth(1e300).empty());
+}
