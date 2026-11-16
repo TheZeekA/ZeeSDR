@@ -66,10 +66,7 @@ void GpuTimer::abortFrame(ID3D11DeviceContext* ctx) {
     // A Begin needs its End. The set is retired like a finished one (collect() frees it without reporting), so a query
     // is never re-begun before its results were fetched.
     Set& s = sets_[static_cast<size_t>(open_)];
-    if (ctx) {
-        ctx->End(s.disjoint.Get());
-        ctx->Flush();  // an idle iteration issues no other work: without it the retired set would stay unready
-    }
+    if (ctx) ctx->End(s.disjoint.Get());
     s.pending = true;
     s.discard = true;
     head_ = (head_ + 1) % kSets;

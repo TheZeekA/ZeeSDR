@@ -29,7 +29,8 @@ public:
     void beginFrame(ID3D11DeviceContext* ctx);
     void mark(ID3D11DeviceContext* ctx, const char* pass);
     void endFrame(ID3D11DeviceContext* ctx);
-    // Closes an open frame without recording it (the iteration drew nothing); its set is free again at once.
+    // Closes an open frame without recording it. Its set is retired and freed by a later collect() (no flush here: an
+    // aborted frame is never worth a command-buffer submission).
     void abortFrame(ID3D11DeviceContext* ctx);
     bool frameOpen() const { return open_ >= 0; }
 
