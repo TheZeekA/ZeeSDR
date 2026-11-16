@@ -18,7 +18,9 @@
 #include "core/view.h"
 #include "gpu/constants.h"
 #include "gpu/device.h"
+#include "gpu/history.h"
 #include "gpu/target.h"
+#include "gpu/waterfall_pass.h"
 #include "zeesdr_render.h"
 
 namespace zsr::gpu {
@@ -71,6 +73,13 @@ public:
     // The next startThread() throws std::system_error, as std::thread does when no thread can be created.
     void debugFailNextThreadStart();
     Layout currentLayout() const;  // computeLayout for the latched size, split and band strip
+    // The waterfall reduction (kReducePeak / kReduceAverage) until Task 8's zsr_display_settings. A change rebuilds
+    // the pyramid on the next iteration.
+    void setReduction(int reduction);
+    // The history, for inspection by tests on the rendering thread (offscreen: the zsr_render_frame caller).
+    const History& history() const { return history_; }
+    // Messages of severity ERROR or CORRUPTION stored in the device's ID3D11InfoQueue (debug layer); 0 without it.
+    uint64_t debugD3DErrorCount() const;
 
 private:
     Renderer() = default;
@@ -88,6 +97,7 @@ private:
         bool centerSet = false, centerLocked = false;
         double sampleRate = 0;
         bool sampleRateSet = false;
+        int reduction = kReducePeak;
     };
     enum class Step { Idle, Presented, Occluded, Lost };
 
@@ -98,8 +108,14 @@ private:
     void threadMain();
     void markDirty();  // under stateMutex_; also wakes the render thread
     // One render iteration on the rendering thread. force: render even when nothing changed (offscreen).
-    Step step(bool force);
-    void draw();
+    Step step(bool force, int64_t nowNs);
+    // Ingests one FFT frame into the history (P7a centre, FFT size changes: Review Focus 1).
+    void ingestFrame(const FrameView& f);
+    // P7a: the host-set centre / band span once set, else the latest ingested frame's.
+    double displayCenterHz() const;
+    double bandSpanHz() const;
+    View displayView() const;
+    void draw(int64_t nowNs);
     void markLost();
     void deliverRequests();
 
@@ -133,6 +149,13 @@ private:
     DeviceBundle gpu_;
     std::unique_ptr<Target> target_;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv_;
+    History history_;
+    WaterfallPass waterfallPass_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> lut_;  // Aurora until Task 8's palette selection
+    double frameCenterHz_ = 0, frameSpanHz_ = 0;  // of the latest ingested frame (P7a fallback)
+    bool generationSeen_ = false;  // the current ring's generation change has already cleared the history
+    int appliedReduction_ = kReducePeak;
+    uint32_t historyRowsWanted_ = 2048;  // P6, from the current layout
     std::vector<uint8_t> lastFrame_;  // offscreen readback of the last frame
     int lastW_ = 0, lastH_ = 0;
     bool haveFrame_ = false;
@@ -140,6 +163,7 @@ private:
     std::atomic<bool> deviceLost_{false};
     std::atomic<bool> warp_{false};
     std::atomic<uint64_t> framesRendered_{0}, ingested_{0}, dropped_{0};
+    std::atomic<uint32_t> historyWidth_{0}, historyRows_{0};
 
     // Test seams (fix round 1).
     std::atomic<HRESULT> failResize_{S_OK}, failPresent_{S_OK}, failReadback_{S_OK};

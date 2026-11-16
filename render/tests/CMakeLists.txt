@@ -25,7 +25,7 @@ set_tests_properties(Render.NoForbiddenImports PROPERTIES TIMEOUT 60)
 # D3D11 device, targets, render thread and goldens on WARP (ZSR_TEST_ADAPTER). The ABI (zsr_abi_static, ZSR_STATIC)
 # and the internal seams (zsr::internalRenderer) together. Labels are per executable, so the whole exe is
 # gpu;golden and scripts/update-render-goldens.ps1 selects by -R (R18).
-add_executable(zsr_gpu_tests test_device.cpp support/golden.cpp support/scene.cpp)
+add_executable(zsr_gpu_tests test_device.cpp test_waterfall.cpp support/golden.cpp support/scene.cpp)
 target_include_directories(zsr_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(zsr_gpu_tests PRIVATE
     ZSR_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"

@@ -30,4 +30,10 @@ void expectMatchesGolden(const Image& actual, const std::string& name);
 // The pixels of r (rounded to whole pixels, clipped to the image).
 Image crop(const Image& img, const zsr::Rect& r);
 
+// Luma of pixel (x, y) in 0..1: Rec. 601 Y' = 0.299 R' + 0.587 G' + 0.114 B' on the sRGB-encoded channels. The
+// "luminance" of the plan's pixel tests. Out-of-range coordinates give 0.
+double luma(const Image& img, int x, int y);
+// True when pixel (x, y) is Night (#0B1020) within +-1 per channel.
+bool isNight(const Image& img, int x, int y);
+
 }  // namespace zsr_test

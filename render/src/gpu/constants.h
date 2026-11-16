@@ -12,6 +12,10 @@ constexpr int kMaxTargetDim = 16384;
 // exactly 0x0B, 0x10, 0x20.
 constexpr float kNightRgba[4] = {11.0f / 255.0f, 16.0f / 255.0f, 32.0f / 255.0f, 1.0f};
 
+// Manual waterfall levels until Task 8's zsr_display_settings (its defaults: min -110, max -30 dB).
+constexpr float kDefaultMinDb = -110.0f;
+constexpr float kDefaultMaxDb = -30.0f;
+
 // Render loop (P11, R14).
 constexpr uint32_t kWaitableTimeoutMs = 1000;  // after a present
 constexpr uint32_t kIdleWakeTimeoutMs = 50;    // otherwise; also the ring poll interval

@@ -54,6 +54,9 @@ add_library(zsr_shaders INTERFACE)
 target_include_directories(zsr_shaders INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 zsr_add_shader(zsr_shaders FILE shaders/fullscreen_vs.hlsl ENTRY main PROFILE vs_5_0 VAR g_fullscreen_vs)
 zsr_add_shader(zsr_shaders FILE shaders/clear_ps.hlsl ENTRY main PROFILE ps_5_0 VAR g_clear_ps)
+zsr_add_shader(zsr_shaders FILE shaders/history_ingest_cs.hlsl ENTRY main PROFILE cs_5_0 VAR g_history_ingest_cs)
+zsr_add_shader(zsr_shaders FILE shaders/history_pyramid_cs.hlsl ENTRY main PROFILE cs_5_0 VAR g_history_pyramid_cs)
+zsr_add_shader(zsr_shaders FILE shaders/waterfall_ps.hlsl ENTRY main PROFILE ps_5_0 VAR g_waterfall_ps)
 
 # ---- zsr_core: pure C++ (no D3D) -- view maths, motion, clock, and later layout/ticks/levels/palettes/interaction ----
 add_library(zsr_core STATIC src/core/view.cpp src/core/motion.cpp src/core/clock.cpp
@@ -67,7 +70,8 @@ find_package(nlohmann_json CONFIG REQUIRED)
 target_link_libraries(zsr_core PUBLIC zsr_compile_options zsr_engine_headers PRIVATE nlohmann_json::nlohmann_json)
 
 # ---- zsr_gpu: D3D11 / D2D / DirectWrite / WIC -- device, targets, renderer, PNG -----------------------------------
-add_library(zsr_gpu STATIC src/gpu/device.cpp src/gpu/target.cpp src/gpu/png_wic.cpp src/gpu/renderer.cpp)
+add_library(zsr_gpu STATIC src/gpu/device.cpp src/gpu/target.cpp src/gpu/png_wic.cpp src/gpu/renderer.cpp
+    src/gpu/history.cpp src/gpu/waterfall_pass.cpp)
 target_include_directories(zsr_gpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # Only the allowed Windows SDK libraries (Global Constraints); no d3dcompiler.
 target_link_libraries(zsr_gpu PUBLIC zsr_core zsr_shaders zsr_compile_options

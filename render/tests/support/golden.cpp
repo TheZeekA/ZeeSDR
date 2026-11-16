@@ -129,4 +129,16 @@ Image crop(const Image& img, const zsr::Rect& r) {
     return out;
 }
 
+double luma(const Image& img, int x, int y) {
+    if (x < 0 || y < 0 || x >= img.w || y >= img.h) return 0.0;
+    const uint8_t* p = &img.bgra[(static_cast<size_t>(y) * img.w + x) * 4];
+    return (0.299 * p[2] + 0.587 * p[1] + 0.114 * p[0]) / 255.0;
+}
+
+bool isNight(const Image& img, int x, int y) {
+    if (x < 0 || y < 0 || x >= img.w || y >= img.h) return false;
+    const uint8_t* p = &img.bgra[(static_cast<size_t>(y) * img.w + x) * 4];
+    return std::abs(p[0] - 0x20) <= 1 && std::abs(p[1] - 0x10) <= 1 && std::abs(p[2] - 0x0B) <= 1;
+}
+
 }  // namespace zsr_test

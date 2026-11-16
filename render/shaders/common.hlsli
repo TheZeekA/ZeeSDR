@@ -10,6 +10,10 @@ static const float3 kViolet      = float3(139.0 / 255.0, 92.0 / 255.0, 246.0 / 2
 static const float3 kMagenta     = float3(244.0 / 255.0, 114.0 / 255.0, 182.0 / 255.0);  /* #F472B6 */
 static const float3 kWarmWhite   = float3(255.0 / 255.0, 247.0 / 255.0, 237.0 / 255.0);  /* #FFF7ED */
 
+/* Raw dB values are clamped to this range when they enter the history (R16_FLOAT holds them exactly enough). */
+static const float kHistoryMinDb = -300.0;
+static const float kHistoryMaxDb = 300.0;
+
 struct FullscreenVsOut {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0; /* 0,0 = top-left of the target */

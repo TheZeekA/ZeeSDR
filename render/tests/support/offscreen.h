@@ -16,8 +16,9 @@ namespace zsr_test {
 struct Offscreen {
     zsr_renderer* r = nullptr;
 
-    explicit Offscreen(int w = 640, int h = 400, float scale = 1.0f) {
+    explicit Offscreen(int w = 640, int h = 400, float scale = 1.0f, uint32_t flags = 0) {
         zsr_create_desc d = makeDesc(ZSR_TARGET_OFFSCREEN, nullptr, w, h, scale);
+        d.flags = flags;
         if (zsr_create(&d, &r) != ZSR_OK) {
             ADD_FAILURE() << "zsr_create (offscreen) failed: " << zsr_last_error();
             r = nullptr;
