@@ -7,8 +7,15 @@ $root = Split-Path -Parent $PSScriptRoot
 $dl   = Join-Path $root 'build/third_party_dl'
 $exe  = Join-Path $dl 'pothos.exe'
 $out  = Join-Path $dl 'pothos'
-$sevenZip = 'C:\Program Files\7-Zip\7z.exe'
-if (-not (Test-Path $sevenZip)) { throw '7-Zip not found at C:\Program Files\7-Zip\7z.exe' }
+$sevenZip = $null
+$cmd7 = Get-Command 7z -ErrorAction SilentlyContinue
+if ($cmd7) { $sevenZip = $cmd7.Source }
+if (-not $sevenZip) {
+    $reg7 = Get-ItemProperty 'HKLM:\SOFTWARE\7-Zip' -ErrorAction SilentlyContinue
+    if ($reg7 -and $reg7.Path -and (Test-Path (Join-Path $reg7.Path '7z.exe'))) { $sevenZip = Join-Path $reg7.Path '7z.exe' }
+}
+if (-not $sevenZip -and (Test-Path 'C:\Program Files\7-Zip\7z.exe')) { $sevenZip = 'C:\Program Files\7-Zip\7z.exe' }
+if (-not $sevenZip) { throw '7-Zip not found: looked for 7z on PATH, HKLM:\SOFTWARE\7-Zip (Path), and C:\Program Files\7-Zip\7z.exe' }
 New-Item -ItemType Directory -Force $dl | Out-Null
 
 function Test-Hash { (Test-Path $exe) -and ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $sha) }

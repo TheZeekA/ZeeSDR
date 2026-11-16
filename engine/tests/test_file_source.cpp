@@ -4,6 +4,7 @@
 // The engine is shared by all module tests (module_env.h).
 #include "module_env.h"
 #include "support/iq_wav.h"
+#include <network_path.h>  // file_source module source dir (tests/CMakeLists.txt)
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
@@ -341,4 +342,74 @@ TEST(FileSource, NonFiniteFloatSamplesAreZeroed) {
         std::this_thread::sleep_for(20ms);
     }
     EXPECT_GE(checked, 5);
+}
+
+// The shell's file picker filters on the descriptor's extensions (schema "fileExtensions").
+TEST(FileSource, PathHasWavExtensionFilter) {
+    REQUIRE_ENGINE();
+    auto descs = zeesdr::settings().descriptors(kOwner);
+    auto path = std::find_if(descs.begin(), descs.end(), [](const auto& d) { return d.key == "path"; });
+    ASSERT_NE(path, descs.end());
+    EXPECT_EQ(path->fileExtensions, std::vector<std::string>{".wav"});
+    nlohmann::json schema = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_schema(kOwner, b, c, n); });
+    bool found = false;
+    for (const auto& s : schema["settings"]) {
+        if (s["key"] != "path") continue;
+        found = true;
+        EXPECT_EQ(s["fileExtensions"], nlohmann::json::array({".wav"})) << s.dump();
+        EXPECT_EQ(s["readOnly"], false);
+        EXPECT_EQ(s["visible"], true);
+    }
+    EXPECT_TRUE(found) << schema.dump();
+}
+
+// Per-VFO signal meter: while a recording with a carrier plays, the Radio VFO's signalDbfs/snrDb telemetry arrives;
+// after zse_stop both keys go null and the snapshot is empty.
+TEST(FileSource, RadioVfoMeterTelemetry) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    ASSERT_TRUE(zeesdr::vfos().get("Radio").has_value()) << "the default config creates a Radio instance with a VFO";
+    const fs::path wav = FileSourceEnv::root / "meter_100000000Hz.wav";
+    zeesdr::test::writeIqWav(wav, zeesdr::test::makeFmTone(1024000, 1000, 5000, 3.0, 100000), 1024000, false);
+    ASSERT_EQ(zse_select_source("File"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setValue("float32", "false"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setValue("path", jsonString(u8(wav))), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_vfo_set_offset("Radio", 100000), ZSE_OK) << zse_last_error();
+
+    Recorder rec;
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    auto isMeter = [](const Recorder::Event& e, const char* key) {
+        return e.type == ZSE_EVT_TELEMETRY && e.owner == "Radio" && e.payload.value("key", std::string()) == key;
+    };
+    auto sig = rec.waitFor([&](const Recorder::Event& e) { return isMeter(e, "signalDbfs") && e.payload["value"].is_number(); });
+    ASSERT_EQ(sig.type, ZSE_EVT_TELEMETRY) << "no signalDbfs telemetry for the Radio VFO";
+    auto snr = rec.waitFor([&](const Recorder::Event& e) { return isMeter(e, "snrDb") && e.payload["value"].is_number(); });
+    ASSERT_EQ(snr.type, ZSE_EVT_TELEMETRY) << "no snrDb telemetry for the Radio VFO";
+    EXPECT_GT(snr.payload["value"].get<double>(), 10.0) << "the carrier sits inside the VFO passband";
+    const double v = sig.payload["value"].get<double>();
+    EXPECT_EQ(std::round(v * 10) / 10, v) << "rounded to 0.1";
+
+    ASSERT_EQ(zse_stop(), ZSE_OK) << zse_last_error();
+    for (const char* key : {"signalDbfs", "snrDb"}) {
+        auto ev = rec.waitFor([&](const Recorder::Event& e) { return isMeter(e, key) && e.payload["value"].is_null(); });
+        EXPECT_EQ(ev.type, ZSE_EVT_TELEMETRY) << "no null for " << key << " after stop";
+    }
+    nlohmann::json snap = fetchJson([](char* b, size_t c, size_t* n) { return zse_get_telemetry("Radio", b, c, n); });
+    EXPECT_FALSE(snap.contains("signalDbfs")) << snap.dump();
+    EXPECT_FALSE(snap.contains("snrDb")) << snap.dump();
+}
+
+// At start-up the file source opens only a local drive path from its config (allowlist); every other spelling (UNC,
+// NT/device namespaces, relative) could reach another machine and is opened by the first Start instead.
+TEST(FileSource, OnlyLocalDrivePathsOpenAtStartup) {
+    for (const char* p : {"C:\\rec\\x.wav", "C:/rec/x.wav", "z:\\x.wav", "\\\\?\\C:\\rec\\x.wav", "//?/c:/rec/x.wav"}) {
+        EXPECT_TRUE(zeesdr::isLocalDrivePath(p)) << p;
+    }
+    for (const char* p : {"", "x.wav", "rec\\x.wav", "..\\x.wav", "\\rec\\x.wav", "/rec/x.wav", "C:x.wav", "C:",
+                          "\\\\host\\share\\x.wav", "//host/share", "//host/share/x.wav", "\\/host/x.wav",
+                          "\\??\\UNC\\host\\share\\x.wav", "\\??\\C:\\x.wav", "\\\\?\\UNC\\host\\share\\x.wav",
+                          "//?/UNC/host/x.wav", "\\\\.\\UNC\\host\\share\\x.wav", "\\\\.\\D:\\x.wav", "\\\\.\\pipe\\x",
+                          "\\\\?\\Volume{0}\\x.wav", "\\\\?\\GLOBALROOT\\Device\\Mup\\host\\x.wav", "\\\\", "\\\\?\\"}) {
+        EXPECT_FALSE(zeesdr::isLocalDrivePath(p)) << p;
+    }
 }

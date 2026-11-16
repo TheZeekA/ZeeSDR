@@ -16,6 +16,7 @@
 #include <zeesdr/engine.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
+#include "network_path.h" // ZeeSDR: a stored network path is opened on the first start, not at start-up
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -55,6 +56,7 @@ namespace {
                       "When you want to replay a recording, or try ZeeSDR without a radio plugged in. Stop playback "
                       "first: the file cannot be changed while it plays." };
         path.related = { "float32" };
+        path.fileExtensions = { ".wav" }; // ZeeSDR: the shell's file picker shows only .wav files (openFile reads WAV only)
 
         zeesdr::SettingDescriptor f32;
         f32.key = "float32";
@@ -100,7 +102,16 @@ public:
         });
         {
             std::lock_guard<std::mutex> lck(mtx);
-            openFile(path);
+            // ZeeSDR: at start-up only a local drive path from the config is opened (allowlist): a UNC or other
+            // namespace path would make Windows connect to that host and offer the user's credentials. Anything else
+            // is opened by the first start (an explicit user action) instead.
+            if (!path.empty() && !zeesdr::isLocalDrivePath(path)) {
+                deferredPath = path;
+                flog::info("FileSourceModule '{0}': the recording path is not a local drive path; it is opened when the source starts", name);
+            }
+            else {
+                openFile(path);
+            }
         }
         if (ownerRegistered) {
             zeesdr::settings().setFromModule(OWNER, "path", path);
@@ -158,7 +169,7 @@ private:
         core::setInputSampleRate(sr);
         sigpath::sourceManager.tune(freq); // ZeeSDR: was tuner::tune(TUNER_MODE_IQ_ONLY, "", ...)
         sigpath::iqFrontEnd.setBuffering(false);
-        zeesdr::vfos().centerFrequencyLocked = true; // ZeeSDR: was gui::waterfall.centerFrequencyLocked
+        zeesdr::vfos().setCenterLocked(true); // ZeeSDR: was gui::waterfall.centerFrequencyLocked = true (setter emits FREQUENCY_CHANGED)
         flog::info("FileSourceModule '{0}': Menu Select!", _this->name);
     }
 
@@ -169,12 +180,33 @@ private:
             _this->selected = false;
         }
         sigpath::iqFrontEnd.setBuffering(true);
-        zeesdr::vfos().centerFrequencyLocked = false; // ZeeSDR: was gui::waterfall.centerFrequencyLocked
+        zeesdr::vfos().setCenterLocked(false); // ZeeSDR: was gui::waterfall.centerFrequencyLocked = false (setter emits FREQUENCY_CHANGED)
         flog::info("FileSourceModule '{0}': Menu Deselect!", _this->name);
     }
 
     static void start(void* ctx) {
         FileSourceModule* _this = (FileSourceModule*)ctx;
+        // ZeeSDR: open a path deferred at start-up now, and apply its rate/centre as selecting it would have. If it
+        // fails (share offline), it stays deferred and the next start tries again, until the user picks a path.
+        {
+            bool apply = false;
+            double sr = 0, freq = 0;
+            {
+                std::lock_guard<std::mutex> lck(_this->mtx);
+                if (!_this->running && _this->reader == NULL && !_this->deferredPath.empty()) {
+                    const std::string path = _this->deferredPath;
+                    _this->openFile(path); // clears deferredPath
+                    if (_this->reader == NULL) { _this->deferredPath = path; }
+                    apply = _this->selected && _this->reader != NULL;
+                    sr = _this->sampleRate;
+                    freq = _this->centerFreq;
+                }
+            }
+            if (apply) {
+                core::setInputSampleRate(sr);
+                sigpath::sourceManager.tune(freq);
+            }
+        }
         std::lock_guard<std::mutex> lck(_this->mtx);
         if (_this->running) { return; }
         if (_this->reader == NULL) {
@@ -259,6 +291,7 @@ private:
             reader = NULL;
         }
         openError.clear();
+        deferredPath.clear(); // ZeeSDR: an explicit path (user pick or the first start) replaces a deferred one
         if (path.empty()) { return; }
         try {
             const std::filesystem::path fsPath = fromUtf8(path); // throws on invalid UTF-8
@@ -364,11 +397,12 @@ private:
 
     std::atomic<bool> float32Mode = false; // ZeeSDR: atomic, set by the settings handler on any thread
 
-    // ZeeSDR: guards reader, sampleRate, centerFreq, running, selected and openError between the settings handler,
-    // the source handlers and the destructor, which may now run on different threads. Not held while calling
+    // ZeeSDR: guards reader, sampleRate, centerFreq, running, selected, openError and deferredPath between the settings
+    // handler, the source handlers and the destructor, which may now run on different threads. Not held while calling
     // core::setInputSampleRate or sourceManager.tune (they call back into the source).
     std::mutex mtx;
     std::string openError;
+    std::string deferredPath; // ZeeSDR: config path that is not a local drive path, opened by the first start (see isLocalDrivePath)
     bool selected = false;
 };
 

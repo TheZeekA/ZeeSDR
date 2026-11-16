@@ -17,6 +17,8 @@
 //   "fft.window" enum "rectangular"|"blackman"|"nuttall" -> Engine::setFFTWindow, config "fftWindow" (0/1/2)
 // A successful change is applied to the engine and written to the config; while the engine is not running the
 // FFT handlers reject (SetResult::Rejected).
+// Tuning, always present, advanced tier: "tuning.mode" enum "normal"|"center" -> tuningMode(), config "centerTuning".
+// UI, always present, simple tier: "ui.tier" enum "simple"|"advanced" -> registry context "@tier", config "uiTier".
 namespace zeesdr::core_settings {
 
 inline constexpr const char* kOwner = "core";
@@ -41,5 +43,22 @@ ZEESDR_API void setSinkProviders(const std::vector<std::string>& providers);
 // Registers owner "core" if needed and reflects the FFT values the engine runs with (no handler call).
 // window: 0 rectangular, 1 blackman, 2 nuttall. Called by Engine::init after loading the config.
 ZEESDR_API void fftChanged(int size, double rate, int window);
+
+// Click-to-tune behaviour (SDR++'s tuning mode, Engine::tuneVfo). Core setting "tuning.mode": Enum "normal"|"center",
+// advanced tier, default "normal", persisted as SDR++'s config key "centerTuning" (bool), as upstream's main window.
+//   Normal: the VFO moves and the centre only follows when the VFO would leave the band (upstream TUNER_MODE_NORMAL).
+//   Center: every tune recentres the band on the target (upstream TUNER_MODE_CENTER).
+enum class TuningMode { Normal, Center };
+ZEESDR_API TuningMode tuningMode();  // thread-safe
+// Registers owner "core" if needed, stores the mode and reflects it in "tuning.mode" (no handler call, config not
+// written). Called by Engine::init with the loaded "centerTuning".
+ZEESDR_API void tuningModeChanged(TuningMode mode);
+
+// Which settings the shell shows: core setting "ui.tier", Enum "simple"|"advanced", simple tier, default "simple",
+// persisted as config key "uiTier". Its value is the registry context variable "@tier" that visibleWhen expressions
+// may use (the shell does the tier filtering itself; the engine only evaluates visibleWhen).
+// Registers owner "core" if needed, stores the tier and sets "@tier" (no handler call, config not written); any value
+// other than "advanced" means "simple". Called by Engine::init with the loaded "uiTier".
+ZEESDR_API void uiTierChanged(const std::string& tier);
 
 }  // namespace zeesdr::core_settings

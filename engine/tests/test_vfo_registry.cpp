@@ -133,3 +133,17 @@ TEST(VfoRegistry, HandlerMayCallBackIn) {
 TEST(VfoRegistry, GlobalInstanceIsSingleton) {
     EXPECT_EQ(&vfos(), &vfos());
 }
+
+TEST(VfoRegistry, SetCenterLockedEmitsOnlyOnChange) {
+    VfoRegistry reg;
+    std::vector<bool> seen;
+    reg.onCenterLockChanged.subscribe([&](const bool& b) { seen.push_back(b); });
+    reg.setCenterLocked(false);  // already false
+    reg.setCenterLocked(true);
+    reg.setCenterLocked(true);
+    EXPECT_TRUE(reg.centerFrequencyLocked.load());
+    reg.setCenterLocked(false);
+    EXPECT_EQ(seen, (std::vector<bool>{true, false}));
+    EXPECT_EQ(reg.viewOffsetHz.load(), 0);
+    EXPECT_EQ(reg.viewSpanHz.load(), 0);  // default view: the full band
+}

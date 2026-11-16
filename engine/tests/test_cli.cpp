@@ -101,6 +101,32 @@ TEST(Cli, FileRunPrintsPeakAndExitsZero) {
     EXPECT_EQ(r.exitCode, 0u) << r.out;
     EXPECT_NE(r.out.find("peak"), std::string::npos) << r.out;
     EXPECT_NE(r.out.find("dBFS"), std::string::npos) << r.out;
+    EXPECT_EQ(r.out.find("[TELEMETRY]"), std::string::npos) << "TELEMETRY is hidden without --telemetry: " << r.out;
     std::error_code ec;
     fs::remove_all(dir, ec);
+}
+
+TEST(Cli, TelemetryFlagPrintsMeters) {
+    fs::path dir = unicodeTempDir("cli_tele");
+    fs::create_directories(dir);
+    fs::path wav = dir / "tone_100000000Hz.wav";
+    zeesdr::test::writeIqWav(wav, zeesdr::test::makeFmTone(250000, 1000, 5000, 2.0, 0), 250000, true);
+    RunResult r = runCli(L"--file " + path(wav) + L" --mode WFM --telemetry --seconds 2 --config " + path(dir / "cfg") +
+                         L" --modules " + path(fs::path(ZEESDR_TEST_MODULES_DIR)) +
+                         L" --set core.stream.Radio.sink=\\\"None\\\"");
+    EXPECT_EQ(r.exitCode, 0u) << r.out;
+    EXPECT_NE(r.out.find("[TELEMETRY] Radio {\"key\":\"signalDbfs\""), std::string::npos) << r.out;
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST(Cli, PrintsNewEventNames) {
+    RunResult r = runCli(L"--list-event-names");
+    EXPECT_EQ(r.exitCode, 0u) << r.out;
+    for (const char* n : {"TELEMETRY", "VISIBILITY_CHANGED", "FREQUENCY_CHANGED", "VIEW_CHANGED", "MODULES_CHANGED"}) {
+        std::string line = std::string(n) + "\n";
+        bool found = r.out.find("\n" + line) != std::string::npos || r.out.rfind(line, 0) == 0 ||
+                     r.out.find("\n" + std::string(n) + "\r\n") != std::string::npos;
+        EXPECT_TRUE(found) << n << " missing from: " << r.out;
+    }
 }

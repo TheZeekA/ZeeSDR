@@ -4,30 +4,38 @@ include(GoogleTest)
 
 # All test executables link zeesdr_core (never zeesdr_support): the DLL owns the settings/VFO/FFT/event singletons.
 # They run from bin/ (CMAKE_RUNTIME_OUTPUT_DIRECTORY) where zeesdr_core.dll and the vcpkg DLLs are placed.
+# Every test has a CTest TIMEOUT (gtest tests 120 s; the slowest takes ~15 s) so a hang fails instead of blocking.
 
 # Unit tests that do not go through the C ABI. test_engine_init uses the engine directly (its own one init).
 add_executable(zeesdr_tests
     test_smoke.cpp test_signal.cpp test_registry.cpp test_visible_when.cpp test_lint.cpp
-    test_vfo_registry.cpp test_engine_init.cpp test_fft_ring.cpp test_event_bus.cpp test_config.cpp)
+    test_vfo_registry.cpp test_engine_init.cpp test_fft_ring.cpp test_event_bus.cpp test_config.cpp test_log_forwarder.cpp
+    test_tuner.cpp test_telemetry.cpp test_ring_buffer.cpp test_frame_buffer.cpp)
 target_link_libraries(zeesdr_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
 if(ZEESDR_REQUIRE_SDR_DEPS)
     target_sources(zeesdr_tests PRIVATE test_deps.cpp)
     target_link_libraries(zeesdr_tests PRIVATE rtlsdr::rtlsdr)
 endif()
-gtest_discover_tests(zeesdr_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_tests>)
+target_sources(zeesdr_tests PRIVATE support/no_crash_dialogs.cpp)
+gtest_discover_tests(zeesdr_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_tests> DISCOVERY_MODE PRE_TEST
+    DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 120)
 
 # C ABI against one live engine per process (global gtest environment: zse_init once, zse_shutdown at the end).
 # abi_c_compile.c checks that zeesdr_engine.h compiles as C.
-add_executable(zeesdr_abi_tests test_engine_abi.cpp test_abi_c_compile.cpp abi_c_compile.c)
+add_executable(zeesdr_abi_tests test_engine_abi.cpp test_abi_events_v2.cpp test_abi_sources.cpp test_abi_settings_v2.cpp test_abi_c_compile.cpp abi_c_compile.c)
 set_target_properties(zeesdr_abi_tests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_link_libraries(zeesdr_abi_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
-gtest_discover_tests(zeesdr_abi_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_tests>)
+target_sources(zeesdr_abi_tests PRIVATE support/no_crash_dialogs.cpp)
+gtest_discover_tests(zeesdr_abi_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_tests> DISCOVERY_MODE PRE_TEST
+    DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 120)
 
 # Engine lifecycle through the C ABI (before init, init twice, unicode config path checked after shutdown).
 # Each test needs a fresh process; ctest runs every discovered test in its own process.
 add_executable(zeesdr_abi_lifecycle_tests test_engine_abi_lifecycle.cpp)
 target_link_libraries(zeesdr_abi_lifecycle_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
-gtest_discover_tests(zeesdr_abi_lifecycle_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_lifecycle_tests>)
+target_sources(zeesdr_abi_lifecycle_tests PRIVATE support/no_crash_dialogs.cpp)
+gtest_discover_tests(zeesdr_abi_lifecycle_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_lifecycle_tests> DISCOVERY_MODE PRE_TEST
+    DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 120)
 
 # Module test support: synthetic IQ recordings (WAV), the "Capture" audio sink provider, tone measurements.
 add_library(zeesdr_test_support STATIC support/iq_wav.cpp support/capture_sink.cpp)
@@ -39,15 +47,19 @@ target_compile_features(zeesdr_test_support PUBLIC cxx_std_20)
 # ZEESDR_MODULES_DIR (engine/CMakeLists.txt). The engine loads the modules named in its default config and skips
 # those not built. Kept apart from zeesdr_abi_tests, whose engine deliberately runs without modules.
 add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radio_golden.cpp test_audio_sink.cpp test_rtl_sdr.cpp
-    test_module_schemas.cpp)
-# overload_meter.h is private to the rtl_sdr_source module sources; the test includes it directly.
-target_include_directories(zeesdr_module_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/rtl_sdr_source/src)
+    test_module_schemas.cpp test_instances.cpp)
+# overload_meter.h (rtl_sdr_source) and network_path.h (file_source) are private to the module sources; the tests
+# include them directly.
+target_include_directories(zeesdr_module_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/rtl_sdr_source/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/file_source/src)
 target_link_libraries(zeesdr_module_tests PRIVATE zeesdr_core zeesdr_test_support GTest::gtest GTest::gtest_main)
 target_compile_definitions(zeesdr_module_tests PRIVATE ZEESDR_TEST_MODULES_DIR="${ZEESDR_MODULES_DIR}")
 foreach(m IN LISTS ZEESDR_MODULE_TARGETS)
     add_dependencies(zeesdr_module_tests ${m})
 endforeach()
-gtest_discover_tests(zeesdr_module_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_module_tests>)
+target_sources(zeesdr_module_tests PRIVATE support/no_crash_dialogs.cpp)
+gtest_discover_tests(zeesdr_module_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_module_tests> DISCOVERY_MODE PRE_TEST
+    DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 120)
 
 # zeesdr-cli (tools/zeesdr-cli) run as a child process.
 add_executable(zeesdr_cli_tests test_cli.cpp)
@@ -58,7 +70,9 @@ add_dependencies(zeesdr_cli_tests zeesdr-cli)
 foreach(m IN LISTS ZEESDR_MODULE_TARGETS)
     add_dependencies(zeesdr_cli_tests ${m})
 endforeach()
-gtest_discover_tests(zeesdr_cli_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_cli_tests>)
+target_sources(zeesdr_cli_tests PRIVATE support/no_crash_dialogs.cpp)
+gtest_discover_tests(zeesdr_cli_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_cli_tests> DISCOVERY_MODE PRE_TEST
+    DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 120)
 
 if(MSVC)
     target_compile_options(zeesdr_test_support PRIVATE /utf-8)
@@ -66,3 +80,34 @@ if(MSVC)
         target_compile_options(${t} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
     endforeach()
 endif()
+
+# Installed engine consumed out of tree (Phase 1b renderer / C# shell): install to <build>/stage, then configure,
+# build and run install_consumer (C11 and C++) against it with the same generator, compilers and build type.
+add_test(NAME Install.ConsumerBuilds
+    COMMAND ${CMAKE_COMMAND}
+        -DBUILD_DIR=${CMAKE_BINARY_DIR}
+        -DCONSUMER_SRC=${CMAKE_CURRENT_SOURCE_DIR}/install_consumer
+        -DGENERATOR=${CMAKE_GENERATOR}
+        -DBUILD_TYPE=$<CONFIG>
+        -DC_COMPILER=${CMAKE_C_COMPILER}
+        -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
+        -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/install_consumer/run.cmake)
+set_tests_properties(Install.ConsumerBuilds PROPERTIES TIMEOUT 900)
+
+# The same consumer sources in-tree against zeesdr::abi (what the Phase 1b render/ target does): they compile with
+# only the two ABI headers on the include path (zeesdr_core is linked link-only: no usage requirements).
+add_executable(zeesdr_abi_intree_c install_consumer/main.c)
+set_target_properties(zeesdr_abi_intree_c PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_link_libraries(zeesdr_abi_intree_c PRIVATE zeesdr::abi)
+add_executable(zeesdr_abi_intree_cxx install_consumer/main_cxx.cpp)
+target_link_libraries(zeesdr_abi_intree_cxx PRIVATE zeesdr::abi)
+add_test(NAME Abi.InTreeConsumerC COMMAND zeesdr_abi_intree_c)
+add_test(NAME Abi.InTreeConsumerCxx COMMAND zeesdr_abi_intree_cxx)
+set_tests_properties(Abi.InTreeConsumerC Abi.InTreeConsumerCxx PROPERTIES PASS_REGULAR_EXPRESSION "^2\r?\n$" TIMEOUT 30)
+# zeesdr::abi links zeesdr_core link-only, so an in-tree consumer's $<TARGET_RUNTIME_DLLS> lists zeesdr_core.dll and
+# its vcpkg DLLs (what the Phase 1b render/ target copies next to its executable).
+add_test(NAME Abi.InTreeRuntimeDlls
+    COMMAND ${CMAKE_COMMAND} "-DDLLS=$<JOIN:$<TARGET_RUNTIME_DLLS:zeesdr_abi_intree_c>,|>"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/install_consumer/check_runtime_dlls.cmake)
+set_tests_properties(Abi.InTreeRuntimeDlls PROPERTIES TIMEOUT 30)

@@ -1,4 +1,5 @@
 #include "flog.h"
+#include <atomic>
 #include <mutex>
 #include <chrono>
 #include <string.h>
@@ -21,6 +22,9 @@
 
 namespace flog {
     std::mutex outMtx;
+    // ZeeSDR: optional sink for formatted lines (see zeesdr/log_sink.h)
+    static std::atomic<void (*)(Type, const std::string&)> zsdrSink{nullptr};
+    void zeesdrSetSink(void (*sink)(Type, const std::string&)) { zsdrSink.store(sink); }
 
     const char* TYPE_STR[_TYPE_COUNT] = {
         "DEBUG",
@@ -140,6 +144,10 @@ namespace flog {
                 if (formatLen < FORMAT_BUF_SIZE) { formatBuf[formatLen++] = c; }
             }
         }
+
+        // ZeeSDR: hand the line to the sink first and outside outMtx: the Windows branch below returns early without
+        // a console (GUI host), and the sink may itself log or take other locks.
+        if (auto zs = zsdrSink.load()) { zs(type, out); }
 
         // Get time
         auto now = std::chrono::system_clock::now();

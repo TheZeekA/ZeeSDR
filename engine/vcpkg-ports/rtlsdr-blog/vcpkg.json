@@ -1,6 +1,7 @@
 {
   "name": "rtlsdr-blog",
   "version": "1.4.0",
+  "port-version": 1,
   "description": "RTL-SDR Blog fork of librtlsdr (V4 support). Library only; exports rtlsdr::rtlsdr.",
   "homepage": "https://github.com/rtlsdrblog/rtl-sdr-blog",
   "license": "GPL-2.0-or-later",

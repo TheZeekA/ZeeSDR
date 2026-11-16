@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.28)
-project(zeesdr_engine LANGUAGES C CXX)
+project(zeesdr_engine VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# No C++20 modules are used. Scanning adds ninja dyndep files, and a stale one makes ninja hit an internal
+# assert (build.cc:423) after a failed compile; on Windows that opens a modal Abort/Retry dialog.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)  # scripts/check-no-imgui.ps1 reads compile_commands.json
 

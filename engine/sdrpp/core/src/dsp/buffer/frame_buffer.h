@@ -108,7 +108,7 @@ namespace dsp::buffer {
         void doStop() {
             _in->stopReader();
             out.stopWriter();
-            stopWorker = true;
+            { std::lock_guard<std::mutex> lck(bufMtx); stopWorker = true; } // ZeeSDR: lost-wakeup fix (flag set under mutex)
             cnd.notify_all();
 
             if (base_type::workerThread.joinable()) { base_type::workerThread.join(); }

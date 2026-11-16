@@ -52,19 +52,26 @@ std::string sanitizeUtf8(const std::string& s) {
 void EventBus::emit(zse_event_type type, const std::string& owner, const std::string& payloadJson) {
     try {
         Event ev{type, sanitizeUtf8(owner), sanitizeUtf8(payloadJson)};
+        size_t warnQueued = 0;
         {
             std::lock_guard<std::mutex> lk(mtx_);
             if (!running_ || cb_ == nullptr) return;
             if (queue_.size() >= kMaxQueued) {
                 if (!overflowWarned_) {
                     overflowWarned_ = true;
-                    flog::warn("Event queue full ({0} events), dropping events until the callback catches up", queue_.size());
+                    warnQueued = queue_.size();
                 }
                 ++dropped_;  // reported by run() as ZSE_EVT_EVENTS_DROPPED once there is room
-                return;
             }
-            overflowWarned_ = false;
-            queue_.push_back(std::move(ev));
+            else {
+                overflowWarned_ = false;
+                queue_.push_back(std::move(ev));
+            }
+        }
+        if (warnQueued != 0) {
+            // Outside mtx_: flog forwards warnings as ZSE_EVT_LOG events, which takes mtx_ again.
+            flog::warn("Event queue full ({0} events), dropping events until the callback catches up", warnQueued);
+            return;
         }
         cv_.notify_one();
     }

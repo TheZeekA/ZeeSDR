@@ -2,9 +2,11 @@
 // The C ABI (zeesdr_engine.h): a thin, serialised, exception-safe layer over the C++ engine.
 //
 // Locking:
-//  - apiMutex (recursive): held for the whole body of every zse_* call except zse_fft_attach, zse_last_error and
+//  - apiMutex (recursive): held for the whole body of every zse_* call except zse_fft_attach, zse_last_error, zse_abi_version and
 //    zse_set_event_callback. Nothing that runs under it waits for the event dispatcher thread, so a callback
-//    blocked on apiMutex can never deadlock with the thread holding it.
+//    blocked on apiMutex can never deadlock with the thread holding it. It is Engine::apiMutex(): the engine task
+//    thread (device-lost stop) takes it too, by polling try_lock, and Engine::shutdown joins that thread, so
+//    zse_shutdown may call Engine::shutdown with apiMutex held.
 //  - shutdownMtx: serialises zse_shutdown calls, including the dispatcher drain, which runs WITHOUT apiMutex (the
 //    callback may be blocked on apiMutex at that moment; it then gets ZSE_ERR_NOT_INITIALIZED).
 //  - zse_set_event_callback waits for an in-flight callback, so it must not hold apiMutex (that callback may be
@@ -27,9 +29,12 @@
 #include <signal_path/signal_path.h>
 #include <utils/flog.h>
 #include <zeesdr/engine.h>
+#include <zeesdr/engine_internal.h>
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
+#include <zeesdr/telemetry/telemetry.h>
+#include <zeesdr/tuning/tuner.h>
 #include <zeesdr/view/vfo_registry.h>
 
 using nlohmann::json;
@@ -39,13 +44,14 @@ namespace {
 
 enum class AbiState { Never, Running, ShutDown };
 
-std::recursive_mutex apiMutex;
+// The API mutex is Engine::apiMutex(), so the engine task thread can serialise with these calls.
+std::recursive_mutex& apiMutex() { return Engine::apiMutex(); }
 std::mutex shutdownMtx;
 std::atomic<AbiState> abiState{AbiState::Never};
 thread_local std::string lastError;
 
 struct Subscriptions {
-    uint64_t value = 0, schema = 0, vfo = 0, fft = 0;
+    uint64_t value = 0, schema = 0, visibility = 0, vfo = 0, fft = 0;
     bool active = false;
 };
 Subscriptions subs;  // guarded by apiMutex
@@ -147,7 +153,7 @@ zse_status writeOut(const std::string& s, char* buf, size_t cap, size_t* needed)
 template <class F>
 zse_status call(const char* fn, F&& body) {
     try {
-        std::lock_guard<std::recursive_mutex> lk(apiMutex);
+        std::lock_guard<std::recursive_mutex> lk(apiMutex());
         AbiState st = abiState.load();
         if (st != AbiState::Running)
             return fail(ZSE_ERR_NOT_INITIALIZED, std::string(fn) + ": the engine is " +
@@ -188,11 +194,19 @@ void noThrow(const char* what, F&& f) {
     }
 }
 
+// SETTING_CHANGED and VISIBILITY_CHANGED re-read the current state and queue it as one step under these mutexes, so
+// the queue order equals the read order: the last event naming a key carries its final value / visibility even when
+// module threads change it concurrently. Leaves: inside, only the registry lock (a leaf) and EventBus::emit (its queue lock,
+// and on overflow the log forwarder) are taken, and neither path ever takes these mutexes.
+std::mutex settingReReadMtx;
+std::mutex visibilityReReadMtx;
+
 void subscribe() {
     if (subs.active) return;
     subs.active = true;
     subs.value = zeesdr::settings().onValueChanged.subscribe([](const std::pair<std::string, std::string>& ownerKey) {
         noThrow("SETTING_CHANGED", [&] {
+            std::lock_guard<std::mutex> lk(settingReReadMtx);
             auto v = zeesdr::settings().get(ownerKey.first, ownerKey.second);
             zeesdr::events().emit(ZSE_EVT_SETTING_CHANGED, ownerKey.first,
                                   dumpSafe(json{{"key", ownerKey.second}, {"value", v ? *v : json()}}));
@@ -200,6 +214,21 @@ void subscribe() {
     });
     subs.schema = zeesdr::settings().onSchemaChanged.subscribe([](const std::string& owner) {
         noThrow("SCHEMA_CHANGED", [&] { zeesdr::events().emit(ZSE_EVT_SCHEMA_CHANGED, owner, "{}"); });
+    });
+    // Like SETTING_CHANGED, each key carries its visibility when the event is queued (re-read and queued as one step
+    // under visibilityReReadMtx), so the last event naming a key carries its final visibility.
+    // Keys removed meanwhile are left out; nothing is queued if none is left.
+    subs.visibility = zeesdr::settings().onVisibilityChanged.subscribe([](const zeesdr::VisibilityChange& c) {
+        noThrow("VISIBILITY_CHANGED", [&] {
+            std::lock_guard<std::mutex> lk(visibilityReReadMtx);
+            json visible = json::object();
+            for (const auto& [key, flipped] : c.visible) {
+                (void)flipped;
+                if (auto now = zeesdr::settings().visible(c.owner, key)) visible[key] = *now;
+            }
+            if (visible.empty()) return;
+            zeesdr::events().emit(ZSE_EVT_VISIBILITY_CHANGED, c.owner, dumpSafe(json{{"visible", visible}}));
+        });
     });
     subs.vfo = zeesdr::vfos().onChanged.subscribe([](const std::string& name) {
         noThrow("VFO_CHANGED", [&] {
@@ -217,6 +246,7 @@ void unsubscribe() {
     if (!subs.active) return;
     zeesdr::settings().onValueChanged.unsubscribe(subs.value);
     zeesdr::settings().onSchemaChanged.unsubscribe(subs.schema);
+    zeesdr::settings().onVisibilityChanged.unsubscribe(subs.visibility);
     zeesdr::vfos().onChanged.unsubscribe(subs.vfo);
     zeesdr::fftRing().onGenerationChanged.unsubscribe(subs.fft);
     subs = Subscriptions{};
@@ -232,20 +262,9 @@ zse_status mapSet(zeesdr::SetResult r, const std::string& owner, const std::stri
         case zeesdr::SetResult::TypeMismatch: return fail(ZSE_ERR_TYPE_MISMATCH, "value " + value + " has the wrong type for " + where);
         case zeesdr::SetResult::OutOfRange: return fail(ZSE_ERR_OUT_OF_RANGE, "value " + value + " is out of range for " + where);
         case zeesdr::SetResult::Rejected: return fail(ZSE_ERR_REJECTED, where + " rejected the value " + value);
+        case zeesdr::SetResult::ReadOnly: return fail(ZSE_ERR_REJECTED, where + " is read-only");
     }
     return fail(ZSE_ERR_INTERNAL, "unexpected SetResult");
-}
-
-// Same as SDR++'s module manager menu: the config mirrors the live instances.
-void saveInstances() {
-    json instances = json::object();
-    for (auto& [name, inst] : core::moduleManager.instances) {
-        instances[name]["module"] = inst.module.info->name;
-        instances[name]["enabled"] = inst.instance->isEnabled();
-    }
-    core::configManager.acquire();
-    core::configManager.conf["moduleInstances"] = instances;
-    core::configManager.release(true);
 }
 
 // Exception barrier for the calls that do not go through call() (no apiMutex / state check).
@@ -272,7 +291,7 @@ zse_status zse_init(const char* config_dir, const char* modules_dir) {
             return fail(ZSE_ERR_INVALID_ARG, "zse_init cannot be called from the event callback");
         if (argMissing(config_dir) || argMissing(modules_dir))
             return fail(ZSE_ERR_INVALID_ARG, "zse_init: config_dir and modules_dir must not be NULL");
-        std::lock_guard<std::recursive_mutex> lk(apiMutex);
+        std::lock_guard<std::recursive_mutex> lk(apiMutex());
         if (abiState.load() != AbiState::Never)
             return fail(ZSE_ERR_ALREADY_INITIALIZED, "zse_init: the engine was already initialised in this process "
                                                      "(one init per process; restart the process to restart the engine)");
@@ -299,7 +318,7 @@ zse_status zse_init(const char* config_dir, const char* modules_dir) {
     if (s == ZSE_ERR_INTERNAL) {
         // An exception escaped (e.g. from Engine::init): drop the engine signal subscriptions again
         try {
-            std::lock_guard<std::recursive_mutex> lk(apiMutex);
+            std::lock_guard<std::recursive_mutex> lk(apiMutex());
             if (abiState.load() != AbiState::Running) unsubscribe();
         }
         catch (...) {
@@ -315,7 +334,7 @@ zse_status zse_shutdown(void) {
                                              "for the callback thread to finish. Call it from another thread.");
         std::lock_guard<std::mutex> sd(shutdownMtx);
         {
-            std::lock_guard<std::recursive_mutex> lk(apiMutex);
+            std::lock_guard<std::recursive_mutex> lk(apiMutex());
             AbiState st = abiState.load();
             if (st == AbiState::Never) return fail(ZSE_ERR_NOT_INITIALIZED, "zse_shutdown: the engine is not initialised");
             if (st == AbiState::ShutDown) return ok();
@@ -330,6 +349,9 @@ zse_status zse_shutdown(void) {
 
 const char* zse_last_error(void) { return lastError.c_str(); }
 
+// Pure constant: no state check, no API mutex, last error untouched (see the header).
+uint32_t zse_abi_version(void) { return ZSE_ABI_VERSION; }
+
 zse_status zse_set_event_callback(zse_event_cb cb, void* user) {
     return guarded("zse_set_event_callback", [&]() -> zse_status {
         zeesdr::events().setCallback(cb, user);  // not under apiMutex: may wait for an in-flight callback
@@ -339,9 +361,12 @@ zse_status zse_set_event_callback(zse_event_cb cb, void* user) {
 
 zse_status zse_list_modules(char* buf, size_t cap, size_t* needed) {
     return call("zse_list_modules", [&] {
+        // "instances" (names) and, since ABI v2, "instanceInfo" ({"name","enabled"}) list the same instances
         std::map<std::string, json> byName;
-        for (auto& [name, mod] : core::moduleManager.modules)
-            byName[name] = {{"name", name}, {"loaded", true}, {"instances", json::array()}};
+        auto moduleEntry = [](const std::string& name, bool loaded) {
+            return json{{"name", name}, {"loaded", loaded}, {"instances", json::array()}, {"instanceInfo", json::array()}};
+        };
+        for (auto& [name, mod] : core::moduleManager.modules) byName[name] = moduleEntry(name, true);
         core::configManager.acquire();
         json configured = core::configManager.conf["modules"];
         core::configManager.release();
@@ -349,14 +374,14 @@ zse_status zse_list_modules(char* buf, size_t cap, size_t* needed) {
             for (auto& entry : configured) {
                 if (!entry.is_string() || !validUtf8(entry.get<std::string>())) continue;
                 std::string name = utf8(pathFromUtf8(entry.get<std::string>()).stem());
-                if (!name.empty() && !byName.count(name))
-                    byName[name] = {{"name", name}, {"loaded", false}, {"instances", json::array()}};
+                if (!name.empty() && !byName.count(name)) byName[name] = moduleEntry(name, false);
             }
         }
         for (auto& [inst, data] : core::moduleManager.instances) {
             std::string mod = data.module.info->name;
-            if (!byName.count(mod)) byName[mod] = {{"name", mod}, {"loaded", true}, {"instances", json::array()}};
+            if (!byName.count(mod)) byName[mod] = moduleEntry(mod, true);
             byName[mod]["instances"].push_back(inst);
+            byName[mod]["instanceInfo"].push_back(json{{"name", inst}, {"enabled", data.instance->isEnabled()}});
         }
         json out = json::array();
         for (auto& [name, m] : byName) out.push_back(m);
@@ -380,7 +405,7 @@ zse_status zse_create_instance(const char* module, const char* instance) {
         if (core::moduleManager.createInstance(instance, module) != 0)
             return fail(ZSE_ERR_INTERNAL, "could not create instance " + quoted(instance) + " of " + quoted(module));
         core::moduleManager.postInit(instance);
-        saveInstances();
+        zeesdr::detail::instancesChanged();
         return ok();
     });
 }
@@ -391,7 +416,7 @@ zse_status zse_delete_instance(const char* instance) {
         if (!core::moduleManager.instances.count(instance)) return fail(ZSE_ERR_NOT_FOUND, "no instance named " + quoted(instance));
         if (core::moduleManager.deleteInstance(instance) != 0)
             return fail(ZSE_ERR_INTERNAL, "could not delete instance " + quoted(instance));
-        saveInstances();
+        zeesdr::detail::instancesChanged();
         return ok();
     });
 }
@@ -430,11 +455,26 @@ zse_status zse_stop(void) {
     return call("zse_stop", [&] { return Engine::stopSource() == Engine::OK ? ok() : fail(ZSE_ERR_INTERNAL, "zse_stop failed"); });
 }
 
+zse_status zse_get_selected_source(char* buf, size_t cap, size_t* needed) {
+    return call("zse_get_selected_source", [&] {
+        const std::string name = Engine::selectedSource();
+        return writeOut(dumpSafe(name.empty() ? json() : json(name)), buf, cap, needed);
+    });
+}
+
+zse_status zse_is_running(int* running) {
+    return call("zse_is_running", [&] {
+        if (running == nullptr) return fail(ZSE_ERR_INVALID_ARG, "zse_is_running: running must not be NULL");
+        *running = Engine::isSourceRunning() ? 1 : 0;
+        return ok();
+    });
+}
+
 zse_status zse_tune(double hz) {
     return call("zse_tune", [&] {
         switch (Engine::tune(hz)) {
             case Engine::OK: return ok();
-            case Engine::ERR_INVALID_ARG: return fail(ZSE_ERR_INVALID_ARG, "zse_tune: frequency must be a finite number >= 0 Hz");
+            case Engine::ERR_INVALID_ARG: return fail(ZSE_ERR_INVALID_ARG, "zse_tune: frequency must be a finite number from 0 to 1e12 Hz");
             case Engine::ERR_CENTER_LOCKED:
                 return fail(ZSE_ERR_REJECTED, "the selected source plays at a fixed centre frequency (" + quoted(Engine::selectedSource()) + "); select another source to tune");
             default: return fail(ZSE_ERR_INTERNAL, "zse_tune failed");
@@ -504,10 +544,11 @@ zse_status zse_list_vfos(char* buf, size_t cap, size_t* needed) {
 zse_status zse_vfo_set_offset(const char* vfo, double hz) {
     return call("zse_vfo_set_offset", [&] {
         if (argBad(vfo) || !std::isfinite(hz)) return fail(ZSE_ERR_INVALID_ARG, "zse_vfo_set_offset: a VFO name (UTF-8) and a finite offset are required");
-        if (!zeesdr::vfos().get(vfo)) return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(vfo));
-        // A VFO cannot leave the received band: clamp to +-half the effective sample rate (the FFT span)
-        const double half = sigpath::iqFrontEnd.getEffectiveSamplerate() / 2.0;
-        if (std::isfinite(half) && half > 0) hz = std::clamp(hz, -half, half);
+        const std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(vfo);
+        if (!st) return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(vfo));
+        // A VFO cannot leave the received band: the same clamp as tuning, offset restore and the re-clamp after a
+        // sample rate change (its whole passband inside the band; the band span is the effective sample rate)
+        hz = zeesdr::tuning::clampOffsetIntoBand(*st, hz, zeesdr::vfos().viewBandwidthHz.load());
         zeesdr::vfos().setOffset(vfo, hz);
         return ok();
     });
@@ -525,6 +566,64 @@ zse_status zse_vfo_set_bandwidth(const char* vfo, double hz) {
     });
 }
 
+zse_status zse_get_center_frequency(double* hz, int* locked) {
+    return call("zse_get_center_frequency", [&] {
+        if (hz == nullptr) return fail(ZSE_ERR_INVALID_ARG, "zse_get_center_frequency: hz must not be NULL");
+        *hz = Engine::centerFrequency();
+        if (locked != nullptr) *locked = zeesdr::vfos().centerFrequencyLocked.load() ? 1 : 0;
+        return ok();
+    });
+}
+
+zse_status zse_tune_vfo(const char* vfo, double hz) {
+    return call("zse_tune_vfo", [&] {
+        if (vfo != nullptr && !validUtf8(vfo)) return fail(ZSE_ERR_INVALID_ARG, "zse_tune_vfo: vfo must be a UTF-8 string or NULL");
+        const std::string name = vfo ? vfo : "";
+        switch (Engine::tuneVfo(name, hz)) {
+            case Engine::OK: return ok();
+            case Engine::ERR_INVALID_ARG:
+                return fail(ZSE_ERR_INVALID_ARG, std::isfinite(hz) && hz >= 0 && hz <= Engine::kMaxFrequencyHz
+                                                     ? "zse_tune_vfo: tuning there would move the centre frequency below 0 Hz or above 1e12 Hz"
+                                                     : "zse_tune_vfo: frequency must be a finite number from 0 to 1e12 Hz");
+            case Engine::ERR_UNKNOWN_VFO: return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(name));
+            case Engine::ERR_CENTER_LOCKED:
+                return fail(ZSE_ERR_REJECTED, name.empty()
+                    ? "the selected source plays at a fixed centre frequency (" + quoted(Engine::selectedSource()) + "); select another source to tune"
+                    : "the frequency is outside what the selected source (" + quoted(Engine::selectedSource()) +
+                          ") covers, and its centre frequency is fixed");
+            default: return fail(ZSE_ERR_INTERNAL, "zse_tune_vfo failed");
+        }
+    });
+}
+
+zse_status zse_set_view(double offset_hz, double span_hz) {
+    return call("zse_set_view", [&] {
+        if (Engine::setView(offset_hz, span_hz) != Engine::OK)
+            return fail(ZSE_ERR_INVALID_ARG, "zse_set_view: offset and span must be finite and the span > 0 Hz");
+        return ok();
+    });
+}
+
+zse_status zse_get_view(double* offset_hz, double* span_hz) {
+    return call("zse_get_view", [&] {
+        if (offset_hz == nullptr || span_hz == nullptr) return fail(ZSE_ERR_INVALID_ARG, "zse_get_view: offset_hz and span_hz must not be NULL");
+        const Engine::View v = Engine::view();
+        *offset_hz = v.offsetHz;
+        *span_hz = v.spanHz;
+        return ok();
+    });
+}
+
+zse_status zse_get_telemetry(const char* owner, char* buf, size_t cap, size_t* needed) {
+    return call("zse_get_telemetry", [&] {
+        if (argBad(owner)) return fail(ZSE_ERR_INVALID_ARG, "zse_get_telemetry: owner must be a UTF-8 string");
+        if (needed == nullptr) return fail(ZSE_ERR_INVALID_ARG, "needed must not be NULL");
+        if (!zeesdr::settings().hasOwner(owner) && !zeesdr::vfos().get(owner) && !zeesdr::telemetry().hasOwner(owner))
+            return fail(ZSE_ERR_NOT_FOUND, "unknown owner " + quoted(owner) + " (no settings, VFO or telemetry)");
+        return writeOut(dumpSafe(zeesdr::telemetry().snapshot(owner)), buf, cap, needed);
+    });
+}
+
 zse_status zse_fft_attach(const zse_fft_ring** out) {
     // No apiMutex: the renderer may attach from any thread at any time; the ring is never freed.
     return guarded("zse_fft_attach", [&]() -> zse_status {
@@ -532,6 +631,18 @@ zse_status zse_fft_attach(const zse_fft_ring** out) {
         if (abiState.load() != AbiState::Running) return fail(ZSE_ERR_NOT_INITIALIZED, "zse_fft_attach: the engine is not running");
         *out = zeesdr::fftRing().header();
         return ok();
+    });
+}
+
+zse_status zse_enable_instance(const char* instance, int enabled) {
+    return call("zse_enable_instance", [&] {
+        if (argBad(instance)) return fail(ZSE_ERR_INVALID_ARG, "zse_enable_instance: instance must be a UTF-8 string");
+        switch (Engine::enableInstance(instance, enabled != 0)) {
+            case Engine::OK: return ok();
+            case Engine::ERR_UNKNOWN_INSTANCE: return fail(ZSE_ERR_NOT_FOUND, "no instance named " + quoted(instance));
+            case Engine::ERR_NOT_RUNNING: return fail(ZSE_ERR_NOT_INITIALIZED, "zse_enable_instance: the engine is not running");
+        }
+        return fail(ZSE_ERR_INTERNAL, "zse_enable_instance: unexpected result");
     });
 }
 

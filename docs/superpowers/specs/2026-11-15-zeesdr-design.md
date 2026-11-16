@@ -91,7 +91,7 @@ must look dramatically better than SDR++'s and feel fluid.
 │  └──────────────────────────────────────────────────┘                                   │
 └──────────────┬──────────────────────────────────────────────────────────────────────────┘
                │ C ABI (P/Invoke, source-generated via LibraryImport)
-┌──────────────▼──────────── zeesdr_engine.dll (C++20, forked SDR++ core) ────────────────┐
+┌──────────────▼──────────── zeesdr_core.dll (C++20, forked SDR++ core) ──────────────────┐
 │ signal path · DSP (dsp/) · VFO manager · module manager · config (JSON)                 │
 │ modules: sources / sinks / radio / decoders / misc  — no ImGui                          │
 │ Setting descriptor registry · event bus · FFT ring buffer                               │
@@ -129,15 +129,21 @@ must look dramatically better than SDR++'s and feel fluid.
 - Dependencies (via vcpkg): FFTW3f, VOLK, zstd, RtAudio (WASAPI backend),
   libusb, librtlsdr, libairspy, libairspyhf, libhackrf, LimeSuite, libiio /
   libad9361, libbladeRF, UHD; SDRplay API loaded dynamically.
-- Exposes a C ABI (`include/zeesdr_engine.h`, prefix `zse_`):
-  - lifecycle: `zse_init(configDir)`, `zse_shutdown()`
-  - modules: list, instantiate, delete, enable
-  - sources: enumerate devices, select, start/stop, tune
-  - VFOs: create/delete, set offset/bandwidth/mode, snap
+- Exposes a C ABI (`engine/zeesdr/abi/zeesdr_engine.h`, prefix `zse_`):
+  - lifecycle: `zse_init(const char* config_dir, const char* modules_dir)`, `zse_shutdown()`
+  - modules: list, instantiate, delete, enable/disable an instance (`zse_enable_instance`, `ZSE_EVT_MODULES_CHANGED`)
+  - sources: enumerate devices, select, start/stop, tune, centre-frequency and running-state getters
+  - VFOs: VFOs come from module instances (a radio instance creates its own; create/delete an instance to add or
+    remove one); list, set offset/bandwidth, snap, tune a VFO to an absolute frequency (`zse_tune_vfo`). The
+    demodulation mode is a radio setting (`mode`), not a VFO property
+  - view: renderer zoom window (`zse_set_view`, `zse_get_view`, `ZSE_EVT_VIEW_CHANGED`)
   - settings: `zse_get_schema(moduleId) -> JSON`, `zse_get_value`,
     `zse_set_value(moduleId, settingId, jsonValue)`, `zse_invoke_action`
   - events: register one callback receiving `{type, moduleId, payload JSON}`
     (device lost, setting changed, schema changed, overload detected, …)
+    Also `ZSE_EVT_VISIBILITY_CHANGED` (`visibleWhen` is evaluated by the engine), log lines and telemetry.
+  - telemetry: `zse_get_telemetry(owner)` snapshot plus `ZSE_EVT_TELEMETRY` (§6.3)
+  - the library that exports it is `zeesdr_core.dll`
   - FFT: `zse_fft_attach()` returns a handle to the shared ring buffer
   - custom views: pull frames for constellation/image/video views (§6.3)
 - All callbacks are marshalled to the UI thread by the C# side; the engine
@@ -230,6 +236,13 @@ line-by-line), `video` (ATV), `table` (scanner hits, pager messages,
 frequency lists), `log` (text), `meter`. Modules declare which they use;
 the shell renders them. No module draws its own UI.
 
+Telemetry (Phase 1a) is the generic read-only channel behind `meter` views: modules publish
+live values (signal level, SNR, squelch state, RDS text, overload fraction) as `readOnly`
+setting descriptors, `ZSE_EVT_TELEMETRY` carries every change (throttled) and
+`zse_get_telemetry` returns the current snapshot; an unavailable value (for example after the source stops) is sent as `null` in the event and left
+out of the snapshot. `signalDbfs` and `snrDb` are reserved
+engine keys of each VFO.
+
 ### 6.4 Simple vs Advanced
 - **Simple:** source picker, start/stop, frequency, "What are you listening
   to?" preset, mode, volume, squelch, gain (or auto), bandwidth, bookmarks,
@@ -249,7 +262,8 @@ Preset definitions are JSON in `presets/` so they can be added without code.
 Security note (Phase 0 review): a preset, and any future preset import, must never
 carry `File` settings (e.g. the file source path) or the config keys `modules` /
 `modulesDirectory`, so a shared preset cannot open arbitrary files or load DLLs.
-Whether `File` settings refuse UNC paths is decided in Phase 1.
+Decision (Phase 1a): `File` settings accept UNC paths when the user picks them; presets and imports
+still never carry `File` settings.
 
 ### 6.6 First-run wizard
 1. Detect devices. If an RTL-SDR is present without a WinUSB driver,
@@ -262,7 +276,7 @@ Whether `File` settings refuse UNC paths is decided in Phase 1.
 ## 7. The waterfall (hero feature)
 
 ### 7.1 Rendering model
-- FFT frames (float dB, up to 1,048,576 bins as SDR++ allows) arrive via
+- FFT frames (float dB, up to 524,288 bins, the largest FFT size the engine offers) arrive via
   the shared ring buffer.
 - Waterfall history is stored as **raw dB values** in an `R16_FLOAT`
   ring-buffer texture (height = history rows, default 2048). Colouring

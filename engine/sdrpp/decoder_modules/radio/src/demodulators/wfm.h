@@ -5,6 +5,8 @@
 // ZeeSDR: <gui/widgets/symbol_diagram.h> removed (RDS constellation display, ImGui)
 #include <fstream>
 #include <rds.h>
+#include <atomic>    // ZeeSDR
+#include <iterator>  // ZeeSDR: std::size
 
 namespace demod {
     enum RDSRegion {
@@ -70,6 +72,7 @@ namespace demod {
                 rdsRegion = RDS_REGION_EUROPE;
                 rdsRegionId = rdsRegions.valueId(rdsRegion);
             }
+            syncTickFlags();  // ZeeSDR
 
             // Init DSP
             demod.init(input, bandwidth / 2.0f, getIFSampleRate(), _stereo, _lowPass, _rds);
@@ -159,10 +162,17 @@ namespace demod {
             adv.defaultValue = false;
             adv.tier = Tier::Advanced;
             adv.visibleWhen = "rds";
-            adv.help = { "Also decode the extra RDS details: programme code, country, programme type and signal quality.",
-                         "These details are mostly of interest when identifying distant stations.",
-                         "Adds a little CPU load.",
-                         "Turn it on when you want to identify a station; leave it off otherwise." };
+            // ZeeSDR: help rewritten for beginners (what the extra information is, and that it needs a strong station)
+            adv.help = { "Show extra RDS details: the kind of programme, the station's coverage area and its call sign.",
+                         "Besides the station name and text, RDS can tell you the kind of programme (news, pop music, "
+                         "sports, ...), whether the station is local, regional, national or international, and in "
+                         "North America the station's call sign. These details only come through from a strong, clear "
+                         "station; a weak or noisy one may show nothing.",
+                         "Adds Programme type, Coverage area and (with the North America region) Call sign to the "
+                         "station readouts while the station sends them. Uses a little more processing power; the "
+                         "sound is not affected.",
+                         "Turn it on when you want to know more about the station you are hearing; leave it off "
+                         "otherwise." };
             adv.related = { "rds", "rdsRegion" };
             d.push_back(adv);
 
@@ -207,16 +217,19 @@ namespace demod {
                 _rds = value.get<bool>();
                 demod.setRDSOut(_rds);
                 settings::save(_config, name, getName(), "rds", _rds);
+                syncTickFlags();  // ZeeSDR
                 return true;
             }
             if (key == "rdsIncremental") {
                 _rdsIncremental = value.get<bool>();
                 settings::save(_config, name, getName(), "rdsIncremental", _rdsIncremental);
+                syncTickFlags();  // ZeeSDR
                 return true;
             }
             if (key == "rdsAdvanced") {
                 setAdvancedRds(value.get<bool>());
                 settings::save(_config, name, getName(), "rdsInfo", _rdsInfo);
+                syncTickFlags();  // ZeeSDR
                 return true;
             }
             if (key == "rdsRegion") {
@@ -225,9 +238,73 @@ namespace demod {
                 rdsRegionId = rdsRegions.keyId(k);
                 rdsRegion = rdsRegions.value(rdsRegionId);
                 settings::save(_config, name, getName(), "rdsRegion", rdsRegions.key(rdsRegionId));
+                syncTickFlags();  // ZeeSDR
                 return true;
             }
             return false;
+        }
+
+        // ZeeSDR: RDS readouts (replace the waterfall overlay and the RDS info table), each present only while RDS is
+        // enabled and the decoder holds a valid value:
+        //  - rdsPI (hex, "C201"), rdsPS (station name, 8 characters, omitted while blank), rdsRT (radio text); PS/RT
+        //    follow the rdsIncremental setting as the overlay did.
+        //  - with Advanced RDS info on: rdsProgramType (programme type name from the decoder's tables, European or North
+        //    American list by rdsRegion), rdsCoverage (coverage area of the PI code: "Local", "National", ...) and, in
+        //    the North America region, rdsCallsign (call sign derived from the PI code).
+        // Called from the radio's telemetry tick (another thread than applySetting): reads only the atomic mirrors of
+        // the settings (syncTickFlags) and the decoder's internally locked getters.
+        nlohmann::json telemetry() {
+            nlohmann::json t = nlohmann::json::object();
+            if (!tickRds.load()) { return t; }
+            const bool incremental = tickRdsIncremental.load();
+            if (rdsDecode.piCodeValid()) {
+                char pi[8];
+                snprintf(pi, sizeof(pi), "%04X", (unsigned)rdsDecode.getPICode());
+                t["rdsPI"] = pi;
+            }
+            if (rdsDecode.PSNameValid()) {
+                std::string ps = rdsText(rdsDecode.getPSName(incremental), false);
+                if (ps.find_first_not_of(' ') != std::string::npos) { t["rdsPS"] = ps; }
+            }
+            if (rdsDecode.radioTextValid()) {
+                std::string rt = rdsText(rdsDecode.getRadioText(incremental), true);
+                if (!rt.empty()) { t["rdsRT"] = rt; }
+            }
+            if (!tickRdsInfo.load()) { return t; }
+            const bool na = tickRegionNA.load();
+            if (rdsDecode.programTypeValid()) {
+                const unsigned pty = (unsigned)rdsDecode.getProgramType();
+                if (na && pty < std::size(rds::PROGRAM_TYPE_US_TO_STR)) {
+                    t["rdsProgramType"] = rds::PROGRAM_TYPE_US_TO_STR[pty];
+                }
+                else if (!na && pty < std::size(rds::PROGRAM_TYPE_EU_TO_STR)) {
+                    t["rdsProgramType"] = rds::PROGRAM_TYPE_EU_TO_STR[pty];
+                }
+            }
+            if (rdsDecode.piCodeValid()) {
+                const unsigned cov = (unsigned)rdsDecode.getProgramCoverage();
+                if (cov < std::size(rds::AREA_COVERAGE_TO_STR)) { t["rdsCoverage"] = rds::AREA_COVERAGE_TO_STR[cov]; }
+                if (na) {
+                    std::string call = rdsText(rdsDecode.getCallsign(), true);
+                    if (!call.empty()) { t["rdsCallsign"] = call; }
+                }
+            }
+            return t;
+        }
+
+        // ZeeSDR: RDS characters are raw bytes in the RDS character set, not UTF-8 (JSON needs valid UTF-8): keep
+        // printable ASCII, replace anything else with a space. Radio text ends at a carriage return (0x0D) and its
+        // trailing padding is trimmed; the station name keeps its fixed 8 characters.
+        static std::string rdsText(const std::string& raw, bool radioText) {
+            std::string s;
+            for (char c : raw) {
+                if (radioText && c == '\r') { break; }
+                s += (c >= 0x20 && c <= 0x7E) ? c : ' ';
+            }
+            if (radioText) {
+                while (!s.empty() && s.back() == ' ') { s.pop_back(); }
+            }
+            return s;
         }
 
         void setBandwidth(double bandwidth) {
@@ -310,5 +387,14 @@ namespace demod {
 
 
         std::string name;
+
+        // ZeeSDR: copies of the RDS settings for telemetry() (read on the radio's telemetry thread)
+        void syncTickFlags() {
+            tickRds.store(_rds);
+            tickRdsIncremental.store(_rdsIncremental);
+            tickRdsInfo.store(_rdsInfo);
+            tickRegionNA.store(rdsRegion == RDS_REGION_NORTH_AMERICA);
+        }
+        std::atomic<bool> tickRds{ false }, tickRdsIncremental{ true }, tickRdsInfo{ false }, tickRegionNA{ false };
     };
 }

@@ -185,13 +185,13 @@ namespace dsp::buffer {
 
         void stopReader() {
             assert(_init);
-            _stopReader = true;
+            { std::lock_guard<std::mutex> lck(_readable_mtx); _stopReader = true; } // ZeeSDR: lost-wakeup fix (flag set under mutex)
             canReadVar.notify_one();
         }
 
         void stopWriter() {
             assert(_init);
-            _stopWriter = true;
+            { std::lock_guard<std::mutex> lck(_writable_mtx); _stopWriter = true; } // ZeeSDR: lost-wakeup fix (flag set under mutex)
             canWriteVar.notify_one();
         }
 

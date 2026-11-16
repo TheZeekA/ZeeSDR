@@ -51,6 +51,12 @@ namespace demod {
         virtual std::vector<zeesdr::SettingDescriptor> describe() { return {}; }
         virtual nlohmann::json settingValues() { return nlohmann::json::object(); }
         virtual bool applySetting(const std::string& key, const nlohmann::json& value) { return false; }
+        // ZeeSDR: demodulator-specific readouts (telemetry keys of the radio's owner, e.g. WFM's rdsPS); a key is
+        // present only while its value is valid. Called from the radio's telemetry tick on a DSP thread, with the
+        // radio's telemetryMtx held (the demodulator is never swapped or deleted while it is held), concurrently with
+        // applySetting and the demodulator's own DSP threads: read only atomics and internally locked state. Must not
+        // block.
+        virtual nlohmann::json telemetry() { return nlohmann::json::object(); }
         virtual void setBandwidth(double bandwidth) = 0;
         virtual void setInput(dsp::stream<dsp::complex_t>* input) = 0;
         virtual void AFSampRateChanged(double newSR) = 0;
@@ -75,6 +81,12 @@ namespace demod {
 
     // ZeeSDR: descriptors shared by several demodulators (same key, same meaning).
     namespace settings {
+        // ZeeSDR: the radio merges agcAttack/agcDecay into one descriptor that carries a single default, so the help
+        // states every mode's own starting values (the defaults passed by am/usb/lsb/dsb/cw.h describe()).
+        inline const char* agcDefaultsText() {
+            return "Starting values: AM, USB, LSB and DSB use attack 50 and decay 5; CW uses attack 100 and decay 5.";
+        }
+
         inline zeesdr::SettingDescriptor agcAttack(double def) {
             zeesdr::SettingDescriptor d;
             d.key = "agcAttack";
@@ -86,8 +98,8 @@ namespace demod {
             d.defaultValue = def;
             d.tier = zeesdr::Tier::Advanced;
             d.help = { "How fast the automatic volume control turns the sound down when the signal gets louder.",
-                       "AGC (automatic gain control) keeps the audio at a steady level while signals fade in and out. "
-                       "Each mode remembers its own value.",
+                       std::string("AGC (automatic gain control) keeps the audio at a steady level while signals fade "
+                                   "in and out. Each mode remembers its own value. ") + agcDefaultsText(),
                        "Higher values react faster to sudden loud signals, so they do not blast you; very high values "
                        "can make the sound pump. Lower values react more slowly.",
                        "Leave it alone unless loud bursts are too loud (raise it) or the volume jumps around (lower it)." };
@@ -106,7 +118,8 @@ namespace demod {
             d.defaultValue = def;
             d.tier = zeesdr::Tier::Advanced;
             d.help = { "How fast the automatic volume control turns the sound back up after the signal gets quieter.",
-                       "Part of the automatic gain control (AGC). Each mode remembers its own value.",
+                       std::string("Part of the automatic gain control (AGC). Each mode remembers its own value. ") +
+                           agcDefaultsText(),
                        "Higher values bring quiet signals and background noise back up quickly; lower values keep the "
                        "level steady through short pauses in speech.",
                        "Lower it if noise rushes up between words; raise it if weak signals stay too quiet after a "

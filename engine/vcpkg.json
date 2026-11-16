@@ -2,5 +2,5 @@
   "name": "zeesdr-engine",
   "version": "0.0.0",
   "builtin-baseline": "4702e381dbbd9b54d3f7e1eb565cd8981c1814cd",
-  "dependencies": [ "gtest", "fftw3", "zstd", "glfw3", "rtaudio", "libvolk", "rtlsdr-blog" ]
+  "dependencies": [ "gtest", "fftw3", "zstd", "rtaudio", "libvolk", "rtlsdr-blog" ]
 }
