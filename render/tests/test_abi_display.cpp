@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <string>
@@ -65,6 +67,30 @@ TEST(AbiDisplay, DefaultsAsDocumented) {
     Renderer r;
     ASSERT_NE(r.r, nullptr);
     EXPECT_EQ(zsr_set_display(r.r, &d), ZSR_OK) << zsr_last_error();  // the defaults themselves are valid
+}
+
+// Final review item 5: a larger caller struct keeps its struct_size and the bytes past v1; a short one is refused and
+// left untouched.
+TEST(AbiDisplay, DefaultsKeepCallerStructSize) {
+    struct Larger {
+        zsr_display_settings v1;
+        uint8_t future[16];
+    };
+    Larger big{};
+    std::memset(&big, 0xA5, sizeof big);
+    big.v1.struct_size = static_cast<uint32_t>(sizeof big);
+    ASSERT_EQ(zsr_display_defaults(&big.v1), ZSR_OK) << zsr_last_error();
+    EXPECT_EQ(big.v1.struct_size, static_cast<uint32_t>(sizeof big));
+    EXPECT_EQ(big.v1.palette, 0);
+    EXPECT_EQ(big.v1.theme, ZSR_THEME_DARK);
+    for (uint8_t b : big.future) EXPECT_EQ(b, 0xA5) << "bytes past v1 must not be written";
+
+    zsr_display_settings shortSize{};
+    std::memset(&shortSize, 0x5A, sizeof shortSize);
+    shortSize.struct_size = static_cast<uint32_t>(sizeof shortSize - 4);
+    EXPECT_EQ(zsr_display_defaults(&shortSize), ZSR_ERR_INVALID_ARG);
+    EXPECT_EQ(shortSize.struct_size, static_cast<uint32_t>(sizeof shortSize - 4));
+    EXPECT_EQ(shortSize.theme, 0x5A5A5A5A) << "a refused call writes nothing";
 }
 
 TEST(AbiDisplay, RejectsInvalid) {
