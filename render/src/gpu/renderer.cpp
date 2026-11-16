@@ -11,6 +11,8 @@
 #include <system_error>
 #include <utility>
 
+#include "core/clock.h"
+#include "core/palette.h"
 #include "gpu/constants.h"
 
 namespace zsr::gpu {
@@ -125,6 +127,13 @@ HRESULT Renderer::createGpu(std::string& err) {
         releaseGpu();
         return hr;
     }
+    hr = waterfallPass_.init(gpu_.dev.Get());
+    if (SUCCEEDED(hr)) hr = createLutTexture(gpu_.dev.Get(), buildLut(builtinPalettes().front()), lut_);
+    if (FAILED(hr)) {
+        err = hrText("waterfall pass creation", hr);
+        releaseGpu();
+        return hr;
+    }
     appliedResizeSeq_ = seq;
     return S_OK;
 }
@@ -138,6 +147,11 @@ HRESULT Renderer::createViews() {
 
 void Renderer::releaseGpu() {
     rtv_.Reset();
+    history_.release();
+    historyWidth_ = 0;
+    historyRows_ = 0;
+    waterfallPass_ = WaterfallPass{};
+    lut_.Reset();
     if (gpu_.ctx) {
         gpu_.ctx->ClearState();
         gpu_.ctx->Flush();
@@ -203,7 +217,7 @@ void Renderer::threadMain() {
             presented = false;
             continue;
         }
-        presented = step(false) == Step::Presented;
+        presented = step(false, qpcNowNs()) == Step::Presented;
         deliverRequests();
     }
     if (av) AvRevertMmThreadCharacteristics(av);
@@ -214,7 +228,7 @@ void Renderer::markDirty() {
     SetEvent(wakeEvent_);
 }
 
-Renderer::Step Renderer::step(bool force) {
+Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     bool dirty = false, simLoss = false, ringChanged = false;
     const zse_fft_ring* ring = nullptr;
     uint64_t rseq = 0;
@@ -236,10 +250,30 @@ Renderer::Step Renderer::step(bool force) {
     if (ringChanged) {
         std::string e;
         if (!reader_.attach(ring, e)) reader_.attach(nullptr, e);  // validated by attachRing; belt and braces
+        generationSeen_ = false;
         dirty = true;
     }
-    // Task 7 ingests each frame into the history here.
-    const size_t n = reader_.poll([](const FrameView&) {}, kMaxFramesPerPoll);
+    // P6: one history row per physical pixel row of the waterfall, at least 2048.
+    historyRowsWanted_ = historyRowsFor(
+        computeLayout(clampTargetDim(cur_.w), clampTargetDim(cur_.h), cur_.scale, cur_.split, false).waterfall.h);
+    if (history_.bins() != 0 && history_.rows() != historyRowsWanted_) {
+        if (SUCCEEDED(history_.ensure(gpu_.dev.Get(), history_.bins(), historyRowsWanted_))) dirty = true;
+    }
+    // The engine reallocated the ring (FFT_RING_CHANGED): the rows written so far belong to the old FFT size
+    // (Review Focus 1). Cleared once per change; the host re-attaches to the new ring.
+    if (!generationSeen_ && reader_.generationChanged()) {
+        generationSeen_ = true;
+        history_.clear();
+        dirty = true;
+    }
+    if (cur_.reduction != appliedReduction_) {
+        appliedReduction_ = cur_.reduction;
+        history_.rebuildPyramid(gpu_.ctx.Get(), appliedReduction_);
+        dirty = true;
+    }
+    const size_t n = reader_.poll([this](const FrameView& f) { ingestFrame(f); }, kMaxFramesPerPoll);
+    historyWidth_ = history_.width();
+    historyRows_ = history_.rows();
     if (n) {
         ingested_ += n;
         dirty = true;
@@ -284,7 +318,10 @@ Renderer::Step Renderer::step(bool force) {
     if (!rtv_) return Step::Idle;
     if (!dirty && !force) return Step::Idle;
 
-    draw();
+    draw(nowNs);
+    // Sub-row scrolling (P8) animates until p reaches 1. A newest row stamped in the future (another clock) doesn't.
+    const int64_t newest = history_.rowTimestampNs(0);
+    const bool scrolling = newest != kNoRowTimestamp && nowNs >= newest && scrollPhase(history_, nowNs) < 1.0f;
     HRESULT hr;
     if (offscreen()) {
         auto* off = static_cast<OffscreenTarget*>(target_.get());
@@ -313,13 +350,14 @@ Renderer::Step Renderer::step(bool force) {
     {
         std::lock_guard<std::mutex> g(stateMutex_);
         presentedResizeSeq_ = appliedResizeSeq_;
+        if (scrolling) pendingDirty_ = true;
     }
     presentedCv_.notify_all();
     // An occluded present doesn't signal a frame; don't wait on the waitable after it.
     return hr == DXGI_STATUS_OCCLUDED ? Step::Occluded : Step::Presented;
 }
 
-void Renderer::draw() {
+void Renderer::draw(int64_t nowNs) {
     ID3D11DeviceContext* ctx = gpu_.ctx.Get();
     ID3D11RenderTargetView* rtv = rtv_.Get();
     ctx->OMSetRenderTargets(1, &rtv, nullptr);
@@ -328,8 +366,39 @@ void Renderer::draw() {
     vp.Height = static_cast<float>(target_->height());
     vp.MaxDepth = 1.0f;
     ctx->RSSetViewports(1, &vp);
-    // The only pass so far: clear to Night. No optional extras until Task 8 (features = 0).
+    // No optional extras until Task 8 (features = 0).
     ctx->ClearRenderTargetView(rtv, kNightRgba);
+    const Layout lay = computeLayout(target_->width(), target_->height(), cur_.scale, cur_.split, false);
+    const double center = displayCenterHz();
+    if (history_.width() != 0 && center != history_.center()) history_.setCenter(center);
+    // Manual levels until Task 8: -110 / -30 dB, contrast 1.
+    waterfallPass_.draw(ctx, history_, displayView(), center, lay.waterfall, kDefaultMinDb, kDefaultMaxDb, 1.0f,
+                        lut_.Get(), nowNs);
+}
+
+void Renderer::ingestFrame(const FrameView& f) {
+    // A frame whose bin count differs from the history's (the engine shrinks the FFT inside the same ring, or a
+    // re-attached ring has another size) starts a new history (Review Focus 1).
+    if (history_.bins() != 0 && f.bins != history_.bins()) history_.clear();
+    if (FAILED(history_.ensure(gpu_.dev.Get(), f.bins, historyRowsWanted_))) return;
+    frameCenterHz_ = f.centerHz;
+    frameSpanHz_ = f.spanHz;
+    // Each row is placed from its own frame values (P7), relative to the display centre (P7a).
+    const double center = displayCenterHz();
+    if (center != history_.center()) history_.setCenter(center);
+    history_.ingest(gpu_.ctx.Get(), f, appliedReduction_);
+    // history_.latestFrame() holds this frame until the next ingest: Task 9 accumulates the spectrum here (R8).
+}
+
+double Renderer::displayCenterHz() const { return cur_.centerSet ? cur_.centerHz : frameCenterHz_; }
+
+double Renderer::bandSpanHz() const { return cur_.sampleRateSet ? cur_.sampleRate : frameSpanHz_; }
+
+View Renderer::displayView() const {
+    const double band = bandSpanHz();
+    if (!(band > 0)) return View{0, 0};
+    const View v = cur_.viewSet ? cur_.view : View{0, band};
+    return clampView(v, band, minSpanHz(band, history_.bins()));
 }
 
 void Renderer::markLost() {
@@ -439,7 +508,6 @@ zsr_status Renderer::recover(std::string& err) {
 }
 
 zsr_status Renderer::renderFrame(int64_t nowNs, std::string& err) {
-    static_cast<void>(nowNs);  // drives scrolling and animation from Task 7 on
     if (inCallback()) {
         err = "zsr_render_frame: not allowed from the renderer callback";
         return ZSR_ERR_STATE;
@@ -448,7 +516,7 @@ zsr_status Renderer::renderFrame(int64_t nowNs, std::string& err) {
         err = "zsr_render_frame: offscreen renderers only";
         return ZSR_ERR_STATE;
     }
-    if (!deviceLost_ && step(true) != Step::Lost) {
+    if (!deviceLost_ && step(true, nowNs) != Step::Lost) {
         deliverRequests();
         return ZSR_OK;
     }
@@ -540,8 +608,8 @@ void Renderer::getStats(zsr_stats& out) const {
     out.render_thread_cpu_pct = -1.0f;
     out.refresh_hz = -1.0f;
     out.present_count_delta = out.present_refresh_count_delta = -1;
-    out.history_width = 0;
-    out.history_rows = 0;
+    out.history_width = historyWidth_;
+    out.history_rows = historyRows_;
 }
 
 // ---- Test seams -------------------------------------------------------------------------------------------------
@@ -596,5 +664,29 @@ void Renderer::debugPostRequest(const zsr_request& q, int copies) {
 void Renderer::debugSetStopTimeoutMs(uint32_t ms) { stopTimeoutMs_ = ms; }
 
 void Renderer::debugFailNextThreadStart() { failThreadStart_ = true; }
+
+void Renderer::setReduction(int reduction) {
+    std::lock_guard<std::mutex> g(stateMutex_);
+    pending_.reduction = reduction == kReduceAverage ? kReduceAverage : kReducePeak;
+    markDirty();
+}
+
+uint64_t Renderer::debugD3DErrorCount() const {
+    if (!gpu_.dev) return 0;
+    Microsoft::WRL::ComPtr<ID3D11InfoQueue> q;
+    if (FAILED(gpu_.dev.As(&q))) return 0;
+    uint64_t errors = 0;
+    const UINT64 n = q->GetNumStoredMessages();
+    for (UINT64 i = 0; i < n; ++i) {
+        SIZE_T len = 0;
+        if (FAILED(q->GetMessage(i, nullptr, &len)) || len == 0) continue;
+        std::vector<uint8_t> buf(len);
+        auto* msg = reinterpret_cast<D3D11_MESSAGE*>(buf.data());
+        if (SUCCEEDED(q->GetMessage(i, msg, &len)) &&
+            (msg->Severity == D3D11_MESSAGE_SEVERITY_ERROR || msg->Severity == D3D11_MESSAGE_SEVERITY_CORRUPTION))
+            ++errors;
+    }
+    return errors;
+}
 
 }  // namespace zsr::gpu
