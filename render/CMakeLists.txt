@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# zeesdr_render: the Direct3D 11 spectrum/waterfall renderer with a C ABI (include/zeesdr_render.h, prefix zsr_).
+# Built two ways (Phase 1b plan, P1):
+#   - from the repo-root superbuild (CMakeLists.txt at the root), against the in-tree zeesdr::abi target;
+#   - standalone (render/CMakePresets.json, render/vcpkg.json), against an installed ZeeSDREngine 0.1 package
+#     (CMAKE_PREFIX_PATH=<engine stage>). CI builds this path as the contract test for later consumers.
+# zeesdr_render.dll never imports zeesdr_core.dll: it only compiles against the C layout of fft_ring.h through
+# $<COMPILE_ONLY:zeesdr::abi> (test Render.NoForbiddenImports).
+cmake_minimum_required(VERSION 3.28)
+project(zeesdr_render VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+# No C++20 modules; stale module dyndep files make ninja assert (see engine/CMakeLists.txt).
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+if(PROJECT_IS_TOP_LEVEL)
+    # Standalone: the test executables sit next to zeesdr_render.dll and the vcpkg DLLs.
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+    enable_testing()
+endif()
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(zsr_shaders)
+include(zsr_testing)
+
+# ---- Engine ABI headers (compile-only) ----------------------------------------------------------------------
+if(NOT TARGET zeesdr::abi)
+    find_package(ZeeSDREngine 0.1 CONFIG REQUIRED)
+endif()
+# The include directory and ZSE_FFT_RING_NO_CXX of zeesdr::abi, without linking zeesdr_core.
+add_library(zsr_engine_headers INTERFACE)
+target_link_libraries(zsr_engine_headers INTERFACE $<COMPILE_ONLY:zeesdr::abi>)
+
+# The waterfall demo needs the engine's module DLLs and zeesdr_test_support, so only the superbuild has it.
+if(TARGET zeesdr_test_support)
+    set(_zsr_demo_default ON)
+else()
+    set(_zsr_demo_default OFF)
+endif()
+option(ZSR_BUILD_DEMO "Build tools/zeesdr-waterfall-demo (superbuild only)" ${_zsr_demo_default})
+
+# ---- Compile settings for render code ----------------------------------------------------------------------
+add_library(zsr_compile_options INTERFACE)
+target_compile_options(zsr_compile_options INTERFACE
+    /W4 /WX /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/permissive- /EHsc>)
+target_compile_definitions(zsr_compile_options INTERFACE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+
+# ---- Shaders (fxc at build time, embedded as const BYTE g_<name>[] headers) ----------------------------------
+add_library(zsr_shaders INTERFACE)
+target_include_directories(zsr_shaders INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+zsr_add_shader(zsr_shaders FILE shaders/fullscreen_vs.hlsl ENTRY main PROFILE vs_5_0 VAR g_fullscreen_vs)
+zsr_add_shader(zsr_shaders FILE shaders/clear_ps.hlsl ENTRY main PROFILE ps_5_0 VAR g_clear_ps)
+
+# ---- zeesdr_render.dll -----------------------------------------------------------------------------------------
+add_library(zeesdr_render SHARED src/abi/render_abi.cpp)
+target_include_directories(zeesdr_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_definitions(zeesdr_render PRIVATE ZEESDR_BUILDING_RENDER)
+target_link_libraries(zeesdr_render PRIVATE zsr_compile_options zsr_engine_headers zsr_shaders)
+
+if(ZSR_BUILD_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/zeesdr-waterfall-demo/CMakeLists.txt")
+    add_subdirectory(../tools/zeesdr-waterfall-demo ${CMAKE_CURRENT_BINARY_DIR}/tools/zeesdr-waterfall-demo)
+endif()
+
+add_subdirectory(tests)

@@ -29,6 +29,8 @@ ctest --test-dir build/windows-x64-debug --output-on-failure
 Use `windows-x64-release` (and `build/windows-x64-release`) for a Release build. Every test has a CTest timeout, so a hang
 fails the run instead of blocking it.
 
+The repo-root superbuild (`cmake --preset all-x64-debug`, then `build/all-x64-debug`) builds the engine and the renderer together; `scripts/check-no-imgui.ps1 -BuildDir build/all-x64-*` works for it, though its stale-database hint names the engine preset.
+
 The command-line receiver lands at `build/windows-x64-debug/bin/zeesdr-cli.exe`, next to `zeesdr_core.dll` and the
 `modules/` directory.
 
