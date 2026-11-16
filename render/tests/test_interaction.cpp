@@ -720,9 +720,11 @@ TEST(Interaction, BodyPreviewClampedToBand) {
     drag(it, c, out, 500.0f, 2500.0f, kWfY, 0.0, 10);  // a captured pointer far past the right edge
     const auto offs = ofKind(out, ZSR_REQ_VFO_OFFSET);
     ASSERT_FALSE(offs.empty());
-    for (const Request& r : offs) EXPECT_LE(r.a, kBand / 2);
-    EXPECT_EQ(offs.back().a, kBand / 2);
-    EXPECT_LE(it.displayedVfoOffset("Radio"), kBand / 2);
+    // As the engine clamps (clampOffsetIntoBand): the whole passband stays inside the band.
+    const double limit = kBand / 2 - 100e3;
+    for (const Request& r : offs) EXPECT_LE(r.a, limit + 1e-6);
+    EXPECT_NEAR(offs.back().a, limit, 1e-6);
+    EXPECT_LE(it.displayedVfoOffset("Radio"), limit + 1e-6);
 }
 
 // After UP the preview holds until the host shows the last sent value: an intermediate echo doesn't snap it back.
@@ -770,4 +772,86 @@ TEST(Interaction, PreviewAndSplitReleasedAfterOneSecond) {
     EXPECT_EQ(it.displayedVfoOffset("Radio"), 0.0) << "back to the host's value";
     EXPECT_NEAR(it.split(), 0.3f, 1e-6);
     EXPECT_FALSE(it.animating());
+}
+
+// ---- Fix round 2 ---------------------------------------------------------------------------------------------------
+
+// Releasing a hold (timeout, or CANCEL) starts the spring from the previewed position: no snap to wherever the
+// spring had been heading meanwhile.
+TEST(Interaction, PreviewReleaseIsSeamless) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    const double px = kBand / kW;  // 1 px at the full band
+    {
+        Interaction it;
+        std::vector<Request> out;
+        it.setHostVfos(f.vfos);
+        drag(it, c, out, 500.0f, 600.0f, kWfY, 0.0, 10);  // UP at 0.1
+        const auto offs = ofKind(out, ZSR_REQ_VFO_OFFSET);
+        ASSERT_GE(offs.size(), 2u);
+        const double finalHz = offs.back().a;
+        std::vector<VfoInfo> echo = f.vfos;
+        echo[0].geom.offsetHz = offs[offs.size() / 2].a;  // an intermediate echo, then silence
+        it.setHostVfos(echo);
+        double t = 0.1, before = it.displayedVfoOffset("Radio");
+        bool released = false;
+        for (int i = 0; i < 2000 && !released; ++i) {  // 1 ms ticks: a smooth spring moves < 1 px per tick
+            it.tick(t += 0.001, c, out);
+            const double now = it.displayedVfoOffset("Radio");
+            EXPECT_LE(std::abs(now - before), px) << "jump at t = " << t;
+            released = now != finalHz;
+            before = now;
+        }
+        EXPECT_TRUE(released) << "the hold timed out";
+    }
+    {
+        Interaction it;
+        std::vector<Request> out;
+        it.setHostVfos(f.vfos);
+        it.pointer(ev(ZSR_PTR_DOWN, 500.0f, kWfY, 0.0), c, out);
+        it.pointer(ev(ZSR_PTR_MOVE, 600.0f, kWfY, 0.05), c, out);
+        const double previewHz = it.displayedVfoOffset("Radio");
+        it.pointer(ev(ZSR_PTR_CANCEL, 600.0f, kWfY, 0.06), c, out);
+        it.tick(0.07, c, out);
+        EXPECT_LE(std::abs(it.displayedVfoOffset("Radio") - previewHz), px) << "CANCEL springs back, no snap";
+        settle(it, c, out, 0.07);
+        EXPECT_EQ(it.displayedVfoOffset("Radio"), 0.0);
+    }
+}
+
+// Dragging another VFO during a hold releases the held one: it springs to its host value instead of staying put.
+TEST(Interaction, DragOnOtherVfoReleasesHold) {
+    Fixture f;
+    f.vfos = vfosFrom(R"([{"name":"A","offsetHz":-400000,"bandwidthHz":100000,"reference":1},)"
+                      R"({"name":"B","offsetHz":400000,"bandwidthHz":100000,"reference":1,"selected":true}])");
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.setHostVfos(f.vfos);
+    const float ax = static_cast<float>(hzPx(-400e3, kFull)), bx = static_cast<float>(hzPx(400e3, kFull));
+    drag(it, c, out, ax, ax + 50.0f, kWfY, 0.0, 5);  // A held at -400 kHz + 50 px; the host never answers
+    const double heldA = it.displayedVfoOffset("A");
+    ASSERT_NEAR(heldA, -400e3 + 50 * kBand / kW, 1e-6);
+    drag(it, c, out, bx, bx + 50.0f, kWfY, 0.1, 5, /*up=*/false);  // start dragging B (no UP yet)
+    for (int i = 1; i <= 30; ++i) it.tick(0.15 + 0.01 * i, c, out);  // 300 ms, well inside A's 1 s hold
+    EXPECT_NEAR(it.displayedVfoOffset("A"), -400e3, 0.02 * 50 * kBand / kW) << "A sprang back to its host value";
+    EXPECT_NEAR(it.displayedVfoOffset("B"), 400e3 + 50 * kBand / kW, 1e-6) << "B is previewed";
+}
+
+// The engine clamps the offset so the whole passband stays in the band; a drag released past the edge sends that
+// clamped value, so the host's echo matches and releases the hold at once.
+TEST(Interaction, EdgeClampedDragReleasesOnEcho) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.setHostVfos(f.vfos);
+    drag(it, c, out, 500.0f, 2500.0f, kWfY, 0.0, 10);
+    const auto offs = ofKind(out, ZSR_REQ_VFO_OFFSET);
+    ASSERT_FALSE(offs.empty());
+    std::vector<VfoInfo> echo = f.vfos;
+    echo[0].geom.offsetHz = kBand / 2 - 100e3;  // what zse_vfo_set_offset stores
+    it.setHostVfos(echo);
+    EXPECT_FALSE(it.overridesVfos()) << "released without waiting 1 s";
+    EXPECT_EQ(it.displayedVfoOffset("Radio"), kBand / 2 - 100e3);
 }
