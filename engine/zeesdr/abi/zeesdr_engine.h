@@ -121,13 +121,17 @@ typedef enum { ZSE_EVT_SETTING_CHANGED=1, ZSE_EVT_SCHEMA_CHANGED, ZSE_EVT_SOURCE
                ZSE_EVT_VIEW_CHANGED=15, ZSE_EVT_MODULES_CHANGED=16 } zse_event_type;
 typedef void (*zse_event_cb)(zse_event_type type, const char* owner, const char* payload_json, void* user);
 
-/* config_dir: holds config.json (created if missing). modules_dir: module DLLs listed in the config.
+/* config_dir: holds config.json (created if missing). modules_dir: module DLLs listed in the config "modules" list,
+ * whose entries must be bare file names inside modules_dir (names with a path separator, ':', or ".." are skipped with
+ * a ZSE_EVT_LOG warning).
  * zse_init succeeds at most once per process (SDR++ modules cannot be unloaded: restart the process to restart the
  * engine). Retry rule: ZSE_ERR_INVALID_ARG (NULL/invalid UTF-8, or config_dir cannot be created / is not a
  * directory) and ZSE_ERR_INTERNAL from a failure before any module was loaded leave the engine uninitialised, so
  * zse_init may be called again. After a success, after zse_shutdown, or after an ZSE_ERR_INTERNAL failure past
  * module loading, it returns ZSE_ERR_ALREADY_INITIALIZED.
- * A wrong-typed or corrupt config.json is repaired, never an error. */
+ * A wrong-typed or corrupt config.json is repaired, never an error. A file that does not parse or nests deeper than
+ * 64 levels is renamed to "config.json.corrupt-<YYYYMMDD-HHMMSS>" (the newest 3 are kept; module config files the
+ * same) and replaced by defaults, with a ZSE_EVT_LOG warning. */
 ZSE_API zse_status zse_init(const char* config_dir, const char* modules_dir);
 /* Stops the source, deletes module instances, saves the config, then drains and stops the event dispatcher. */
 ZSE_API zse_status zse_shutdown(void);
@@ -150,7 +154,8 @@ ZSE_API zse_status zse_select_source(const char* name);
 /* ZSE_ERR_DEVICE: no source selected, or the source reported a start failure (see zse_last_error). */
 ZSE_API zse_status zse_start(void);
 ZSE_API zse_status zse_stop(void);
-/* ZSE_ERR_REJECTED while the selected source has a fixed centre frequency (the file source). */
+/* hz: the centre frequency, finite, 0 <= hz <= 1e12; anything else is ZSE_ERR_INVALID_ARG (nothing applied or saved).
+ * ZSE_ERR_REJECTED while the selected source has a fixed centre frequency (the file source). */
 ZSE_API zse_status zse_tune(double hz);
 ZSE_API zse_status zse_list_owners(char* buf, size_t cap, size_t* needed);
 /* {"owner": "..", "settings": [ {setting}, ... ]}. Each setting: "key", "group", "label", "unit", "type" ("bool"|"int"|
@@ -169,7 +174,10 @@ ZSE_API zse_status zse_get_value(const char* owner, const char* key, char* buf, 
 ZSE_API zse_status zse_set_value(const char* owner, const char* key, const char* json_value);
 ZSE_API zse_status zse_invoke_action(const char* owner, const char* key);
 ZSE_API zse_status zse_list_vfos(char* buf, size_t cap, size_t* needed);
-/* hz must be finite; it is clamped to +-half the effective sample rate (the visible span). */
+/* hz: the new offsetHz (offset of the VFO's reference point, see zse_list_vfos); must be finite. It is clamped as
+ * tuning, offset restore and the sample-rate re-clamp do: the whole passband stays inside the band
+ * [-effective sample rate / 2, +effective sample rate / 2] (a passband wider than the band is centred). The result is
+ * saved like any user move (see zse_tune_vfo). */
 ZSE_API zse_status zse_vfo_set_offset(const char* vfo, double hz);
 ZSE_API zse_status zse_vfo_set_bandwidth(const char* vfo, double hz);
 /* Current FFT ring header; stays readable for the life of the process. Re-attach on ZSE_EVT_FFT_RING_CHANGED. */
@@ -195,7 +203,8 @@ ZSE_API zse_status zse_get_center_frequency(double* hz, int* locked);
  * a target near the band edge can leave the VFO short of hz -- by up to its bandwidth for a lower/upper-referenced
  * (SSB) VFO -- while the call still returns ZSE_OK; the offset actually applied arrives in ZSE_EVT_VFO_CHANGED.
  * NULL or "" returns ZSE_ERR_REJECTED while the centre is fixed.
- * ZSE_ERR_NOT_FOUND: no such VFO. ZSE_ERR_INVALID_ARG: hz not finite or < 0, or the centre would go below 0 Hz.
+ * ZSE_ERR_NOT_FOUND: no such VFO. ZSE_ERR_INVALID_ARG: hz not finite, < 0 or > 1e12, or the centre would leave
+ * 0..1e12 Hz (nothing applied or saved).
  * Emits ZSE_EVT_VFO_CHANGED, ZSE_EVT_FREQUENCY_CHANGED (retune) and ZSE_EVT_VIEW_CHANGED (view moved) as they apply.
  * VFO offsets set by tuning are saved in config.json and restored (clamped into the band) when a VFO of that name is
  * created again; a sample rate change places every VFO inside the new band (ZSE_EVT_VFO_CHANGED), starting from its

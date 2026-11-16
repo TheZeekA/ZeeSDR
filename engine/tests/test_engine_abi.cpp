@@ -360,16 +360,17 @@ TEST(EngineAbi, VfoListControlAndEvents) {
 
     EXPECT_EQ(zse_vfo_set_offset("Abi VFO", 2000), ZSE_OK);
     EXPECT_EQ(vfo->getOffset(), 2000);
-    // Clamped to +-half the effective sample rate; non-finite offsets are refused
+    // Clamped as tuning and restore do (tuning::clampOffsetIntoBand): the whole passband stays inside the band
+    // [-SR/2, SR/2]; non-finite offsets are refused
     const double half = sigpath::iqFrontEnd.getEffectiveSamplerate() / 2.0;
     ASSERT_GT(half, 0);
     EXPECT_EQ(zse_vfo_set_offset("Abi VFO", 1e12), ZSE_OK);
-    EXPECT_DOUBLE_EQ(vfo->getOffset(), half);
+    EXPECT_DOUBLE_EQ(vfo->getOffset(), half - 12500 / 2.0);
     EXPECT_EQ(zse_vfo_set_offset("Abi VFO", -1e12), ZSE_OK);
-    EXPECT_DOUBLE_EQ(vfo->getOffset(), -half);
+    EXPECT_DOUBLE_EQ(vfo->getOffset(), -half + 12500 / 2.0);
     EXPECT_EQ(zse_vfo_set_offset("Abi VFO", INFINITY), ZSE_ERR_INVALID_ARG);
     EXPECT_EQ(zse_vfo_set_offset("Abi VFO", std::nan("")), ZSE_ERR_INVALID_ARG);
-    EXPECT_DOUBLE_EQ(vfo->getOffset(), -half);
+    EXPECT_DOUBLE_EQ(vfo->getOffset(), -half + 12500 / 2.0);
     EXPECT_EQ(zse_vfo_set_offset("Abi VFO", 2000), ZSE_OK);
     EXPECT_EQ(zse_vfo_set_bandwidth("Abi VFO", 15000), ZSE_OK);
     EXPECT_EQ(vfo->getBandwidth(), 15000);
@@ -492,4 +493,36 @@ TEST(EngineAbi, SelectingUnlockedSourceRetunesToConfiguredFrequency) {
     ASSERT_EQ(zse_stop(), ZSE_OK);
     ASSERT_TRUE(got) << "no FFT frame was produced";
     EXPECT_DOUBLE_EQ(hdr.center_hz, configured);
+}
+
+// Config "modules" entries: bare file names only (resolved inside the modules directory).
+TEST(EngineAbi, ModuleFileNameProblem) {
+    EXPECT_EQ(zeesdr::moduleFileNameProblem("radio.dll"), "");
+    EXPECT_EQ(zeesdr::moduleFileNameProblem("my module.dll"), "");
+    for (const char* bad : {"", ".", "..", "..\\x.dll", "../x.dll", "a..dll", "sub/x.dll", "sub\\x.dll", "C:\\x.dll", "C:x.dll",
+                            "\\\\host\\share\\x.dll", "//host/share/x.dll", "\\\\?\\C:\\x.dll", "x.dll:stream", "x\x01.dll"}) {
+        EXPECT_NE(zeesdr::moduleFileNameProblem(bad), "") << bad;
+    }
+}
+
+// zse_vfo_set_offset clamps a lower/upper-reference VFO so its passband (not just its reference point) stays inside.
+TEST(EngineAbi, SetOffsetKeepsSidebandPassbandInsideBand) {
+    REQUIRE_ABI_ENGINE();
+    constexpr int REF_LOWER = 0, REF_UPPER = 2;
+    const double half = zeesdr::vfos().viewBandwidthHz.load() / 2.0;
+    ASSERT_GT(half, 0);
+    VFOManager::VFO* lower = sigpath::vfoManager.createVFO("Abi LSB", REF_LOWER, 0, 3000, 48000, 500, 10000, false);
+    VFOManager::VFO* upper = sigpath::vfoManager.createVFO("Abi USB", REF_UPPER, 0, 3000, 48000, 500, 10000, false);
+    ASSERT_NE(lower, nullptr);
+    ASSERT_NE(upper, nullptr);
+    EXPECT_EQ(zse_vfo_set_offset("Abi LSB", 1e12), ZSE_OK);
+    EXPECT_DOUBLE_EQ(lower->getOffset(), half - 3000);  // passband [offset, offset + bw]
+    EXPECT_EQ(zse_vfo_set_offset("Abi LSB", -1e12), ZSE_OK);
+    EXPECT_DOUBLE_EQ(lower->getOffset(), -half);
+    EXPECT_EQ(zse_vfo_set_offset("Abi USB", -1e12), ZSE_OK);
+    EXPECT_DOUBLE_EQ(upper->getOffset(), -half + 3000);  // passband [offset - bw, offset]
+    EXPECT_EQ(zse_vfo_set_offset("Abi USB", 1e12), ZSE_OK);
+    EXPECT_DOUBLE_EQ(upper->getOffset(), half);
+    sigpath::vfoManager.deleteVFO(lower);
+    sigpath::vfoManager.deleteVFO(upper);
 }
