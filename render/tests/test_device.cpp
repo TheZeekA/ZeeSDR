@@ -127,6 +127,47 @@ void reentrantCallback(const zsr_request* req, void* user) {
     ++log->deviceLost;
 }
 
+// Blocks inside the first ZSR_REQ_VIEW callback until released (Abi.NoCallbackAfterAbandonedStop).
+struct BlockingLog {
+    HANDLE entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::atomic<int> calls{0};
+};
+
+void blockingCallback(const zsr_request* req, void* user) {
+    auto* log = static_cast<BlockingLog*>(user);
+    if (req->kind != ZSR_REQ_VIEW) return;
+    if (++log->calls == 1) {
+        SetEvent(log->entered);
+        WaitForSingleObject(log->release, 5000);  // bounded
+    }
+}
+
+// One zsr_render_frame + zsr_read_pixels on a renderer that isn't wrapped in Offscreen.
+Image renderAndRead(zsr_renderer* r, int64_t now) {
+    Image img;
+    if (zsr_render_frame(r, now) != ZSR_OK) return img;
+    size_t needed = 0;
+    int32_t w = 0, h = 0;
+    zsr_read_pixels(r, nullptr, 0, &needed, &w, &h);
+    img.bgra.resize(needed);
+    if (zsr_read_pixels(r, img.bgra.data(), img.bgra.size(), &needed, &w, &h) != ZSR_OK) return Image{};
+    img.w = w;
+    img.h = h;
+    return img;
+}
+
+zsr_renderer* offscreenWithCallback(CallbackLog& log, int w = 64, int h = 64) {
+    zsr_create_desc d = makeDesc(ZSR_TARGET_OFFSCREEN, nullptr, w, h);
+    d.callback = countingCallback;
+    d.user = &log;
+    zsr_renderer* r = nullptr;
+    if (zsr_create(&d, &r) != ZSR_OK) return nullptr;
+    zsr::internalRenderer(r)->setOptions({false, 0});
+    zsr::internalRenderer(r)->setSplit(0.0f);
+    return r;
+}
+
 std::filesystem::path tempDir() {
     wchar_t buf[MAX_PATH + 1] = {};
     GetTempPathW(MAX_PATH, buf);
@@ -225,9 +266,10 @@ TEST(Device, IdleLoopWakesWithin50ms) {
     zsr_renderer* r = nullptr;
     CREATE_HWND_OR_SKIP(r, d);
     ASSERT_TRUE(waitFor([&] { return getStats(r).frames_rendered >= 1; }, 5s)) << "no first frame";
-    // Idle: nothing is dirty, so nothing is presented.
+    // Idle: nothing is dirty, so nothing is presented. Idle for longer than kWaitableTimeoutMs (1 s), so the loop
+    // is on the wake-event path whatever the frame-latency waitable did after the last present.
     const uint64_t before = getStats(r).frames_rendered;
-    std::this_thread::sleep_for(300ms);
+    std::this_thread::sleep_for(1200ms);
     const uint64_t idle = getStats(r).frames_rendered;
     EXPECT_EQ(idle, before) << "the renderer presented while idle";
     const auto t0 = std::chrono::steady_clock::now();
@@ -507,4 +549,120 @@ TEST(Golden, MissingReferenceFails) {
     img.bgra.assign(16, 0);
     EXPECT_NONFATAL_FAILURE(expectMatchesGolden(img, "zsr_no_such_golden_for_test"),
                             "missing reference: run scripts/update-render-goldens.ps1");
+}
+
+// ---- Fix round 1: abandoned stop, real device-loss branches, recover retry -------------------------------------
+
+TEST(Abi, NoCallbackAfterAbandonedStop) {
+    HiddenWindow win(320, 200);
+    ASSERT_NE(win.hwnd(), nullptr);
+    // Deliberately leaked: if a callback wrongly ran after zsr_destroy it must not touch freed memory.
+    auto* log = new BlockingLog;
+    zsr_create_desc d = makeDesc(ZSR_TARGET_HWND, win.hwnd(), 320, 200);
+    d.callback = blockingCallback;
+    d.user = log;
+    zsr_renderer* r = nullptr;
+    CREATE_HWND_OR_SKIP(r, d);
+    auto* impl = zsr::internalRenderer(r);
+    impl->debugSetStopTimeoutMs(200);
+    zsr_request q{};
+    q.struct_size = sizeof q;
+    q.kind = ZSR_REQ_VIEW;
+    q.b = 1e6;
+    impl->debugPostRequest(q, 2);  // two requests in one delivery batch
+    ASSERT_EQ(WaitForSingleObject(log->entered, 5000), WAIT_OBJECT_0) << "first callback never ran";
+    const auto t0 = std::chrono::steady_clock::now();
+    zsr_destroy(r);  // the stop times out (the callback is blocked): the renderer is abandoned
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 3s);
+    EXPECT_NE(std::string(zsr_last_error()), "");
+    EXPECT_EQ(log->calls.load(), 1);
+    SetEvent(log->release);
+    std::this_thread::sleep_for(500ms);
+    EXPECT_EQ(log->calls.load(), 1) << "a callback ran after zsr_destroy returned";
+}
+
+TEST(Device, InjectedReadbackLossRecovers) {
+    CallbackLog log;
+    zsr_renderer* r = offscreenWithCallback(log);
+    ASSERT_NE(r, nullptr) << zsr_last_error();
+    ASSERT_EQ(zsr_render_frame(r, 0), ZSR_OK);
+    zsr::internalRenderer(r)->debugFailNext(zsr::gpu::Renderer::FailPoint::Readback, DXGI_ERROR_DEVICE_REMOVED);
+    EXPECT_EQ(zsr_render_frame(r, 1), ZSR_ERR_DEVICE_LOST);
+    EXPECT_EQ(zsr_render_frame(r, 2), ZSR_ERR_DEVICE_LOST);
+    EXPECT_EQ(log.deviceLost.load(), 1);
+    ASSERT_EQ(zsr_recover(r), ZSR_OK) << zsr_last_error();
+    Image img = renderAndRead(r, 3);
+    EXPECT_EQ(img.w, 64);
+    EXPECT_EQ(countNonNight(img), 0);
+    EXPECT_EQ(log.deviceLost.load(), 1);
+    zsr_destroy(r);
+}
+
+TEST(Device, InjectedResizeLossRecovers) {
+    CallbackLog log;
+    zsr_renderer* r = offscreenWithCallback(log);
+    ASSERT_NE(r, nullptr) << zsr_last_error();
+    ASSERT_EQ(zsr_render_frame(r, 0), ZSR_OK);
+    ASSERT_EQ(zsr_resize(r, 32, 16, 1.0f), ZSR_OK);
+    zsr::internalRenderer(r)->debugFailNext(zsr::gpu::Renderer::FailPoint::Resize, DXGI_ERROR_DEVICE_RESET);
+    EXPECT_EQ(zsr_render_frame(r, 1), ZSR_ERR_DEVICE_LOST);
+    EXPECT_EQ(zsr_render_frame(r, 2), ZSR_ERR_DEVICE_LOST);
+    EXPECT_EQ(log.deviceLost.load(), 1);
+    ASSERT_EQ(zsr_recover(r), ZSR_OK) << zsr_last_error();
+    Image img = renderAndRead(r, 3);
+    EXPECT_EQ(img.w, 32);
+    EXPECT_EQ(img.h, 16);
+    EXPECT_EQ(countNonNight(img), 0);
+    EXPECT_EQ(log.deviceLost.load(), 1);
+    zsr_destroy(r);
+}
+
+TEST(Device, InjectedPresentLossRecovers) {
+    HiddenWindow win(320, 200);
+    ASSERT_NE(win.hwnd(), nullptr);
+    CallbackLog log;
+    zsr_create_desc d = makeDesc(ZSR_TARGET_HWND, win.hwnd(), 320, 200);
+    d.callback = countingCallback;
+    d.user = &log;
+    zsr_renderer* r = nullptr;
+    CREATE_HWND_OR_SKIP(r, d);
+    ASSERT_TRUE(waitFor([&] { return getStats(r).frames_rendered >= 1; }, 5s));
+    zsr::internalRenderer(r)->debugFailNext(zsr::gpu::Renderer::FailPoint::Present, DXGI_ERROR_DEVICE_REMOVED);
+    ASSERT_EQ(zsr_set_view(r, 0, 1e6, 0), ZSR_OK);  // dirty -> the next iteration presents
+    ASSERT_TRUE(waitFor([&] { return log.deviceLost.load() == 1; }, 5s));
+    const uint64_t frozen = getStats(r).frames_rendered;
+    for (int i = 0; i < 5; ++i) {
+        zsr_set_view(r, 0, 1e6 + i, 0);
+        std::this_thread::sleep_for(20ms);
+    }
+    EXPECT_EQ(log.deviceLost.load(), 1);
+    EXPECT_EQ(getStats(r).frames_rendered, frozen);
+    ASSERT_EQ(zsr_recover(r), ZSR_OK) << zsr_last_error();
+    EXPECT_TRUE(waitFor([&] { return getStats(r).frames_rendered > frozen; }, 5s));
+    EXPECT_EQ(log.deviceLost.load(), 1);
+    zsr_destroy(r);
+}
+
+TEST(Device, RecoverRetriesAfterThreadStartFailure) {
+    HiddenWindow win(320, 200);
+    ASSERT_NE(win.hwnd(), nullptr);
+    CallbackLog log;
+    zsr_create_desc d = makeDesc(ZSR_TARGET_HWND, win.hwnd(), 320, 200);
+    d.callback = countingCallback;
+    d.user = &log;
+    zsr_renderer* r = nullptr;
+    CREATE_HWND_OR_SKIP(r, d);
+    auto* impl = zsr::internalRenderer(r);
+    ASSERT_TRUE(waitFor([&] { return getStats(r).frames_rendered >= 1; }, 5s));
+    impl->debugSimulateDeviceLoss();
+    ASSERT_TRUE(waitFor([&] { return log.deviceLost.load() == 1; }, 5s));
+    impl->debugFailNextThreadStart();
+    EXPECT_EQ(zsr_recover(r), ZSR_ERR_INTERNAL);
+    EXPECT_NE(std::string(zsr_last_error()), "");
+    const uint64_t frozen = getStats(r).frames_rendered;
+    // Still lost, so a second zsr_recover really recovers.
+    ASSERT_EQ(zsr_recover(r), ZSR_OK) << zsr_last_error();
+    EXPECT_TRUE(waitFor([&] { return getStats(r).frames_rendered > frozen; }, 5s));
+    EXPECT_EQ(log.deviceLost.load(), 1);
+    zsr_destroy(r);
 }

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <system_error>
 #include <utility>
 
 #include "gpu/constants.h"
@@ -146,6 +147,8 @@ void Renderer::releaseGpu() {
 }
 
 void Renderer::startThread() {
+    if (failThreadStart_.exchange(false))
+        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "test seam");
     ResetEvent(stopEvent_);
     thread_ = std::thread([this] { threadMain(); });
 }
@@ -154,8 +157,11 @@ bool Renderer::shutdown() {
     if (thread_.joinable()) {
         SetEvent(stopEvent_);
         // Bounded: a callback that blocks forever turns into a leak instead of a hang.
-        if (WaitForSingleObject(thread_.native_handle(), kThreadStopTimeoutMs) != WAIT_OBJECT_0) {
-            OutputDebugStringA("zeesdr_render: render thread did not stop within 10 s; leaking the renderer\n");
+        if (WaitForSingleObject(thread_.native_handle(), stopTimeoutMs_.load()) != WAIT_OBJECT_0) {
+            // Abandoned: from now on no callback starts (deliverRequests checks this before every call), so after
+            // zsr_destroy returns the host never hears from this renderer again, even when the stuck callback returns.
+            abandoned_ = true;
+            OutputDebugStringA("zeesdr_render: render thread did not stop in time; abandoning (leaking) the renderer\n");
             thread_.detach();
             return false;
         }
@@ -220,6 +226,8 @@ Renderer::Step Renderer::step(bool force) {
         ringChanged = std::exchange(ringChanged_, false);
         ring = pendingRing_;
         rseq = resizeSeq_;
+        for (const zsr_request& q : postedRequests_) outbox_.push_back(q);
+        postedRequests_.clear();
     }
     if (simLoss) {
         markLost();
@@ -254,16 +262,22 @@ Renderer::Step Renderer::step(bool force) {
             gpu_.ctx->ClearState();
             gpu_.ctx->Flush();
             HRESULT hr = target_->resize(w, h, cur_.scale);
+            if (const HRESULT f = failResize_.exchange(S_OK); f != S_OK) hr = f;
             if (SUCCEEDED(hr)) hr = createViews();
             if (FAILED(hr)) {
                 if (isDeviceLoss(hr)) {
                     markLost();
                     return Step::Lost;
                 }
-                OutputDebugStringA((hrText("zeesdr_render: resize", hr) + "\n").c_str());
+                // Retried every iteration: log only the first failure of a run.
+                if (!resizeErrorLogged_) {
+                    resizeErrorLogged_ = true;
+                    OutputDebugStringA((hrText("zeesdr_render: resize", hr) + "\n").c_str());
+                }
                 return Step::Idle;  // retried next iteration (appliedResizeSeq_ unchanged)
             }
         }
+        resizeErrorLogged_ = false;
         appliedResizeSeq_ = rseq;
         dirty = true;
     }
@@ -275,6 +289,7 @@ Renderer::Step Renderer::step(bool force) {
     if (offscreen()) {
         auto* off = static_cast<OffscreenTarget*>(target_.get());
         hr = off->readback(gpu_.ctx.Get(), lastFrame_);
+        if (const HRESULT f = failReadback_.exchange(S_OK); f != S_OK) hr = f;
         if (SUCCEEDED(hr)) {
             lastW_ = off->width();
             lastH_ = off->height();
@@ -282,6 +297,7 @@ Renderer::Step Renderer::step(bool force) {
         }
     } else {
         hr = target_->present(1);  // k = 1 until Task 8's max_fps
+        if (const HRESULT f = failPresent_.exchange(S_OK); f != S_OK) hr = f;
     }
     if (isDeviceLoss(hr)) {
         markLost();
@@ -317,7 +333,13 @@ void Renderer::draw() {
 }
 
 void Renderer::markLost() {
-    deviceLost_ = true;
+    {
+        // Under the lock, so a zsr_resize waiting on presentedCv_ can't miss the change between its predicate
+        // check and its wait.
+        std::lock_guard<std::mutex> g(stateMutex_);
+        deviceLost_ = true;
+        presentedCv_.notify_all();
+    }
     if (!lossNotified_) {  // P13: exactly once per loss
         lossNotified_ = true;
         zsr_request q{};
@@ -325,7 +347,6 @@ void Renderer::markLost() {
         q.kind = ZSR_REQ_DEVICE_LOST;
         outbox_.push_back(q);
     }
-    presentedCv_.notify_all();
 }
 
 void Renderer::deliverRequests() {
@@ -334,10 +355,14 @@ void Renderer::deliverRequests() {
     reqs.swap(outbox_);
     // No renderer state lock is held: the callback may call back into zsr_* (P12).
     std::lock_guard<std::mutex> g(cbMutex_);
-    if (!cb_) return;
     const Renderer* prev = tlsCallbackOwner;
     tlsCallbackOwner = this;
-    for (const zsr_request& q : reqs) cb_(&q, user_);
+    for (const zsr_request& q : reqs) {
+        // Re-checked before every call: a stop that timed out during an earlier callback of this batch abandons
+        // the rest. (Only a callback already dispatched when the timeout hits can still complete.)
+        if (!cb_ || abandoned_.load()) break;
+        cb_(&q, user_);
+    }
     tlsCallbackOwner = prev;
 }
 
@@ -384,7 +409,7 @@ zsr_status Renderer::recover(std::string& err) {
     if (!deviceLost_) return ZSR_OK;
     if (thread_.joinable()) {
         SetEvent(stopEvent_);
-        if (WaitForSingleObject(thread_.native_handle(), kThreadStopTimeoutMs) != WAIT_OBJECT_0) {
+        if (WaitForSingleObject(thread_.native_handle(), stopTimeoutMs_.load()) != WAIT_OBJECT_0) {
             err = "zsr_recover: the render thread did not stop";
             return ZSR_ERR_INTERNAL;
         }
@@ -399,7 +424,17 @@ zsr_status Renderer::recover(std::string& err) {
     }
     lossNotified_ = false;
     deviceLost_ = false;
-    if (!offscreen()) startThread();
+    if (!offscreen()) {
+        try {
+            startThread();
+        } catch (const std::exception& e) {
+            // Stay lost (and don't notify again): the host can call zsr_recover once more.
+            deviceLost_ = true;
+            lossNotified_ = true;
+            err = std::string("zsr_recover: could not start the render thread: ") + e.what();
+            return ZSR_ERR_INTERNAL;
+        }
+    }
     return ZSR_OK;
 }
 
@@ -540,5 +575,26 @@ Layout Renderer::currentLayout() const {
     return computeLayout(std::min(pending_.w, kMaxTargetDim), std::min(pending_.h, kMaxTargetDim), pending_.scale,
                          pending_.split, false);
 }
+
+}  // namespace zsr::gpu
+
+
+namespace zsr::gpu {
+
+void Renderer::debugFailNext(FailPoint p, HRESULT hr) {
+    (p == FailPoint::Resize ? failResize_ : p == FailPoint::Present ? failPresent_ : failReadback_) = hr;
+    std::lock_guard<std::mutex> g(stateMutex_);
+    markDirty();
+}
+
+void Renderer::debugPostRequest(const zsr_request& q, int copies) {
+    std::lock_guard<std::mutex> g(stateMutex_);
+    for (int i = 0; i < copies; ++i) postedRequests_.push_back(q);
+    markDirty();
+}
+
+void Renderer::debugSetStopTimeoutMs(uint32_t ms) { stopTimeoutMs_ = ms; }
+
+void Renderer::debugFailNextThreadStart() { failThreadStart_ = true; }
 
 }  // namespace zsr::gpu

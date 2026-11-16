@@ -67,7 +67,8 @@ HRESULT encodePngBgra(const std::wstring& path, const uint8_t* bgra, int w, int 
     if (FAILED(hr)) return hr;
     // SetPixelFormat may silently pick another format; writing BGRA bytes into it gives a striped image (pitfall 7).
     if (fmt != GUID_WICPixelFormat32bppBGRA) return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
-    hr = frame->WritePixels(static_cast<UINT>(h), static_cast<UINT>(stride), static_cast<UINT>(stride * h),
+    hr = frame->WritePixels(static_cast<UINT>(h), static_cast<UINT>(stride),
+                            static_cast<UINT>(static_cast<uint64_t>(stride) * static_cast<uint64_t>(h)),
                             const_cast<BYTE*>(bgra));
     if (FAILED(hr)) return hr;
     hr = frame->Commit();

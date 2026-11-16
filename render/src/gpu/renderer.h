@@ -16,6 +16,7 @@
 #include "core/layout.h"
 #include "core/ring_reader.h"
 #include "core/view.h"
+#include "gpu/constants.h"
 #include "gpu/device.h"
 #include "gpu/target.h"
 #include "zeesdr_render.h"
@@ -60,6 +61,15 @@ public:
     // The next render iteration behaves as if Present/ResizeBuffers returned DXGI_ERROR_DEVICE_REMOVED.
     void debugSimulateDeviceLoss();
     void setSplit(float split);  // until Task 8's zsr_display_settings
+    // Fault injection: the next resize / present / offscreen readback returns hr instead of the real result.
+    enum class FailPoint { Resize, Present, Readback };
+    void debugFailNext(FailPoint p, HRESULT hr);
+    // Queues `copies` copies of q for delivery through the callback in one batch (next render iteration).
+    void debugPostRequest(const zsr_request& q, int copies = 1);
+    // How long shutdown()/recover() wait for the render thread (default kThreadStopTimeoutMs).
+    void debugSetStopTimeoutMs(uint32_t ms);
+    // The next startThread() throws std::system_error, as std::thread does when no thread can be created.
+    void debugFailNextThreadStart();
     Layout currentLayout() const;  // computeLayout for the latched size, split and band strip
 
 private:
@@ -130,6 +140,14 @@ private:
     std::atomic<bool> deviceLost_{false};
     std::atomic<bool> warp_{false};
     std::atomic<uint64_t> framesRendered_{0}, ingested_{0}, dropped_{0};
+
+    // Test seams (fix round 1).
+    std::atomic<HRESULT> failResize_{S_OK}, failPresent_{S_OK}, failReadback_{S_OK};
+    std::vector<zsr_request> postedRequests_;  // under stateMutex_
+    std::atomic<uint32_t> stopTimeoutMs_{kThreadStopTimeoutMs};
+    std::atomic<bool> failThreadStart_{false};
+    std::atomic<bool> abandoned_{false};  // the render thread didn't stop in time: never call back again
+    bool resizeErrorLogged_ = false;       // rendering thread only
 
     std::mutex cbMutex_;
     std::thread thread_;
