@@ -4,6 +4,7 @@
 #include <d2d1_1.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -181,13 +182,20 @@ zsr_status snapshotPathToWide(const char* utf8, std::wstring& out, std::string& 
 }
 
 zsr_status writePngAtomic(const std::wstring& path, const std::vector<uint8_t>& bgra, int w, int h,
-                          std::string& err) {
-    const std::wstring tmp = path + L".tmp";
+                          std::string& err, const std::function<bool()>& wanted) {
+    static std::atomic<uint32_t> counter{0};
+    const std::wstring tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                             std::to_wstring(counter.fetch_add(1) + 1) + L".tmp";
     HRESULT hr = encodePngBgra(tmp, bgra.data(), w, h, w * 4);
     if (FAILED(hr)) {
         DeleteFileW(tmp.c_str());
         err = hrMessage("PNG encode", hr);
         return ZSR_ERR_IO;
+    }
+    if (wanted && !wanted()) {
+        DeleteFileW(tmp.c_str());
+        err = "zsr_snapshot_png: cancelled";
+        return ZSR_ERR_STATE;
     }
     if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         hr = HRESULT_FROM_WIN32(GetLastError());

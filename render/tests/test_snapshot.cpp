@@ -19,6 +19,7 @@
 #include "core/layout.h"
 #include "gpu/png_wic.h"
 #include "gpu/renderer.h"
+#include "gpu/snapshot.h"
 #include "support/fake_ring.h"
 #include "support/golden.h"
 #include "support/offscreen.h"
@@ -116,15 +117,15 @@ zsr_status pointer(zsr_renderer* r, int32_t kind, float x, float y, int64_t time
 struct Scene {
     Offscreen o;
     FakeRing ring;
-    explicit Scene(int w = kW, int h = kH, float scale = 1.0f) : o(w, h, scale), ring(4096, 120) {
+    explicit Scene(int w = kW, int h = kH, float scale = 1.0f) : o(w, h, scale), ring(4096, 300) {
         if (!o.r) return;
         setText(o, true);
         setDisplay(o.r, [](zsr_display_settings& d) { d.features = ZSR_FEAT_TIME_TICKS; });
         EXPECT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK) << zsr_last_error();
-        feedSceneA(ring, 120, 4096, 100e6);
+        feedSceneA(ring, 300, 4096, 100e6);
         o.drain(now());
     }
-    int64_t now() const { return sceneTs(119) + 100 * kMs; }
+    int64_t now() const { return sceneTs(299) + 100 * kMs; }
 };
 
 }  // namespace
@@ -162,7 +163,7 @@ TEST(Snapshot, WritesPngWithMargins) {
     for (size_t i = 3; i < img.bgra.size(); i += 4)
         ASSERT_EQ(img.bgra[i], 255) << "pixel " << i / 4 << " is not opaque";
     // Text in the left margin (time labels) and the top margin (header).
-    EXPECT_GT(brightIn(img, 0, 20, 56, 20 + kH), 50) << "no time labels in the left margin";
+    EXPECT_GT(brightIn(img, 0, 20, 56, 20 + kH), 100) << "fewer than 2 time labels in the left margin";
     EXPECT_GT(brightIn(img, 56, 0, img.w, 20), 50) << "no header text in the top margin";
     // The frequency axis labels in the bottom margin.
     EXPECT_GT(brightIn(img, 56, 20 + kH, img.w, img.h), 50) << "no frequency labels in the bottom margin";
@@ -396,4 +397,60 @@ TEST(Snapshot, PendingSnapshotIsReleasedByDestroy) {
     std::this_thread::sleep_for(300ms);
     EXPECT_FALSE(fs::exists(tmp.dir / L"pending.png")) << "nothing is written for a released snapshot";
     EXPECT_FALSE(hasTmpFiles(tmp.dir));
+}
+
+// Fix round 1.
+TEST(Snapshot, CancelledWriteLeavesNothing) {
+    TempDir tmp;
+    const std::vector<uint8_t> px(4 * 4 * 4, 255);
+    std::string err;
+    const fs::path png = tmp.dir / L"c.png";
+    EXPECT_EQ(zsr::gpu::writePngAtomic(png.wstring(), px, 4, 4, err, [] { return false; }), ZSR_ERR_STATE);
+    EXPECT_TRUE(fs::is_empty(tmp.dir)) << "neither the file nor a .tmp may remain";
+    EXPECT_EQ(zsr::gpu::writePngAtomic(png.wstring(), px, 4, 4, err, [] { return true; }), ZSR_OK) << err;
+    EXPECT_TRUE(fs::exists(png));
+}
+
+TEST(Snapshot, NeverTouchesUsersTmpFile) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    TempDir tmp;
+    ASSERT_EQ(s.o.frame(s.now()).w, kW);
+    const fs::path png = tmp.dir / L"w.png";
+    const fs::path user = tmp.dir / L"w.png.tmp";
+    {
+        std::ofstream f(user, std::ios::binary);
+        f << "mine";
+    }
+    ASSERT_EQ(zsr_snapshot_png(s.o.r, utf8(png).c_str()), ZSR_OK) << zsr_last_error();
+    ASSERT_TRUE(fs::exists(user));
+    EXPECT_EQ(fs::file_size(user), 4u);
+    // A failure leaves it alone too.
+    EXPECT_EQ(zsr_snapshot_png(s.o.r, utf8(tmp.dir / L"nodir" / L"w.png").c_str()), ZSR_ERR_IO);
+    EXPECT_EQ(fs::file_size(user), 4u);
+}
+
+// zsr_read_pixels keeps returning the last live frame (with its crosshair), not the snapshot.
+TEST(Snapshot, ReadPixelsStillReturnsLiveFrame) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    TempDir tmp;
+    setDisplay(s.o.r, [](zsr_display_settings& d) { d.features = ZSR_FEAT_TIME_TICKS | ZSR_FEAT_CROSSHAIR; });
+    ASSERT_EQ(pointer(s.o.r, ZSR_PTR_MOVE, 300.0f, 300.0f), ZSR_OK);
+    Image live;
+    for (int i = 0; i < 3; ++i) live = s.o.frame(s.now());
+    ASSERT_EQ(zsr_snapshot_png(s.o.r, utf8(tmp.dir / L"a.png").c_str()), ZSR_OK) << zsr_last_error();
+    size_t needed = 0;
+    int32_t w = 0, h = 0;
+    Image after;
+    zsr_read_pixels(s.o.r, nullptr, 0, &needed, &w, &h);
+    after.bgra.resize(needed);
+    ASSERT_EQ(zsr_read_pixels(s.o.r, after.bgra.data(), needed, &needed, &w, &h), ZSR_OK);
+    after.w = w;
+    after.h = h;
+    EXPECT_EQ(w, kW);
+    EXPECT_EQ(after.bgra, live.bgra);
+    // And the next frame is the live frame again (crosshair present).
+    const Image next = s.o.frame(s.now());
+    EXPECT_LE(compareImages(next, live, 6).fractionOver, 0.005);
 }
