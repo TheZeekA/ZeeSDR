@@ -22,6 +22,7 @@
 #include "gpu/device.h"
 #include "gpu/history.h"
 #include "gpu/target.h"
+#include "gpu/spectrum_pass.h"
 #include "gpu/waterfall_pass.h"
 #include "zeesdr_render.h"
 
@@ -134,6 +135,14 @@ private:
     void deliverRequests();
     void updateAutoLevels(const FrameView& f);
     void resetAutoLevels();
+    // The levels the waterfall and the spectrum colour with: auto-levels when on and valid, else the manual ones.
+    void activeLevels(float& minDb, float& maxDb) const;
+    // Restarts spectrum averaging, peak hold and persistence (history cleared, ring re-attached, device recreated).
+    void resetSpectrum();
+    // Spectrum per FFT frame (R8): accumulate the frame History just uploaded, then persistence when it is on.
+    void spectrumIngest(const FrameView& f);
+    // Columns, grid and the spectrum pass into `sp` (nothing at split 0).
+    void drawSpectrum(const Rect& sp, const View& view, double centerHz, float minDb, float maxDb);
     static int intervalFor(int32_t maxFps, double refreshHz);
 
     // Immutable after create.
@@ -172,6 +181,11 @@ private:
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv_;
     History history_;
     WaterfallPass waterfallPass_;
+    SpectrumPass spectrum_;
+    Layout layout_{};                 // of the current iteration's latched size (set before frames are ingested)
+    int64_t spectrumLastTsNs_ = 0;    // timestamp of the last accumulated frame (peak-hold dt)
+    bool spectrumHaveTs_ = false;
+    bool persistenceOn_ = false;      // ZSR_FEAT_PERSISTENCE in the last iteration (turning it on starts clean)
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> lut_;  // the selected palette
     double frameCenterHz_ = 0, frameSpanHz_ = 0;  // of the latest ingested frame (P7a fallback)
     bool generationSeen_ = false;  // the current ring's generation change has already cleared the history

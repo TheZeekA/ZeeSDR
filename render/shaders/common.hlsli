@@ -14,6 +14,24 @@ static const float3 kWarmWhite   = float3(255.0 / 255.0, 247.0 / 255.0, 237.0 / 
 static const float kHistoryMinDb = -300.0;
 static const float kHistoryMaxDb = 300.0;
 
+/* An exponent test on the bits: fxc may fold isfinite()/isnan() away under IEEE-relaxed optimisation. */
+bool zsrFiniteBits(float v) {
+    return (asuint(v) & 0x7F800000u) != 0x7F800000u;
+}
+
+/* Distance from p to the segment ab (a point when a == b). */
+float zsrSegmentDistance(float2 p, float2 a, float2 b) {
+    float2 ab = b - a;
+    float l2 = dot(ab, ab);
+    float t = l2 > 0.0 ? saturate(dot(p - a, ab) / l2) : 0.0;
+    return length(p - (a + t * ab));
+}
+
+/* The spectrum's dB value of a column float4(max, min, mean, peakMax): max for peak reduction (0), mean for average. */
+float zsrColumnValue(float4 c, uint reduction) {
+    return reduction == 0 ? c.x : c.z;
+}
+
 struct FullscreenVsOut {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0; /* 0,0 = top-left of the target */

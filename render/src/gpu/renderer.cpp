@@ -15,6 +15,7 @@
 #include <dwmapi.h>
 
 #include "core/clock.h"
+#include "core/format.h"
 #include "core/palette.h"
 #include "gpu/constants.h"
 
@@ -137,9 +138,10 @@ HRESULT Renderer::createGpu(std::string& err) {
         return hr;
     }
     hr = waterfallPass_.init(gpu_.dev.Get());
+    if (SUCCEEDED(hr)) hr = spectrum_.init(gpu_.dev.Get());
     if (SUCCEEDED(hr)) hr = createLutTexture(gpu_.dev.Get(), lutData, lut_);
     if (FAILED(hr)) {
-        err = hrText("waterfall pass creation", hr);
+        err = hrText("waterfall/spectrum pass creation", hr);
         releaseGpu();
         return hr;
     }
@@ -161,6 +163,8 @@ void Renderer::releaseGpu() {
     historyWidth_ = 0;
     historyRows_ = 0;
     waterfallPass_ = WaterfallPass{};
+    spectrum_ = SpectrumPass{};  // the settings live in cur_/pending_; createGpu re-inits the pass on the new device
+    spectrumHaveTs_ = false;
     lut_.Reset();
     if (gpu_.ctx) {
         gpu_.ctx->ClearState();
@@ -286,9 +290,11 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     }
     const bool bandStrip = (cur_.display.features & ZSR_FEAT_BAND_STRIP) != 0;
     // P6: one history row per physical pixel row of the waterfall, at least 2048.
-    historyRowsWanted_ = historyRowsFor(computeLayout(clampTargetDim(cur_.w), clampTargetDim(cur_.h), cur_.scale,
-                                                      cur_.display.split, bandStrip)
-                                            .waterfall.h);
+    layout_ = computeLayout(clampTargetDim(cur_.w), clampTargetDim(cur_.h), cur_.scale, cur_.display.split, bandStrip);
+    historyRowsWanted_ = historyRowsFor(layout_.waterfall.h);
+    const bool persistence = (cur_.display.features & ZSR_FEAT_PERSISTENCE) != 0;
+    if (persistence && !persistenceOn_) spectrum_.resetPersistence();
+    persistenceOn_ = persistence;
     if (history_.bins() != 0 && history_.rows() != historyRowsWanted_) {
         if (SUCCEEDED(history_.ensure(gpu_.dev.Get(), history_.bins(), historyRowsWanted_))) dirty = true;
     }
@@ -298,6 +304,7 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         generationSeen_ = true;
         history_.clear();
         resetAutoLevels();
+        resetSpectrum();
         dirty = true;
     }
     if (cur_.display.reduction != appliedReduction_) {
@@ -407,14 +414,33 @@ void Renderer::draw(int64_t nowNs) {
                                     (cur_.display.features & ZSR_FEAT_BAND_STRIP) != 0);
     const double center = displayCenterHz();
     if (history_.width() != 0 && center != history_.center()) history_.setCenter(center);
-    float minDb = cur_.display.min_db, maxDb = cur_.display.max_db;
-    if (cur_.display.auto_levels != 0 && autoLevels_.valid()) {
-        const Levels l = autoLevels_.levels();
-        minDb = l.minDb;
-        maxDb = l.maxDb;
+    float minDb = 0, maxDb = 0;
+    activeLevels(minDb, maxDb);
+    const View view = displayView();
+    waterfallPass_.draw(ctx, history_, view, center, lay.waterfall, minDb, maxDb, cur_.display.contrast, lut_.Get(),
+                        nowNs);
+    drawSpectrum(lay.spectrum, view, center, minDb, maxDb);
+}
+
+void Renderer::drawSpectrum(const Rect& sp, const View& view, double centerHz, float minDb, float maxDb) {
+    if (!(sp.w >= 1.0f) || !(sp.h >= 1.0f)) return;  // hidden at split 0 (R22)
+    ID3D11DeviceContext* ctx = gpu_.ctx.Get();
+    if (FAILED(spectrum_.ensure(gpu_.dev.Get(), 0, sp))) return;
+    const double band = bandSpanHz();
+    if (spectrum_.hasData() && band > 0 && view.spanHz > 0)
+        spectrum_.columns(ctx, view, band, spectrum_.bins(), sp);
+    // Grid lines (R26): frequency ticks at >= 90 DIP, dB ticks of the P22 range at >= 30 DIP, as target pixels.
+    std::vector<float> gridX, gridY;
+    if (band > 0 && view.spanHz > 0) {
+        const double low = centerHz + view.offsetHz - view.spanHz / 2;
+        for (const Tick& t : frequencyTicks(low, low + view.spanHz, sp.w, 90.0 * cur_.scale))
+            gridX.push_back(static_cast<float>(sp.x + (t.value - low) / view.spanHz * sp.w));
     }
-    waterfallPass_.draw(ctx, history_, displayView(), center, lay.waterfall, minDb, maxDb, cur_.display.contrast,
-                        lut_.Get(), nowNs);
+    const DbRange r = spectrumRange(minDb, maxDb);
+    for (const Tick& t : dbTicks(r.lo, r.hi, sp.h, 30.0 * cur_.scale))
+        gridY.push_back(static_cast<float>(sp.y + (r.hi - t.value) / (r.hi - r.lo) * sp.h));
+    spectrum_.draw(ctx, sp, minDb, maxDb, cur_.display.features, cur_.display.reduction, cur_.display.theme,
+                   lut_.Get(), cur_.scale, gridX, gridY);
 }
 
 void Renderer::ingestFrame(const FrameView& f) {
@@ -423,6 +449,7 @@ void Renderer::ingestFrame(const FrameView& f) {
     if (history_.bins() != 0 && f.bins != history_.bins()) {
         history_.clear();
         resetAutoLevels();
+        resetSpectrum();
     }
     if (FAILED(history_.ensure(gpu_.dev.Get(), f.bins, historyRowsWanted_))) return;
     frameCenterHz_ = f.centerHz;
@@ -432,7 +459,43 @@ void Renderer::ingestFrame(const FrameView& f) {
     if (center != history_.center()) history_.setCenter(center);
     history_.ingest(gpu_.ctx.Get(), f, appliedReduction_);
     if (cur_.display.auto_levels != 0) updateAutoLevels(f);
-    // history_.latestFrame() holds this frame until the next ingest: Task 9 accumulates the spectrum here (R8).
+    // history_.latestFrame() holds this frame until the next ingest (R8).
+    spectrumIngest(f);
+}
+
+void Renderer::spectrumIngest(const FrameView& f) {
+    ID3D11DeviceContext* ctx = gpu_.ctx.Get();
+    if (!history_.latestFrame() || history_.latestBins() != f.bins) return;
+    if (FAILED(spectrum_.ensure(gpu_.dev.Get(), f.bins, layout_.spectrum))) return;
+    double dt = 0.0;
+    if (spectrumHaveTs_) dt = std::clamp(static_cast<double>(f.timestampNs - spectrumLastTsNs_) * 1e-9, 0.0, 5.0);
+    spectrumHaveTs_ = true;
+    spectrumLastTsNs_ = f.timestampNs;
+    spectrum_.accumulate(ctx, history_.latestFrame(), f.bins, cur_.display.spectrum_averaging,
+                         cur_.display.peak_hold_decay_db_s, dt);
+    if ((cur_.display.features & ZSR_FEAT_PERSISTENCE) != 0 && layout_.spectrum.h >= 1.0f) {
+        float minDb = 0, maxDb = 0;
+        activeLevels(minDb, maxDb);
+        spectrum_.setTraceStyle(minDb, maxDb, cur_.display.reduction, cur_.scale);
+        spectrum_.columns(ctx, displayView(), bandSpanHz(), f.bins, layout_.spectrum);
+        spectrum_.updatePersistence(ctx);
+    }
+}
+
+void Renderer::resetSpectrum() {
+    spectrum_.resetAccumulation();
+    spectrum_.resetPersistence();
+    spectrumHaveTs_ = false;
+}
+
+void Renderer::activeLevels(float& minDb, float& maxDb) const {
+    minDb = cur_.display.min_db;
+    maxDb = cur_.display.max_db;
+    if (cur_.display.auto_levels != 0 && autoLevels_.valid()) {
+        const Levels l = autoLevels_.levels();
+        minDb = l.minDb;
+        maxDb = l.maxDb;
+    }
 }
 
 double Renderer::displayCenterHz() const { return cur_.centerSet ? cur_.centerHz : frameCenterHz_; }
