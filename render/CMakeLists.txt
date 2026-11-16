@@ -55,7 +55,8 @@ zsr_add_shader(zsr_shaders FILE shaders/fullscreen_vs.hlsl ENTRY main PROFILE vs
 zsr_add_shader(zsr_shaders FILE shaders/clear_ps.hlsl ENTRY main PROFILE ps_5_0 VAR g_clear_ps)
 
 # ---- zsr_core: pure C++ (no D3D) -- view maths, motion, clock, and later layout/ticks/levels/palettes/interaction ----
-add_library(zsr_core STATIC src/core/view.cpp src/core/motion.cpp src/core/clock.cpp)
+add_library(zsr_core STATIC src/core/view.cpp src/core/motion.cpp src/core/clock.cpp
+    src/core/layout.cpp src/core/passband.cpp src/core/format.cpp)
 target_include_directories(zsr_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(zsr_core PUBLIC zsr_compile_options)
 
