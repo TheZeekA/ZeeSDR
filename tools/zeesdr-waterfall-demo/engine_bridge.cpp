@@ -82,12 +82,22 @@ void logErr(const std::string& s) {
     std::abort();  // not reached
 }
 
-// The engine's own files in its config directory: config.json, its siblings "config.json.<anything>" (the save's
-// ".tmp", the ".corrupt-<stamp>" backups) and any "<file>.corrupt-<stamp>" backup of a module config. Regular files
-// only, not recursive, never a directory or a link's target: --config may be any directory the user names.
+// Mirrors zsdrIsBackupStamp (engine/sdrpp/core/src/config.cpp): exactly YYYYMMDD-HHMMSS, 15 characters.
+bool isBackupStamp(const std::wstring& s) {
+    if (s.size() != 15 || s[8] != L'-') return false;
+    for (size_t i = 0; i < s.size(); ++i)
+        if (i != 8 && (s[i] < L'0' || s[i] > L'9')) return false;
+    return true;
+}
+
+// The engine's own files in its config directory, by exact name: config.json, the save's temp file config.json.tmp
+// (ConfigManager::save writes "<file>.tmp" and renames it) and the corrupt backups "config.json.corrupt-<stamp>".
+// Nothing else ("config.json.bak", "config.json.corrupt-keep" belong to the user). Regular files only, not
+// recursive, never a directory or a link's target: --config may be any directory the user names.
 bool isEngineConfigFile(const std::wstring& name) {
-    return name == L"config.json" || name.rfind(L"config.json.", 0) == 0 ||
-           name.find(L".corrupt-") != std::wstring::npos;
+    static const std::wstring kBackup = L"config.json.corrupt-";
+    return name == L"config.json" || name == L"config.json.tmp" ||
+           (name.rfind(kBackup, 0) == 0 && isBackupStamp(name.substr(kBackup.size())));
 }
 
 bool deleteEngineConfigFiles(const fs::path& dir, std::string& err) {
