@@ -89,6 +89,12 @@ public:
     // The readout of the last rendered frame (v1 fields only; struct_size is left alone).
     void cursorReadout(zsr_cursor_readout& out) const;
 
+    // Task 13: the PNG snapshot (zsr_snapshot_png). ZSR_ERR_INVALID_ARG for a bad path, ZSR_ERR_STATE from the callback,
+    // before the first frame (offscreen) or when the renderer goes away while a request is pending, ZSR_ERR_IO for a
+    // WIC or file failure. Offscreen: synchronous on the caller at the last frame's now_ns. HWND/panel: handed to the
+    // render thread; the caller waits up to kSnapshotWaitMs (ZSR_ERR_INTERNAL on timeout).
+    zsr_status snapshotPng(const char* pathUtf8, std::string& err);
+
     // ---- Test seams ----
     void setOptions(const RenderOptions& o);
     RenderOptions options() const;
@@ -197,6 +203,17 @@ private:
     // Local "HH:MM:SS" of a QPC-based ns timestamp (QPC mapped to the system time at creation).
     std::string localTimeLabel(int64_t tsNs) const;
 
+    // ---- Snapshot (Task 13) ----
+    struct SnapshotJob;
+    // Rendering thread (offscreen: the caller): redraws the current frame at nowNs without crosshair / hover card,
+    // composes the image from it and writes `path`. Restores the placed rects; the live frame is redrawn by the next
+    // iteration (HWND).
+    zsr_status runSnapshot(const std::wstring& path, int64_t nowNs, std::string& err);
+    // Rendering thread: runs every queued job.
+    void serviceSnapshots();
+    // Completes every queued job with (status, msg) and, with stopAccepting, refuses new ones. Any thread.
+    void failQueuedSnapshots(zsr_status status, const char* msg, bool stopAccepting);
+
     // Immutable after create.
     int32_t kind_ = 0;
     HWND hwnd_ = nullptr;
@@ -301,6 +318,14 @@ private:
     double doubleClickPx_ = 4;       // SM_CXDOUBLECLK (scaled by the dpi scale per frame)
     int64_t timeBaseQpcNs_ = 0;   // QPC ns ...
     uint64_t timeBaseFt_ = 0;     // ... and the system time (FILETIME, 100 ns) at creation
+    // Snapshot handoff (HWND/panel). Jobs and snapAccepting_ are under stateMutex_; snapEvent_ wakes the render thread
+    // in every wait state without starting a frame (auto-reset).
+    std::deque<std::shared_ptr<SnapshotJob>> snapJobs_;
+    bool snapAccepting_ = false;
+    std::atomic<bool> snapQueued_{false};
+    HANDLE snapEvent_ = nullptr;
+    bool snapshotMode_ = false;   // rendering thread: draw() omits the crosshair, hover card and readout readbacks
+    int64_t lastNowNs_ = 0;       // now_ns of the last drawn frame (rendering thread)
     std::vector<uint8_t> lastFrame_;  // offscreen readback of the last frame
     int lastW_ = 0, lastH_ = 0;
     bool haveFrame_ = false;

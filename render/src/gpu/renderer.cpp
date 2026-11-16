@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <span>
 #include <string_view>
 #include <system_error>
@@ -21,6 +22,7 @@
 #include "core/json_guard.h"
 #include "core/palette.h"
 #include "gpu/constants.h"
+#include "gpu/snapshot.h"
 
 namespace zsr::gpu {
 
@@ -86,7 +88,8 @@ zsr_status Renderer::create(const zsr_create_desc& desc, std::unique_ptr<Rendere
 
     r->wakeEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     r->stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!r->wakeEvent_ || !r->stopEvent_) {
+    r->snapEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!r->wakeEvent_ || !r->stopEvent_ || !r->snapEvent_) {
         err = "zsr_create: CreateEvent failed";
         return ZSR_ERR_INTERNAL;
     }
@@ -101,6 +104,7 @@ Renderer::~Renderer() {
     releaseGpu();
     if (wakeEvent_) CloseHandle(wakeEvent_);
     if (stopEvent_) CloseHandle(stopEvent_);
+    if (snapEvent_) CloseHandle(snapEvent_);
 }
 
 HRESULT Renderer::createGpu(std::string& err) {
@@ -200,10 +204,17 @@ void Renderer::startThread() {
     if (failThreadStart_.exchange(false))
         throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "test seam");
     ResetEvent(stopEvent_);
+    {
+        std::lock_guard<std::mutex> g(stateMutex_);
+        snapAccepting_ = true;
+    }
     thread_ = std::thread([this] { threadMain(); });
 }
 
 bool Renderer::shutdown() {
+    // Snapshot callers still waiting for the render thread are released now, with an error: the thread may be stuck
+    // in a host callback and never get to them, and the renderer is going away.
+    failQueuedSnapshots(ZSR_ERR_STATE, "zsr_snapshot_png: the renderer is being destroyed", true);
     if (thread_.joinable()) {
         SetEvent(stopEvent_);
         // Bounded: a callback that blocks forever turns into a leak instead of a hang.
@@ -237,18 +248,30 @@ void Renderer::threadMain() {
     }
     bool presented = false;
     for (;;) {
-        DWORD r;
+        // Every wait also watches snapEvent_ (last), so a snapshot request is served in any state without starting a
+        // frame: after a present (waitable), idle (wake event) and while lost.
+        HANDLE hs[3] = {stopEvent_, nullptr, nullptr};
+        DWORD n, timeoutMs;
         if (deviceLost_) {
             // Stopped until zsr_recover (which stops this thread) or zsr_destroy: no spinning on a dead device.
-            r = WaitForSingleObject(stopEvent_, kWaitableTimeoutMs);
+            hs[1] = snapEvent_;
+            n = 2;
+            timeoutMs = kWaitableTimeoutMs;
         } else if (presented && waitable) {
-            HANDLE hs[2] = {stopEvent_, waitable};
-            r = WaitForMultipleObjects(2, hs, FALSE, kWaitableTimeoutMs);
+            hs[1] = waitable;
+            hs[2] = snapEvent_;
+            n = 3;
+            timeoutMs = kWaitableTimeoutMs;
         } else {
-            HANDLE hs[2] = {stopEvent_, wakeEvent_};
-            r = WaitForMultipleObjects(2, hs, FALSE, kIdleWakeTimeoutMs);
+            hs[1] = wakeEvent_;
+            hs[2] = snapEvent_;
+            n = 3;
+            timeoutMs = kIdleWakeTimeoutMs;
         }
+        const DWORD r = WaitForMultipleObjects(n, hs, FALSE, timeoutMs);
         if (r == WAIT_OBJECT_0) break;
+        if (snapQueued_.load()) serviceSnapshots();
+        if (r == WAIT_OBJECT_0 + n - 1) continue;  // a snapshot request only: no frame this time
         if (deviceLost_) {
             presented = false;
             continue;
@@ -256,6 +279,8 @@ void Renderer::threadMain() {
         presented = step(false, qpcNowNs()) == Step::Presented;
         deliverRequests();
     }
+    // The thread is going away (zsr_destroy or zsr_recover): nobody is left to serve a request that is still queued.
+    failQueuedSnapshots(ZSR_ERR_STATE, "zsr_snapshot_png: the render thread stopped", true);
     if (av) AvRevertMmThreadCharacteristics(av);
 }
 
@@ -475,7 +500,10 @@ void Renderer::draw(int64_t nowNs) {
     } else {
         ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
     }
-    updateReadout(view, center, nowNs);
+    if (!snapshotMode_) {
+        lastNowNs_ = nowNs;
+        updateReadout(view, center, nowNs);
+    }
     // Task 11: text and cards go on the BACKBUFFER, after the composite (or the fallback's passes): never into the
     // scene, whose alpha keys the bloom.
     textLost_ = false;
@@ -662,6 +690,7 @@ void Renderer::markLost() {
         deviceLost_ = true;
         presentedCv_.notify_all();
     }
+    failQueuedSnapshots(ZSR_ERR_DEVICE_LOST, "zsr_snapshot_png: the device was lost; call zsr_recover", false);
     if (!lossNotified_) {  // P13: exactly once per loss
         lossNotified_ = true;
         zsr_request q{};
@@ -1579,7 +1608,9 @@ void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, flo
         std::lock_guard<std::mutex> g(stateMutex_);
         ro = readout_;
     }
-    if ((feat & ZSR_FEAT_CROSSHAIR) != 0 && ro.region != 0) {
+    // The snapshot never carries the crosshair, readout card or hover card (Task 13).
+    if (snapshotMode_) f.hoverCard = false;
+    if ((feat & ZSR_FEAT_CROSSHAIR) != 0 && ro.region != 0 && !snapshotMode_) {
         f.crosshair = true;
         f.readoutLines.push_back(formatReadoutFrequency(ro.hz, view.spanHz / w));
         if (std::isfinite(ro.db)) {
@@ -1611,6 +1642,199 @@ void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, flo
     }
     std::lock_guard<std::mutex> g(stateMutex_);
     placed_ = text_.placed();
+}
+
+}  // namespace zsr::gpu
+
+// ---- Snapshot (Task 13) ------------------------------------------------------------------------------------------
+
+
+namespace zsr::gpu {
+
+struct Renderer::SnapshotJob {
+    std::wstring path;
+    std::mutex m;
+    std::condition_variable cv;
+    bool done = false, started = false, cancelled = false;
+    zsr_status status = ZSR_OK;
+    std::string err;
+    // The first completion wins; later ones (a stop racing the render thread) are ignored.
+    void finish(zsr_status s, std::string e) {
+        std::lock_guard<std::mutex> g(m);
+        if (done) return;
+        done = true;
+        status = s;
+        err = std::move(e);
+        cv.notify_all();
+    }
+};
+
+void Renderer::failQueuedSnapshots(zsr_status status, const char* msg, bool stopAccepting) {
+    std::deque<std::shared_ptr<SnapshotJob>> jobs;
+    {
+        std::lock_guard<std::mutex> g(stateMutex_);
+        jobs.swap(snapJobs_);
+        snapQueued_ = false;
+        if (stopAccepting) snapAccepting_ = false;
+    }
+    for (const auto& j : jobs) j->finish(status, msg);
+}
+
+void Renderer::serviceSnapshots() {
+    for (;;) {
+        std::shared_ptr<SnapshotJob> job;
+        {
+            std::lock_guard<std::mutex> g(stateMutex_);
+            if (snapJobs_.empty()) {
+                snapQueued_ = false;
+                return;
+            }
+            job = std::move(snapJobs_.front());
+            snapJobs_.pop_front();
+        }
+        {
+            std::lock_guard<std::mutex> g(job->m);
+            if (job->done || job->cancelled) continue;  // the caller timed out or the job was failed
+            job->started = true;
+        }
+        std::string err;
+        zsr_status st = ZSR_ERR_INTERNAL;
+        try {
+            st = runSnapshot(job->path, qpcNowNs(), err);
+        } catch (const std::bad_alloc&) {
+            err = "zsr_snapshot_png: out of memory";
+        } catch (...) {
+            err = "zsr_snapshot_png: internal error";
+        }
+        job->finish(st, std::move(err));
+        // runSnapshot drew into the backbuffer without presenting: draw the live frame again.
+        std::lock_guard<std::mutex> g(stateMutex_);
+        markDirty();
+    }
+}
+
+zsr_status Renderer::runSnapshot(const std::wstring& path, int64_t nowNs, std::string& err) {
+    if (deviceLost_) {
+        err = "zsr_snapshot_png: the device was lost; call zsr_recover";
+        return ZSR_ERR_DEVICE_LOST;
+    }
+    if (!target_ || !rtv_ || framesRendered_.load() == 0 || cur_.w <= 0 || cur_.h <= 0) {
+        err = "zsr_snapshot_png: no frame rendered yet";
+        return ZSR_ERR_STATE;
+    }
+    if (!text_.ready()) {
+        err = "zsr_snapshot_png: the text layer is unavailable";
+        return ZSR_ERR_INTERNAL;
+    }
+    if (clampTargetDim(cur_.w) != target_->width() || clampTargetDim(cur_.h) != target_->height() ||
+        cur_.scale != target_->scale()) {
+        err = "zsr_snapshot_png: a resize is in progress; try again";
+        return ZSR_ERR_STATE;
+    }
+    // The current frame again, at the frame's now_ns, but without the crosshair, hover card and readout (R5).
+    PlacedRects savedPlaced;
+    {
+        std::lock_guard<std::mutex> g(stateMutex_);
+        savedPlaced = placed_;
+    }
+    snapshotMode_ = true;
+    draw(nowNs);
+    snapshotMode_ = false;
+    {
+        std::lock_guard<std::mutex> g(stateMutex_);
+        placed_ = std::move(savedPlaced);
+    }
+    if (textLost_) {
+        markLost();
+        err = "zsr_snapshot_png: the device was lost; call zsr_recover";
+        return ZSR_ERR_DEVICE_LOST;
+    }
+
+    // Axes content from the frame just drawn (the same ticks as the live frame's text layer).
+    SnapshotContent sc;
+    sc.dpiScale = cur_.scale;
+    const View view = displayView();
+    const double center = displayCenterHz();
+    const float w = layout_.freqAxis.w;
+    if (view.spanHz > 0 && bandSpanHz() > 0 && w >= 1.0f) {
+        sc.lowHz = center + view.offsetHz - view.spanHz / 2;
+        sc.spanHz = view.spanHz;
+        sc.freqTicks = frequencyTicks(sc.lowHz, sc.lowHz + view.spanHz, w, 90.0 * cur_.scale);
+    }
+    for (size_t i = 0; i < compositeIn_.tickRowsY.size() && i < tickLabelTs_.size(); ++i) {
+        std::string label = localTimeLabel(tickLabelTs_[i]);
+        if (!label.empty()) sc.timeLabels.emplace_back(compositeIn_.tickRowsY[i], std::move(label));
+    }
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    char when[32];
+    std::snprintf(when, sizeof when, "%04u-%02u-%02u %02u:%02u:%02u", static_cast<unsigned>(st.wYear),
+                  static_cast<unsigned>(st.wMonth), static_cast<unsigned>(st.wDay), static_cast<unsigned>(st.wHour),
+                  static_cast<unsigned>(st.wMinute), static_cast<unsigned>(st.wSecond));
+    sc.header = "ZeeSDR \u00B7 " + formatChipFrequency(center + view.offsetHz) + " \u00B7 " + when;
+
+    std::vector<uint8_t> bgra;
+    int iw = 0, ih = 0;
+    const HRESULT hr = composeSnapshot(gpu_, text_, target_->backbuffer(), sc, bgra, iw, ih);
+    gpu_.ctx->ClearState();  // D2D shares the immediate context
+    if (FAILED(hr)) {
+        if (isDeviceLoss(hr) || hr == D2DERR_RECREATE_TARGET) {
+            markLost();
+            err = "zsr_snapshot_png: the device was lost; call zsr_recover";
+            return ZSR_ERR_DEVICE_LOST;
+        }
+        err = hrText("zsr_snapshot_png: composing the image", hr);
+        return ZSR_ERR_INTERNAL;
+    }
+    return writePngAtomic(path, bgra, iw, ih, err);
+}
+
+zsr_status Renderer::snapshotPng(const char* pathUtf8, std::string& err) {
+    if (inCallback()) {
+        err = "zsr_snapshot_png: not allowed from the renderer callback";
+        return ZSR_ERR_STATE;
+    }
+    std::wstring path;
+    if (const zsr_status s = snapshotPathToWide(pathUtf8, path, err); s != ZSR_OK) return s;
+    if (offscreen()) {
+        // No render thread: synchronously on the caller, at the last frame's now_ns. (One thread at a time, as for
+        // zsr_render_frame and zsr_read_pixels.)
+        if (deviceLost_) {
+            err = "zsr_snapshot_png: the device was lost; call zsr_recover";
+            return ZSR_ERR_DEVICE_LOST;
+        }
+        if (!haveFrame_) {
+            err = "zsr_snapshot_png: no frame rendered yet";
+            return ZSR_ERR_STATE;
+        }
+        return runSnapshot(path, lastNowNs_, err);
+    }
+    auto job = std::make_shared<SnapshotJob>();
+    job->path = std::move(path);
+    {
+        std::lock_guard<std::mutex> g(stateMutex_);
+        if (deviceLost_) {
+            err = "zsr_snapshot_png: the device was lost; call zsr_recover";
+            return ZSR_ERR_DEVICE_LOST;
+        }
+        if (!snapAccepting_) {
+            err = "zsr_snapshot_png: the renderer is not running";
+            return ZSR_ERR_STATE;
+        }
+        snapJobs_.push_back(job);
+        snapQueued_ = true;
+    }
+    SetEvent(snapEvent_);
+    // From here on only `job` and the caller's own storage are touched: the renderer may be destroyed while we wait
+    // (the destroy completes the job with an error).
+    std::unique_lock<std::mutex> lk(job->m);
+    if (!job->cv.wait_for(lk, std::chrono::milliseconds(kSnapshotWaitMs), [&] { return job->done; })) {
+        job->cancelled = true;  // not yet started: the render thread skips it
+        err = "zsr_snapshot_png: timed out waiting for the render thread";
+        return ZSR_ERR_INTERNAL;
+    }
+    err = job->err;
+    return job->status;
 }
 
 }  // namespace zsr::gpu

@@ -335,6 +335,22 @@ typedef struct zsr_cursor_readout {
  * written. Independent of ZSR_FEAT_CROSSHAIR, which only draws the crosshair and the readout card. */
 ZSR_API zsr_status zsr_get_cursor_readout(zsr_renderer* r, zsr_cursor_readout* out);
 
+/* ---- Snapshot ---------------------------------------------------------------------------------------------- */
+
+/* Writes the current frame as a PNG with burned-in axes: a BGRA image of (w + 56 DIP) x (h + 20 DIP + 28 DIP) filled
+ * with Night, the frame (spectrum, waterfall and overlays, without crosshair, hover card or cursor) at (56, 20) DIP,
+ * a header "ZeeSDR - <centre frequency> - <YYYY-MM-DD HH:MM:SS>" (middle-dot separators) in the top margin, time labels in the left margin
+ * and a frequency axis along the bottom margin. The image is fully opaque.
+ * path_utf8 is untrusted: NULL, empty, invalid UTF-8 or a Win32 device-namespace path gives ZSR_ERR_INVALID_ARG.
+ * The PNG is written to "<path>.tmp" and moved over path; a WIC or file failure gives ZSR_ERR_IO (the message carries
+ * the HRESULT) and no .tmp is left behind.
+ * Blocks until the file is written. HWND and panel targets: the request is handed to the render thread and the
+ * caller waits up to 5 s (ZSR_ERR_INTERNAL on timeout); if the renderer is destroyed or the device is lost meanwhile
+ * the caller is released with ZSR_ERR_STATE or ZSR_ERR_DEVICE_LOST. Offscreen: rendered synchronously on the calling
+ * thread at the now_ns of the last zsr_render_frame (ZSR_ERR_STATE if none has been rendered yet).
+ * ZSR_ERR_STATE from inside the callback. */
+ZSR_API zsr_status zsr_snapshot_png(zsr_renderer* r, const char* path_utf8);
+
 /* ---- Statistics ---------------------------------------------------------------------------------------------- */
 
 typedef struct zsr_stats {
