@@ -14,7 +14,6 @@ GPLv3. Built on SDR++ by Alexandre Rouma and contributors.
 
 ## Building
 
-Run `scripts/bootstrap.ps1` once, then `. scripts/devshell.ps1` in each shell.
 Prerequisites: Windows 10 1809 or later (x64), Windows 11 for development, and administrator rights for the first
 `scripts/bootstrap.ps1` run (it installs Visual Studio 2022 Build Tools with the C++ workload and the Windows SDK, CMake,
 Ninja and the .NET 10 SDK with winget, and clones vcpkg). Nothing else is needed; the engine's tests use no hardware.
