@@ -34,6 +34,9 @@ namespace zsr::gpu {
 constexpr uint32_t kTextDark = 0xE5E7EBFFu;
 constexpr uint32_t kTextLight = 0x1F2937FFu;
 constexpr size_t kTextLayoutCacheSize = 512;  // LRU of IDWriteTextLayouts keyed by (text, font, maxWidth)
+// Untrusted host strings are bounded: chips at most 160 DIP wide, cards at most 260 DIP (both clamped to the target).
+constexpr float kMaxChipDip = 160.0f;
+constexpr float kMaxCardDip = 260.0f;
 
 // D2D1::ColorF from 0xRRGGBBAA (D2D1::ColorF takes 0xRRGGBB and a separate alpha).
 D2D1_COLOR_F d2dColor(uint32_t rrggbbaa, float alphaScale = 1.0f);
@@ -111,8 +114,12 @@ private:
     };
 
     HRESULT ensureFormats(float dpiScale);
-    // The cached layout of utf8 in `font`; maxWidth > 0 wraps at that width, 0 keeps one line. nullptr on failure.
-    IDWriteTextLayout* layoutFor(const std::string& utf8, Font font, float maxWidth = 0);
+    // How a layout fits its width: one unbounded line; one line ellipsis-trimmed (character granularity) at maxWidth;
+    // or wrapped at maxWidth with emergency breaks inside words that don't fit.
+    enum class Fit : uint8_t { Line, Trim, Wrap };
+    // The cached layout of utf8 in `font`. C0 control characters are replaced with spaces first (untrusted host
+    // strings: a newline must not add a line). nullptr on failure.
+    IDWriteTextLayout* layoutFor(const std::string& utf8, Font font, Fit fit = Fit::Line, float maxWidth = 0);
     Size sizeOf(IDWriteTextLayout* l) const;
     void text(IDWriteTextLayout* l, float x, float y, uint32_t rgba);
     void card(const Rect& r, float radius, uint32_t fill, float fillAlpha, uint32_t border, float borderW);
@@ -128,6 +135,7 @@ private:
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> target_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> uiFormat_, monoFormat_;
+    Microsoft::WRL::ComPtr<IDWriteInlineObject> uiEllipsis_, monoEllipsis_;  // trimming signs of the two formats
     float formatScale_ = 0;  // the dpiScale the formats (and cached layouts) were made for
     std::wstring uiFamily_, monoFamily_;
     float targetW_ = 0, targetH_ = 0;

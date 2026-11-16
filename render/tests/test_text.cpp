@@ -7,6 +7,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -130,6 +131,16 @@ void expectFreqLabels(const Image& img, const zsr::Layout& lay, const char* when
         const int n = brightIn(img, b.x0, b.y0, b.x1, b.y1);
         EXPECT_GT(n, 20) << when << ": label \"" << b.label << "\" box [" << b.x0 << ", " << b.x1 << ") has " << n
                          << " bright pixels";
+        // Centred on its tick: the bright pixels' horizontal extent is centred within +-3 px of the tick x.
+        int lo = img.w, hi = -1;
+        for (int y = b.y0; y < b.y1; ++y)
+            for (int x = b.x0; x < b.x1; ++x)
+                if (lum(img, x, y) > 0.6) {
+                    lo = std::min(lo, x);
+                    hi = std::max(hi, x);
+                }
+        const double tickX = (b.x0 + b.x1) / 2.0;
+        EXPECT_NEAR((lo + hi + 1) / 2.0, tickX, 3.0) << when << ": label \"" << b.label << "\" is not centred";
     }
 }
 
@@ -208,6 +219,18 @@ TEST(Text, TimeLabelsAtTickLines) {
     // 120 rows of 50 ms with 80-DIP spacing: 5 s ticks, so 6 s of rows show at least one crossing.
     EXPECT_GT(diffIn(on, off, 0, static_cast<int>(wf.y), 80, kH), 20) << "no time label at the left edge";
     EXPECT_EQ(diffIn(on, off, 100, static_cast<int>(wf.y), kW, kH), 0) << "time labels away from the left edge";
+    // The one crossing (1005.0 s) is row 100, age 19; at p = 1 its tick line is screen row 19 (P8). The label sits
+    // just above it: every text pixel is in the 20 rows above the line, and the lowest within 8 rows of it.
+    const int tickY = static_cast<int>(wf.y) + 19;
+    int top = kH, bottom = -1;
+    for (int y = static_cast<int>(wf.y); y < kH; ++y)
+        if (diffIn(on, off, 0, y, 80, y + 1) > 0) {
+            top = std::min(top, y);
+            bottom = std::max(bottom, y);
+        }
+    EXPECT_LT(bottom, tickY) << "the label overlaps or is below its tick line";
+    EXPECT_GE(bottom, tickY - 8) << "the label is not just above its tick line";
+    EXPECT_GE(top, tickY - 20);
 }
 
 TEST(Text, ChipClampedInsideSpectrum) {
@@ -264,7 +287,7 @@ TEST(Text, ReadoutInWaterfall) {
     EXPECT_EQ(c.region, 2);
     EXPECT_NEAR(c.hz, 100.3e6, kSceneSpanHz / kW);
     EXPECT_NEAR(c.db, -45.0f, 3.0f);
-    EXPECT_NEAR(c.seconds_ago, 40 * 0.05 + (s.now() - sceneTs(119)) / 1e9, 0.1);
+    EXPECT_NEAR(c.seconds_ago, 40 * 0.05 + (s.now() - sceneTs(119)) / 1e9, 0.03);
     // Off the carrier, on the noise.
     ASSERT_EQ(pointer(s.o.r, ZSR_PTR_MOVE, 100.5f, wf.y + 40.5f), ZSR_OK);
     s.frame();
@@ -278,10 +301,96 @@ TEST(Text, ReadoutInSpectrum) {
     const zsr::Rect sp = s.o.layout().spectrum;
     ASSERT_EQ(pointer(s.o.r, ZSR_PTR_MOVE, kCarrierX, sp.y + sp.h / 2), ZSR_OK);
     s.frame();
+    s.frame();  // the column readback lands one frame later
     const zsr_cursor_readout c = readout(s.o.r);
     EXPECT_EQ(c.region, 1);
     EXPECT_NEAR(c.hz, 100.3e6, kSceneSpanHz / kW);
     EXPECT_NEAR(c.db, -45.0f, 3.0f);
+}
+
+// Fix round 1, I1: while the cursor moves, a new readback is in flight every frame; the last completed value is kept,
+// so dB never flickers to NaN once a value exists.
+TEST(Text, ReadoutDbStaysFiniteWhileMoving) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    const zsr::Layout lay = s.o.layout();
+    for (const float y0 : {lay.waterfall.y + 40.5f, lay.spectrum.y + 30.5f}) {
+        bool seen = false;
+        for (int i = 0; i < 10; ++i) {
+            ASSERT_EQ(pointer(s.o.r, ZSR_PTR_MOVE, 200.5f + i, y0), ZSR_OK);
+            s.frame();
+            const float db = readout(s.o.r).db;
+            if (seen) EXPECT_TRUE(std::isfinite(db)) << "frame " << i << " at y " << y0 << ": dB is " << db;
+            seen |= std::isfinite(db);
+        }
+        EXPECT_TRUE(seen) << "no dB value at y " << y0;
+    }
+}
+
+// Ruling (fix round 1): the waterfall readout reads the texels the shader combines, at the shader's pyramid level. A
+// one-bin carrier in a zoomed-out view (6.4 bins per pixel) is reported at the carrier pixel in peak mode, even when
+// the cursor frequency itself falls on a noise bin.
+TEST(Text, WaterfallReadoutMatchesPeakPixel) {
+    Offscreen o(kW, kH, 1.0f);
+    ASSERT_NE(o.r, nullptr);
+    setText(o, true);
+    FakeRing ring(4096, 120);
+    ASSERT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK);
+    constexpr uint32_t kBin = 2650;  // pixel 414 covers bins [2649.6, 2656.0)
+    std::vector<float> d(4096);
+    for (int row = 0; row < 120; ++row) {
+        for (uint32_t b = 0; b < 4096; ++b) d[b] = -100.0f;
+        d[kBin] = -45.0f;
+        ring.write(d, 100e6, kSceneSpanHz, sceneTs(row));
+    }
+    const int64_t now = sceneTs(119) + 100 * kMs;
+    o.drain(now);
+    const zsr::Rect wf = o.layout().waterfall;
+    // x 414.9: the cursor frequency is bin 2655 (noise); the pixel (414) shows the carrier.
+    ASSERT_EQ(pointer(o.r, ZSR_PTR_MOVE, 414.9f, wf.y + 20.5f), ZSR_OK);
+    o.frame(now);
+    o.frame(now);
+    const zsr_cursor_readout c = readout(o.r);
+    EXPECT_EQ(c.region, 2);
+    EXPECT_NEAR(c.db, -45.0f, 3.0f) << "the readout does not show the drawn (peak) pixel";
+    // Average mode: the mean of the shader's texels, well below the carrier and above the noise.
+    setDisplay(o.r, [](zsr_display_settings& s) { s.reduction = ZSR_REDUCE_AVERAGE; });
+    o.frame(now);
+    o.frame(now);
+    const float avg = readout(o.r).db;
+    EXPECT_GT(avg, -99.0f);
+    EXPECT_LT(avg, -60.0f);
+}
+
+// Ruling (fix round 1): the spectrum readout reads the drawn column (the averaged spectrum), not the latest raw frame.
+TEST(Text, SpectrumReadoutMatchesDrawnLine) {
+    Offscreen o(kW, kH, 1.0f);
+    ASSERT_NE(o.r, nullptr);
+    setText(o, true);
+    setDisplay(o.r, [](zsr_display_settings& s) { s.spectrum_averaging = 0.9f; });
+    FakeRing ring(4096, 40);
+    ASSERT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK);
+    constexpr uint32_t kBin = 2650;
+    std::vector<float> d(4096);
+    // The carrier alternates -40 / -70 dB, the last frame at -40: the averaged line sits near -55.
+    for (int row = 0; row < 40; ++row) {
+        for (uint32_t b = 0; b < 4096; ++b) d[b] = -100.0f;
+        d[kBin] = row % 2 ? -40.0f : -70.0f;
+        ring.write(d, 100e6, kSceneSpanHz, sceneTs(row));
+    }
+    const int64_t now = sceneTs(39) + 100 * kMs;
+    o.drain(now);
+    const zsr::Rect sp = o.layout().spectrum;
+    ASSERT_EQ(pointer(o.r, ZSR_PTR_MOVE, 414.5f, sp.y + 30.5f), ZSR_OK);
+    o.frame(now);
+    o.frame(now);
+    const auto cols = o.impl()->spectrum().debugReadColumns();
+    ASSERT_GT(cols.size(), 414u);
+    const float drawn = cols[414][0];  // peak reduction: the column max is the line
+    const float db = readout(o.r).db;
+    std::printf("[readout] drawn line %.2f dB, readout %.2f dB\n", drawn, db);
+    EXPECT_LT(drawn, -45.0f) << "averaging is not in effect";
+    EXPECT_NEAR(db, drawn, 1.0f);
 }
 
 TEST(Text, ReadoutNoneOutside) {
@@ -429,13 +538,148 @@ TEST(Text, RecoverRecreatesTextResources) {
 // D2DERR_RECREATE_TARGET from EndDraw takes the device-lost path (one ZSR_REQ_DEVICE_LOST), and zsr_recover restores
 // the text.
 TEST(Text, RecreateTargetIsDeviceLoss) {
+    struct Counts {
+        int lost = 0, other = 0;
+    } counts;
+    zsr_create_desc d = makeDesc(ZSR_TARGET_OFFSCREEN, nullptr, kW, kH, 1.0f);
+    d.callback = [](const zsr_request* q, void* user) {
+        auto* c = static_cast<Counts*>(user);
+        (q->kind == ZSR_REQ_DEVICE_LOST ? c->lost : c->other) += 1;
+    };
+    d.user = &counts;
+    zsr_renderer* r = nullptr;
+    ASSERT_EQ(zsr_create(&d, &r), ZSR_OK) << zsr_last_error();
+    pixelDisplayDefaults(r);
+    FakeRing ring(4096, 240);
+    ASSERT_EQ(zsr_attach_ring(r, ring.header()), ZSR_OK);
+    feedSceneA(ring, 120, 4096, 100e6);
+    const int64_t now = sceneTs(119) + 100 * kMs;
+    for (int i = 0; i < 3; ++i) ASSERT_EQ(zsr_render_frame(r, now), ZSR_OK);
+    zsr::internalRenderer(r)->debugFailNext(zsr::gpu::Renderer::FailPoint::TextEndDraw, D2DERR_RECREATE_TARGET);
+    EXPECT_EQ(zsr_render_frame(r, now), ZSR_ERR_DEVICE_LOST);
+    EXPECT_EQ(zsr_render_frame(r, now), ZSR_ERR_DEVICE_LOST);  // still lost; not notified again
+    EXPECT_EQ(counts.lost, 1) << "exactly one ZSR_REQ_DEVICE_LOST";
+    EXPECT_EQ(counts.other, 0);
+    ASSERT_EQ(zsr_recover(r), ZSR_OK) << zsr_last_error();
+    feedSceneA(ring, 120, 4096, 100e6, 120);
+    for (int i = 0; i < 3; ++i) ASSERT_EQ(zsr_render_frame(r, now), ZSR_OK);
+    Image img;
+    size_t needed = 0;
+    int32_t w = 0, h = 0;
+    zsr_read_pixels(r, nullptr, 0, &needed, &w, &h);
+    img.bgra.resize(needed);
+    ASSERT_EQ(zsr_read_pixels(r, img.bgra.data(), img.bgra.size(), &needed, &w, &h), ZSR_OK);
+    img.w = w;
+    img.h = h;
+    expectFreqLabels(img, zsr::internalRenderer(r)->currentLayout(), "after recreate-target recovery");
+    EXPECT_EQ(counts.lost, 1);
+    zsr_destroy(r);
+}
+
+// ---- Fix round 1, I2: untrusted strings are bounded ------------------------------------------------------------------
+
+// A 127-byte bookmark name gives a chip of at most 160 DIP (ellipsis-trimmed), still drawn.
+TEST(Text, LongBookmarkNameChipCapped) {
     Scene s;
     ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_BOOKMARKS);
+    const std::string name(127, 'W');
+    ASSERT_EQ(zsr_set_bookmarks_json(s.o.r, ("[{\"name\":\"" + name + "\",\"frequency\":100000000}]").c_str()), ZSR_OK)
+        << zsr_last_error();
     s.frame();
-    s.o.impl()->debugFailNext(zsr::gpu::Renderer::FailPoint::TextEndDraw, D2DERR_RECREATE_TARGET);
-    EXPECT_EQ(zsr_render_frame(s.o.r, s.now()), ZSR_ERR_DEVICE_LOST);
-    ASSERT_EQ(zsr_recover(s.o.r), ZSR_OK) << zsr_last_error();
-    feedSceneA(s.ring, 120, 4096, 100e6, 120);
-    s.o.drain(s.now());
-    expectFreqLabels(s.frame(), s.o.layout(), "after recreate-target recovery");
+    const std::vector<zsr::Rect> chips = s.o.impl()->placedRects().bookmarkChips;
+    ASSERT_EQ(chips.size(), 1u);
+    EXPECT_GT(chips[0].w, 40.0f) << "the chip is not drawn";
+    EXPECT_LE(chips[0].w, 160.0f);
+}
+
+// A long label makes the VFO chip at most 160 DIP too.
+TEST(Text, LongVfoLabelChipCapped) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    ASSERT_EQ(zsr_set_vfos_json(s.o.r, R"([{"name":"Radio","offsetHz":0,"bandwidthHz":200000,"selected":true}])"),
+              ZSR_OK);
+    ASSERT_EQ(zsr_set_vfo_label(s.o.r, "Radio", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"), ZSR_OK);
+    s.frame();
+    const zsr::Rect chip = s.o.impl()->placedRects().vfoChip;
+    EXPECT_GT(chip.w, 40.0f);
+    EXPECT_LE(chip.w, 160.0f);
+}
+
+// A 512-byte hint without spaces breaks inside words; the card stays inside the target.
+TEST(Text, LongHintCardInsideTarget) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_BAND_STRIP);
+    const std::string hint(512, 'M');
+    const std::string title(127, 'W');
+    ASSERT_EQ(zsr_set_band_plan_json(s.o.r, ("{\"bands\":[{\"name\":\"" + title + "\",\"start\":99000000,"
+                                             "\"end\":101000000,\"hint\":\"" + hint + "\"}]}")
+                                                .c_str()),
+              ZSR_OK)
+        << zsr_last_error();
+    const zsr::Layout lay = s.o.layout();
+    ASSERT_EQ(pointer(s.o.r, ZSR_PTR_MOVE, 600.0f, lay.bandStrip.y + lay.bandStrip.h / 2), ZSR_OK);
+    s.frame();
+    const zsr::PlacedRects pr = s.o.impl()->placedRects();
+    EXPECT_GT(pr.hoverCard.w, 60.0f);
+    EXPECT_LE(pr.hoverCard.w, 260.0f);
+    EXPECT_TRUE(inside(pr.hoverCard, zsr::Rect{0, 0, kW, kH}))
+        << pr.hoverCard.x << "," << pr.hoverCard.y << " " << pr.hoverCard.w << "x" << pr.hoverCard.h;
+    EXPECT_TRUE(inside(pr.tuneButton, pr.hoverCard));
+}
+
+// Control characters are spaces: a name with \n stays one line (the chip is as tall as a normal one).
+TEST(Text, ControlCharactersStayOneLine) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_BOOKMARKS);
+    ASSERT_EQ(zsr_set_bookmarks_json(s.o.r, R"([{"name":"Alpha","frequency":99500000},
+        {"name":"Two\nLines\r\tx","frequency":100500000}])"),
+              ZSR_OK)
+        << zsr_last_error();
+    s.frame();
+    const std::vector<zsr::Rect> chips = s.o.impl()->placedRects().bookmarkChips;
+    ASSERT_EQ(chips.size(), 2u);
+    ASSERT_GT(chips[0].h, 0.0f);
+    ASSERT_GT(chips[1].h, 0.0f);
+    EXPECT_FLOAT_EQ(chips[1].h, chips[0].h);
+}
+
+// ---- Light theme ------------------------------------------------------------------------------------------------------
+
+// dB labels are #1F2937 on the light spectrum; the readout card is light (white at 0.85) over the waterfall.
+TEST(Text, LightThemeLabelAndCardColours) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    setDisplay(s.o.r, [](zsr_display_settings& d) {
+        d.theme = ZSR_THEME_LIGHT;
+        d.features = ZSR_FEAT_CROSSHAIR;
+    });
+    const zsr::Layout lay = s.o.layout();
+    const float cx = 200.5f, cy = lay.waterfall.y + 40.5f;
+    ASSERT_EQ(pointer(s.o.r, ZSR_PTR_MOVE, cx, cy), ZSR_OK);
+    s.frame();
+    const Image img = s.frame();
+    // The darkest pixel of the dB labels (left 40 px of the spectrum) is the light-theme text colour.
+    int best = 1 << 30, br = 0, bg = 0, bb = 0;
+    for (int y = static_cast<int>(lay.spectrum.y); y < static_cast<int>(lay.spectrum.bottom()); ++y)
+        for (int x = 0; x < 40; ++x) {
+            const uint8_t* p = &img.bgra[(static_cast<size_t>(y) * img.w + x) * 4];
+            const int sum = p[0] + p[1] + p[2];
+            if (sum < best) {
+                best = sum;
+                br = p[2];
+                bg = p[1];
+                bb = p[0];
+            }
+        }
+    EXPECT_NEAR(br, 0x1F, 24);
+    EXPECT_NEAR(bg, 0x29, 24);
+    EXPECT_NEAR(bb, 0x37, 24);
+    // Card padding (no text): white at alpha 0.85 over the dark waterfall -> every channel >= 0.85 * 255.
+    const uint8_t* p = &img.bgra[(static_cast<size_t>(cy + 12 + 2) * img.w + static_cast<int>(cx + 12 + 10)) * 4];
+    EXPECT_GE(p[0], 210);
+    EXPECT_GE(p[1], 210);
+    EXPECT_GE(p[2], 210);
 }

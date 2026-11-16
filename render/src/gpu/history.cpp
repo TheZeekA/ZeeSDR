@@ -374,11 +374,14 @@ bool History::rowAt(uint32_t ageRows, RowInfo& out) const {
     return true;
 }
 
-bool History::requestTexel(ID3D11DeviceContext* ctx, const TexelKey& key) {
-    if (!ctx || texelPending_ || levels_.empty() || key.row >= rows_ || key.column >= width_) return false;
+bool History::requestTexels(ID3D11DeviceContext* ctx, const TexelKey& key) {
+    if (!ctx || texelPending_ || key.level >= levels_.size() || key.row >= rows_ || key.count == 0 ||
+        key.count > kMaxReadTexels || key.first >= levelWidth(static_cast<int>(key.level)) ||
+        key.count > levelWidth(static_cast<int>(key.level)) - key.first)
+        return false;
     if (!texelStaging_) {
         D3D11_TEXTURE2D_DESC d{};
-        d.Width = 1;
+        d.Width = kMaxReadTexels;
         d.Height = 1;
         d.MipLevels = 1;
         d.ArraySize = 1;
@@ -388,24 +391,24 @@ bool History::requestTexel(ID3D11DeviceContext* ctx, const TexelKey& key) {
         d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         if (FAILED(dev_->CreateTexture2D(&d, nullptr, &texelStaging_))) return false;
     }
-    const D3D11_BOX box{key.column, key.row, 0, key.column + 1, key.row + 1, 1};
-    ctx->CopySubresourceRegion(texelStaging_.Get(), 0, 0, 0, 0, levels_[0].tex.Get(), 0, &box);
+    const D3D11_BOX box{key.first, key.row, 0, key.first + key.count, key.row + 1, 1};
+    ctx->CopySubresourceRegion(texelStaging_.Get(), 0, 0, 0, 0, levels_[key.level].tex.Get(), 0, &box);
     texelKey_ = key;
     texelPending_ = true;
     return true;
 }
 
-bool History::pollTexel(ID3D11DeviceContext* ctx, TexelKey& key, float& db) {
+bool History::pollTexels(ID3D11DeviceContext* ctx, TexelKey& key, float (&db)[kMaxReadTexels]) {
     if (!ctx || !texelPending_ || !texelStaging_) return false;
     D3D11_MAPPED_SUBRESOURCE m{};
     // DXGI_ERROR_WAS_STILL_DRAWING: not done yet, try again next frame (never stall the render thread).
     if (FAILED(ctx->Map(texelStaging_.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) return false;
-    uint16_t h = 0;
-    std::memcpy(&h, m.pData, sizeof h);
+    uint16_t h[kMaxReadTexels] = {};
+    std::memcpy(h, m.pData, sizeof h);
     ctx->Unmap(texelStaging_.Get(), 0);
     texelPending_ = false;
     key = texelKey_;
-    db = halfToFloat(h);
+    for (uint32_t i = 0; i < kMaxReadTexels; ++i) db[i] = halfToFloat(h[i]);
     return true;
 }
 
