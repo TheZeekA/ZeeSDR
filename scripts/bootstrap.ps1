@@ -64,15 +64,22 @@ $env:VCPKG_ROOT = $VcpkgRoot
 
 # Versions
 Write-Host '--- versions ---'
-cmake --version | Select-Object -First 1
+# Capture each tool's output and check its exit code before piping: Select-Object -First stops the pipeline early,
+# which can leave $LASTEXITCODE unset or stale.
+$out = @(cmake --version)
 if ($LASTEXITCODE -ne 0) { Fail 'cmake --version failed' }
-Write-Host ("ninja " + (ninja --version))
+Write-Host $out[0]
+$out = @(ninja --version)
 if ($LASTEXITCODE -ne 0) { Fail 'ninja --version failed' }
+Write-Host ("ninja " + $out[0])
 $cl = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe" | Select-Object -Last 1
 if (-not $cl) { Fail "cl.exe not found under $vs" }
-Write-Host ("cl " + (& cmd /c "`"$($cl.FullName)`" 2>&1" | Select-Object -First 1))
-Write-Host ("dotnet " + (dotnet --version))
+$out = @(& cmd /c "`"$($cl.FullName)`" 2>&1")  # cl without arguments prints its banner and exits non-zero
+Write-Host ("cl " + $out[0])
+$out = @(dotnet --version)
 if ($LASTEXITCODE -ne 0) { Fail 'dotnet --version failed' }
-& "$VcpkgRoot\vcpkg.exe" version | Select-Object -First 1
+Write-Host ("dotnet " + $out[0])
+$out = @(& "$VcpkgRoot\vcpkg.exe" version)
 if ($LASTEXITCODE -ne 0) { Fail 'vcpkg version failed' }
+Write-Host $out[0]
 exit 0

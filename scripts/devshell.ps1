@@ -7,8 +7,9 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 if (-not (Test-Path $vswhere)) { throw 'vswhere.exe not found; run scripts/bootstrap.ps1' }
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'Visual Studio with VC++ tools not found; run scripts/bootstrap.ps1' }
-Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-Enter-VsDevShell -VsInstallPath $vs -DevCmdArguments '-arch=x64' -SkipAutomaticLocation | Out-Null
+# -ErrorAction Stop: a missing module or a failed dev shell must throw, not leave a half-set-up environment.
+Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll" -ErrorAction Stop
+Enter-VsDevShell -VsInstallPath $vs -DevCmdArguments '-arch=x64' -SkipAutomaticLocation -ErrorAction Stop | Out-Null
 
 $root = [Environment]::GetEnvironmentVariable('VCPKG_ROOT', 'User')
 if (-not $root) { $root = 'C:\dev\vcpkg' }

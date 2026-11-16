@@ -96,7 +96,7 @@ add_test(NAME Install.ConsumerBuilds
 set_tests_properties(Install.ConsumerBuilds PROPERTIES TIMEOUT 900)
 
 # The same consumer sources in-tree against zeesdr::abi (what the Phase 1b render/ target does): they compile with
-# only the two ABI headers on the include path and link the import library alone.
+# only the two ABI headers on the include path (zeesdr_core is linked link-only: no usage requirements).
 add_executable(zeesdr_abi_intree_c install_consumer/main.c)
 set_target_properties(zeesdr_abi_intree_c PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_link_libraries(zeesdr_abi_intree_c PRIVATE zeesdr::abi)
@@ -105,3 +105,9 @@ target_link_libraries(zeesdr_abi_intree_cxx PRIVATE zeesdr::abi)
 add_test(NAME Abi.InTreeConsumerC COMMAND zeesdr_abi_intree_c)
 add_test(NAME Abi.InTreeConsumerCxx COMMAND zeesdr_abi_intree_cxx)
 set_tests_properties(Abi.InTreeConsumerC Abi.InTreeConsumerCxx PROPERTIES PASS_REGULAR_EXPRESSION "^2\r?\n$" TIMEOUT 30)
+# zeesdr::abi links zeesdr_core link-only, so an in-tree consumer's $<TARGET_RUNTIME_DLLS> lists zeesdr_core.dll and
+# its vcpkg DLLs (what the Phase 1b render/ target copies next to its executable).
+add_test(NAME Abi.InTreeRuntimeDlls
+    COMMAND ${CMAKE_COMMAND} "-DDLLS=$<JOIN:$<TARGET_RUNTIME_DLLS:zeesdr_abi_intree_c>,|>"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/install_consumer/check_runtime_dlls.cmake)
+set_tests_properties(Abi.InTreeRuntimeDlls PROPERTIES TIMEOUT 30)
