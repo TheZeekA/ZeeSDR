@@ -15,6 +15,10 @@
 #include <thread>
 #include <vector>
 #include <zeesdr/log_sink.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 namespace fs = std::filesystem;
 using nlohmann::json;
@@ -368,6 +372,53 @@ TEST(ConfigManagerLoad, CorruptFileIsBackedUpNewestThreeKept) {
         kept.assign(std::istreambuf_iterator<char>(f), {});
     }
     EXPECT_EQ(kept, "{\"fftSize\": 8192, broken");
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// A corrupt config that cannot be renamed (another process holds it without delete sharing) must not be overwritten
+// with the defaults: the manager runs on the defaults in memory and refuses every save for this session.
+TEST(ConfigManagerLoad, CorruptFileThatCannotBeRenamedIsNotOverwritten) {
+    const fs::path dir = tempDir("norename");
+    const std::string broken = "{\"fftSize\": 8192, broken";
+    { std::ofstream(dir / "config.json", std::ios::binary) << broken; }
+    HANDLE h = CreateFileW((dir / "config.json").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);  // no FILE_SHARE_DELETE: rename fails, reading works
+    ASSERT_NE(h, INVALID_HANDLE_VALUE);
+    ConfigManager cm;
+    cm.setPath(u8(dir / "config.json"));
+    cm.load(json{{"fftSize", 65536}});
+    CloseHandle(h);
+    EXPECT_EQ(cm.conf["fftSize"], 65536);
+    EXPECT_TRUE(corruptBackups(dir).empty());
+    cm.save();  // the handle is gone, but this session must still not overwrite the user's file
+    std::string kept;
+    {
+        std::ifstream f(dir / "config.json", std::ios::binary);
+        kept.assign(std::istreambuf_iterator<char>(f), {});
+    }
+    EXPECT_EQ(kept, broken);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// Only "<name>.corrupt-YYYYMMDD-HHMMSS" files are pruned; a user's own "config.json.corrupt-keep" is never deleted.
+TEST(ConfigManagerLoad, OnlyStampedBackupsArePruned) {
+    const fs::path dir = tempDir("prune");
+    for (const char* old : {"config.json.corrupt-20200101-000000", "config.json.corrupt-20200102-000000",
+                            "config.json.corrupt-20200103-000000", "config.json.corrupt-keep",
+                            "config.json.corrupt-2020010-0000000", "config.json.corrupt-20200101-00000x"}) {
+        std::ofstream(dir / old) << "old";
+    }
+    { std::ofstream(dir / "config.json", std::ios::binary) << "not json"; }
+    ConfigManager cm;
+    cm.setPath(u8(dir / "config.json"));
+    cm.load(json{{"fftSize", 65536}});
+    EXPECT_FALSE(fs::exists(dir / "config.json.corrupt-20200101-000000"));
+    EXPECT_TRUE(fs::exists(dir / "config.json.corrupt-20200102-000000"));
+    EXPECT_TRUE(fs::exists(dir / "config.json.corrupt-keep"));
+    EXPECT_TRUE(fs::exists(dir / "config.json.corrupt-2020010-0000000"));
+    EXPECT_TRUE(fs::exists(dir / "config.json.corrupt-20200101-00000x"));
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

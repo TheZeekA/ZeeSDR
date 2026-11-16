@@ -27,6 +27,7 @@
 // read-only disk does not flood the log. Accessed under the manager's mutex.
 #include <chrono>
 #include <map>
+#include <set>
 #include <vector>
 namespace {
 struct SaveRetry {
@@ -35,6 +36,7 @@ struct SaveRetry {
 };
 std::mutex retryMtx;
 std::map<const ConfigManager*, SaveRetry> retryState;
+std::set<const ConfigManager*> savesBlocked;  // a corrupt config that could not be renamed: never overwrite it
 std::vector<long long> saveAttemptMs;  // test seam: steady-clock ms of every save attempt (capped)
 long long nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 }  // namespace
@@ -74,10 +76,23 @@ static bool zsdrNestingTooDeep(const std::string& text) {
 }
 
 // ZeeSDR: renames a corrupt config to "<file>.corrupt-<YYYYMMDD-HHMMSS>" (local time) and deletes all but the newest
-// three such backups. Returns the backup path (UTF-8), or "" when the rename failed. Never throws.
+// three such backups. Returns the backup path (UTF-8), or "" when the rename failed (the corrupt file is then still
+// in place). Only names whose suffix is exactly a YYYYMMDD-HHMMSS stamp are pruned (a user's "config.json.corrupt-keep"
+// is never deleted); a failed prune is logged and does not affect the result. Never throws.
+static bool zsdrIsBackupStamp(const std::u8string& s) {
+    if (s.size() != 15 || s[8] != u8'-') { return false; }
+    for (size_t i = 0; i < s.size(); i++) {
+        if (i != 8 && (s[i] < u8'0' || s[i] > u8'9')) { return false; }
+    }
+    return true;
+}
+
 static std::string zsdrBackupCorrupt(const std::string& utf8Path) {
+    std::filesystem::path backup;
+    std::u8string prefix;
+    std::filesystem::path file;
     try {
-        const std::filesystem::path file = zsdrPath(utf8Path);
+        file = zsdrPath(utf8Path);
         const std::time_t now = std::time(nullptr);
         std::tm tm{};
 #ifdef _WIN32
@@ -87,26 +102,34 @@ static std::string zsdrBackupCorrupt(const std::string& utf8Path) {
 #endif
         char stamp[32];
         std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-        const std::u8string prefix = file.filename().u8string() + u8".corrupt-";
-        std::filesystem::path backup = file;
+        prefix = file.filename().u8string() + u8".corrupt-";
+        backup = file;
         backup.replace_filename(std::filesystem::path(prefix + std::u8string(stamp, stamp + std::strlen(stamp))));
         std::filesystem::rename(file, backup);  // replaces a backup made in the same second
-
+    }
+    catch (const std::exception& e) {
+        flog::error("Could not rename the corrupt config '{}' to keep it: {}", utf8Path, e.what());
+        return "";
+    }
+    try {
         std::vector<std::filesystem::path> backups;
         for (const auto& e : std::filesystem::directory_iterator(file.parent_path())) {
-            if (e.path().filename().u8string().rfind(prefix, 0) == 0) { backups.push_back(e.path()); }
+            const std::u8string name = e.path().filename().u8string();
+            if (name.size() > prefix.size() && name.compare(0, prefix.size(), prefix) == 0 &&
+                zsdrIsBackupStamp(name.substr(prefix.size()))) {
+                backups.push_back(e.path());
+            }
         }
         std::sort(backups.begin(), backups.end());  // the stamp sorts by time
         for (size_t i = 0; i + 3 < backups.size(); i++) {
             std::error_code ec;
             std::filesystem::remove(backups[i], ec);
         }
-        return zsdrUtf8(backup);
     }
     catch (const std::exception& e) {
-        flog::error("Could not keep a backup of the corrupt config '{}': {}", utf8Path, e.what());
-        return "";
+        flog::warn("Could not remove old backups of the corrupt config '{}': {}", utf8Path, e.what());
     }
+    return zsdrUtf8(backup);
 }
 
 ConfigManager::ConfigManager() {
@@ -117,6 +140,7 @@ ConfigManager::~ConfigManager() {
     // ZeeSDR: drop this manager's save-retry state (file-local map keyed by the manager's address)
     std::lock_guard<std::mutex> lk(retryMtx);
     retryState.erase(this);
+    savesBlocked.erase(this);
 }
 
 void ConfigManager::setPath(std::string file) {
@@ -153,6 +177,10 @@ void ConfigManager::load(json def, bool lock) {
     // An unparseable or over-deep file is renamed to "<name>.corrupt-<YYYYMMDD-HHMMSS>" (newest 3 kept), then the
     // defaults are loaded and saved.
     std::string failure;
+    {
+        std::lock_guard<std::mutex> rl(retryMtx);
+        savesBlocked.erase(this);  // a new load decides again
+    }
     try {
         std::ifstream file(zsdrPath(path), std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -170,9 +198,19 @@ void ConfigManager::load(json def, bool lock) {
     }
     if (!failure.empty()) {
         const std::string backup = zsdrBackupCorrupt(path);
-        flog::warn("Config file '{}' is corrupt ({}), resetting it to defaults{}", path, failure,
-                   backup.empty() ? std::string(" (could not keep a backup)") : ("; the bad file was kept as '" + backup + "'"));
         conf = def;
+        if (backup.empty()) {
+            // ZeeSDR: the bad file could not be moved aside: run on the defaults in memory and never overwrite it in
+            // this session (save() refuses for this manager), so the user's file is not lost
+            {
+                std::lock_guard<std::mutex> rl(retryMtx);
+                savesBlocked.insert(this);
+            }
+            flog::warn("Config file '{}' is corrupt ({}) and could not be renamed; using defaults for this session "
+                       "without saving, the file is left as it is", path, failure);
+            return;
+        }
+        flog::warn("Config file '{}' is corrupt ({}), resetting it to defaults; the bad file was kept as '{}'", path, failure, backup);
         save(false);
     }
 }
@@ -184,13 +222,18 @@ void ConfigManager::save(bool lock) {
     std::unique_lock<std::mutex> lk(mtx, std::defer_lock);
     if (lock) { lk.lock(); }
     std::filesystem::path tmp;
+    bool blocked;
     {
         std::lock_guard<std::mutex> rl(retryMtx);
         if (saveAttemptMs.size() < 1000) { saveAttemptMs.push_back(nowMs()); }
+        blocked = savesBlocked.count(this) != 0;
     }
     std::string failure;
     if (path.empty()) {
         failure = "no valid path";
+    }
+    else if (blocked) {
+        failure = "the corrupt file could not be moved aside, so it is not overwritten in this session";
     }
     else
     try {

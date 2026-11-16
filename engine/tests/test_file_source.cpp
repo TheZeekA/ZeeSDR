@@ -399,15 +399,17 @@ TEST(FileSource, RadioVfoMeterTelemetry) {
     EXPECT_FALSE(snap.contains("snrDb")) << snap.dump();
 }
 
-// A stored network (UNC) path is not opened at start-up (Windows would connect to the host and offer the user's
-// credentials); the file source opens it on the first Start instead. Only network paths are deferred.
-TEST(FileSource, NetworkPathsAreRecognised) {
-    for (const char* p : {"\\\\host\\share\\x.wav", "//host/share/x.wav", "\\/host/x.wav", "\\\\?\\UNC\\host\\share\\x.wav",
-                          "//?/UNC/host/x.wav", "\\\\.\\pipe\\x", "\\\\?\\Volume{0}\\x.wav", "\\\\", "\\\\?\\"}) {
-        EXPECT_TRUE(zeesdr::isNetworkPath(p)) << p;
+// At start-up the file source opens only a local drive path from its config (allowlist); every other spelling (UNC,
+// NT/device namespaces, relative) could reach another machine and is opened by the first Start instead.
+TEST(FileSource, OnlyLocalDrivePathsOpenAtStartup) {
+    for (const char* p : {"C:\\rec\\x.wav", "C:/rec/x.wav", "z:\\x.wav", "\\\\?\\C:\\rec\\x.wav", "//?/c:/rec/x.wav"}) {
+        EXPECT_TRUE(zeesdr::isLocalDrivePath(p)) << p;
     }
-    for (const char* p : {"", "C:\\rec\\x.wav", "C:/rec/x.wav", "x.wav", "\\rec\\x.wav", "/rec/x.wav", "\\\\?\\C:\\rec\\x.wav",
-                          "//?/c:/rec/x.wav", "\\\\.\\D:\\x.wav"}) {
-        EXPECT_FALSE(zeesdr::isNetworkPath(p)) << p;
+    for (const char* p : {"", "x.wav", "rec\\x.wav", "..\\x.wav", "\\rec\\x.wav", "/rec/x.wav", "C:x.wav", "C:",
+                          "\\\\host\\share\\x.wav", "//host/share", "//host/share/x.wav", "\\/host/x.wav",
+                          "\\??\\UNC\\host\\share\\x.wav", "\\??\\C:\\x.wav", "\\\\?\\UNC\\host\\share\\x.wav",
+                          "//?/UNC/host/x.wav", "\\\\.\\UNC\\host\\share\\x.wav", "\\\\.\\D:\\x.wav", "\\\\.\\pipe\\x",
+                          "\\\\?\\Volume{0}\\x.wav", "\\\\?\\GLOBALROOT\\Device\\Mup\\host\\x.wav", "\\\\", "\\\\?\\"}) {
+        EXPECT_FALSE(zeesdr::isLocalDrivePath(p)) << p;
     }
 }

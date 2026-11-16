@@ -22,8 +22,8 @@ Tests: 315/316 Debug, `RtlSdrSource.LiveReceives` skipped without hardware. CI (
   hardware-first default source; refused config instances reported. Final fix wave: a config nested deeper than 64
   levels is treated as corrupt (it crashed the engine on every start), corrupt files are kept as
   `<name>.corrupt-<YYYYMMDD-HHMMSS>` (newest 3), config `"modules"` entries must be bare file names in the modules
-  directory, frequencies above 1e12 Hz are rejected, and a network (UNC) recording path from the config is opened only
-  by the first Start.
+  directory, frequencies above 1e12 Hz are rejected, and a recording path from the config that is not a local drive path (UNC, device namespaces, relative) is opened only
+  by the first Start (retried on each Start while it fails).
 - **RTL-SDR**: device-lost reporting, availability for the start-up pick, overload telemetry, start/stop race fixes,
   gain kept while the dongle is absent, single-dongle fallback.
 - **Upstream lost-wakeup fixes** in `dsp/buffer/ring_buffer.h` and `dsp/buffer/frame_buffer.h` (the only edits under
@@ -89,7 +89,7 @@ From the build ledger (local, not committed):
 - Ruling: no UAC/installs during bootstrap verify — verify in already-installed state.
 - Ruling: exit criterion 'dsp unchanged' amended to allow the two documented lost-wakeup fixes.
 - Ruling: fix wave scope in final-fix-wave.md — all Important + security minors (B-M2 module path, B-M3 UNC at startup) + clamp consistency + header P/Invoke contract + handoff; remaining minors 'can wait' recorded in handoff — cost if wrong: deferred minors resurface in 1b/1c.
-- Ruling-by-fixer (final fix wave): the stored UNC recording opens on the first **Start**, not on select — the engine selects the saved source automatically at start-up, so opening on select would still connect at start-up — cost if wrong: the File source shows the default rate/centre until Start (a 1b/1c UI may want to say "opens on Start").
+- Ruling-by-fixer (final fix wave): a stored recording path that is not a local drive path (allowlist) opens on the first **Start**, not on select — the engine selects the saved source automatically at start-up, so opening on select would still connect at start-up — cost if wrong: the File source shows the default rate/centre until Start (a 1b/1c UI may want to say "opens on Start").
 - Ruling-by-fixer (final fix wave): "modules" entries containing ".." anywhere (also `a..dll`) are refused, as the item asked — cost: a module file literally named with ".." cannot be listed.
 
 Pre-flight rulings P1–P17 (from the pre-flight conflict scan; P13 rejected above, the rest accepted — cost if wrong: small rework each):
