@@ -86,6 +86,112 @@ ZSR_API uint32_t zsr_abi_version(void);
 /* The calling thread's last error message ("" after a successful call). Never NULL. */
 ZSR_API const char* zsr_last_error(void);
 
+/* ---- Lifecycle ------------------------------------------------------------------------------------------------ */
+
+typedef struct zsr_renderer zsr_renderer; /* opaque */
+struct zse_fft_ring;                      /* engine/zeesdr/fft/fft_ring.h */
+
+typedef enum { ZSR_TARGET_HWND = 1, ZSR_TARGET_SWAPCHAIN_PANEL = 2, ZSR_TARGET_OFFSCREEN = 3 } zsr_target_kind;
+
+#define ZSR_ADAPTER_DEFAULT (-1)    /* the system's default hardware adapter */
+#define ZSR_ADAPTER_WARP (-2)       /* the WARP software rasteriser */
+#define ZSR_CREATE_DEBUG_LAYER 0x1u /* D3D11 debug layer; zsr_create fails with ZSR_ERR_DEVICE if it isn't installed */
+
+typedef enum {
+    ZSR_REQ_VIEW = 1,
+    ZSR_REQ_TUNE = 2,
+    ZSR_REQ_VFO_OFFSET = 3,
+    ZSR_REQ_VFO_BANDWIDTH = 4,
+    ZSR_REQ_SPLIT = 5,
+    ZSR_REQ_CURSOR = 6,
+    ZSR_REQ_DEVICE_LOST = 7
+} zsr_request_kind;
+
+typedef enum {
+    ZSR_CURSOR_ARROW = 0,
+    ZSR_CURSOR_CROSS,
+    ZSR_CURSOR_SIZE_WE,
+    ZSR_CURSOR_SIZE_NS,
+    ZSR_CURSOR_HAND,
+    ZSR_CURSOR_GRAB
+} zsr_cursor;
+
+typedef struct zsr_request {
+    uint32_t struct_size;
+    int32_t kind; /* zsr_request_kind */
+    double a, b;  /* VIEW a=offsetHz b=spanHz (as zse_set_view) | TUNE a=absolute Hz (zse_tune_vfo(vfo, a)) |
+                     VFO_OFFSET a=reference-point offsetHz (zse_vfo_set_offset) | VFO_BANDWIDTH a=bandwidthHz,
+                     b=offsetHz (also call zse_vfo_set_offset when b differs from the VFO's offsetHz) |
+                     SPLIT a=spectrum fraction | CURSOR a=zsr_cursor | DEVICE_LOST (none) */
+    char vfo[128]; /* UTF-8 VFO name for TUNE/VFO_*; "" in TUNE = retune the centre. Names are at most 127 bytes;
+                      a VFO whose name had to be truncated is drawn but never sends requests */
+} zsr_request;     /* valid only during the callback: copy it */
+
+/* See "Callback" above. ZSR_REQ_DEVICE_LOST is sent once per loss; the host then calls zsr_recover on the creating
+ * thread (for panel targets the UI thread). */
+typedef void (*zsr_callback)(const zsr_request* req, void* user);
+
+typedef struct zsr_create_desc {
+    uint32_t struct_size;
+    int32_t target_kind;         /* zsr_target_kind */
+    void* target;                /* HWND | ISwapChainPanelNative* or any IUnknown* of the panel (QI'd) | NULL offscreen */
+    int32_t width_px, height_px; /* physical pixels; offscreen >= 1, otherwise >= 0 (0 pauses rendering) */
+    float dpi_scale;             /* finite and > 0; 1.0 = 96 DPI */
+    int32_t adapter;             /* ZSR_ADAPTER_DEFAULT, ZSR_ADAPTER_WARP or a DXGI adapter index */
+    uint32_t flags;              /* ZSR_CREATE_* */
+    zsr_callback callback;       /* may be NULL */
+    void* user;
+} zsr_create_desc;
+
+ZSR_API zsr_status zsr_create(const zsr_create_desc* desc, zsr_renderer** out);
+/* NULL is ok. Stops the render thread, waits for an in-flight callback and releases everything. From inside the
+ * callback it only logs and returns. */
+ZSR_API void zsr_destroy(zsr_renderer* r);
+/* Physical pixels. 0 x 0 (minimised) pauses rendering; sizes are clamped to 16384. Waits up to 100 ms for the
+ * first present at the new size (HWND/panel). ZSR_ERR_STATE from inside the callback. */
+ZSR_API zsr_status zsr_resize(zsr_renderer* r, int32_t width_px, int32_t height_px, float dpi_scale);
+/* visible 0 pauses rendering until visible is non-zero again. */
+ZSR_API zsr_status zsr_set_visible(zsr_renderer* r, int32_t visible);
+/* After ZSR_REQ_DEVICE_LOST: recreates the device, the target and every GPU resource on the calling thread, then
+ * resumes rendering. ZSR_OK and no effect when the device isn't lost. ZSR_ERR_STATE from inside the callback. */
+ZSR_API zsr_status zsr_recover(zsr_renderer* r);
+/* Offscreen only (ZSR_ERR_STATE otherwise): renders one frame at now_ns (the QPC-based ns clock of the FFT ring
+ * timestamps). ZSR_ERR_DEVICE_LOST after a device loss until zsr_recover. */
+ZSR_API zsr_status zsr_render_frame(zsr_renderer* r, int64_t now_ns);
+/* Offscreen only: copies the last rendered frame, top-down BGRA8, rows of width*4 bytes. *needed (if not NULL)
+ * receives width*height*4; ZSR_ERR_BUFFER_TOO_SMALL if bgra is NULL or cap is smaller. ZSR_ERR_STATE before the
+ * first zsr_render_frame. width and height may be NULL. */
+ZSR_API zsr_status zsr_read_pixels(zsr_renderer* r, uint8_t* bgra, size_t cap, size_t* needed, int32_t* width,
+                                   int32_t* height);
+
+/* ---- Engine state -------------------------------------------------------------------------------------------- */
+
+/* NULL detaches. The header is validated (ZSR_ERR_INVALID_ARG on a bad magic, version or size). The ring must stay
+ * mapped while attached (the engine leaks retired rings deliberately). */
+ZSR_API zsr_status zsr_attach_ring(zsr_renderer* r, const struct zse_fft_ring* ring);
+/* hz finite. locked != 0 means the centre is locked (as zse_set_center_frequency). */
+ZSR_API zsr_status zsr_set_center_frequency(zsr_renderer* r, double hz, int32_t locked);
+/* The effective sample rate (= the band span), finite and > 0. */
+ZSR_API zsr_status zsr_set_sample_rate(zsr_renderer* r, double effective_hz);
+/* As zse_set_view: offset of the window centre from the centre frequency, and the span. Both finite and span > 0
+ * (ZSR_ERR_INVALID_ARG otherwise); the renderer clamps to the band. animate != 0 springs to the new view. */
+ZSR_API zsr_status zsr_set_view(zsr_renderer* r, double offset_hz, double span_hz, int32_t animate);
+
+/* ---- Statistics ---------------------------------------------------------------------------------------------- */
+
+typedef struct zsr_stats {
+    uint32_t struct_size;
+    int32_t adapter_is_warp;
+    uint64_t frames_rendered, fft_frames_ingested, fft_frames_dropped;
+    float gpu_ms_last, gpu_ms_p50, gpu_ms_p95, gpu_ms_p99; /* last 240 frames; -1 until available */
+    float frame_interval_ms_p50, frame_interval_ms_p99, render_thread_cpu_pct, refresh_hz; /* -1 if unavailable */
+    int64_t present_count_delta, present_refresh_count_delta; /* DXGI frame statistics over the last 10 s; -1 if
+                                                                 unavailable */
+    uint32_t history_width, history_rows;
+} zsr_stats;
+/* out->struct_size must be at least the v1 size; only the v1 fields are written. */
+ZSR_API zsr_status zsr_get_stats(zsr_renderer* r, zsr_stats* out);
+
 #ifdef __cplusplus
 }
 #endif

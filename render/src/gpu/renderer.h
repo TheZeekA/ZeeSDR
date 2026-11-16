@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// gpu::Renderer: owns the device, the target, the render thread (none offscreen), the pending-state latch, the FFT
+// ring reader and the host callback. Every zsr_* function maps to one public method (src/abi/render_abi.cpp).
+#pragma once
+#include <windows.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "core/layout.h"
+#include "core/ring_reader.h"
+#include "core/view.h"
+#include "gpu/device.h"
+#include "gpu/target.h"
+#include "zeesdr_render.h"
+
+namespace zsr::gpu {
+
+struct RenderOptions {
+    bool drawText = true;          // false for goldens (P18)
+    uint32_t defaultFeatures = 0;  // Task 8 sets the default feature set; until then no optional extras are drawn
+};
+
+class Renderer {
+public:
+    // desc is validated by the caller (render_abi.cpp) except for the target itself. On failure returns the status
+    // and sets err; `out` stays empty.
+    static zsr_status create(const zsr_create_desc& desc, std::unique_ptr<Renderer>& out, std::string& err);
+    ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+
+    // Stops the render thread (waits up to kThreadStopTimeoutMs, including an in-flight callback) and disables the
+    // callback. Returns false if the thread didn't stop; the object must then be leaked, not destroyed.
+    bool shutdown();
+    // True while this renderer's callback runs on the calling thread.
+    bool inCallback() const;
+    bool offscreen() const { return kind_ == ZSR_TARGET_OFFSCREEN; }
+
+    zsr_status resize(int32_t w, int32_t h, float scale, std::string& err);
+    zsr_status setVisible(bool visible);
+    zsr_status recover(std::string& err);
+    zsr_status renderFrame(int64_t nowNs, std::string& err);
+    zsr_status readPixels(uint8_t* bgra, size_t cap, size_t* needed, int32_t* w, int32_t* h, std::string& err);
+    zsr_status attachRing(const zse_fft_ring* ring, std::string& err);
+    zsr_status setCenterFrequency(double hz, bool locked, std::string& err);
+    zsr_status setSampleRate(double hz, std::string& err);
+    zsr_status setView(double offsetHz, double spanHz, bool animate, std::string& err);
+    void getStats(zsr_stats& out) const;  // writes the v1 fields only (struct_size is left alone)
+
+    // ---- Test seams ----
+    void setOptions(const RenderOptions& o);
+    RenderOptions options() const;
+    // The next render iteration behaves as if Present/ResizeBuffers returned DXGI_ERROR_DEVICE_REMOVED.
+    void debugSimulateDeviceLoss();
+    void setSplit(float split);  // until Task 8's zsr_display_settings
+    Layout currentLayout() const;  // computeLayout for the latched size, split and band strip
+
+private:
+    Renderer() = default;
+
+    // State latched by every setter under stateMutex_ and copied once per iteration by the rendering thread.
+    struct State {
+        int w = 0, h = 0;
+        float scale = 1.0f;
+        bool visible = true;
+        float split = 0.3f;
+        RenderOptions opts;
+        View view{0, 0};
+        bool viewSet = false;
+        double centerHz = 0;
+        bool centerSet = false, centerLocked = false;
+        double sampleRate = 0;
+        bool sampleRateSet = false;
+    };
+    enum class Step { Idle, Presented, Occluded, Lost };
+
+    HRESULT createGpu(std::string& err);  // device + target + views, on the calling thread
+    void releaseGpu();
+    HRESULT createViews();
+    void startThread();
+    void threadMain();
+    void markDirty();  // under stateMutex_; also wakes the render thread
+    // One render iteration on the rendering thread. force: render even when nothing changed (offscreen).
+    Step step(bool force);
+    void draw();
+    void markLost();
+    void deliverRequests();
+
+    // Immutable after create.
+    int32_t kind_ = 0;
+    HWND hwnd_ = nullptr;
+    Microsoft::WRL::ComPtr<IUnknown> panel_;
+    int32_t adapter_ = 0;
+    bool debugLayer_ = false;
+    zsr_callback cb_ = nullptr;  // guarded by cbMutex_ (cleared by shutdown)
+    void* user_ = nullptr;
+
+    // Latched state.
+    mutable std::mutex stateMutex_;
+    std::condition_variable presentedCv_;
+    State pending_;
+    bool pendingDirty_ = true;
+    bool ringChanged_ = false;
+    const zse_fft_ring* pendingRing_ = nullptr;
+    bool simulateLoss_ = false;
+    uint64_t resizeSeq_ = 0;           // incremented by every zsr_resize
+    uint64_t presentedResizeSeq_ = 0;  // the resize seq of the last presented frame
+
+    // Rendering thread only (the render thread, or the zsr_render_frame caller offscreen; zsr_recover while the
+    // thread is stopped).
+    State cur_;
+    RingReader reader_;
+    uint64_t appliedResizeSeq_ = 0;
+    bool lossNotified_ = false;
+    std::vector<zsr_request> outbox_;
+    DeviceBundle gpu_;
+    std::unique_ptr<Target> target_;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv_;
+    std::vector<uint8_t> lastFrame_;  // offscreen readback of the last frame
+    int lastW_ = 0, lastH_ = 0;
+    bool haveFrame_ = false;
+
+    std::atomic<bool> deviceLost_{false};
+    std::atomic<bool> warp_{false};
+    std::atomic<uint64_t> framesRendered_{0}, ingested_{0}, dropped_{0};
+
+    std::mutex cbMutex_;
+    std::thread thread_;
+    HANDLE wakeEvent_ = nullptr;  // auto-reset
+    HANDLE stopEvent_ = nullptr;  // manual-reset
+};
+
+}  // namespace zsr::gpu
+
+namespace zsr {
+// Test seam: the renderer behind an ABI handle (defined in render_abi.cpp). nullptr for nullptr.
+gpu::Renderer* internalRenderer(zsr_renderer* r);
+}  // namespace zsr
