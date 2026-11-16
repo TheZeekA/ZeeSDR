@@ -147,7 +147,11 @@ void Interaction::setHostVfos(const std::vector<VfoInfo>& vfos) {
 void Interaction::releasePreview() {
     if (previewOn_) {
         auto it = vfoAnims_.find(previewVfo_);
-        if (it != vfoAnims_.end()) it->second.spring.setTarget(it->second.hostOffset);  // springs back, no jump
+        if (it != vfoAnims_.end()) {
+            // From where the preview shows it (wherever the hidden spring was heading meanwhile), back to the host.
+            it->second.spring.reset(previewOffset_);
+            it->second.spring.setTarget(it->second.hostOffset);
+        }
     }
     previewOn_ = false;
     previewHeld_ = false;
@@ -317,7 +321,16 @@ void Interaction::dragTo(float x, float y) {
             previewOn_ = true;
             previewVfo_ = press_.vfo;
             previewOffset_ = press_.startGeom.offsetHz + dx * press_.hzPerPx;
-            if (band_ > 0) previewOffset_ = std::clamp(previewOffset_, -band_ / 2, band_ / 2);  // stays in the band
+            if (band_ > 0) {
+                // As the engine clamps zse_vfo_set_offset (tuning::clampOffsetIntoBand): the whole passband stays in
+                // the band, so the host's echo equals the value sent.
+                VfoGeom g = press_.startGeom;
+                g.offsetHz = previewOffset_;
+                const double cOff = centerOffsetOf(g);
+                const double bw = std::max(g.bandwidthHz, 0.0);
+                const double limit = bw >= band_ ? 0.0 : (band_ - bw) / 2;
+                previewOffset_ += std::clamp(cOff, -limit, limit) - cOff;
+            }
             previewEdge_ = false;
             previewBw_ = press_.startGeom.bandwidthHz;
             break;
@@ -442,7 +455,7 @@ void Interaction::pointer(const zsr_pointer_event& e, const InputContext& c, std
                     std::hypot(x - press_.downX, y - press_.downY) >= kDragDip * dpiScale_) {
                     press_.dragging = true;
                     if (press_.kind == Press::VfoBody || press_.kind == Press::VfoEdge) {
-                        previewHeld_ = false;  // a new drag takes over the preview (and its sent values)
+                        releasePreview();  // a new drag takes over the preview: a held VFO springs back to the host
                         vfoSentValid_ = false;
                     }
                     lastClickValid_ = false;  // a drag is not a click
@@ -613,8 +626,6 @@ View Interaction::tick(double nowSec, const InputContext& c, std::vector<Request
     if (std::isfinite(nowSec)) now_ = nowSec;
     haveTick_ = true;
     while (!sent_.empty() && now_ - sent_.front().t > kEchoWindowSec) sent_.pop_front();
-    // A host that never answers: the held preview and the splitter override end after kHoldSec of tick time.
-    if (previewHeld_ && now_ - heldSince_ >= kHoldSec) releasePreview();
     if (splitOverride_ && press_.kind != Press::Splitter && now_ - splitSince_ >= kHoldSec) splitOverride_ = false;
 
     const double w = widthPx();
@@ -633,6 +644,9 @@ View Interaction::tick(double nowSec, const InputContext& c, std::vector<Request
     }
     anim_.step(dt);
     for (auto& [name, a] : vfoAnims_) a.spring.step(dt);
+    // A host that never answers: the held preview ends after kHoldSec of tick time. Released after the springs stepped,
+    // so this tick still shows the preview and the spring starts from it on the next one (no snap).
+    if (previewHeld_ && now_ - heldSince_ >= kHoldSec) releasePreview();
 
     const View v = currentView();
     if (localMotion_ && v.spanHz > 0) {
