@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ZeeSDR engine package (installed by engine/zeesdr/CMakeLists.txt, component "engine"). Provides:
+#   zeesdr::core  IMPORTED SHARED: bin/zeesdr_core.dll + lib/zeesdr_core.lib
+#   zeesdr::abi   INTERFACE: include/ (zeesdr/abi/zeesdr_engine.h, zeesdr/fft/fft_ring.h), links zeesdr::core,
+#                 defines ZSE_FFT_RING_NO_CXX (only the C layout and C ABI of fft_ring.h; FftRing is engine-internal)
+# Usage: find_package(ZeeSDREngine CONFIG REQUIRED) + target_link_libraries(x PRIVATE zeesdr::abi).
+# zeesdr_core.dll's runtime DLLs (Volk, FFTW, zstd) are installed next to it in bin/; the MSVC runtime is not.
+@PACKAGE_INIT@
+
+if(NOT TARGET zeesdr::core)
+    add_library(zeesdr::core SHARED IMPORTED)
+    set_target_properties(zeesdr::core PROPERTIES
+        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/bin/zeesdr_core.dll"
+        IMPORTED_IMPLIB "${PACKAGE_PREFIX_DIR}/lib/zeesdr_core.lib")
+endif()
+if(NOT TARGET zeesdr::abi)
+    add_library(zeesdr::abi INTERFACE IMPORTED)
+    set_target_properties(zeesdr::abi PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/include"
+        INTERFACE_COMPILE_DEFINITIONS ZSE_FFT_RING_NO_CXX
+        INTERFACE_LINK_LIBRARIES zeesdr::core)
+endif()
+
+check_required_components(ZeeSDREngine)
