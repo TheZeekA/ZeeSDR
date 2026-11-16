@@ -7,14 +7,14 @@ A modern, native Windows software-defined-radio receiver built on the
 feature, a GPU-rendered waterfall, and an interface that explains itself
 to beginners.
 
-**Status:** the headless engine and its C ABI (Phases 0 and 1a) are done; the renderer and shell come next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
+**Status:** the headless engine (Phase 0) is done and its C ABI (Phase 1a) is complete on its branch, merging after final review; the renderer and shell come next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
 
 ## License
 GPLv3. Built on SDR++ by Alexandre Rouma and contributors.
 
 ## Building
 
-Prerequisites: Windows 10 1809 or later (x64), Windows 11 for development, and administrator rights for the first
+Prerequisites: Windows 10 1809 or later (x64), Windows 11 for development, git, and administrator rights for the first
 `scripts/bootstrap.ps1` run (it installs Visual Studio 2022 Build Tools with the C++ workload and the Windows SDK, CMake,
 Ninja and the .NET 10 SDK with winget, and clones vcpkg). Nothing else is needed; the engine's tests use no hardware.
 
