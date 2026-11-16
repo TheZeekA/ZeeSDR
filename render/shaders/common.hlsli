@@ -27,6 +27,14 @@ float zsrSegmentDistance(float2 p, float2 a, float2 b) {
     return length(p - (a + t * ab));
 }
 
+/* Spectrum accumulators: the block size of the block level, and the marker of a bin that has never been finite. */
+#define kSpectrumBlock 64
+static const float kUnseeded = -1.0e30;
+/* The value a spectrum accumulator is shown as (an unseeded bin is kHistoryMinDb). */
+float zsrDisplayDb(float v) {
+    return max(v, kHistoryMinDb);
+}
+
 /* The spectrum's dB value of a column float4(max, min, mean, peakMax): max for peak reduction (0), mean for average. */
 float zsrColumnValue(float4 c, uint reduction) {
     return reduction == 0 ? c.x : c.z;

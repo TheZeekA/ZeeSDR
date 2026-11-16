@@ -8,7 +8,7 @@
      fill        (ZSR_FEAT_FILL) below the line: the LUT colour of the pixel's own dB level, alpha 0.55 at the line
                  fading to 0.15 at the bottom
      glow        (ZSR_FEAT_GLOW) line colour at alpha 0.35 * exp(-(d / 6 DIP)^2)
-     peak hold   (ZSR_FEAT_PEAK_HOLD) 1 DIP Warm white at alpha 0.5, from the columns' peakMax
+     peak hold   (ZSR_FEAT_PEAK_HOLD) 1 DIP, Warm white at alpha 0.5 (dark) or #475569 at 0.6 (light), from peakMax
      line        1.5 DIP, Signal cyan #22D3EE (dark) or #0E7490 (light), from max (peak) or mean (average)
    d is the distance from the pixel centre to the polyline through the neighbouring columns (x - 1, x, x + 1), whose
    points sit at the column centres. Coverage of a line of half width w is saturate(w + 0.5 - d).

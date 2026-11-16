@@ -410,8 +410,9 @@ void Renderer::draw(int64_t nowNs) {
     vp.MaxDepth = 1.0f;
     ctx->RSSetViewports(1, &vp);
     ctx->ClearRenderTargetView(rtv, kNightRgba);
-    const Layout lay = computeLayout(target_->width(), target_->height(), cur_.scale, cur_.display.split,
-                                    (cur_.display.features & ZSR_FEAT_BAND_STRIP) != 0);
+    // step() computed layout_ from the latched size, which the target has by now (a failed resize returns before
+    // draw): ingest and draw size the spectrum pass from this one layout (M3).
+    const Layout& lay = layout_;
     const double center = displayCenterHz();
     if (history_.width() != 0 && center != history_.center()) history_.setCenter(center);
     float minDb = 0, maxDb = 0;
@@ -430,17 +431,19 @@ void Renderer::drawSpectrum(const Rect& sp, const View& view, double centerHz, f
     if (spectrum_.hasData() && band > 0 && view.spanHz > 0)
         spectrum_.columns(ctx, view, band, spectrum_.bins(), sp);
     // Grid lines (R26): frequency ticks at >= 90 DIP, dB ticks of the P22 range at >= 30 DIP, as target pixels.
-    std::vector<float> gridX, gridY;
+    // Member vectors keep their capacity across frames (M6).
+    gridX_.clear();
+    gridY_.clear();
     if (band > 0 && view.spanHz > 0) {
         const double low = centerHz + view.offsetHz - view.spanHz / 2;
         for (const Tick& t : frequencyTicks(low, low + view.spanHz, sp.w, 90.0 * cur_.scale))
-            gridX.push_back(static_cast<float>(sp.x + (t.value - low) / view.spanHz * sp.w));
+            gridX_.push_back(static_cast<float>(sp.x + (t.value - low) / view.spanHz * sp.w));
     }
     const DbRange r = spectrumRange(minDb, maxDb);
     for (const Tick& t : dbTicks(r.lo, r.hi, sp.h, 30.0 * cur_.scale))
-        gridY.push_back(static_cast<float>(sp.y + (r.hi - t.value) / (r.hi - r.lo) * sp.h));
+        gridY_.push_back(static_cast<float>(sp.y + (r.hi - t.value) / (r.hi - r.lo) * sp.h));
     spectrum_.draw(ctx, sp, minDb, maxDb, cur_.display.features, cur_.display.reduction, cur_.display.theme,
-                   lut_.Get(), cur_.scale, gridX, gridY);
+                   lut_.Get(), cur_.scale, gridX_, gridY_);
 }
 
 void Renderer::ingestFrame(const FrameView& f) {

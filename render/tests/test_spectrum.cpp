@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 #include "gpu/renderer.h"
@@ -291,7 +292,7 @@ TEST(Spectrum, GoldenLightTheme) {
     ASSERT_NE(s.o.r, nullptr);
     setDisplay(s.o.r, [](zsr_display_settings& d) {
         d.theme = ZSR_THEME_LIGHT;
-        d.features = ZSR_FEAT_GLOW | ZSR_FEAT_FILL;
+        d.features = ZSR_FEAT_GLOW | ZSR_FEAT_FILL | ZSR_FEAT_PEAK_HOLD;  // fix round 1: the light peak-hold colour
     });
     FakeRing ring(4096, 60);
     ASSERT_TRUE(s.attach(ring));
@@ -403,4 +404,194 @@ TEST(Spectrum, SurvivesDeviceRecovery) {
             hit |= p.g > p.r + 60 && p.b > p.r + 60;
         }
     EXPECT_TRUE(hit) << "no line pixel within 3 px of y(-45 dB) after zsr_recover";
+}
+
+// ---- Fix round 1 ------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// Deterministic noise -100 +- 3 dB for bin b of frame `row`.
+float noiseAt(int row, uint32_t b) {
+    const double u =
+        static_cast<double>(splitmix(static_cast<uint64_t>(row) * 2654435761ull + b) >> 11) / 9007199254740992.0;
+    return static_cast<float>(-100.0 + 6.0 * (u - 0.5));
+}
+
+}  // namespace
+
+// I1: a 524288-bin frame in a 128 px rect (4000 bins per pixel, block-unaligned at both ends of every column): the max,
+// min, mean and peakMax columns match a CPU reference over the same bins.
+TEST(Spectrum, WideFftColumnsMatchCpuReference) {
+    Offscreen o(128, 400);
+    ASSERT_NE(o.r, nullptr);
+    constexpr uint32_t kBins = 524288;
+    // 0.256 bins/Hz: span 2 MHz over 128 px is 4000 bins/px, and the left edge is bin 1000 (= 15 * 64 + 40).
+    ASSERT_EQ(zsr_set_view(o.r, -20093.75, 2.0e6, 0), ZSR_OK);
+    FakeRing ring(kBins, 2);
+    ASSERT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK);
+    std::vector<float> d(kBins);
+    for (uint32_t b = 0; b < kBins; ++b) d[b] = noiseAt(7, b);
+    for (uint32_t b = 1000; b < kBins; b += 3989) d[b] = -40.0f - static_cast<float>(b % 17);  // spikes anywhere
+    ring.write(d, 100e6, kSceneSpanHz, sceneTs(0));
+    const int64_t now = sceneTs(0) + 100 * kMs;
+    o.drain(now);
+    ASSERT_FALSE(o.frame(now).bgra.empty());
+    const zsr::gpu::SpectrumPass& sp = o.impl()->spectrum();
+    ASSERT_EQ(sp.bins(), kBins);
+    const auto cols = sp.debugReadColumns();
+    ASSERT_EQ(cols.size(), 128u);
+    int bad = 0;
+    for (uint32_t x = 0; x < 128; ++x) {
+        const uint32_t b0 = 1000 + 4000 * x, b1 = b0 + 4000;
+        float mx = -1e30f, mn = 1e30f;
+        double sum = 0;
+        for (uint32_t b = b0; b < b1; ++b) {
+            mx = std::max(mx, d[b]);
+            mn = std::min(mn, d[b]);
+            sum += d[b];
+        }
+        const double mean = sum / 4000.0;
+        const auto& c = cols[x];
+        if (c[0] != mx || c[1] != mn || std::abs(c[2] - mean) > 2e-3 || c[3] != mx) {
+            if (++bad <= 5)
+                ADD_FAILURE() << "column " << x << ": gpu (" << c[0] << ", " << c[1] << ", " << c[2] << ", " << c[3]
+                              << ") cpu (" << mx << ", " << mn << ", " << mean << ", " << mx << ")";
+        }
+    }
+    EXPECT_EQ(bad, 0);
+}
+
+// I1: columns() is not re-dispatched for a display frame without a new FFT frame or a view change.
+TEST(Spectrum, ColumnsSkippedWhenNothingChanged) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    FakeRing ring(4096, 20);
+    ASSERT_TRUE(s.attach(ring));
+    feedSceneA(ring, 20);
+    const int64_t now = sceneTs(19) + 100 * kMs;
+    s.o.drain(now);
+    const Image a = s.o.frame(now);
+    const uint64_t n1 = s.o.impl()->spectrum().debugColumnsDispatches();
+    ASSERT_GT(n1, 0u);
+    const Image b = s.o.frame(now);
+    EXPECT_EQ(s.o.impl()->spectrum().debugColumnsDispatches(), n1) << "nothing changed, yet columns were recomputed";
+    EXPECT_EQ(compareImages(crop(a, s.o.layout().spectrum), crop(b, s.o.layout().spectrum), 0).fractionOver, 0.0);
+    ASSERT_EQ(zsr_set_view(s.o.r, 0.0, 1.0e6, 0), ZSR_OK);
+    ASSERT_FALSE(s.o.frame(now).bgra.empty());
+    EXPECT_EQ(s.o.impl()->spectrum().debugColumnsDispatches(), n1 + 1) << "a view change must recompute the columns";
+    feedSceneA(ring, 1, 4096, 100e6, 20);
+    s.o.drain(sceneTs(20) + 100 * kMs);
+    EXPECT_GT(s.o.impl()->spectrum().debugColumnsDispatches(), n1 + 1) << "a new frame must recompute the columns";
+}
+
+// M1, M8: NaN / -inf / +inf bins keep avg and peak finite; a bin whose first value is NaN is seeded by its first finite
+// value (not -300 dB); the line is drawn.
+TEST(Spectrum, NonFiniteBinsKeepAveragesFinite) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    FakeRing ring(4096, 4);
+    ASSERT_TRUE(s.attach(ring));
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    std::vector<float> d(4096);
+    for (int row = 0; row < 2; ++row) {
+        for (uint32_t b = 0; b < 4096; ++b) d[b] = noiseAt(row, b);
+        d[100] = nan;
+        d[200] = -inf;
+        d[400] = inf;
+        d[300] = row == 0 ? nan : -80.0f;
+        ring.write(d, 100e6, kSceneSpanHz, sceneTs(row));
+    }
+    const int64_t now = sceneTs(1) + 100 * kMs;
+    s.o.drain(now);
+    const Image img = s.o.frame(now);
+    const zsr::gpu::SpectrumPass& sp = s.o.impl()->spectrum();
+    const std::vector<float> avg = sp.debugReadAvg(), peak = sp.debugReadPeak();
+    ASSERT_EQ(avg.size(), 4096u);
+    ASSERT_EQ(peak.size(), 4096u);
+    int nonFinite = 0;
+    for (size_t i = 0; i < avg.size(); ++i) nonFinite += (std::isfinite(avg[i]) && std::isfinite(peak[i])) ? 0 : 1;
+    EXPECT_EQ(nonFinite, 0);
+    EXPECT_FLOAT_EQ(avg[300], -80.0f) << "seeded from the first finite value";
+    EXPECT_FLOAT_EQ(peak[300], -80.0f);
+    for (const auto& c : sp.debugReadColumns())
+        for (float v : c) ASSERT_TRUE(std::isfinite(v) && v >= -300.0f && v <= 300.0f) << v;
+    int lineCols = 0;
+    const zsr::Rect r = s.o.layout().spectrum;
+    for (int x = 0; x < img.w; ++x)
+        for (int y = top(r); y < bottom(r); ++y)
+            if (cyanDominant(img, x, y)) {
+                ++lineCols;
+                break;
+            }
+    EXPECT_GT(lineCols, 600);
+}
+
+// M8: persistence restarts on a view change and on a resize.
+TEST(Spectrum, PersistenceResetsOnViewChangeAndResize) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_PERSISTENCE);
+    FakeRing ring(4096, 64);
+    ASSERT_TRUE(s.attach(ring));
+    feedSceneA(ring, 30);
+    s.o.drain(sceneTs(29) + 100 * kMs);
+    ASSERT_FALSE(s.o.frame(sceneTs(29) + 100 * kMs).bgra.empty());
+    EXPECT_GT(s.o.impl()->spectrum().debugPersistenceSum(), 100.0);
+    ASSERT_EQ(zsr_set_view(s.o.r, 0.0, 1.0e6, 0), ZSR_OK);
+    ASSERT_FALSE(s.o.frame(sceneTs(29) + 100 * kMs).bgra.empty());
+    EXPECT_EQ(s.o.impl()->spectrum().debugPersistenceSum(), 0.0) << "a view change must reset persistence";
+
+    feedSceneA(ring, 10, 4096, 100e6, 30);
+    s.o.drain(sceneTs(39) + 100 * kMs);
+    EXPECT_GT(s.o.impl()->spectrum().debugPersistenceSum(), 10.0);
+    ASSERT_EQ(zsr_resize(s.o.r, 600, 400, 1.0f), ZSR_OK);
+    ASSERT_FALSE(s.o.frame(sceneTs(39) + 100 * kMs).bgra.empty());
+    EXPECT_EQ(s.o.impl()->spectrum().cols(), 600u);
+    EXPECT_EQ(s.o.impl()->spectrum().debugPersistenceSum(), 0.0) << "a resize must reset persistence";
+}
+
+// M8: the FFT size changes inside the same ring mid-run (4096 -> 1024): the pass follows and the line is right.
+TEST(Spectrum, FftSizeChangeMidRun) {
+    Scene s(0.6f);
+    ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_PEAK_HOLD);
+    FakeRing ring(4096, 64);
+    ASSERT_TRUE(s.attach(ring));
+    feedSceneA(ring, 30, 4096);
+    s.o.drain(sceneTs(29) + 100 * kMs);
+    EXPECT_EQ(s.o.impl()->spectrum().bins(), 4096u);
+    feedSceneA(ring, 20, 1024, 100e6, 30);
+    const int64_t now = sceneTs(49) + 100 * kMs;
+    s.o.drain(now);
+    const Image img = s.o.frame(now);
+    EXPECT_EQ(s.o.impl()->spectrum().bins(), 1024u);
+    EXPECT_EQ(s.o.impl()->spectrum().debugReadAvg().size(), 1024u);
+    expectLineAtCarrier(img, s.o.layout().spectrum);
+}
+
+// Ruling (fix round 1): in the light theme the peak hold is #475569 at alpha 0.6 (Warm white is invisible on #F8FAFC).
+TEST(Spectrum, LightPeakHoldVisible) {
+    Scene s(0.6f);
+    ASSERT_NE(s.o.r, nullptr);
+    setDisplay(s.o.r, [](zsr_display_settings& d) {
+        d.theme = ZSR_THEME_LIGHT;
+        d.features = ZSR_FEAT_PEAK_HOLD;
+        d.spectrum_averaging = 0.0f;
+    });
+    FakeRing ring(4096, 64);
+    ASSERT_TRUE(s.attach(ring));
+    feedNoise(ring, 0, 20, 4096, -45.0f);
+    feedNoise(ring, 20, 10);  // the line drops to the noise; the peak hold stays near -50 dB
+    const int64_t now = sceneTs(29) + 10 * kMs;
+    s.o.drain(now);
+    const Image img = s.o.frame(now);
+    const zsr::Rect sp = s.o.layout().spectrum;
+    // 0.6 * #475569 + 0.4 * #F8FAFC = (142, 151, 164).
+    int hits = 0;
+    for (int x : carrierColumns(sp))
+        for (int y = top(sp); y < static_cast<int>(yOfDb(sp, -70.0)); ++y) {
+            const Px p = px(img, x, y);
+            hits += (std::abs(p.r - 142) <= 6 && std::abs(p.g - 151) <= 6 && std::abs(p.b - 164) <= 6) ? 1 : 0;
+        }
+    EXPECT_GT(hits, 0) << "no #475569 alpha 0.6 peak-hold pixel above -70 dB in the carrier columns";
 }
