@@ -196,4 +196,76 @@ TEST(RingReader, BinsAboveMaxRejected) {
     ring.write(frame(16, 0), 1, 2, 3);
     ring.slot(1)->bins = 0;
     EXPECT_TRUE(pollSeqs(rd).empty());
+    EXPECT_EQ(rd.dropped(), 1u);  // frame 0 was skipped during the first catch-up, frame 1 after start
+}
+
+
+TEST(RingReader, CorruptHeaderAfterAttachPollStaysInBounds) {
+    FakeRing ring(256);
+    RingReader rd;
+    std::string err;
+    ASSERT_TRUE(rd.attach(ring.header(), err));
+    ring.write(frame(16, 0), 1, 2, 3);
+    zse_fft_slot_header* s0 = ring.slot(0);
+    ring.write(frame(16, 1), 1, 2, 3);
+    s0->bins = 100000;  // above the cached max_bins and the reader buffer
+    ring.header()->max_bins = 1u << 30;
+    ring.header()->slot_count = 0;
+    ring.header()->slot_stride_bytes = 0;
+    EXPECT_EQ(pollSeqs(rd), (std::vector<int64_t>{1}));
+}
+
+TEST(RingReader, FailedAttachDetaches) {
+    FakeRing good(256), bad(256);
+    bad.header()->magic = 0;
+    RingReader rd;
+    std::string err;
+    ASSERT_TRUE(rd.attach(good.header(), err));
+    good.write(frame(16, 0), 1, 2, 3);
+    EXPECT_FALSE(rd.attach(bad.header(), err));
+    EXPECT_FALSE(rd.attached());
+    EXPECT_TRUE(pollSeqs(rd).empty());
+    EXPECT_FALSE(rd.generationChanged());
+}
+
+TEST(RingReader, OddSeqEndsPollWithoutDrop) {
+    // Cannot happen with a correct writer (a slot is odd only for a frame newer than write_seq), but the rule is
+    // pinned: a slot still being written ends the poll, is not a drop, and is retried.
+    FakeRing ring(256);
+    RingReader rd;
+    std::string err;
+    ASSERT_TRUE(rd.attach(ring.header(), err));
+    for (int i = 0; i < 3; ++i) ring.write(frame(16, static_cast<float>(i)), 1, 2, 3);
+    ring.slot(1)->seq = 2 * 1 + 1;
+    EXPECT_EQ(pollSeqs(rd), (std::vector<int64_t>{0}));
+    EXPECT_EQ(rd.dropped(), 0u);
+    ring.slot(1)->seq = 2 * 1 + 2;
+    EXPECT_EQ(pollSeqs(rd), (std::vector<int64_t>{1, 2}));
+    EXPECT_EQ(rd.dropped(), 0u);
+}
+
+TEST(RingReader, RejectionAfterStartCountsAsDrop) {
+    FakeRing ring(256);
+    RingReader rd;
+    std::string err;
+    ASSERT_TRUE(rd.attach(ring.header(), err));
+    ring.write(frame(16, 0), 1, 2, 3);
+    EXPECT_EQ(pollSeqs(rd).size(), 1u);
+    ring.write(frame(16, 1), 1, 2, 3);
+    ring.write(frame(16, 2), 1, 2, 3);
+    ring.slot(1)->seq = 2 * (1 + 32) + 2;  // overwritten by a newer lap
+    EXPECT_EQ(pollSeqs(rd), (std::vector<int64_t>{2}));
+    EXPECT_EQ(rd.dropped(), 1u);
+}
+
+TEST(RingReader, HugeWriteSeqDeliversNothing) {
+    FakeRing ring(256);
+    RingReader rd;
+    std::string err;
+    ASSERT_TRUE(rd.attach(ring.header(), err));
+    ring.header()->write_seq = INT64_MAX / 2;
+    EXPECT_TRUE(pollSeqs(rd).empty());
+    ring.header()->write_seq = INT64_MAX;
+    EXPECT_TRUE(pollSeqs(rd).empty());
+    EXPECT_EQ(rd.dropped(), 0u);
 }
