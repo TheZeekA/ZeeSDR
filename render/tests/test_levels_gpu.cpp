@@ -12,6 +12,7 @@
 #include <cstring>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gpu/renderer.h"
@@ -72,6 +73,12 @@ TEST(Levels, RejectedDisplayLeavesStateUnchanged) {
     s.theme = ZSR_THEME_LIGHT;
     ASSERT_EQ(zsr_set_display(o.r, &s), ZSR_OK) << zsr_last_error();
     ASSERT_TRUE(sameSettings(o.impl()->displaySettings(), s));
+    FakeRing ring(4096, 40);
+    ASSERT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK);
+    feedSceneA(ring, 40);
+    o.drain(sceneTs(39) + 100 * kMs);
+    const Image before = o.frame(sceneTs(39) + 100 * kMs);
+    ASSERT_FALSE(before.bgra.empty());
 
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const std::vector<std::function<void(zsr_display_settings&)>> bad = {
@@ -97,13 +104,11 @@ TEST(Levels, RejectedDisplayLeavesStateUnchanged) {
         EXPECT_EQ(zsr_set_display(o.r, &d), ZSR_ERR_INVALID_ARG) << "case " << i;
         EXPECT_TRUE(sameSettings(o.impl()->displaySettings(), s)) << "case " << i << " changed the latched settings";
     }
-    // The rejected palette change did not reach the render thread either: the next frame still uses palette 2.
-    FakeRing ring(4096, 40);
-    ASSERT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK);
-    feedSceneA(ring, 40);
-    o.drain(sceneTs(39) + 100 * kMs);
-    const Image img = o.frame(sceneTs(39) + 100 * kMs);
-    ASSERT_FALSE(img.bgra.empty());
+    // The rejected palette change did not reach the render thread either: the next frame is pixel-identical (still
+    // palette 2, min/max/contrast unchanged).
+    const Image after = o.frame(sceneTs(39) + 100 * kMs);
+    ASSERT_FALSE(after.bgra.empty());
+    EXPECT_EQ(compareImages(after, before, 0).fractionOver, 0.0);
     EXPECT_TRUE(sameSettings(o.impl()->displaySettings(), s));
 }
 
@@ -306,12 +311,77 @@ TEST(Levels, MaxFpsSyncInterval) {
     EXPECT_EQ(o.impl()->presentInterval(), 2);
 }
 
-TEST(Levels, DefaultRefreshRateIsPlausible) {
-    // Without the hook the DWM rate (or the 60 Hz fallback) feeds the cap: max_fps 1 is always the cap of 4.
+
+// ---- Fix round 1 ------------------------------------------------------------------------------------------------------
+
+TEST(Levels, PaletteSurvivesDeviceRecovery) {
     Offscreen o;
     ASSERT_NE(o.r, nullptr);
-    setDisplay(o.r, [](zsr_display_settings& d) { d.max_fps = 1; });
-    EXPECT_EQ(o.impl()->presentInterval(), 4);
-    setDisplay(o.r, [](zsr_display_settings& d) { d.max_fps = 0; });
-    EXPECT_EQ(o.impl()->presentInterval(), 1);
+    setDisplay(o.r, [](zsr_display_settings& d) { d.palette = 5; });  // Grayscale
+    FakeRing ring(4096, 700);
+    ASSERT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK);
+    feedSceneA(ring, 300);
+    o.drain(sceneTs(299) + 100 * kMs);
+    o.impl()->debugSimulateDeviceLoss();
+    EXPECT_EQ(zsr_render_frame(o.r, sceneTs(299) + 100 * kMs), ZSR_ERR_DEVICE_LOST);
+    ASSERT_EQ(zsr_recover(o.r), ZSR_OK) << zsr_last_error();
+    feedSceneA(ring, 300, 4096, 100e6, 300);  // the history was released with the device
+    const int64_t now = sceneTs(599) + 100 * kMs;
+    o.drain(now);
+    const Image img = o.frame(now);
+    ASSERT_FALSE(img.bgra.empty());
+    const zsr::Rect wf = o.layout().waterfall;
+    int notGrey = 0;
+    for (int y = static_cast<int>(std::lround(wf.y)); y < static_cast<int>(std::lround(wf.y + wf.h)); ++y)
+        for (int x = static_cast<int>(wf.x); x < static_cast<int>(wf.x + wf.w); ++x) {
+            const uint8_t* p = &img.bgra[(static_cast<size_t>(y) * img.w + x) * 4];
+            notGrey += (std::abs(int(p[2]) - int(p[1])) <= 1 && std::abs(int(p[1]) - int(p[0])) <= 1) ? 0 : 1;
+        }
+    EXPECT_EQ(notGrey, 0) << "the selected palette must survive zsr_recover";
+}
+
+TEST(Levels, IntervalRoundingTolerance) {
+    Offscreen o;
+    ASSERT_NE(o.r, nullptr);
+    struct Case {
+        double hz;
+        int32_t fps;
+        int expected;
+    };
+    // ceil(refresh / max_fps - 1e-3): a rational DWM rate just above a multiple does not skip an interval.
+    for (const Case c : {Case{60.004, 30, 2}, Case{59.94, 30, 2}, Case{143.99, 60, 3}, Case{60.0, 30, 2},
+                         Case{60.0, 60, 1}, Case{60.004, 60, 1}, Case{60.0, 45, 2}, Case{180.0, 30, 4}}) {
+        o.impl()->debugSetRefreshHz(c.hz);
+        setDisplay(o.r, [&](zsr_display_settings& d) { d.max_fps = c.fps; });
+        EXPECT_EQ(o.impl()->presentInterval(), c.expected) << c.hz << " Hz, max_fps " << c.fps;
+    }
+}
+
+TEST(Levels, StepPassesCappedIntervalToPresent) {
+    Offscreen o;
+    ASSERT_NE(o.r, nullptr);
+    o.impl()->debugSetRefreshHz(180.0);
+    for (const auto& c : {std::pair<int32_t, int>{90, 2}, {60, 3}, {30, 4}, {0, 1}}) {
+        setDisplay(o.r, [&](zsr_display_settings& d) { d.max_fps = c.first; });
+        ASSERT_EQ(zsr_render_frame(o.r, 0), ZSR_OK);
+        EXPECT_EQ(o.impl()->debugLastPresentInterval(), c.second) << "max_fps " << c.first;
+        EXPECT_EQ(o.impl()->debugLastPresentInterval(), o.impl()->presentInterval());
+    }
+}
+
+TEST(Levels, AutoLevelsResetWhenToggledOn) {
+    Offscreen o;
+    ASSERT_NE(o.r, nullptr);
+    setDisplay(o.r, [](zsr_display_settings& d) { d.auto_levels = 1; });  // ingest updates the levels
+    FakeRing ring(4096, 300);
+    ASSERT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK);
+    feedFull(ring, -80.0f);
+    const int64_t now = sceneTs(299) + 100 * kMs;
+    o.drain(now);
+    setDisplay(o.r, [](zsr_display_settings& d) { d.auto_levels = 0; });
+    const Image manual = o.frame(now);
+    setDisplay(o.r, [](zsr_display_settings& d) { d.auto_levels = 1; });
+    const Image reenabled = o.frame(now);  // no frame arrived since: stale auto levels must not be reused
+    const zsr::Rect wf = o.layout().waterfall;
+    EXPECT_EQ(compareImages(crop(reenabled, wf), crop(manual, wf), 0).fractionOver, 0.0);
 }
