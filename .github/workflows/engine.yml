@@ -93,7 +93,8 @@ jobs:
         env:
           ZSR_TEST_ADAPTER: warp
           ZSR_BENCH_FRAMES: 60
-        run: ctest --test-dir build/render-x64-release --output-on-failure
+        # The 4K benchmark already runs (report-only) in the superbuild Test step; on WARP it takes ~3 min.
+        run: ctest --test-dir build/render-x64-release --output-on-failure -LE bench
 
       - name: Upload golden image diffs
         if: failure()
