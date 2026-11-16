@@ -417,7 +417,10 @@ void Renderer::draw(int64_t nowNs) {
     vp.Height = static_cast<float>(target_->height());
     vp.MaxDepth = 1.0f;
     ctx->RSSetViewports(1, &vp);
-    ctx->ClearRenderTargetView(rtv, kNightRgba);
+    // The scene clears to Night with alpha 0: its alpha carries the waterfall's palette level for the bloom bright
+    // pass (I1); the backbuffer (fallback) clears opaque.
+    static constexpr float kNightLevel0[4] = {kNightRgba[0], kNightRgba[1], kNightRgba[2], 0.0f};
+    ctx->ClearRenderTargetView(rtv, post ? kNightLevel0 : kNightRgba);
     // step() computed layout_ from the latched size, which the target has by now (a failed resize returns before
     // draw): ingest and draw size the spectrum pass from this one layout (M3).
     const Layout& lay = layout_;

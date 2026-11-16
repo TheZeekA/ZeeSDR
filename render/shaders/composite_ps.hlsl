@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The composite of the post pass (Task 10): reads the R16G16B16A16_FLOAT scene and writes every backbuffer pixel
    opaque (fullscreen_vs, viewport = the whole target), in this order:
-     1 scene, plus bloom (ZSR_FEAT_BLOOM): 0.25 * the mean of the five upsampled bright-pass levels (tent of level 0)
+     1 scene, plus bloom (ZSR_FEAT_BLOOM), screen-blended: c += gain x bloom x (1 - c), gain 1.0, where bloom is the
+       normalised weighted sum of the five upsampled bright-pass levels (tent of level 0); the bright pass keys on the
+       waterfall's palette level (scene alpha) with a smoothstep(0.60, 0.85) knee
      2 every VFO with a width, over spectrum + freq axis + band strip + waterfall: frosted fill
        lerp(base, blur level 2, 0.85) * 0.82 + accent * 0.18 inside [x0, x1), and 1 DIP edge lines at x0 and x1 in the
        accent at alpha 0.9
@@ -25,7 +27,7 @@ cbuffer CompositeCB : register(b0) {
     float4 gWaterfall;
     float2 gTargetSize;
     float gLineW;      /* 1 DIP in whole pixels */
-    float gBloomGain;  /* intensity / levels */
+    float gBloomGain;  /* the screen-blend gain divided by the sum of the level weights */
     uint gFeatures;
     uint gVfoCount;
     uint gFlags;       /* 1 bloom valid, 2 frost valid, 4 draw handles */
@@ -83,7 +85,10 @@ float4 main(FullscreenVsOut i) : SV_Target {
     float2 uv = p / gTargetSize;
     float3 c = gScene.Load(int3(ip, 0)).rgb;
 
-    if ((gFeatures & kFeatBloom) != 0 && (gFlags & 1) != 0) c += gBloomGain * tent(gBloom, uv, gTexels.xy);
+    if ((gFeatures & kFeatBloom) != 0 && (gFlags & 1) != 0) {
+        float3 b = gBloomGain * tent(gBloom, uv, gTexels.xy);
+        c += b * saturate(1.0 - c);
+    }
 
     if (p.y >= gSpectrum.y && p.y < gWaterfall.y + gWaterfall.w) {
         /* 2: frosted fill and edges. */

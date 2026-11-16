@@ -491,7 +491,7 @@ TEST(Spectrum, NonFiniteBinsKeepAveragesFinite) {
     ASSERT_NE(s.o.r, nullptr);
     FakeRing ring(4096, 4);
     ASSERT_TRUE(s.attach(ring));
-    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
     std::vector<float> d(4096);
     for (int row = 0; row < 2; ++row) {
         for (uint32_t b = 0; b < 4096; ++b) d[b] = noiseAt(row, b);

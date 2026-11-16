@@ -74,7 +74,7 @@ TEST(AbiDisplay, RejectsInvalid) {
         const char* field;
         std::function<void(zsr_display_settings&)> mutate;
     };
-    const float inf = std::numeric_limits<float>::infinity();
+    constexpr float inf = std::numeric_limits<float>::infinity();
     const std::vector<Case> cases = {
         {"palette", [](zsr_display_settings& d) { d.palette = -1; }},
         {"palette", [](zsr_display_settings& d) { d.palette = 7; }},

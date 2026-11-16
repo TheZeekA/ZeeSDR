@@ -410,7 +410,7 @@ TEST(History, AverageIngestSkipsNonFiniteBins) {
     s.o.impl()->setReduction(zsr::gpu::kReduceAverage);
     FakeRing ring(65536, 2);
     ASSERT_TRUE(s.attach(ring));
-    const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
     std::vector<float> d(65536, -100.0f);
     d[0] = -inf, d[1] = nan, d[2] = -inf, d[3] = -50.0f;  // column 0: mean of the one finite bin
     d[4] = nan, d[5] = -inf, d[6] = inf, d[7] = nan;      // column 1: nothing finite

@@ -3,9 +3,10 @@
 // feeds bloom and the frosted VFO fill; composite_ps writes the scene plus every overlay into the backbuffer.
 //
 // GPU objects (all recreated by ensure() after a device change or a resize):
-//   scene   R16G16B16A16_FLOAT, the target's size, RTV + SRV
-//   bloom   5 R11G11B10_FLOAT levels at 1/2 .. 1/32 size: downBright into level 0, down into 1..4, then up (tent,
-//           additive) from 4 back to 0, so level 0 holds the sum of the five levels
+//   scene   R16G16B16A16_FLOAT, the target's size, RTV + SRV; rgb = colour, a = the waterfall's palette level t
+//           (0 elsewhere), which keys the bloom bright pass
+//   bloom   5 R11G11B10_FLOAT levels at 1/2 .. 1/32 size: downBright into level 0, down into 1..4, then a weighted
+//           tent upsample from 4 back to 0, so level 0 holds the weighted sum of the five levels
 //   frost   3 R11G11B10_FLOAT levels at 1/2 .. 1/8 size (down only); level 2 is the frosted-glass blur
 //   columns dynamic StructuredBuffer<uint> of 2 * width + height: band colour per column, bookmark colour per column,
 //           tick flag per row (rasterised on the CPU from CompositeInputs)
@@ -25,9 +26,16 @@
 namespace zsr::gpu {
 
 constexpr size_t kMaxVfoBands = 16;
-constexpr float kBloomThreshold = 0.75f;  // Rec. 709 luminance of the sRGB-encoded colour
-constexpr float kBloomIntensity = 0.25f;
+// Bloom (fix round 1 ruling): the bright pass keys on the waterfall's palette level t (scene alpha) with a
+// smoothstep(0.60, 0.85) knee; the composite screen-blends c += gain x bloom x (1 - c). Levels 0..4 (1/2 .. 1/32 size)
+// are summed with weights 1, 1.2, 1.4, 1.6, 1.8 (wider levels weigh more) and normalised by their sum.
+constexpr float kBloomKneeLo = 0.60f;
+constexpr float kBloomKneeHi = 0.85f;
+// Gain: the ruling's ~0.4 measured only 7.1 and 8.8 / 255 (RGB sum) 4 px beside the -45 dB carrier at default levels;
+// 1.0 gives 17.9 and 22.3, above the required 15 (Overlay.GoldenBloom).
+constexpr float kBloomGain = 1.0f;
 constexpr int kBloomLevels = 5;
+constexpr float kBloomWeights[kBloomLevels] = {1.0f, 1.2f, 1.4f, 1.6f, 1.8f};
 constexpr int kFrostLevels = 3;  // the frosted fill samples the last one ("blur level 2")
 
 // R26: one VFO in target pixels. x0 == x1 for a zero-width VFO (bandwidthHz == 0, R11): only its reference line.
@@ -82,8 +90,11 @@ private:
     };
     HRESULT makeLevel(DXGI_FORMAT fmt, int w, int h, Level& out);
     void releaseTargets();
-    // One full-screen draw of `ps` into dst reading src through t0; additive blending when `add`.
-    void pass(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps, const Level& dst, const Level& src, bool add);
+    // One full-screen draw of `ps` into dst reading src through t0. destWeight >= 0 blends dest = dest x destWeight +
+    // result (the weighted upsample); < 0 overwrites. scale multiplies the up shader's result. False if the constants
+    // could not be written (nothing drawn).
+    bool pass(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps, const Level& dst, const Level& src, float destWeight = -1,
+              float scale = 1);
     bool writeCb(ID3D11DeviceContext* ctx, ID3D11Buffer* cb, const void* data, size_t size);
     HRESULT ensureColumns(uint32_t count);
 
@@ -103,6 +114,7 @@ private:
     std::array<Level, kFrostLevels> frost_;
     int w_ = 0, h_ = 0;
     bool bloomValid_ = false, frostValid_ = false;  // filled by this frame's blurChain
+    int failedW_ = 0, failedH_ = 0;  // M1: the size whose allocation failed last; not retried until the size changes
 };
 
 }  // namespace zsr::gpu

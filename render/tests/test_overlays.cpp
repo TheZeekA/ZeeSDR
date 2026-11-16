@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -224,9 +225,8 @@ TEST(Overlay, LockedVfoHasNoHandles) {
 TEST(Overlay, GoldenBloom) {
     Scene s;
     ASSERT_NE(s.o.r, nullptr);
-    // Levels -110 / -45 dB put the -45 dB carrier at the top of Aurora (Warm white, luminance ~0.97), above the
-    // bright-pass threshold of 0.75; with -30 dB it would be magenta (luminance ~0.57) and nothing would bloom.
-    setDisplay(s.o.r, [](zsr_display_settings& d) { d.max_db = -45.0f; });
+    // Brief defaults (-110 / -30 dB): the -45 dB carrier sits at palette level t = 0.81, inside the bright pass's
+    // smoothstep(0.60, 0.85) knee (weight ~0.94), so it blooms; the noise (t ~0.13) does not.
     const Image plain = s.frame();
     s.features(ZSR_FEAT_BLOOM);
     const Image img = s.frame();
@@ -236,26 +236,32 @@ TEST(Overlay, GoldenBloom) {
     int xc = 0;
     double best = -1e9;
     for (int x = 400; x < 430; ++x) {
-        const double l = levelAt(plain, x, yProbe, 0, -110.0, -45.0);
+        const double l = levelAt(plain, x, yProbe);
         if (l > best) {
             best = l;
             xc = x;
         }
     }
     ASSERT_GT(best, -50.0) << "carrier not found";
-    // 4 px beside the carrier, over the rows with data: never darker, and brighter in total.
+    // 4 px beside the carrier, over the rows with data: never darker, and a visible glow of at least 15/255 summed
+    // over the channels (per pixel, mean over the rows).
     for (int x : {xc - 4, xc + 4}) {
         long gain = 0;
-        for (int y = static_cast<int>(wf.y) + 2; y < static_cast<int>(wf.y) + 110; ++y) {
+        int n = 0;
+        for (int y = static_cast<int>(wf.y) + 2; y < static_cast<int>(wf.y) + 110; ++y, ++n) {
             const Px a = px(img, x, y), b = px(plain, x, y);
             EXPECT_GE(a.r, b.r - 1);
             EXPECT_GE(a.g, b.g - 1);
             EXPECT_GE(a.b, b.b - 1);
             gain += (a.r + a.g + a.b) - (b.r + b.g + b.b);
         }
-        // About 3-4 per channel per row on WARP (1050 and 1385 over the 108 rows); at least 1 per row is required.
-        EXPECT_GT(gain, 108 * 3) << "no bloom 4 px beside the carrier at x " << x;
+        const double mean = static_cast<double>(gain) / n;
+        std::printf("[bloom] glow 4 px beside the carrier at x %d: %.1f / 255 summed over RGB\n", x, mean);
+        EXPECT_GE(mean, 15.0) << "no visible bloom 4 px beside the carrier at x " << x;
     }
+    // The spectrum's cyan line is not bloomed even though it is bright (bloom keys on the waterfall's palette level):
+    // the top of the spectrum, far from the waterfall, is unchanged.
+    EXPECT_TRUE(sameBox(img, plain, 0, 0, kW - 1, 20));
     // Dim noise far from any carrier doesn't bloom.
     const int yq = static_cast<int>(wf.y) + 60;
     const Px q = px(plain, 100, yq);
@@ -354,9 +360,17 @@ TEST(Overlay, TimeTicksAtIntervalCrossings) {
                                b.b + 0.07 * (255 - b.b), 1.0));
         }
     }
-    ASSERT_GE(rows.size(), 2u);
-    EXPECT_LE(rows.size(), 3u);
-    for (size_t i = 1; i < rows.size(); ++i) EXPECT_EQ(rows[i] - rows[i - 1], 100);
+    // M4: the exact rows from the scene timestamps. Scene row r (newest r = 299, at p = 1 on screen row 0) is on screen
+    // row 299 - r; a tick sits on the first row of each 5 s period: ts(r) a multiple of 5 s with ts(r - 1) before it.
+    std::vector<int> expected;
+    const int64_t period = 5'000'000'000;
+    for (int r = s.rows - 1; r >= 1; --r) {
+        const int y = s.rows - 1 - r;
+        if (y >= static_cast<int>(wf.h)) break;
+        if (sceneTs(r) / period != sceneTs(r - 1) / period) expected.push_back(static_cast<int>(wf.y) + y);
+    }
+    ASSERT_EQ(expected.size(), 2u);  // scene rows 200 and 100
+    EXPECT_EQ(rows, expected);
     // The tick sits on the newest row of a 5 s period: its timestamp is a multiple of 5 s or just past one.
     EXPECT_DOUBLE_EQ(zsr::gpu::timeTickIntervalSec(0.05, 1.0f), 5.0);
     EXPECT_DOUBLE_EQ(zsr::gpu::timeTickIntervalSec(0.05, 2.0f), 10.0);
@@ -452,10 +466,59 @@ TEST(Overlay, LabelKeptAcrossVfoList) {
     ASSERT_EQ(o.impl()->vfos().size(), 1u);
     EXPECT_EQ(o.impl()->vfos()[0].label, "WFM");
     EXPECT_EQ(o.impl()->vfos()[0].geom.offsetHz, 5000.0);
+    // M5: a VFO with another name is a different VFO; it starts without a label.
+    ASSERT_EQ(zsr_set_vfos_json(o.r, vfoJson(5000, 2000, 1, false, true, "Other").c_str()), ZSR_OK);
+    ASSERT_EQ(o.impl()->vfos().size(), 1u);
+    EXPECT_EQ(o.impl()->vfos()[0].label, "");
     // A name longer than 127 bytes is stored cut; the label call finds it by the full engine name.
     const std::string longName(130, 'n');
     ASSERT_EQ(zsr_set_vfos_json(o.r, vfoJson(0, 1000, 1, false, false, longName.c_str()).c_str()), ZSR_OK);
     EXPECT_EQ(zsr_set_vfo_label(o.r, longName.c_str(), "NFM"), ZSR_OK) << zsr_last_error();
     EXPECT_EQ(o.impl()->vfos()[0].label, "NFM");
     EXPECT_TRUE(o.impl()->vfos()[0].nameTruncated);
+}
+
+// M6: the host-data setters, called from the test thread in a loop for about 1 s while a windowed renderer's render
+// thread draws, neither deadlock nor lose updates; the final state is the last one set.
+TEST(Overlay, HostDataSettersRaceRenderThread) {
+    HiddenWindow win(320, 200);
+    ASSERT_NE(win.hwnd(), nullptr);
+    zsr_create_desc d = makeDesc(ZSR_TARGET_HWND, win.hwnd(), 320, 200);
+    zsr_renderer* r = nullptr;
+    const zsr_status st = zsr_create(&d, &r);
+    if (st != ZSR_OK && !dwmCompositionEnabled()) GTEST_SKIP() << "DWM composition disabled";
+    ASSERT_EQ(st, ZSR_OK) << zsr_last_error();
+    zsr::internalRenderer(r)->setOptions({false});
+    zsr_display_settings ds{};
+    ds.struct_size = sizeof ds;
+    zsr_display_defaults(&ds);
+    ds.features = ZSR_FEAT_BAND_STRIP | ZSR_FEAT_BOOKMARKS | ZSR_FEAT_BLOOM | ZSR_FEAT_TIME_TICKS;
+    ASSERT_EQ(zsr_set_display(r, &ds), ZSR_OK);
+    ASSERT_EQ(zsr_set_center_frequency(r, 100e6, 0), ZSR_OK);
+    ASSERT_EQ(zsr_set_sample_rate(r, kSceneSpanHz), ZSR_OK);
+    const uint64_t framesBefore = getStats(r).frames_rendered;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    int i = 0;
+    for (; std::chrono::steady_clock::now() < end; ++i) {
+        const double off = (i % 200) * 1000.0;
+        ASSERT_EQ(zsr_set_vfos_json(r, vfoJson(off, 50000, 1, (i & 1) != 0, true).c_str()), ZSR_OK);
+        ASSERT_EQ(zsr_set_vfo_label(r, "Radio", (i & 2) ? "WFM" : "NFM"), ZSR_OK);
+        std::string ev = "{\"name\":\"Radio\",\"offsetHz\":" + std::to_string(off + 500) + ",\"bandwidthHz\":60000}";
+        ASSERT_EQ(zsr_apply_vfo_event_json(r, ev.c_str()), ZSR_OK);
+        std::string bm = "[{\"name\":\"B\",\"frequency\":" + std::to_string(100e6 + off) + "}]";
+        ASSERT_EQ(zsr_set_bookmarks_json(r, bm.c_str()), ZSR_OK);
+        ASSERT_EQ(zsr_set_band_plan_json(r, R"({"bands":[{"name":"x","type":"amateur","start":99.5e6,"end":100.5e6}]})"),
+                  ZSR_OK);
+        EXPECT_EQ(zsr_set_vfos_json(r, "[{"), ZSR_ERR_PARSE);  // a rejected update in the mix
+    }
+    EXPECT_GT(i, 10);
+    // The render thread kept drawing during the loop.
+    EXPECT_TRUE(waitFor([&] { return getStats(r).frames_rendered > framesBefore + 2; }, std::chrono::seconds(5)));
+    const std::vector<zsr::VfoInfo> v = zsr::internalRenderer(r)->vfos();
+    ASSERT_EQ(v.size(), 1u);
+    const int last = i - 1;
+    EXPECT_EQ(v[0].geom.offsetHz, (last % 200) * 1000.0 + 500);
+    EXPECT_EQ(v[0].geom.bandwidthHz, 60000.0);
+    EXPECT_EQ(v[0].label, (last & 2) ? "WFM" : "NFM");
+    zsr_destroy(r);
 }
