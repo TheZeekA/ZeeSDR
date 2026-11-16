@@ -241,7 +241,6 @@ setting descriptors, `ZSE_EVT_TELEMETRY` carries every change (throttled) and
 out of the snapshot. `signalDbfs` and `snrDb` are reserved
 engine keys of each VFO.
 
-
 ### 6.4 Simple vs Advanced
 - **Simple:** source picker, start/stop, frequency, "What are you listening
   to?" preset, mode, volume, squelch, gain (or auto), bandwidth, bookmarks,
