@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "core/auto_levels.h"
+#include "core/host_data.h"
 #include "core/layout.h"
 #include "core/ring_reader.h"
 #include "core/view.h"
@@ -22,6 +23,7 @@
 #include "gpu/device.h"
 #include "gpu/history.h"
 #include "gpu/target.h"
+#include "gpu/post_pass.h"
 #include "gpu/spectrum_pass.h"
 #include "gpu/waterfall_pass.h"
 #include "zeesdr_render.h"
@@ -30,6 +32,7 @@ namespace zsr::gpu {
 
 struct RenderOptions {
     bool drawText = true;          // false for goldens (P18)
+    bool drawHandles = true;       // false skips the VFO bandwidth handles (Overlay.LockedVfoHasNoHandles)
 };
 
 // The documented defaults of zsr_display_defaults.
@@ -65,6 +68,14 @@ public:
     int32_t paletteCount() const;
     bool paletteName(int32_t index, std::string& out) const;
     zsr_status importPalette(const char* json, int32_t& outIndex, std::string& err);
+    // Host data (Task 10). Untrusted JSON through the core/host_data.h parsers and their limits: ZSR_ERR_PARSE on any
+    // error, with the previous state unchanged. Kept across zsr_recover and zsr_resize (CPU state).
+    zsr_status setVfosJson(const char* json, std::string& err);
+    zsr_status applyVfoEventJson(const char* json, std::string& err);
+    // ZSR_ERR_INVALID_ARG for a label over 32 bytes or invalid UTF-8; ZSR_ERR_NOT_FOUND for an unknown VFO name.
+    zsr_status setVfoLabel(const char* vfo, const char* label, std::string& err);
+    zsr_status setBookmarksJson(const char* json, std::string& err);
+    zsr_status setBandPlanJson(const char* json, std::string& err);
 
     // ---- Test seams ----
     void setOptions(const RenderOptions& o);
@@ -89,6 +100,8 @@ public:
     const SpectrumPass& spectrum() const { return spectrum_; }
     // R15: a copy of the latched display settings (the last successful zsr_set_display).
     zsr_display_settings displaySettings() const;
+    // The latched VFO list (labels included).
+    std::vector<VfoInfo> vfos() const;
     // R14: Present sync interval for the latched max_fps and the refresh rate (DWM, 60 Hz when unavailable).
     int presentInterval() const;
     // The sync interval step() last passed to present() (0 before the first frame).
@@ -115,6 +128,10 @@ private:
         bool sampleRateSet = false;
         zsr_display_settings display = defaultDisplaySettings();
         uint64_t lutRev = 0;  // incremented whenever display.palette changes
+        // Host data (Task 10): immutable snapshots, so the per-iteration copy into cur_ is cheap. null = empty.
+        std::shared_ptr<const std::vector<VfoInfo>> vfos;
+        std::shared_ptr<const std::vector<Bookmark>> bookmarks;
+        std::shared_ptr<const std::vector<BandSegment>> bands;
     };
     enum class Step { Idle, Presented, Occluded, Lost };
 
@@ -146,6 +163,8 @@ private:
     // Columns, grid and the spectrum pass into `sp` (nothing at split 0).
     void drawSpectrum(const Rect& sp, const View& view, double centerHz, float minDb, float maxDb);
     static int intervalFor(int32_t maxFps, double refreshHz);
+    // The overlay geometry of this iteration (VFOs, band strip, bookmarks, time ticks) into compositeIn_.
+    void buildCompositeInputs(const View& view, double centerHz, int64_t nowNs);
 
     // Immutable after create.
     int32_t kind_ = 0;
@@ -158,6 +177,7 @@ private:
 
     // Latched state.
     mutable std::mutex stateMutex_;
+    std::mutex hostMutex_;  // serialises host-data mutations (held while parsing; never by the rendering thread)
     std::condition_variable presentedCv_;
     State pending_;
     bool pendingDirty_ = true;
@@ -184,6 +204,8 @@ private:
     History history_;
     WaterfallPass waterfallPass_;
     SpectrumPass spectrum_;
+    PostPass post_;
+    CompositeInputs compositeIn_;      // reused every frame
     Layout layout_{};                 // of the current iteration's latched size (set before frames are ingested)
     int64_t spectrumLastTsNs_ = 0;    // timestamp of the last accumulated frame (peak-hold dt)
     bool spectrumHaveTs_ = false;

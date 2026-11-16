@@ -4,7 +4,7 @@
 find_package(GTest CONFIG REQUIRED)
 
 # The C ABI through zeesdr_render.dll only. abi_c_compile.c checks that zeesdr_render.h compiles as C11.
-add_executable(zsr_abi_tests test_abi_basics.cpp test_abi_lifecycle.cpp test_abi_display.cpp abi_c_compile.c)
+add_executable(zsr_abi_tests test_abi_basics.cpp test_abi_lifecycle.cpp test_abi_display.cpp test_abi_hostdata.cpp abi_c_compile.c)
 set_target_properties(zsr_abi_tests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_include_directories(zsr_abi_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(zsr_abi_tests PRIVATE zeesdr_render zsr_compile_options dwmapi user32 GTest::gtest GTest::gtest_main)
@@ -25,11 +25,12 @@ set_tests_properties(Render.NoForbiddenImports PROPERTIES TIMEOUT 60)
 # D3D11 device, targets, render thread and goldens on WARP (ZSR_TEST_ADAPTER). The ABI (zsr_abi_static, ZSR_STATIC)
 # and the internal seams (zsr::internalRenderer) together. Labels are per executable, so the whole exe is
 # gpu;golden and scripts/update-render-goldens.ps1 selects by -R (R18).
-add_executable(zsr_gpu_tests test_device.cpp test_waterfall.cpp test_levels_gpu.cpp test_spectrum.cpp support/golden.cpp support/scene.cpp)
+add_executable(zsr_gpu_tests test_device.cpp test_waterfall.cpp test_levels_gpu.cpp test_spectrum.cpp test_overlays.cpp support/golden.cpp support/scene.cpp)
 target_include_directories(zsr_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(zsr_gpu_tests PRIVATE
     ZSR_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
-    ZSR_GOLDEN_OUT_DIR="${CMAKE_BINARY_DIR}/golden_out")
+    ZSR_GOLDEN_OUT_DIR="${CMAKE_BINARY_DIR}/golden_out"
+    ZSR_DEMO_DATA_DIR="${PROJECT_SOURCE_DIR}/../tools/zeesdr-waterfall-demo/data")
 target_link_libraries(zsr_gpu_tests PRIVATE zsr_abi_static zsr_gpu zsr_engine_headers zsr_compile_options
     GTest::gtest GTest::gtest_main)
 zsr_add_gtest(zsr_gpu_tests LABELS gpu golden)

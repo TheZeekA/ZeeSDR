@@ -179,6 +179,30 @@ ZSR_API zsr_status zsr_set_sample_rate(zsr_renderer* r, double effective_hz);
  * (ZSR_ERR_INVALID_ARG otherwise); the renderer clamps to the band. animate != 0 springs to the new view. */
 ZSR_API zsr_status zsr_set_view(zsr_renderer* r, double offset_hz, double span_hz, int32_t animate);
 
+/* ---- Host data: VFOs, bookmarks and the band plan ---------------------------------------------------------------
+ * The JSON is untrusted. Limits: 1 MiB, nesting depth 16, valid UTF-8, at most 16 VFOs, 4096 bookmarks and 2048
+ * bands; numbers must be finite. Names longer than 127 bytes are cut at a UTF-8 boundary (a VFO whose name was cut is
+ * drawn but never sends requests). Any violation returns ZSR_ERR_PARSE with a message, and the previous state is left
+ * unchanged. A NULL json is ZSR_ERR_INVALID_ARG. Everything is kept across zsr_recover and zsr_resize. */
+
+/* Replaces the VFO list: the zse_list_vfos array, [{"name", "offsetHz" (reference-point offset from the centre),
+ * "bandwidthHz" (>= 0; 0 draws only the reference line), "minBw"?, "maxBw"? (0 = unbounded), "reference"? (0 lower,
+ * 1 centre (default), 2 upper), "bandwidthLocked"?, "selected"?}]. Labels of VFOs that keep their name are kept.
+ * Accent colours follow the list order. */
+ZSR_API zsr_status zsr_set_vfos_json(zsr_renderer* r, const char* json);
+/* A VFO_CHANGED payload: one VFO object (upsert by name, label kept) or {"name": "..", "removed": true} (a no-op
+ * for an unknown name). */
+ZSR_API zsr_status zsr_apply_vfo_event_json(zsr_renderer* r, const char* json);
+/* The chip label of a VFO, e.g. "WFM": at most 32 bytes of valid UTF-8 (ZSR_ERR_INVALID_ARG otherwise); "" clears
+ * it. ZSR_ERR_NOT_FOUND when no VFO has that name. */
+ZSR_API zsr_status zsr_set_vfo_label(zsr_renderer* r, const char* vfo, const char* label);
+/* Replaces the bookmarks: [{"name", "frequency" (absolute Hz), "color"? ("#RRGGBB" or "#RRGGBBAA", default Signal
+ * cyan)}]. Drawn in the spectrum while ZSR_FEAT_BOOKMARKS is on. */
+ZSR_API zsr_status zsr_set_bookmarks_json(zsr_renderer* r, const char* json);
+/* Replaces the band plan: the SDR++ band-plan JSON {"name", "bands": [{"name", "type"?, "start", "end" (absolute Hz,
+ * start < end), "hint"?}]}. Drawn in the band strip while ZSR_FEAT_BAND_STRIP is on. */
+ZSR_API zsr_status zsr_set_band_plan_json(zsr_renderer* r, const char* json);
+
 
 /* ---- Display settings and palettes ----------------------------------------------------------------------------- */
 

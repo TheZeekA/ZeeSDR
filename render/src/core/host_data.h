@@ -39,6 +39,9 @@ struct BandSegment {
 };
 bool parseBandPlan(std::string_view json, std::vector<BandSegment>& out, std::string& err);
 
+// Cuts s to 127 bytes at a UTF-8 boundary, as every host-data name is (R27). Returns true if it was cut.
+bool truncateHostName(std::string& s);
+
 uint32_t vfoAccent(size_t index);
 uint32_t bandTypeColor(std::string_view type);
 
