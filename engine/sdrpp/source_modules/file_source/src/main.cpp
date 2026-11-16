@@ -16,6 +16,7 @@
 #include <zeesdr/engine.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
+#include "network_path.h" // ZeeSDR: a stored network path is opened on the first start, not at start-up
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -101,7 +102,15 @@ public:
         });
         {
             std::lock_guard<std::mutex> lck(mtx);
-            openFile(path);
+            // ZeeSDR: never open a network (UNC) path from the config at start-up: Windows would connect to that host
+            // and offer the user's credentials. It is opened by the first start (an explicit user action) instead.
+            if (zeesdr::isNetworkPath(path)) {
+                deferredPath = path;
+                flog::info("FileSourceModule '{0}': the recording is on a network path; it is opened when the source starts", name);
+            }
+            else {
+                openFile(path);
+            }
         }
         if (ownerRegistered) {
             zeesdr::settings().setFromModule(OWNER, "path", path);
@@ -176,6 +185,26 @@ private:
 
     static void start(void* ctx) {
         FileSourceModule* _this = (FileSourceModule*)ctx;
+        // ZeeSDR: open a network path deferred at start-up now, and apply its rate/centre as selecting it would have
+        {
+            bool apply = false;
+            double sr = 0, freq = 0;
+            {
+                std::lock_guard<std::mutex> lck(_this->mtx);
+                if (!_this->running && _this->reader == NULL && !_this->deferredPath.empty()) {
+                    const std::string path = std::move(_this->deferredPath);
+                    _this->deferredPath.clear();
+                    _this->openFile(path);
+                    apply = _this->selected && _this->reader != NULL;
+                    sr = _this->sampleRate;
+                    freq = _this->centerFreq;
+                }
+            }
+            if (apply) {
+                core::setInputSampleRate(sr);
+                sigpath::sourceManager.tune(freq);
+            }
+        }
         std::lock_guard<std::mutex> lck(_this->mtx);
         if (_this->running) { return; }
         if (_this->reader == NULL) {
@@ -260,6 +289,7 @@ private:
             reader = NULL;
         }
         openError.clear();
+        deferredPath.clear(); // ZeeSDR: an explicit path (user pick or the first start) replaces a deferred one
         if (path.empty()) { return; }
         try {
             const std::filesystem::path fsPath = fromUtf8(path); // throws on invalid UTF-8
@@ -365,11 +395,12 @@ private:
 
     std::atomic<bool> float32Mode = false; // ZeeSDR: atomic, set by the settings handler on any thread
 
-    // ZeeSDR: guards reader, sampleRate, centerFreq, running, selected and openError between the settings handler,
-    // the source handlers and the destructor, which may now run on different threads. Not held while calling
+    // ZeeSDR: guards reader, sampleRate, centerFreq, running, selected, openError and deferredPath between the settings
+    // handler, the source handlers and the destructor, which may now run on different threads. Not held while calling
     // core::setInputSampleRate or sourceManager.tune (they call back into the source).
     std::mutex mtx;
     std::string openError;
+    std::string deferredPath; // ZeeSDR: network path from the config, opened by the first start (see isNetworkPath)
     bool selected = false;
 };
 
