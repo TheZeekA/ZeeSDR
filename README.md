@@ -7,7 +7,7 @@ A modern, native Windows software-defined-radio receiver built on the
 feature, a GPU-rendered waterfall, and an interface that explains itself
 to beginners.
 
-**Status:** the headless engine (Phase 0) is done and its C ABI (Phase 1a) is complete on its branch, merging after final review; the renderer and shell come next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
+**Status:** the headless engine (Phase 0) and its C ABI (Phase 1a, see [the handoff](docs/superpowers/phase1a-handoff.md)) are done; the renderer (Phase 1b) and shell come next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
 
 ## License
 GPLv3. Built on SDR++ by Alexandre Rouma and contributors.
