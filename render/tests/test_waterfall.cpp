@@ -7,11 +7,18 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
+#include <climits>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
+#include <wrl/client.h>
+
+#include "core/palette.h"
+#include "gpu/constants.h"
 #include "gpu/history.h"
 #include "gpu/renderer.h"
 #include "support/fake_ring.h"
@@ -69,6 +76,42 @@ uint64_t splitmix(uint64_t x) {
     return x ^ (x >> 31);
 }
 
+// The palette-inverse level metric: the dB whose Aurora LUT entry (CPU buildLut) is nearest to the pixel in RGB,
+// as min + (max - min) * t over the renderer's manual display range (-110 / -30 dB until Task 8).
+double levelAt(const Image& img, int x, int y) {
+    static const std::array<uint32_t, 256> lut = zsr::buildLut(zsr::builtinPalettes().front());
+    const double lo = zsr::gpu::kDefaultMinDb, hi = zsr::gpu::kDefaultMaxDb;
+    if (x < 0 || y < 0 || x >= img.w || y >= img.h) return lo;
+    const uint8_t* p = &img.bgra[(static_cast<size_t>(y) * img.w + x) * 4];
+    int best = 0;
+    long bestD = LONG_MAX;
+    for (int i = 0; i < 256; ++i) {
+        const long dr = long(p[2]) - long(lut[i] & 0xFFu), dg = long(p[1]) - long((lut[i] >> 8) & 0xFFu),
+                   db = long(p[0]) - long((lut[i] >> 16) & 0xFFu);
+        const long d = dr * dr + dg * dg + db * db;
+        if (d < bestD) {
+            bestD = d;
+            best = i;
+        }
+    }
+    return lo + (hi - lo) * best / 255.0;
+}
+
+// Mean levelAt over [x0, x1) of row y, skipping [skip0, skip1).
+double meanLevel(const Image& img, int x0, int x1, int y, int skip0 = 0, int skip1 = 0) {
+    double s = 0;
+    int n = 0;
+    for (int x = x0; x < x1; ++x) {
+        if (x >= skip0 && x < skip1) continue;
+        s += levelAt(img, x, y);
+        ++n;
+    }
+    return n ? s / n : 0.0;
+}
+
+// The local noise level around column x: mean levelAt over x-20 .. x+20 without x-3 .. x+3.
+double localNoiseDb(const Image& img, int x, int y) { return meanLevel(img, x - 20, x + 21, y, x - 3, x + 4); }
+
 // Noise -100 +- 3 dB plus a single -50 dB bin, `rows` frames of `bins` at 100 MHz over kSceneSpanHz.
 void feedOneBinCarrier(FakeRing& ring, int rows, uint32_t bins, uint32_t carrierBin) {
     std::vector<float> d(bins);
@@ -83,14 +126,14 @@ void feedOneBinCarrier(FakeRing& ring, int rows, uint32_t bins, uint32_t carrier
     }
 }
 
-// Carrier luma minus the mean noise luma of the top waterfall row, for a 1-bin carrier at 65536 bins.
+// Carrier level minus the mean noise level (dB, levelAt) of the top waterfall row, for a 1-bin carrier at 65536 bins.
 double oneBinCarrierContrast(int reduction) {
     Scene s;
-    if (!s.o.r) return -1;
+    if (!s.o.r) return -1000;
     s.o.impl()->setReduction(reduction);
     constexpr uint32_t kBins = 65536, kCarrier = 40001;
     FakeRing ring(kBins, 8);
-    if (!s.attach(ring)) return -1;
+    if (!s.attach(ring)) return -1000;
     feedOneBinCarrier(ring, 8, kBins, kCarrier);
     const int64_t now = sceneTs(7) + 100 * kMs;
     s.o.drain(now);
@@ -98,19 +141,17 @@ double oneBinCarrierContrast(int reduction) {
     const zsr::Rect wf = s.o.layout().waterfall;
     const int y = rowY(wf, 0);
     const int x = static_cast<int>(std::floor(wf.x + (kCarrier + 0.5) / kBins * wf.w));
-    double carrier = 0;
-    for (int dx = -1; dx <= 1; ++dx) carrier = std::max(carrier, luma(img, x + dx, y));
-    const double noise = (meanLuma(img, 20, x - 4, y) * (x - 24) + meanLuma(img, x + 5, 620, y) * (615 - x)) /
-                         ((x - 24) + (615 - x));
-    return carrier - noise;
+    double carrier = -1e9;
+    for (int dx = -1; dx <= 1; ++dx) carrier = std::max(carrier, levelAt(img, x + dx, y));
+    return carrier - meanLevel(img, 20, 620, y, x - 4, x + 5);
 }
 
-// The column of the brightest pixel of the top waterfall row within +-8 px of x.
+// The column of the highest-level pixel (levelAt) of the top waterfall row within +-8 px of x.
 int brightestNear(const Image& img, const zsr::Rect& wf, int x) {
     int best = x;
     double bestL = -1;
     for (int c = x - 8; c <= x + 8; ++c) {
-        const double l = luma(img, c, rowY(wf, 0));
+        const double l = levelAt(img, c, rowY(wf, 0));
         if (l > bestL) {
             bestL = l;
             best = c;
@@ -145,7 +186,18 @@ TEST(Waterfall, NewestRowAtTop) {
     ASSERT_NE(s.o.r, nullptr);
     FakeRing ring(4096, 40);
     ASSERT_TRUE(s.attach(ring));
-    feedSceneA(ring, 40);
+    // 39 scene rows, then a 40th frame (noise only) with a unique -40 dB marker at +600 kHz (2 bins).
+    feedSceneA(ring, 39);
+    {
+        std::vector<float> d(4096);
+        for (uint32_t b = 0; b < 4096; ++b) {
+            const double u = static_cast<double>(splitmix(0xC0FFEEull * 4096 + b) >> 11) / 9007199254740992.0;
+            d[b] = static_cast<float>(-100.0 + 6.0 * (u - 0.5));
+        }
+        const uint32_t m = sceneBin(600e3, 4096);
+        d[m] = d[m + 1] = -40.0f;
+        ring.write(d, 100e6, kSceneSpanHz, sceneTs(39));
+    }
     const int64_t now = sceneTs(39) + 100 * kMs;
     s.o.drain(now);
     const Image img = s.o.frame(now);
@@ -154,12 +206,15 @@ TEST(Waterfall, NewestRowAtTop) {
     EXPECT_EQ(h.head(), 39);  // index of the newest written row (R9)
     EXPECT_EQ(h.rowTimestampNs(0), sceneTs(39));
 
+    // Fails on an off-by-one in R(y) (marker in row 1 or absent), inverted order (row 0 = oldest) and an empty
+    // (Night) top row.
     const zsr::Rect wf = s.o.layout().waterfall;
-    const int y = rowY(wf, 0);
-    const double carrier = luma(img, columnFor(wf, 300.5e3), y);
-    const double noise = meanLuma(img, columnFor(wf, 100e3), columnFor(wf, 200e3), y);
-    std::printf("top row: carrier %.3f, noise %.3f\n", carrier, noise);
-    EXPECT_GT(carrier - noise, 0.3) << "carrier " << carrier << " noise " << noise;
+    const int x = columnFor(wf, 600.5e3);
+    const double row0 = levelAt(img, x, rowY(wf, 0)) - localNoiseDb(img, x, rowY(wf, 0));
+    const double row1 = levelAt(img, x, rowY(wf, 1)) - localNoiseDb(img, x, rowY(wf, 1));
+    std::printf("marker above local noise: row 0 %.2f dB, row 1 %.2f dB\n", row0, row1);
+    EXPECT_GE(row0, 20.0) << "the newest row (with the marker) must be the top row";
+    EXPECT_LE(row1, 3.0) << "the marker must appear only in the top row";
     EXPECT_EQ(nightPixelsInRow(img, wf, 0), 0) << "a Night row at the top";
 }
 
@@ -288,9 +343,8 @@ TEST(History, BinCountChangeWithoutReallocation) {
     for (int row = 20; row < h; ++row) ASSERT_EQ(nightPixelsInRow(img, wf, row), w) << "row " << row;
     // The new rows map 1024 columns over the full band: the +300 kHz carrier is where it belongs.
     const int y = rowY(wf, 0);
-    const double carrier = luma(img, columnFor(wf, 300.5e3), y);
-    const double noise = meanLuma(img, columnFor(wf, 100e3), columnFor(wf, 200e3), y);
-    EXPECT_GT(carrier - noise, 0.3);
+    const int xc = columnFor(wf, 300.5e3);
+    EXPECT_GE(levelAt(img, xc, y) - localNoiseDb(img, xc, y), 20.0);
     EXPECT_EQ(nightPixelsInRow(img, wf, 0), 0);
 }
 
@@ -306,15 +360,92 @@ TEST(History, WideFftDecimatedTo16384) {
     EXPECT_EQ(st.history_rows, 2048u);
     EXPECT_EQ(s.o.impl()->history().bins(), 65536u);
     EXPECT_EQ(s.o.impl()->history().levels(), 15);  // 16384 .. 1
+    // The top level is one texel wide: waterfall_ps's 3-texel combine covers any cpp there (fix round 1, item 4).
+    EXPECT_EQ(s.o.impl()->history().levelWidth(14), 1u);
+    EXPECT_EQ(s.o.impl()->history().levelWidth(0), 16384u);
     EXPECT_EQ(s.o.impl()->history().latestBins(), 65536u);
 }
 
 TEST(Waterfall, PeakKeepsOneBinCarrier) {
     const double peak = oneBinCarrierContrast(zsr::gpu::kReducePeak);
     const double average = oneBinCarrierContrast(zsr::gpu::kReduceAverage);
-    std::printf("carrier contrast: peak %.3f, average %.3f\n", peak, average);
-    EXPECT_GT(peak, 0.25);
-    EXPECT_LT(average, 0.25);
+    std::printf("1-bin carrier above noise: peak %.2f dB, average %.2f dB\n", peak, average);
+    EXPECT_GT(peak, 30.0);
+    EXPECT_LT(average, 10.0);
+}
+
+namespace {
+
+float halfToFloat(uint16_t h) {
+    const uint32_t sign = (h >> 15) & 1u, exp = (h >> 10) & 0x1Fu, man = h & 0x3FFu;
+    float v;
+    if (exp == 0)
+        v = std::ldexp(static_cast<float>(man), -24);
+    else if (exp == 31)
+        v = man ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity();
+    else
+        v = std::ldexp(static_cast<float>(man | 0x400u), static_cast<int>(exp) - 25);
+    return sign ? -v : v;
+}
+
+// Level-0 values of history row `row`, columns [0, count), read back through a staging copy.
+std::vector<float> readLevel0Row(const zsr::gpu::History& h, uint32_t row, uint32_t count) {
+    std::vector<float> out;
+    ID3D11ShaderResourceView* srv = h.level(0);
+    if (!srv) return out;
+    Microsoft::WRL::ComPtr<ID3D11Resource> res;
+    srv->GetResource(&res);
+    Microsoft::WRL::ComPtr<ID3D11Device> dev;
+    srv->GetDevice(&dev);
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+    dev->GetImmediateContext(&ctx);
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = count;
+    d.Height = 1;
+    d.MipLevels = 1;
+    d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_R16_FLOAT;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(dev->CreateTexture2D(&d, nullptr, &staging))) return out;
+    const D3D11_BOX box{0, row, 0, count, row + 1, 1};
+    ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, res.Get(), 0, &box);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return out;
+    const auto* p = static_cast<const uint16_t*>(m.pData);
+    for (uint32_t i = 0; i < count; ++i) out.push_back(halfToFloat(p[i]));
+    ctx->Unmap(staging.Get(), 0);
+    return out;
+}
+
+}  // namespace
+
+// Average reduction at ingest (65536 -> 16384, 4 bins per column) leaves non-finite bins out of the sum and the
+// count; a column of only non-finite bins is -300 dB (fix round 1, item 3).
+TEST(History, AverageIngestSkipsNonFiniteBins) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    s.o.impl()->setReduction(zsr::gpu::kReduceAverage);
+    FakeRing ring(65536, 2);
+    ASSERT_TRUE(s.attach(ring));
+    const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> d(65536, -100.0f);
+    d[0] = -inf, d[1] = nan, d[2] = -inf, d[3] = -50.0f;  // column 0: mean of the one finite bin
+    d[4] = nan, d[5] = -inf, d[6] = inf, d[7] = nan;      // column 1: nothing finite
+    d[8] = -60.0f, d[9] = inf, d[10] = -80.0f, d[11] = nan;  // column 2: mean of -60 and -80
+    ring.write(d, 100e6, kSceneSpanHz, sceneTs(0));
+    s.o.drain(sceneTs(0) + 100 * kMs);
+    const zsr::gpu::History& h = s.o.impl()->history();
+    ASSERT_EQ(h.head(), 0);
+    ASSERT_EQ(h.width(), 16384u);
+    const std::vector<float> v = readLevel0Row(h, 0, 4);
+    ASSERT_EQ(v.size(), 4u);
+    EXPECT_FLOAT_EQ(v[0], -50.0f);
+    EXPECT_FLOAT_EQ(v[1], -300.0f);
+    EXPECT_FLOAT_EQ(v[2], -70.0f);
+    EXPECT_FLOAT_EQ(v[3], -100.0f);
 }
 
 TEST(Waterfall, GoldenRetuned) {
@@ -342,9 +473,8 @@ TEST(Waterfall, GoldenRetuned) {
     EXPECT_EQ(nightRight, 0) << "old rows must be Night right of +524 kHz";
     EXPECT_EQ(nightLeft, 0) << "old rows must be data left of +524 kHz";
     // The old +300 kHz carrier now appears at -200 kHz.
-    const double oldCarrier = luma(img, columnFor(wf, -199.5e3), oldRow);
-    const double oldNoise = meanLuma(img, columnFor(wf, -400e3), columnFor(wf, -300e3), oldRow);
-    EXPECT_GT(oldCarrier - oldNoise, 0.3);
+    const int xOld = columnFor(wf, -199.5e3);
+    EXPECT_GE(levelAt(img, xOld, oldRow) - localNoiseDb(img, xOld, oldRow), 20.0);
     expectMatchesGolden(crop(img, wf), "waterfall_retuned");
 }
 
@@ -360,14 +490,13 @@ TEST(Waterfall, DisplayCentreFallsBackToFrame) {
         const Image img = s.o.frame(now);
         const zsr::Rect wf = s.o.layout().waterfall;
         column = brightestNear(img, wf, columnFor(wf, 300.5e3));
-        contrast = luma(img, column, rowY(wf, 0)) -
-                   meanLuma(img, columnFor(wf, 100e3), columnFor(wf, 200e3), rowY(wf, 0));
+        contrast = levelAt(img, column, rowY(wf, 0)) - localNoiseDb(img, column, rowY(wf, 0));
     };
     int xRef = -1, xShifted = -2;
     double cRef = 0, cShifted = 0;
     carrierColumn(100e6, xRef, cRef);      // as GoldenAurora
     carrierColumn(100.5e6, xShifted, cShifted);  // no zsr_set_center_frequency: the frame's centre is the display's
     EXPECT_EQ(xShifted, xRef);
-    EXPECT_GT(cRef, 0.3);
-    EXPECT_GT(cShifted, 0.3);
+    EXPECT_GE(cRef, 20.0);
+    EXPECT_GE(cShifted, 20.0);
 }

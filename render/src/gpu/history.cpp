@@ -192,12 +192,12 @@ void History::release() {
 
 // ---- Rows ---------------------------------------------------------------------------------------------------------
 
-void History::writeCb(ID3D11DeviceContext* ctx, const void* data, size_t size) {
+bool History::writeCb(ID3D11DeviceContext* ctx, const void* data, size_t size) {
     D3D11_MAPPED_SUBRESOURCE m{};
-    if (SUCCEEDED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-        std::memcpy(m.pData, data, size);
-        ctx->Unmap(cb_.Get(), 0);
-    }
+    if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
+    std::memcpy(m.pData, data, size);
+    ctx->Unmap(cb_.Get(), 0);
+    return true;
 }
 
 void History::unbindCs(ID3D11DeviceContext* ctx) {
@@ -229,7 +229,8 @@ void History::dispatchPyramid(ID3D11DeviceContext* ctx, uint32_t firstRow, uint3
     for (size_t i = 1; i < levels_.size(); ++i) {
         const PyramidCb c{levels_[i - 1].width, levels_[i].width, firstRow, rowCount,
                           static_cast<uint32_t>(reduction), {0, 0, 0}};
-        writeCb(ctx, &c, sizeof c);
+        // Each level reads the one below it: a failed Map leaves the rest of this pass undone.
+        if (!writeCb(ctx, &c, sizeof c)) break;
         // The UAV first: it replaces level i-1's UAV in slot 0, so level i-1 can then be bound as an SRV.
         ID3D11UnorderedAccessView* uav = levels_[i].uav.Get();
         ctx->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
@@ -271,7 +272,12 @@ void History::ingest(ID3D11DeviceContext* ctx, const FrameView& f, int reduction
 
     reduction_ = reduction;
     const IngestCb c{f.bins, width_, static_cast<uint32_t>(head_), static_cast<uint32_t>(reduction)};
-    writeCb(ctx, &c, sizeof c);
+    if (!writeCb(ctx, &c, sizeof c)) {
+        // The row's texels weren't written: show it as Night rather than as stale data.
+        rowValid_[h] = 0;
+        uploadMeta(head_, 1);
+        return;
+    }
     ctx->CSSetShader(ingestCs_.Get(), nullptr, 0);
     ID3D11Buffer* cb = cb_.Get();
     ctx->CSSetConstantBuffers(0, 1, &cb);
@@ -315,6 +321,10 @@ int64_t History::rowTimestampNs(uint32_t ageRows) const {
 
 ID3D11ShaderResourceView* History::level(int i) const {
     return i >= 0 && i < levels() ? levels_[static_cast<size_t>(i)].srv.Get() : nullptr;
+}
+
+uint32_t History::levelWidth(int i) const {
+    return i >= 0 && i < levels() ? levels_[static_cast<size_t>(i)].width : 0;
 }
 
 }  // namespace zsr::gpu

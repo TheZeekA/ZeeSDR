@@ -103,6 +103,10 @@ float3 rowColour(int age, float px0) {
         uint b = (uint)clamp(i0 + 1, 0, (int)gWidth - 1);
         db = lerp(loadLevel(0, a, row), loadLevel(0, b, row), u - fl);
     } else {
+        /* Up to 3 texels always cover the pixel interval: unclamped, 2^L <= cpp < 2^(L+1) spans at most 3 texels of
+           level L. When the clamp to gLevels - 1 bites (cpp >= 2^gLevels), that top level is one texel wide, which
+           covers the whole row. WaterfallPass::draw checks this invariant (last level width 1, levels <= 15) on the
+           CPU and draws nothing if it doesn't hold. */
         uint level = (uint)clamp((int)floor(log2(cpp)), 0, (int)gLevels - 1);
         float inv = exp2(-(float)level);
         int wl = (int)((gWidth + (1u << level) - 1u) >> level);
