@@ -13,9 +13,9 @@ constexpr double kStopPxPerSec = 20.0;
 }  // namespace
 
 // ---- Spring ----------------------------------------------------------------------------------------------------
-void Spring::reset(double x) {
+void Spring::reset(double x, double v) {
     x_ = x;
-    v_ = 0.0;
+    v_ = std::isfinite(v) ? v : 0.0;
     target_ = x;
 }
 void Spring::setTarget(double t) { target_ = t; }
@@ -45,6 +45,7 @@ bool validSpan(const View& v) { return std::isfinite(v.spanHz) && v.spanHz > 0.0
 
 void ViewAnimator::reset(View v) {
     if (!validSpan(v)) { return; }
+    if (!std::isfinite(v.offsetHz)) { v.offsetHz = current().offsetHz; }
     target_ = v;
     anchor_.reset();
     offset_.reset(v.offsetHz);
@@ -52,25 +53,57 @@ void ViewAnimator::reset(View v) {
     updateTolerance();
 }
 
+void ViewAnimator::setBounds(double band, double minSpan) {
+    const bool on = std::isfinite(band) && band > 0.0;
+    band_ = on ? band : 0.0;
+    minSpan_ = on && std::isfinite(minSpan) ? minSpan : 0.0;
+}
+
+View ViewAnimator::bounded(View v) const { return band_ > 0.0 ? clampView(v, band_, minSpan_) : v; }
+
 void ViewAnimator::updateTolerance() {
-    logSpan_.setTolerance(1e-5);                                 // 0.001 % of the span
+    // 0.01 % of the span: the far edge of a 1000 px view moves at most 0.1 px when the spring snaps, and a one-notch
+    // zoom (log 0.8) settles at 300 ms ((1 + 34 t) e^{-34 t} * 0.223 = 0.93e-4).
+    logSpan_.setTolerance(1e-4);
     offset_.setTolerance(1e-4 * std::max(target_.spanHz, 1.0));  // 0.1 px at 1000 px
 }
 
 void ViewAnimator::setTarget(View v, std::optional<double> anchorFraction) {
     if (!validSpan(v)) { return; }
-    const View cur = current();
+    const View cur = current();  // what is shown (clamped)
     if (anchor_) {
-        // The offset spring was not driven while anchored: resync it with the derived offset (velocity unknown, 0).
-        offset_.reset(cur.offsetHz);
+        // The offset spring was not driven while anchored: resync it with the shown offset and the analytic velocity
+        // of the derived offset fA - (a - 0.5) exp(L), or of the band limit (band - span) / 2 while clamped there.
+        double vel = 0.0;
+        if (!logSpan_.settled()) {
+            const double span = std::exp(logSpan_.value());
+            const double dSpan = span * logSpan_.velocity();  // d span / dt
+            const double rawOffset = anchorHz_ - (*anchor_ - 0.5) * span;
+            vel = -(*anchor_ - 0.5) * dSpan;
+            if (band_ > 0.0) {
+                const double limit = (band_ - std::max(span, minSpan_)) / 2.0;
+                if (limit <= 0.0) {
+                    vel = 0.0;
+                } else if (rawOffset > limit) {
+                    vel = -dSpan / 2.0;
+                } else if (rawOffset < -limit) {
+                    vel = dSpan / 2.0;
+                }
+            }
+        }
+        offset_.reset(cur.offsetHz, vel);
     }
     // Springs keep their value and velocity; only the targets change, so rapid retargets never stutter.
     if (!std::isfinite(v.offsetHz)) { v.offsetHz = cur.offsetHz; }
     logSpan_.setTarget(std::log(v.spanHz));
-    anchor_ = anchorFraction ? std::optional<double>(std::clamp(*anchorFraction, 0.0, 1.0)) : std::nullopt;
+    anchor_ = anchorFraction && std::isfinite(*anchorFraction)
+                  ? std::optional<double>(std::clamp(*anchorFraction, 0.0, 1.0))
+                  : std::nullopt;
     if (anchor_) {
-        // The anchor frequency is read from the current view, so a zoom compounded from target() mid-flight cannot jump.
+        // The anchor frequency is read from the current view, so a zoom compounded from target() mid-flight cannot
+        // jump; the target offset follows from it.
         anchorHz_ = cur.offsetHz - cur.spanHz / 2.0 + *anchor_ * cur.spanHz;
+        v.offsetHz = anchorHz_ - (*anchor_ - 0.5) * v.spanHz;
     } else {
         offset_.setTarget(v.offsetHz);
     }
@@ -78,20 +111,25 @@ void ViewAnimator::setTarget(View v, std::optional<double> anchorFraction) {
     updateTolerance();
 }
 
-View ViewAnimator::current() const {
+void ViewAnimator::shift(double dHz) {
+    if (!std::isfinite(dHz)) { return; }
+    anchorHz_ += dHz;
+    offset_.shift(dHz);
+    target_.offsetHz += dHz;
+}
+
+View ViewAnimator::raw() const {
     if (settled()) { return target_; }  // exact, not exp(log(span))
     const double span = std::exp(logSpan_.value());
     if (anchor_) { return {anchorHz_ - (*anchor_ - 0.5) * span, span}; }
     return {offset_.value(), span};
 }
 
+View ViewAnimator::current() const { return bounded(raw()); }
+
 View ViewAnimator::step(double dt) {
     logSpan_.step(dt);
-    if (anchor_) {
-        if (logSpan_.settled()) { return target_; }
-        return current();
-    }
-    offset_.step(dt);
+    if (!anchor_) { offset_.step(dt); }
     return current();
 }
 

@@ -400,7 +400,8 @@ void TextLayer::drawCrosshair(const TextFrame& f) {
 
 void TextLayer::drawHoverCard(const TextFrame& f) {
     const float s = formatScale_;
-    if (f.cardTitle.empty() || !finite(f.cx)) return;
+    const float ax = finite(f.cardX) ? f.cardX : f.cx;  // the anchor (Task 12: fixed on the way to the button)
+    if (f.cardTitle.empty() || !finite(ax)) return;
     const float pad = 8.0f * s, gap = 4.0f * s;
     // At most 260 DIP wide (and the target): the title is trimmed, the hint wraps with emergency breaks.
     const float maxCard = std::min(kMaxCardDip * s, targetW_);
@@ -419,8 +420,8 @@ void TextLayer::drawHoverCard(const TextFrame& f) {
     const float h = fixedH + (hintH > 0 ? gap + hintH : 0.0f);
     // Below the band strip, 12 DIP right of the cursor; flipped / clamped to stay inside the target.
     const Rect& strip = f.layout.bandStrip;
-    float x = f.cx + 12.0f * s, y = strip.bottom() + 4.0f * s;
-    if (x + w > targetW_) x = f.cx - 12.0f * s - w;
+    float x = ax + 12.0f * s, y = strip.bottom() + 4.0f * s;
+    if (x + w > targetW_) x = ax - 12.0f * s - w;
     if (y + h > targetH_) y = strip.y - 4.0f * s - h;
     x = std::clamp(x, 0.0f, std::max(0.0f, targetW_ - w));
     y = std::clamp(y, 0.0f, std::max(0.0f, targetH_ - h));

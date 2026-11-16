@@ -131,14 +131,19 @@ TEST(ViewAnimator, CompoundingAnchoredZoomHasNoJumpAndKeepsVelocity) {
     View cur{};
     for (int i = 0; i < 40; ++i) { cur = a.step(0.001); }
     const double logMid = std::log(cur.spanHz);
-    // Compounding zoom started from target() (not current()), as a rapid wheel does.
-    const View t2 = zoomAround(a.target(), 750.0, w, 0.8, kBand, 500.0);
-    a.setTarget(t2, 0.75);
+    EXPECT_NEAR(pxToHz(750.0, cur, w), fA, 1e-3);
+    // Compounding zoom started from target() (not current()), as a rapid wheel does, at ANOTHER cursor position: the
+    // frequency now under x = 300 must stay there. (At the same cursor, target() and current() agree on the anchor
+    // frequency, so reading the anchor from target() would go unnoticed.)
+    const double fB = pxToHz(300.0, cur, w);
+    ASSERT_GT(std::abs(fB - pxToHz(300.0, a.target(), w)), 1e3);  // target() disagrees at x = 300
+    const View t2 = zoomAround(a.target(), 300.0, w, 0.8, kBand, 500.0);
+    a.setTarget(t2, 0.3);
     const View after = a.current();
     EXPECT_NEAR(after.spanHz, cur.spanHz, 1e-6);
-    EXPECT_NEAR(pxToHz(750.0, after, w), fA, 1e-3);
+    EXPECT_NEAR(pxToHz(300.0, after, w), fB, 1e-3);
     const View next = a.step(0.01);
-    EXPECT_NEAR(pxToHz(750.0, next, w), fA, 1e-3);
+    EXPECT_NEAR(pxToHz(300.0, next, w), fB, 1e-3);
     // Span velocity carried: log span follows the analytic spring with the first zoom's velocity.
     const Analytic m = analyticStep(std::log(kBand), 0.0, std::log(t1.spanHz), 0.04);
     ASSERT_NEAR(logMid, m.x, 1e-9);
@@ -319,4 +324,80 @@ TEST(Inertia, WindowIsExactly100msWithVariableVelocity) {
     double total = 0.0;
     for (int i = 0; i < 10000 && in.active(); ++i) { total += in.step(0.001); }
     EXPECT_NEAR(total, (1000.0 - 20.0) * 0.325, 4.0);  // a wider window would give ~3300 px/s
+}
+
+// ---- Task 2 review carry-overs (fixed in Task 12) ------------------------------------------------------------------
+
+// (a) An anchored zoom-out near the band edge: the derived offset would leave the band and then snap to the clamped
+// target. With bounds set, every tick is clamped, so the view stays inside the band and the end has no jump.
+TEST(ViewAnimator, AnchoredZoomOutClampsEveryTick) {
+    const double w = 1000.0, minSpan = 500.0;
+    const View start{0.85e6, 0.2e6};  // right edge at 0.95e6 of 1.024e6
+    ViewAnimator a;
+    a.setBounds(kBand, minSpan);
+    a.reset(start);
+    const View target = zoomAround(start, 100.0, w, 4.0, kBand, minSpan);  // out x4 around x = 100: clamped
+    ASSERT_LT(target.offsetHz, start.offsetHz + 0.3 * 0.6e6);               // the clamp moved it
+    a.setTarget(target, 0.1);
+    View prev = a.current();
+    double maxStep = 0.0;
+    for (int i = 0; i < 1000; ++i) {
+        const View v = a.step(0.001);
+        EXPECT_LE(v.offsetHz + v.spanHz / 2, kBand / 2 + 1e-6) << "step " << i;
+        EXPECT_GE(v.offsetHz - v.spanHz / 2, -kBand / 2 - 1e-6) << "step " << i;
+        maxStep = std::max(maxStep, std::abs(v.offsetHz - prev.offsetHz));
+        prev = v;
+    }
+    EXPECT_TRUE(a.settled());
+    EXPECT_NEAR(a.current().offsetHz, target.offsetHz, 1e-6);
+    EXPECT_NEAR(a.current().spanHz, target.spanHz, 1e-6);
+    EXPECT_LT(maxStep, 0.02 * target.spanHz);  // no snap at the end (a 1 ms step moves far less than 2 %)
+}
+
+// (b) Retargeting from an anchored zoom to an unanchored view seeds the offset spring with the derived offset's
+// analytic velocity d/dt[fA - (a - 0.5) exp(L)] = -(a - 0.5) exp(L) L'.
+TEST(ViewAnimator, AnchoredToUnanchoredKeepsOffsetVelocity) {
+    const double w = 1000.0;
+    ViewAnimator a;
+    a.reset({0.0, kBand});
+    const View t1 = zoomAround({0.0, kBand}, 750.0, w, 0.8, kBand, 500.0);
+    a.setTarget(t1, 0.75);
+    for (int i = 0; i < 40; ++i) { a.step(0.001); }
+    const View cur = a.current();
+    const Analytic ls = analyticStep(std::log(kBand), 0.0, std::log(t1.spanHz), 0.04);
+    ASSERT_NEAR(std::log(cur.spanHz), ls.x, 1e-9);
+    const double vOff = -(0.75 - 0.5) * cur.spanHz * ls.v;
+    const View pan{cur.offsetHz - 1e5, t1.spanHz};
+    a.setTarget(pan);
+    const View next = a.step(0.01);
+    EXPECT_NEAR(next.offsetHz, analyticStep(cur.offsetHz, vOff, pan.offsetHz, 0.01).x, 1e-3);
+    EXPECT_GT(std::abs(next.offsetHz - analyticStep(cur.offsetHz, 0.0, pan.offsetHz, 0.01).x), 100.0);
+}
+
+// (c) The 100 ms window's lower bound: a sample exactly 100 ms before the release is in, one 102 ms before is out.
+TEST(Inertia, WindowLowerBoundIsPinned) {
+    Inertia in;
+    in.addSample(0.048, 0.0);    // 102 ms before the release: out (would give ~1470 px/s)
+    in.addSample(0.050, 50.0);   // exactly 100 ms: in (a narrower window would leave one sample and no fling)
+    in.addSample(0.150, 150.0);  // 1000 px/s over the window
+    in.release(0.150);
+    ASSERT_TRUE(in.active());
+    double total = 0.0;
+    for (int i = 0; i < 10000 && in.active(); ++i) { total += in.step(0.001); }
+    EXPECT_NEAR(total, (1000.0 - 20.0) * 0.325, 4.0);
+}
+
+// (d) reset with a non-finite offset keeps the current offset (as setTarget does) and never stores NaN.
+TEST(ViewAnimator, ResetWithNonFiniteOffsetKeepsOffset) {
+    ViewAnimator a;
+    a.reset({1e5, 1e6});
+    for (double bad : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        a.reset({bad, 2e6});
+        EXPECT_EQ(a.current().offsetHz, 1e5);
+        EXPECT_EQ(a.current().spanHz, 2e6);
+        a.setTarget({2e5, 1e6});
+        a.step(0.01);
+        EXPECT_TRUE(std::isfinite(a.current().offsetHz));
+        a.reset({1e5, 1e6});
+    }
 }

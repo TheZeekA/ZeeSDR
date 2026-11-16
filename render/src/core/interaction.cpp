@@ -1,0 +1,620 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/interaction.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace zsr {
+
+namespace {
+
+constexpr double kDragDip = 4.0;        // P14: a drag must move 4 DIP
+constexpr double kPanFraction = 0.1;    // keys, Shift+wheel and HWHEEL: 10 % of the span per step
+constexpr double kKeyZoomIn = 0.8, kKeyZoomOut = 1.25;
+constexpr double kEchoWindowSec = 1.0;  // a host view equal to a VIEW sent this recently is an echo
+constexpr size_t kMaxSentViews = 64;
+constexpr double kMaxTickDt = 0.1;      // a long gap between frames (idle) does not jump animations
+constexpr double kVfoSpringTolHz = 0.05;
+constexpr float kMinSplit = 0.1f, kMaxSplit = 0.8f;  // the range zsr_set_display accepts
+
+// Windows virtual keys (no <windows.h> in core).
+constexpr int kVkLeft = 0x25, kVkRight = 0x27, kVkAdd = 0x6B, kVkSubtract = 0x6D, kVkOemPlus = 0xBB,
+              kVkOemMinus = 0xBD;
+
+bool finiteF(float v) { return std::isfinite(v); }
+bool sameView(const View& a, const View& b) { return a.offsetHz == b.offsetHz && a.spanHz == b.spanHz; }
+bool nearView(const View& a, const View& b) {
+    const double tol = 1e-6 * std::max(std::abs(b.spanHz), 1.0) + 1e-3;
+    return std::abs(a.offsetHz - b.offsetHz) <= tol && std::abs(a.spanHz - b.spanHz) <= tol;
+}
+bool nonEmpty(const Rect& r) { return r.w > 0 && r.h > 0; }
+
+}  // namespace
+
+// ---- Context and view ------------------------------------------------------------------------------------------
+
+void Interaction::syncContext(const InputContext& c) {
+    layout_ = c.layout;
+    dpiScale_ = c.dpiScale > 0 && std::isfinite(c.dpiScale) ? c.dpiScale : 1.0f;
+    const double band = std::isfinite(c.bandSpanHz) && c.bandSpanHz > 0 ? c.bandSpanHz : 0.0;
+    band_ = band;
+    minSpan_ = band > 0 ? minSpanHz(band, c.bins) : 0.0;
+    anim_.setBounds(band_, minSpan_);
+    setHostSplit(c.split);
+}
+
+View Interaction::currentView() const {
+    if (!(band_ > 0)) return haveView_ ? anim_.current() : View{0, 0};
+    if (!haveView_) return View{0, band_};
+    return clampView(anim_.current(), band_, minSpan_);
+}
+
+View Interaction::view() const { return currentView(); }
+
+void Interaction::ensureView() {
+    if (haveView_ || !(band_ > 0)) return;
+    anim_.reset({0, band_});
+    haveView_ = true;
+}
+
+void Interaction::zoomBy(double factor, double anchorPx) {
+    const double w = widthPx();
+    if (!(band_ > 0) || !(w > 0) || !std::isfinite(factor) || !(factor > 0) || !std::isfinite(anchorPx)) return;
+    ensureView();
+    // Compounds on the target span (a rapid wheel keeps zooming), anchored at the cursor of the current view (R33).
+    const double span = clampView({0, anim_.target().spanHz * factor}, band_, minSpan_).spanHz;
+    anim_.setTarget({std::numeric_limits<double>::quiet_NaN(), span}, std::clamp(anchorPx / w, 0.0, 1.0));
+    localMotion();
+}
+
+void Interaction::panBySteps(double steps) {
+    if (!(band_ > 0) || !std::isfinite(steps) || steps == 0) return;
+    ensureView();
+    const View t = anim_.target();
+    anim_.setTarget(clampView({t.offsetHz + steps * kPanFraction * t.spanHz, t.spanHz}, band_, minSpan_));
+    localMotion();
+}
+
+void Interaction::setHostView(View v, bool animate) {
+    if (!std::isfinite(v.offsetHz) || !std::isfinite(v.spanHz) || !(v.spanHz > 0)) return;
+    // The engine echoing one of our VIEW requests back (late): applying it would pull the motion back.
+    for (const SentView& s : sent_)
+        if (now_ - s.t <= kEchoWindowSec && nearView(v, s.v)) return;
+    const View shown = band_ > 0 ? clampView(v, band_, minSpan_) : v;
+    if (press_.kind == Press::Pan) press_ = PressState{};  // the host takes over from a pan drag
+    inertia_.stop();
+    localMotion_ = false;
+    if (animate && haveView_) {
+        anim_.setTarget(v);
+    } else {
+        anim_.reset(v);
+    }
+    haveView_ = true;
+    hostKnown_ = shown;
+    haveHostKnown_ = true;
+}
+
+void Interaction::setHostSplit(float hostSplit) {
+    if (!std::isfinite(hostSplit)) return;
+    if (splitOverride_ && press_.kind != Press::Splitter && hostSplit != splitHostAtUp_) splitOverride_ = false;
+    hostSplit_ = hostSplit;
+}
+
+float Interaction::split() const { return splitOverride_ ? splitValue_ : hostSplit_; }
+
+// ---- VFOs ------------------------------------------------------------------------------------------------------
+
+void Interaction::setHostVfos(const std::vector<VfoInfo>& vfos) {
+    std::map<std::string, VfoAnim> next;
+    for (const VfoInfo& v : vfos) {
+        if (!std::isfinite(v.geom.offsetHz)) continue;
+        auto it = vfoAnims_.find(v.name);
+        VfoAnim a;
+        if (it != vfoAnims_.end()) {
+            a = it->second;
+            a.spring.setTarget(v.geom.offsetHz);
+        } else {
+            a.spring.reset(v.geom.offsetHz);
+        }
+        a.spring.setTolerance(kVfoSpringTolHz);
+        next[v.name] = a;
+    }
+    vfoAnims_.swap(next);
+    // A held preview (after UP) lasts until the host's next VFO list; a live drag's preview wins over it.
+    const bool dragging = press_.kind == Press::VfoBody || press_.kind == Press::VfoEdge;
+    if (previewOn_ && !dragging) previewOn_ = false;
+}
+
+double Interaction::displayedVfoOffset(const std::string& name) const {
+    if (previewOn_ && name == previewVfo_) return previewOffset_;
+    auto it = vfoAnims_.find(name);
+    if (it == vfoAnims_.end()) return std::numeric_limits<double>::quiet_NaN();
+    return it->second.spring.value();
+}
+
+bool Interaction::overridesVfos() const {
+    if (previewOn_) return true;
+    for (const auto& [name, a] : vfoAnims_)
+        if (!a.spring.settled()) return true;
+    return false;
+}
+
+std::vector<VfoInfo> Interaction::displayedVfos(const std::vector<VfoInfo>& host) const {
+    std::vector<VfoInfo> out = host;
+    for (VfoInfo& v : out) {
+        if (previewOn_ && v.name == previewVfo_) {
+            v.geom.offsetHz = previewOffset_;
+            v.geom.bandwidthHz = previewBw_;
+            continue;
+        }
+        auto it = vfoAnims_.find(v.name);
+        if (it != vfoAnims_.end()) v.geom.offsetHz = it->second.spring.value();
+    }
+    return out;
+}
+
+const VfoInfo* Interaction::selectedVfo(const InputContext& c) const {
+    if (!c.vfos) return nullptr;
+    for (const VfoInfo& v : *c.vfos)
+        if (v.selected) return &v;
+    return nullptr;
+}
+
+int Interaction::hitVfo(float x, float y, const InputContext& c, VfoHit& hit) const {
+    hit = VfoHit::None;
+    if (!c.vfos || !(layout_.spectrum.contains(x, y) || layout_.waterfall.contains(x, y))) return -1;
+    const View v = currentView();
+    const double w = widthPx();
+    if (!(v.spanHz > 0) || !(w > 0)) return -1;
+    const std::vector<VfoInfo> shown = displayedVfos(*c.vfos);
+    // The selected VFO first (it is drawn on top), then list order; an edge beats a body.
+    int best = -1;
+    VfoHit bestHit = VfoHit::None;
+    auto isEdge = [](VfoHit h) { return h == VfoHit::LowEdge || h == VfoHit::HighEdge; };
+    auto consider = [&](size_t i) {
+        const VfoHit h = hitTestVfo(shown[i].geom, x - layout_.freqAxis.x, v, w, dpiScale_);
+        if (h == VfoHit::None) return;
+        if (best < 0 || (isEdge(h) && !isEdge(bestHit))) {
+            best = static_cast<int>(i);
+            bestHit = h;
+        }
+    };
+    for (size_t i = 0; i < shown.size(); ++i)
+        if (shown[i].selected) consider(i);
+    for (size_t i = 0; i < shown.size(); ++i)
+        if (!shown[i].selected) consider(i);
+    hit = bestHit;
+    return best;
+}
+
+void Interaction::tune(double absHz, const InputContext& c, std::vector<Request>& out) {
+    if (!std::isfinite(absHz)) return;
+    const VfoInfo* sel = selectedVfo(c);
+    if (sel && sel->nameTruncated) return;  // R27: never a request for a truncated name
+    out.push_back({ZSR_REQ_TUNE, sel ? sel->name : std::string(), absHz, 0});
+}
+
+void Interaction::emitVfoPreview(Press kind, std::vector<Request>& out) {
+    if (!previewOn_) return;
+    const bool edge = kind == Press::VfoEdge;
+    const double a = edge ? previewBw_ : previewOffset_;
+    const double b = edge ? previewOffset_ : 0.0;
+    if (vfoSentValid_ && vfoSentA_ == a && vfoSentB_ == b) return;
+    out.push_back({edge ? ZSR_REQ_VFO_BANDWIDTH : ZSR_REQ_VFO_OFFSET, previewVfo_, a, b});
+    vfoSentValid_ = true;
+    vfoSentA_ = a;
+    vfoSentB_ = b;
+}
+
+// ---- Hover and cursor ------------------------------------------------------------------------------------------
+
+void Interaction::updateHover(float x, float y, const InputContext& c) {
+    const Rect& strip = layout_.bandStrip;
+    const View v = currentView();
+    const double w = widthPx();
+    int band = -1;
+    if (c.bands && nonEmpty(strip) && strip.contains(x, y) && v.spanHz > 0 && w > 0) {
+        const double low = c.centerHz + v.offsetHz - v.spanHz / 2;
+        // As the band labels are placed: clipped to the view, the last (topmost) segment wins.
+        for (size_t i = 0; i < c.bands->size(); ++i) {
+            const BandSegment& s = (*c.bands)[i];
+            if (s.endHz <= low || s.startHz >= low + v.spanHz) continue;
+            const double x0 = std::max(strip.x + (s.startHz - low) / v.spanHz * w, static_cast<double>(strip.x));
+            const double x1 = std::min(strip.x + (s.endHz - low) / v.spanHz * w, static_cast<double>(strip.right()));
+            if (x >= x0 && x < x1) band = static_cast<int>(i);
+        }
+    }
+    if (band >= 0) {
+        hover_.region = 1;
+        hover_.bandIndex = band;
+        hover_.x = x;
+        hover_.y = y;
+    } else if (hover_.region == 1) {
+        // Keep the card while the cursor travels from the strip to it (P15): inside the corridor spanning the anchor
+        // point in the strip and the card (which includes the card).
+        const Rect& card = c.placed.hoverCard;
+        bool keep = false;
+        if (nonEmpty(card)) {
+            const float x0 = std::min(hover_.x, card.x), x1 = std::max(hover_.x, card.right());
+            const float y0 = std::min(strip.y, card.y), y1 = std::max(strip.bottom(), card.bottom());
+            keep = x >= x0 && x <= x1 && y >= y0 && y <= y1;
+        }
+        if (!keep) hover_ = Hover{};
+    }
+    hover_.overTuneButton = hover_.region == 1 && nonEmpty(c.placed.tuneButton) && c.placed.tuneButton.contains(x, y);
+}
+
+int Interaction::desiredCursor(const InputContext& c) const {
+    if (press_.dragging) {
+        switch (press_.kind) {
+            case Press::Pan:
+            case Press::VfoBody: return ZSR_CURSOR_GRAB;
+            case Press::VfoEdge: return ZSR_CURSOR_SIZE_WE;
+            case Press::Splitter: return ZSR_CURSOR_SIZE_NS;
+            default: break;
+        }
+    }
+    const float x = cursorX_, y = cursorY_;
+    if (hover_.overTuneButton) return ZSR_CURSOR_HAND;
+    for (const Rect& r : c.placed.bookmarkChips)
+        if (nonEmpty(r) && r.contains(x, y)) return ZSR_CURSOR_HAND;
+    if (nonEmpty(c.placed.vfoChip) && c.placed.vfoChip.contains(x, y)) return ZSR_CURSOR_HAND;
+    if (nonEmpty(layout_.splitterHit) && layout_.splitterHit.contains(x, y)) return ZSR_CURSOR_SIZE_NS;
+    VfoHit hit = VfoHit::None;
+    if (hitVfo(x, y, c, hit) >= 0 && (hit == VfoHit::LowEdge || hit == VfoHit::HighEdge)) return ZSR_CURSOR_SIZE_WE;
+    return ZSR_CURSOR_CROSS;
+}
+
+void Interaction::updateCursor(const InputContext& c, std::vector<Request>& out) {
+    if (!cursorIn_ && !press_.dragging) return;
+    const int want = desiredCursor(c);
+    if (want == lastCursor_) return;
+    lastCursor_ = want;
+    out.push_back({ZSR_REQ_CURSOR, std::string(), static_cast<double>(want), 0});
+}
+
+// ---- Events ----------------------------------------------------------------------------------------------------
+
+void Interaction::dragTo(float x, float y) {
+    const double dx = x - press_.downX;
+    const double w = widthPx();
+    switch (press_.kind) {
+        case Press::Pan:
+            if (band_ > 0 && w > 0) {
+                anim_.reset(panByPx(press_.startView, dx, w, band_, minSpan_));
+                localMotion();
+            }
+            break;
+        case Press::VfoBody:
+            previewOn_ = true;
+            previewVfo_ = press_.vfo;
+            previewOffset_ = press_.startGeom.offsetHz + dx * press_.hzPerPx;
+            previewBw_ = press_.startGeom.bandwidthHz;
+            break;
+        case Press::VfoEdge: {
+            // The edge moves with the pointer from where it was grabbed (no jump to the pointer).
+            const Passband pb = passbandOf(press_.startGeom);
+            const double edgeHz = (press_.edge == Edge::High ? pb.highHz : pb.lowHz) + dx * press_.hzPerPx;
+            const EdgeDrag d = dragEdge(press_.startGeom, press_.edge, edgeHz);
+            previewOn_ = true;
+            previewVfo_ = press_.vfo;
+            previewOffset_ = d.offsetHz;
+            previewBw_ = d.bandwidthHz;
+            break;
+        }
+        case Press::Splitter: {
+            const float h = std::max(layout_.waterfall.bottom(), layout_.bandStrip.bottom());
+            if (h > 0) {
+                splitOverride_ = true;
+                splitValue_ = std::clamp(y / h, kMinSplit, kMaxSplit);
+            }
+            break;
+        }
+        default: break;
+    }
+}
+
+void Interaction::pressDown(float x, float y, double t, uint32_t pointerId, const InputContext& c,
+                            std::vector<Request>& out) {
+    inertia_.stop();
+    const double w = widthPx();
+    PressState p;
+    p.pointerId = pointerId;
+    p.downX = x;
+    p.downY = y;
+    p.startView = currentView();
+    bool clickable = false;   // a click here may be half of a double-click
+    bool truncated = false;   // the press is on a VFO whose name is truncated (R27)
+    auto chipAt = [&]() {
+        for (size_t i = 0; i < c.placed.bookmarkChips.size(); ++i) {
+            const Rect& r = c.placed.bookmarkChips[i];
+            if (nonEmpty(r) && r.contains(x, y)) return static_cast<int>(i);
+        }
+        return -1;
+    };
+    // Priority: the hover card's button, the card, bookmark chips, the VFO chip, the splitter, VFOs, empty space.
+    if (hover_.overTuneButton) {
+        p.kind = Press::Button;
+    } else if (hover_.region == 1 && nonEmpty(c.placed.hoverCard) && c.placed.hoverCard.contains(x, y)) {
+        p.kind = Press::Inert;
+    } else if (const int chip = chipAt(); chip >= 0) {
+        p.kind = Press::Chip;
+        p.chip = chip;
+    } else if (nonEmpty(c.placed.vfoChip) && c.placed.vfoChip.contains(x, y)) {
+        p.kind = Press::Inert;
+    } else if (nonEmpty(layout_.splitterHit) && layout_.splitterHit.contains(x, y)) {
+        p.kind = Press::Splitter;
+    } else if (layout_.spectrum.contains(x, y) || layout_.waterfall.contains(x, y)) {
+        VfoHit hit = VfoHit::None;
+        const int vi = hitVfo(x, y, c, hit);
+        if (vi >= 0) {
+            const VfoInfo& info = (*c.vfos)[static_cast<size_t>(vi)];
+            p.vfo = info.name;
+            p.startGeom = displayedVfos(*c.vfos)[static_cast<size_t>(vi)].geom;
+            p.hzPerPx = w > 0 ? p.startView.spanHz / w : 0.0;
+            if (info.nameTruncated) {
+                p.kind = Press::Inert;  // drawn and hit-tested, but no drag and no request
+                truncated = true;
+                clickable = hit == VfoHit::Body;
+            } else if (hit == VfoHit::Body) {
+                p.kind = Press::VfoBody;
+                clickable = true;
+            } else {
+                p.kind = Press::VfoEdge;
+                p.edge = hit == VfoHit::LowEdge ? Edge::Low : Edge::High;
+            }
+        } else {
+            p.kind = Press::Pan;
+            clickable = true;
+            inertia_.addSample(t, x);
+        }
+    } else {
+        p.kind = Press::Inert;
+    }
+    if (clickable) {
+        const double half = std::max(c.doubleClickPx, 0.0) / 2.0;
+        if (lastClickValid_ && t - lastClickT_ >= 0 && t - lastClickT_ <= c.doubleClickSec &&
+            std::abs(x - lastClickX_) <= half && std::abs(y - lastClickY_) <= half) {
+            lastClickValid_ = false;
+            if (!truncated && p.startView.spanHz > 0 && w > 0)
+                tune(c.centerHz + pxToHz(x - layout_.freqAxis.x, p.startView, w), c, out);
+            p.kind = Press::Inert;  // the second press belongs to the double-click
+        } else {
+            lastClickValid_ = true;
+            lastClickX_ = x;
+            lastClickY_ = y;
+            lastClickT_ = t;
+        }
+    } else {
+        lastClickValid_ = false;
+    }
+    if (p.kind == Press::VfoBody || p.kind == Press::VfoEdge) vfoSentValid_ = false;
+    press_ = p;
+}
+
+void Interaction::pointer(const zsr_pointer_event& e, const InputContext& c, std::vector<Request>& out) {
+    syncContext(c);
+    if (!finiteF(e.x) || !finiteF(e.y) || !finiteF(e.wheel_delta)) return;  // validated by the ABI; belt and braces
+    const double t = static_cast<double>(e.time_us) * 1e-6;
+    const float x = e.x, y = e.y;
+    const bool mine = press_.kind != Press::None && e.pointer_id == press_.pointerId;
+    switch (e.kind) {
+        case ZSR_PTR_MOVE:
+            cursorIn_ = true;
+            cursorX_ = x;
+            cursorY_ = y;
+            updateHover(x, y, c);
+            if (mine) {
+                if (press_.kind == Press::Pan) inertia_.addSample(t, x);
+                const bool draggable = press_.kind == Press::Pan || press_.kind == Press::VfoBody ||
+                                       press_.kind == Press::VfoEdge || press_.kind == Press::Splitter;
+                if (draggable && !press_.dragging &&
+                    std::hypot(x - press_.downX, y - press_.downY) >= kDragDip * dpiScale_) {
+                    press_.dragging = true;
+                    lastClickValid_ = false;  // a drag is not a click
+                }
+                if (press_.dragging) dragTo(x, y);
+            }
+            updateCursor(c, out);
+            break;
+        case ZSR_PTR_DOWN:
+            cursorIn_ = true;
+            cursorX_ = x;
+            cursorY_ = y;
+            updateHover(x, y, c);
+            if (e.button == 0 && press_.kind == Press::None) pressDown(x, y, t, e.pointer_id, c, out);
+            updateCursor(c, out);
+            break;
+        case ZSR_PTR_UP:
+            if (mine) {
+                cursorX_ = x;
+                cursorY_ = y;
+                updateHover(x, y, c);
+                if (press_.dragging) dragTo(x, y);
+                if (press_.kind == Press::Pan) inertia_.addSample(t, x);
+                endPress(false, x, y, t, c, out);
+            }
+            updateCursor(c, out);
+            break;
+        case ZSR_PTR_CANCEL:
+            if (mine) endPress(true, x, y, t, c, out);
+            updateCursor(c, out);
+            break;
+        case ZSR_PTR_LEAVE:
+            cursorIn_ = false;
+            hover_ = Hover{};
+            lastCursor_ = -1;  // sent again when the cursor comes back
+            break;
+        case ZSR_PTR_WHEEL:
+        case ZSR_PTR_HWHEEL: {
+            if (press_.dragging) break;  // a drag owns the view
+            inertia_.stop();
+            const double notches = static_cast<double>(e.wheel_delta) / 120.0;
+            if (e.kind == ZSR_PTR_HWHEEL) {
+                panBySteps(notches);  // tilt right: the content moves left (towards higher frequencies)
+            } else if (e.modifiers & ZSR_MOD_SHIFT) {
+                panBySteps(-notches);  // Shift + wheel away from the user: towards lower frequencies
+            } else {
+                zoomBy(wheelZoomFactor(e.wheel_delta), x - layout_.freqAxis.x);
+            }
+            break;
+        }
+        default: break;
+    }
+}
+
+void Interaction::endPress(bool cancelled, float x, float y, double t, const InputContext& c,
+                           std::vector<Request>& out) {
+    const PressState p = press_;
+    press_ = PressState{};
+    switch (p.kind) {
+        case Press::Pan:
+            if (!p.dragging) {
+                inertia_.stop();
+            } else if (cancelled) {
+                // No fling and no request: back to the view the host knows (the drag's start if none was sent).
+                inertia_.stop();
+                anim_.reset(haveHostKnown_ ? hostKnown_ : p.startView);
+                localMotion_ = false;
+            } else {
+                inertia_.release(t);
+            }
+            break;
+        case Press::VfoBody:
+        case Press::VfoEdge:
+            if (!p.dragging) break;
+            if (cancelled) {
+                previewOn_ = false;  // the host's value is shown again
+                break;
+            }
+            emitVfoPreview(p.kind, out);  // the final value
+            // The preview is held until the host's next VFO list; the spring continues from the final value.
+            if (auto it = vfoAnims_.find(p.vfo); it != vfoAnims_.end()) it->second.spring.reset(previewOffset_);
+            break;
+        case Press::Splitter:
+            if (!p.dragging) break;
+            if (cancelled) {
+                splitOverride_ = false;
+                break;
+            }
+            splitHostAtUp_ = hostSplit_;
+            out.push_back({ZSR_REQ_SPLIT, std::string(), static_cast<double>(splitValue_), 0});
+            break;
+        case Press::Button:
+            if (!cancelled && hover_.overTuneButton && c.bands && hover_.bandIndex >= 0 &&
+                static_cast<size_t>(hover_.bandIndex) < c.bands->size()) {
+                const BandSegment& s = (*c.bands)[static_cast<size_t>(hover_.bandIndex)];
+                tune((s.startHz + s.endHz) / 2, c, out);
+            }
+            break;
+        case Press::Chip:
+            if (!cancelled && c.bookmarks && p.chip >= 0 && static_cast<size_t>(p.chip) < c.bookmarks->size() &&
+                static_cast<size_t>(p.chip) < c.placed.bookmarkChips.size() &&
+                c.placed.bookmarkChips[static_cast<size_t>(p.chip)].contains(x, y))
+                tune((*c.bookmarks)[static_cast<size_t>(p.chip)].hz, c, out);
+            break;
+        default: break;
+    }
+}
+
+void Interaction::manipulation(float scale, float dx, float cx, float cy, const InputContext& c,
+                               std::vector<Request>& out) {
+    syncContext(c);
+    static_cast<void>(out);  // the VIEW requests follow from tick()
+    if (!finiteF(scale) || !(scale > 0) || !finiteF(dx) || !finiteF(cx) || !finiteF(cy)) return;
+    if (press_.dragging || !(band_ > 0)) return;
+    const double w = widthPx();
+    if (!(w > 0)) return;
+    ensureView();
+    inertia_.stop();
+    if (dx != 0) {
+        // The content follows the fingers: the frequency at cx - dx moves to cx. Limited so that neither the shown
+        // view nor the target leaves the band (no dead zone after pushing against an edge).
+        const View cur = currentView(), tgt = anim_.target();
+        auto limitFor = [&](const View& v) { return std::max(0.0, (band_ - std::max(v.spanHz, minSpan_)) / 2.0); };
+        const double lc = limitFor(cur), lt = limitFor(tgt);
+        const double lo = std::max(-lc - cur.offsetHz, -lt - tgt.offsetHz);
+        const double hi = std::min(lc - cur.offsetHz, lt - tgt.offsetHz);
+        const double d = std::clamp(-static_cast<double>(dx) / w * cur.spanHz, std::min(lo, 0.0), std::max(hi, 0.0));
+        if (d != 0 && std::isfinite(d)) {
+            anim_.shift(d);
+            localMotion();
+        }
+    }
+    if (scale != 1.0f) zoomBy(1.0 / static_cast<double>(scale), cx - layout_.freqAxis.x);
+}
+
+void Interaction::key(int vk, bool down, uint32_t mods, const InputContext& c, std::vector<Request>& out) {
+    syncContext(c);
+    static_cast<void>(mods);
+    static_cast<void>(out);
+    if (!down || press_.dragging) return;
+    const double w = widthPx();
+    switch (vk) {
+        case kVkLeft: panBySteps(-1); break;
+        case kVkRight: panBySteps(1); break;
+        case kVkAdd:
+        case kVkOemPlus: zoomBy(kKeyZoomIn, w / 2); break;
+        case kVkSubtract:
+        case kVkOemMinus: zoomBy(kKeyZoomOut, w / 2); break;
+        default: break;
+    }
+}
+
+// ---- Tick ------------------------------------------------------------------------------------------------------
+
+View Interaction::tick(double nowSec, const InputContext& c, std::vector<Request>& out) {
+    syncContext(c);
+    double dt = 0;
+    if (haveTick_ && std::isfinite(nowSec)) dt = std::clamp(nowSec - now_, 0.0, kMaxTickDt);
+    if (std::isfinite(nowSec)) now_ = nowSec;
+    haveTick_ = true;
+    while (!sent_.empty() && now_ - sent_.front().t > kEchoWindowSec) sent_.pop_front();
+
+    const double w = widthPx();
+    if (inertia_.active()) {
+        const double moved = inertia_.step(dt);
+        if (band_ > 0 && w > 0 && moved != 0) {
+            const View cur = currentView();
+            const View next = panByPx(cur, moved, w, band_, minSpan_);
+            if (sameView(next, cur)) {
+                inertia_.stop();  // stopped by the band edge
+            } else {
+                anim_.reset(next);
+                localMotion();
+            }
+        }
+    }
+    anim_.step(dt);
+    for (auto& [name, a] : vfoAnims_) a.spring.step(dt);
+
+    const View v = currentView();
+    if (localMotion_ && v.spanHz > 0) {
+        if (!haveHostKnown_ || !sameView(v, hostKnown_)) {
+            out.push_back({ZSR_REQ_VIEW, std::string(), v.offsetHz, v.spanHz});
+            hostKnown_ = v;
+            haveHostKnown_ = true;
+            sent_.push_back({v, now_});
+            if (sent_.size() > kMaxSentViews) sent_.pop_front();
+        }
+        if (anim_.settled() && !inertia_.active() && !(press_.kind == Press::Pan && press_.dragging))
+            localMotion_ = false;
+    }
+    if (press_.dragging && (press_.kind == Press::VfoBody || press_.kind == Press::VfoEdge))
+        emitVfoPreview(press_.kind, out);  // at most one per tick (coalesced)
+    return v;
+}
+
+bool Interaction::animating() const {
+    if (inertia_.active()) return true;
+    // Local motion still owes a VIEW request (the next tick sends it); a pan drag held still owes nothing until the
+    // pointer moves again, and the move itself wakes the renderer.
+    if (localMotion_ && !(press_.kind == Press::Pan && press_.dragging && sameView(currentView(), hostKnown_)))
+        return true;
+    if (haveView_ && !anim_.settled()) return true;
+    for (const auto& [name, a] : vfoAnims_)
+        if (!a.spring.settled()) return true;
+    return false;
+}
+
+}  // namespace zsr
