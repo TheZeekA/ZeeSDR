@@ -69,6 +69,11 @@ jobs:
         shell: pwsh
         run: scripts/check-no-imgui.ps1 -BuildDir build/all-x64-release
 
+      # The engine's own presets (the README's main build command) must keep working without the superbuild.
+      - name: Configure engine (standalone presets)
+        shell: pwsh
+        run: cmake --preset windows-x64-release -S engine
+
       - name: Install engine package
         shell: pwsh
         run: cmake --install build/all-x64-release --prefix build/stage-engine --component engine
@@ -96,7 +101,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: zeesdr-golden-out-${{ github.sha }}
-          path: build/all-x64-release/golden_out/**
+          path: |
+            build/all-x64-release/golden_out/**
+            build/render-x64-release/golden_out/**
           retention-days: 3
           if-no-files-found: ignore
 
