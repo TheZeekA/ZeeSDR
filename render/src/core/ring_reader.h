@@ -33,6 +33,8 @@ public:
 private:
     const zse_fft_ring* ring_ = nullptr;
     uint32_t generation_ = 0;
+    // Header constants cached at attach: the (engine-owned) header is never trusted again after validation.
+    uint32_t maxBins_ = 0, slotCount_ = 0, stride_ = 0;
     bool started_ = false;
     int64_t next_ = 0;
     uint64_t dropped_ = 0;

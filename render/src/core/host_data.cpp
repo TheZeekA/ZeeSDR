@@ -68,7 +68,7 @@ bool stringField(const json& j, const char* key, std::string& out, std::string& 
     return true;
 }
 
-// Truncates to kMaxName bytes at a UTF-8 boundary (input is valid UTF-8, checked by checkJsonInput).
+// Truncates to kMaxName bytes at a UTF-8 boundary (input is valid UTF-8, checked by checkJsonInput). Returns true if cut.
 bool truncateName(std::string& s) {
     if (s.size() <= kMaxName) return false;
     size_t n = kMaxName;
@@ -215,6 +215,7 @@ bool parseBookmarks(std::string_view text, std::vector<Bookmark>& out, std::stri
         }
         Bookmark b{};
         if (!stringField(e, "name", b.name, err, true) || !finiteNum(e, "frequency", b.hz, err, true)) return false;
+        truncateName(b.name);
         b.rgba = kSignalCyan;
         if (auto it = e.find("color"); it != e.end()) {
             if (!it->is_string() || !parseColor(it->get<std::string>(), b.rgba)) {
@@ -251,6 +252,9 @@ bool parseBandPlan(std::string_view text, std::vector<BandSegment>& out, std::st
             !stringField(e, "hint", s.hint, err, false) || !finiteNum(e, "start", s.startHz, err, true) ||
             !finiteNum(e, "end", s.endHz, err, true))
             return false;
+        truncateName(s.name);
+        truncateName(s.type);
+        truncateName(s.hint);
         if (s.type.empty()) s.type = "other";
         if (!(s.startHz < s.endHz)) {
             err = "band start must be below end";

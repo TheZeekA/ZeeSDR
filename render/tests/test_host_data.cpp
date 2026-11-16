@@ -193,3 +193,22 @@ TEST(HostData, RejectsHostileInput) {
         EXPECT_EQ(b[0].name, "keep");
     }
 }
+
+TEST(HostData, BookmarkAndBandNamesTruncated) {
+    std::string name;
+    for (int i = 0; i < 100; ++i) name += "\xC3\xA9";  // 200 bytes
+    std::string err;
+    std::vector<Bookmark> bm;
+    ASSERT_TRUE(parseBookmarks("[{\"name\":\"" + name + "\",\"frequency\":1e6}]", bm, err)) << err;
+    ASSERT_EQ(bm.size(), 1u);
+    EXPECT_EQ(bm[0].name, name.substr(0, 126));
+    std::vector<BandSegment> bands;
+    ASSERT_TRUE(parseBandPlan("{\"bands\":[{\"name\":\"" + name + "\",\"type\":\"" + name + "\",\"hint\":\"" + name +
+                                  "\",\"start\":1,\"end\":2}]}",
+                              bands, err))
+        << err;
+    ASSERT_EQ(bands.size(), 1u);
+    EXPECT_EQ(bands[0].name, name.substr(0, 126));
+    EXPECT_EQ(bands[0].type, name.substr(0, 126));
+    EXPECT_EQ(bands[0].hint, name.substr(0, 126));
+}
