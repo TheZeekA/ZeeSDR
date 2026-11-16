@@ -65,3 +65,43 @@ target_link_libraries(zeesdr_core PUBLIC
 if(WIN32)
     target_link_libraries(zeesdr_core PUBLIC wsock32 ws2_32 iphlpapi)
 endif()
+
+# ---- zeesdr::abi: the C ABI for in-tree consumers (Phase 1b render/, tests) -----------------------
+# Exposes exactly zeesdr/abi/zeesdr_engine.h and zeesdr/fft/fft_ring.h (staged into the build tree, because their
+# source include root engine/ also holds engine-internal and SDR++ headers) and links zeesdr_core's import library
+# only: none of zeesdr_core's usage requirements (SDR++ include dirs, Volk/FFTW/zstd, /wd4251) propagate.
+# ZSE_FFT_RING_NO_CXX hides fft_ring.h's C++ FftRing class, which needs engine-internal headers.
+set(ZEESDR_ABI_HEADERS abi/zeesdr_engine.h fft/fft_ring.h)
+set(ZEESDR_ABI_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/abi_include")
+foreach(h IN LISTS ZEESDR_ABI_HEADERS)
+    configure_file(${h} "${ZEESDR_ABI_INCLUDE_DIR}/zeesdr/${h}" COPYONLY)  # re-copied on change (configure dep)
+endforeach()
+add_library(zeesdr_abi INTERFACE)
+add_library(zeesdr::abi ALIAS zeesdr_abi)
+target_include_directories(zeesdr_abi INTERFACE "${ZEESDR_ABI_INCLUDE_DIR}")
+target_compile_definitions(zeesdr_abi INTERFACE ZSE_FFT_RING_NO_CXX)
+target_link_libraries(zeesdr_abi INTERFACE "$<TARGET_LINKER_FILE:zeesdr_core>")
+add_dependencies(zeesdr_abi zeesdr_core)  # followed transitively by consumers: the import lib exists before linking
+
+# ---- Install (component "engine"): DLL + import lib + its runtime DLLs, the two ABI headers, CMake package ----
+# zeesdr_core is not exported (install(EXPORT) would need its PUBLIC vcpkg deps and source-tree include dirs);
+# ZeeSDREngineConfig.cmake defines IMPORTED zeesdr::core and INTERFACE zeesdr::abi itself. Consumers:
+#   find_package(ZeeSDREngine CONFIG REQUIRED)  ->  target_link_libraries(x PRIVATE zeesdr::abi)
+# Stage with `cmake --install <build> --prefix <dir> --component engine`. Upstream's module install rules
+# (sdrpp_module.cmake: lib/sdrpp/plugins) are in the default component and not part of the engine stage.
+# The MSVC runtime (vcruntime140*.dll, msvcp140*.dll) is not installed.
+include(CMakePackageConfigHelpers)
+install(FILES "$<TARGET_FILE:zeesdr_core>" "$<TARGET_RUNTIME_DLLS:zeesdr_core>" DESTINATION bin COMPONENT engine)
+install(FILES "$<TARGET_PDB_FILE:zeesdr_core>" DESTINATION bin COMPONENT engine OPTIONAL)
+install(FILES "$<TARGET_LINKER_FILE:zeesdr_core>" DESTINATION lib COMPONENT engine)
+install(FILES abi/zeesdr_engine.h DESTINATION include/zeesdr/abi COMPONENT engine)
+install(FILES fft/fft_ring.h DESTINATION include/zeesdr/fft COMPONENT engine)
+
+configure_package_config_file(${PROJECT_SOURCE_DIR}/cmake/ZeeSDREngineConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfig.cmake"
+    INSTALL_DESTINATION lib/cmake/ZeeSDREngine)
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfig.cmake"
+              "${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfigVersion.cmake"
+        DESTINATION lib/cmake/ZeeSDREngine COMPONENT engine)

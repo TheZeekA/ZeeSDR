@@ -72,3 +72,28 @@ if(MSVC)
         target_compile_options(${t} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
     endforeach()
 endif()
+
+# Installed engine consumed out of tree (Phase 1b renderer / C# shell): install to <build>/stage, then configure,
+# build and run install_consumer (C11 and C++) against it with the same generator, compilers and build type.
+add_test(NAME Install.ConsumerBuilds
+    COMMAND ${CMAKE_COMMAND}
+        -DBUILD_DIR=${CMAKE_BINARY_DIR}
+        -DCONSUMER_SRC=${CMAKE_CURRENT_SOURCE_DIR}/install_consumer
+        -DGENERATOR=${CMAKE_GENERATOR}
+        -DBUILD_TYPE=$<CONFIG>
+        -DC_COMPILER=${CMAKE_C_COMPILER}
+        -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
+        -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/install_consumer/run.cmake)
+set_tests_properties(Install.ConsumerBuilds PROPERTIES TIMEOUT 600)
+
+# The same consumer sources in-tree against zeesdr::abi (what the Phase 1b render/ target does): they compile with
+# only the two ABI headers on the include path and link the import library alone.
+add_executable(zeesdr_abi_intree_c install_consumer/main.c)
+set_target_properties(zeesdr_abi_intree_c PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_link_libraries(zeesdr_abi_intree_c PRIVATE zeesdr::abi)
+add_executable(zeesdr_abi_intree_cxx install_consumer/main_cxx.cpp)
+target_link_libraries(zeesdr_abi_intree_cxx PRIVATE zeesdr::abi)
+add_test(NAME Abi.InTreeConsumerC COMMAND zeesdr_abi_intree_c)
+add_test(NAME Abi.InTreeConsumerCxx COMMAND zeesdr_abi_intree_cxx)
+set_tests_properties(Abi.InTreeConsumerC Abi.InTreeConsumerCxx PROPERTIES PASS_REGULAR_EXPRESSION "^2\r?\n$")

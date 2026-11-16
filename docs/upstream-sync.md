@@ -111,7 +111,9 @@ PothosSDR 2021.07.25. `scripts/fetch-pothos.ps1` downloads
 `705D962F578A9595A31D00E71AC68EB5CA951F3D3CB6091BF99BD13368960DA9`, extracts with 7-Zip to
 `build/third_party_dl/pothos` (not committed) and asserts `lib/volk.lib`, `bin/volk.dll`,
 `lib/rtlsdr.lib`, `bin/rtlsdr.dll`, `include/` exist. Re-running re-verifies and is otherwise a no-op.
-Other deps (fftw3, zstd, glfw3, rtaudio) come from `engine/vcpkg.json`.
+Other deps (fftw3, zstd, rtaudio) come from `engine/vcpkg.json`. `glfw3` is not in the engine manifest any more
+(Phase 1a Task 12: the engine never uses GLFW); for a baseline-only GUI build add `"glfw3"` back to the
+`dependencies` of `engine/vcpkg.json` locally (do not commit it) before configuring.
 
     # From the repository root; devshell.ps1 sets $env:VCPKG_ROOT
     . scripts/devshell.ps1
@@ -158,6 +160,11 @@ The PothosSDR path above is baseline-only.
   Upstream's CMake is not used (pkg-config driven, builds tools and static variants); the port's own
   `CMakeLists.txt` builds the five library sources from the pinned tree and exports `rtlsdr::rtlsdr`.
 - DLLs (`volk.dll`, `rtlsdr.dll`, `libusb-1.0.dll`) are copied next to executables by vcpkg applocal.
+- `rtlsdr-blog` port-version 1 (Phase 1a Task 12): libusb is linked as a SHARED IMPORTED `rtlsdr::libusb` (vcpkg's libusb
+  has pkg-config only), so `rtlsdr-targets.cmake` records both private DLL dependencies (`PThreads4W::PThreads4W`,
+  `rtlsdr::libusb`) and `rtlsdr-config.cmake` defines both (`find_dependency(PThreads4W)` + `rtlsdr::libusb` from
+  the same vcpkg tree): `$<TARGET_RUNTIME_DLLS>` of a target linking `rtlsdr::rtlsdr` lists `pthreadVC3.dll` and
+  `libusb-1.0.dll`.
 
 Phase 1a:
 
