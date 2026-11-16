@@ -1,0 +1,5 @@
+[
+  {"name": "Demo station A", "frequency": 99900000, "color": "#22D3EE"},
+  {"name": "Demo station B", "frequency": 100200000, "color": "#F472B6"},
+  {"name": "Demo station C", "frequency": 100350000, "color": "#8B5CF6"}
+]

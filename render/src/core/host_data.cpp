@@ -266,6 +266,8 @@ bool parseBandPlan(std::string_view text, std::vector<BandSegment>& out, std::st
     return true;
 }
 
+bool truncateHostName(std::string& s) { return truncateName(s); }
+
 uint32_t vfoAccent(size_t index) {
     static constexpr uint32_t k[] = {0x22D3EEFFu, 0xF472B6FFu, 0x8B5CF6FFu, 0xFBBF24FFu, 0x34D399FFu, 0xFB7185FFu};
     return k[index % 6];

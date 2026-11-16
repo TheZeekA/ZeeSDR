@@ -169,6 +169,58 @@ zsr_status zsr_set_view(zsr_renderer* r, double offset_hz, double span_hz, int32
     });
 }
 
+// ---- Host data (Task 10): untrusted JSON, parsed by core/host_data.h; ZSR_ERR_PARSE leaves the state unchanged ----
+
+zsr_status zsr_set_vfos_json(zsr_renderer* r, const char* json) {
+    return call("zsr_set_vfos_json", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (!json) {
+            e = "zsr_set_vfos_json: json is NULL";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        return x.setVfosJson(json, e);
+    });
+}
+
+zsr_status zsr_apply_vfo_event_json(zsr_renderer* r, const char* json) {
+    return call("zsr_apply_vfo_event_json", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (!json) {
+            e = "zsr_apply_vfo_event_json: json is NULL";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        return x.applyVfoEventJson(json, e);
+    });
+}
+
+zsr_status zsr_set_vfo_label(zsr_renderer* r, const char* vfo, const char* label) {
+    return call("zsr_set_vfo_label", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (!vfo || !label) {
+            e = "zsr_set_vfo_label: vfo and label must not be NULL";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        return x.setVfoLabel(vfo, label, e);
+    });
+}
+
+zsr_status zsr_set_bookmarks_json(zsr_renderer* r, const char* json) {
+    return call("zsr_set_bookmarks_json", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (!json) {
+            e = "zsr_set_bookmarks_json: json is NULL";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        return x.setBookmarksJson(json, e);
+    });
+}
+
+zsr_status zsr_set_band_plan_json(zsr_renderer* r, const char* json) {
+    return call("zsr_set_band_plan_json", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (!json) {
+            e = "zsr_set_band_plan_json: json is NULL";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        return x.setBandPlanJson(json, e);
+    });
+}
+
 
 zsr_status zsr_display_defaults(zsr_display_settings* out) {
     if (!out || out->struct_size < sizeof(zsr_display_settings))

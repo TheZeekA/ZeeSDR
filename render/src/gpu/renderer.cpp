@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <span>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -16,6 +17,7 @@
 
 #include "core/clock.h"
 #include "core/format.h"
+#include "core/json_guard.h"
 #include "core/palette.h"
 #include "gpu/constants.h"
 
@@ -139,9 +141,10 @@ HRESULT Renderer::createGpu(std::string& err) {
     }
     hr = waterfallPass_.init(gpu_.dev.Get());
     if (SUCCEEDED(hr)) hr = spectrum_.init(gpu_.dev.Get());
+    if (SUCCEEDED(hr)) hr = post_.init(gpu_.dev.Get());  // targets are sized by the first draw (ensure)
     if (SUCCEEDED(hr)) hr = createLutTexture(gpu_.dev.Get(), lutData, lut_);
     if (FAILED(hr)) {
-        err = hrText("waterfall/spectrum pass creation", hr);
+        err = hrText("waterfall/spectrum/post pass creation", hr);
         releaseGpu();
         return hr;
     }
@@ -164,6 +167,7 @@ void Renderer::releaseGpu() {
     historyRows_ = 0;
     waterfallPass_ = WaterfallPass{};
     spectrum_ = SpectrumPass{};  // the settings live in cur_/pending_; createGpu re-inits the pass on the new device
+    post_ = PostPass{};          // host data lives in cur_/pending_ (CPU); createGpu re-inits on the new device
     spectrumHaveTs_ = false;
     lut_.Reset();
     if (gpu_.ctx) {
@@ -402,7 +406,11 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
 
 void Renderer::draw(int64_t nowNs) {
     ID3D11DeviceContext* ctx = gpu_.ctx.Get();
-    ID3D11RenderTargetView* rtv = rtv_.Get();
+    // Task 10: the passes draw into the float scene target and the composite writes the backbuffer. Should the post
+    // targets fail to allocate (e.g. out of memory at 16384 px), the passes draw straight into the backbuffer and
+    // the overlays are skipped for that frame (retried every frame).
+    const bool post = SUCCEEDED(post_.ensure(gpu_.dev.Get(), target_->width(), target_->height()));
+    ID3D11RenderTargetView* rtv = post ? post_.sceneRtv() : rtv_.Get();
     ctx->OMSetRenderTargets(1, &rtv, nullptr);
     D3D11_VIEWPORT vp{};
     vp.Width = static_cast<float>(target_->width());
@@ -421,6 +429,84 @@ void Renderer::draw(int64_t nowNs) {
     waterfallPass_.draw(ctx, history_, view, center, lay.waterfall, minDb, maxDb, cur_.display.contrast, lut_.Get(),
                         nowNs);
     drawSpectrum(lay.spectrum, view, center, minDb, maxDb);
+    if (!post) return;
+    buildCompositeInputs(view, center, nowNs);
+    bool frost = false;
+    for (const VfoBand& v : compositeIn_.vfoBands) frost |= v.x1 > v.x0 && v.x1 > 0 && v.x0 < lay.freqAxis.w;
+    post_.blurChain(ctx, (cur_.display.features & ZSR_FEAT_BLOOM) != 0, frost);
+    post_.composite(ctx, rtv_.Get(), compositeIn_);
+}
+
+void Renderer::buildCompositeInputs(const View& view, double centerHz, int64_t nowNs) {
+    CompositeInputs& in = compositeIn_;
+    const Layout& lay = layout_;
+    in.layout = lay;
+    in.features = cur_.display.features;
+    in.dpiScale = cur_.scale;
+    in.drawHandles = cur_.opts.drawHandles;
+    in.vfoBands.clear();
+    in.bandSegments.clear();
+    in.bookmarkX.clear();
+    in.bookmarkRgba.clear();
+    in.tickRowsY.clear();
+    const float w = lay.freqAxis.w;  // the target width (the axis exists at every split)
+    if (!(view.spanHz > 0) || !(w >= 1.0f)) return;
+    // Target x of an offset from the display centre, kept within a few widths of the target so off-screen geometry
+    // stays finite and representable in a float.
+    auto xOf = [&](double offsetHz) {
+        const double x = lay.freqAxis.x + hzToPx(offsetHz, view, w);
+        return static_cast<float>(std::clamp(x, -4.0 * w, 5.0 * w));
+    };
+    if (cur_.vfos) {
+        const std::vector<VfoInfo>& vs = *cur_.vfos;
+        for (size_t i = 0; i < vs.size() && i < kMaxVfoBands; ++i) {
+            const VfoInfo& v = vs[i];
+            const Passband pb = passbandOf(v.geom);
+            VfoBand b{};
+            b.refX = xOf(v.geom.offsetHz);
+            // R11: bandwidthHz == 0 draws only the reference line (x0 == x1).
+            b.x0 = v.geom.bandwidthHz > 0 ? xOf(pb.lowHz) : b.refX;
+            b.x1 = v.geom.bandwidthHz > 0 ? xOf(pb.highHz) : b.refX;
+            b.accent = vfoAccent(i);
+            b.selected = v.selected;
+            b.locked = v.geom.bandwidthLocked;
+            in.vfoBands.push_back(b);
+        }
+    }
+    const double lowHz = centerHz + view.offsetHz - view.spanHz / 2, highHz = lowHz + view.spanHz;
+    if ((in.features & ZSR_FEAT_BAND_STRIP) != 0 && cur_.bands && lay.bandStrip.h >= 1.0f) {
+        for (const BandSegment& s : *cur_.bands) {
+            if (s.endHz <= lowHz || s.startHz >= highHz) continue;
+            in.bandSegments.push_back({xOf(s.startHz - centerHz), xOf(s.endHz - centerHz), bandTypeColor(s.type)});
+        }
+    }
+    if ((in.features & ZSR_FEAT_BOOKMARKS) != 0 && cur_.bookmarks && lay.spectrum.h >= 1.0f) {
+        const double margin = 2.0 * view.spanHz / w;  // keep lines whose pixels straddle the edges
+        for (const Bookmark& b : *cur_.bookmarks) {
+            if (b.hz < lowHz - margin || b.hz > highHz + margin) continue;
+            in.bookmarkX.push_back(xOf(b.hz - centerHz));
+            in.bookmarkRgba.push_back(b.rgba);
+        }
+    }
+    // Time ticks: a row whose timestamp is the first at or past a multiple of the tick interval (P8 placement:
+    // screen row y shows history age y + 1 - p).
+    if ((in.features & ZSR_FEAT_TIME_TICKS) != 0 && history_.head() >= 0 && lay.waterfall.h >= 1.0f) {
+        const double intervalSec = timeTickIntervalSec(history_.rowIntervalSec(), cur_.scale);
+        const int64_t intervalNs = static_cast<int64_t>(std::llround(intervalSec * 1e9));
+        auto period = [intervalNs](int64_t ts) {
+            const int64_t q = ts / intervalNs;
+            return (ts % intervalNs != 0 && ts < 0) ? q - 1 : q;  // floor division
+        };
+        const float p = scrollPhase(history_, nowNs);
+        const uint32_t ages = std::min<uint32_t>(history_.rows(), static_cast<uint32_t>(lay.waterfall.h) + 2);
+        for (uint32_t k = 0; k + 1 < ages; ++k) {
+            const int64_t newer = history_.rowTimestampNs(k), older = history_.rowTimestampNs(k + 1);
+            if (newer == kNoRowTimestamp || older == kNoRowTimestamp) break;
+            if (period(newer) == period(older)) continue;
+            const double y = std::floor(static_cast<double>(k) - 1.0 + p);
+            if (y >= 0 && y < lay.waterfall.h) in.tickRowsY.push_back(static_cast<float>(lay.waterfall.y + y));
+        }
+    }
 }
 
 void Renderer::drawSpectrum(const Rect& sp, const View& view, double centerHz, float minDb, float maxDb) {
@@ -964,6 +1050,102 @@ int Renderer::presentInterval() const {
 zsr_display_settings Renderer::displaySettings() const {
     std::lock_guard<std::mutex> g(stateMutex_);
     return pending_.display;
+}
+
+// ---- Host data (Task 10) ------------------------------------------------------------------------------------------
+
+std::vector<VfoInfo> Renderer::vfos() const {
+    std::lock_guard<std::mutex> g(stateMutex_);
+    return pending_.vfos ? *pending_.vfos : std::vector<VfoInfo>{};
+}
+
+zsr_status Renderer::setVfosJson(const char* json, std::string& err) {
+    std::lock_guard<std::mutex> h(hostMutex_);  // the parse runs outside stateMutex_, so the render thread never waits
+    std::vector<VfoInfo> v = vfos();             // labels of VFOs that keep their name carry over
+    std::string perr;
+    if (!parseVfoList(json, v, perr)) {
+        err = "zsr_set_vfos_json: " + perr;
+        return ZSR_ERR_PARSE;
+    }
+    auto snap = std::make_shared<const std::vector<VfoInfo>>(std::move(v));
+    std::lock_guard<std::mutex> g(stateMutex_);
+    pending_.vfos = std::move(snap);
+    markDirty();
+    return ZSR_OK;
+}
+
+zsr_status Renderer::applyVfoEventJson(const char* json, std::string& err) {
+    std::lock_guard<std::mutex> h(hostMutex_);
+    std::vector<VfoInfo> v = vfos();
+    std::string perr;
+    if (!applyVfoEvent(json, v, perr)) {
+        err = "zsr_apply_vfo_event_json: " + perr;
+        return ZSR_ERR_PARSE;
+    }
+    auto snap = std::make_shared<const std::vector<VfoInfo>>(std::move(v));
+    std::lock_guard<std::mutex> g(stateMutex_);
+    pending_.vfos = std::move(snap);
+    markDirty();
+    return ZSR_OK;
+}
+
+zsr_status Renderer::setVfoLabel(const char* vfo, const char* label, std::string& err) {
+    constexpr size_t kMaxLabel = 32;
+    const std::string_view l(label);
+    if (l.size() > kMaxLabel) {
+        err = "zsr_set_vfo_label: label is longer than 32 bytes";
+        return ZSR_ERR_INVALID_ARG;
+    }
+    std::string uerr;
+    if (!checkJsonInput(l, kMaxLabel, 64, uerr)) {  // UTF-8 validation (the depth limit can't trigger at 32 bytes)
+        err = "zsr_set_vfo_label: label is not valid UTF-8";
+        return ZSR_ERR_INVALID_ARG;
+    }
+    std::string name(vfo);
+    truncateHostName(name);  // stored names are cut the same way (R27)
+    std::lock_guard<std::mutex> h(hostMutex_);
+    std::vector<VfoInfo> v = vfos();
+    auto it = std::find_if(v.begin(), v.end(), [&](const VfoInfo& x) { return x.name == name; });
+    if (it == v.end()) {
+        err = "zsr_set_vfo_label: no VFO named \"" + name + "\"";
+        return ZSR_ERR_NOT_FOUND;
+    }
+    it->label.assign(l);
+    auto snap = std::make_shared<const std::vector<VfoInfo>>(std::move(v));
+    std::lock_guard<std::mutex> g(stateMutex_);
+    pending_.vfos = std::move(snap);
+    markDirty();
+    return ZSR_OK;
+}
+
+zsr_status Renderer::setBookmarksJson(const char* json, std::string& err) {
+    std::lock_guard<std::mutex> h(hostMutex_);
+    std::vector<Bookmark> v;
+    std::string perr;
+    if (!parseBookmarks(json, v, perr)) {
+        err = "zsr_set_bookmarks_json: " + perr;
+        return ZSR_ERR_PARSE;
+    }
+    auto snap = std::make_shared<const std::vector<Bookmark>>(std::move(v));
+    std::lock_guard<std::mutex> g(stateMutex_);
+    pending_.bookmarks = std::move(snap);
+    markDirty();
+    return ZSR_OK;
+}
+
+zsr_status Renderer::setBandPlanJson(const char* json, std::string& err) {
+    std::lock_guard<std::mutex> h(hostMutex_);
+    std::vector<BandSegment> v;
+    std::string perr;
+    if (!parseBandPlan(json, v, perr)) {
+        err = "zsr_set_band_plan_json: " + perr;
+        return ZSR_ERR_PARSE;
+    }
+    auto snap = std::make_shared<const std::vector<BandSegment>>(std::move(v));
+    std::lock_guard<std::mutex> g(stateMutex_);
+    pending_.bands = std::move(snap);
+    markDirty();
+    return ZSR_OK;
 }
 
 void Renderer::debugSetRefreshHz(double hz) { refreshOverrideHz_ = hz; }
