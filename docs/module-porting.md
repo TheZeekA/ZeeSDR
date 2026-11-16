@@ -185,3 +185,54 @@ A source that can tell whether a usable device is present (RTL-SDR after enumera
 `zeesdr::reportSourceAvailability(name, hasDevice)` synchronously in its constructor, before `registerSource` returns
 control to the engine: `Engine::init` picks the default source on a fresh config right after the modules load, and a
 report made later (another thread, a deferred scan) is too late. The report is forgotten at shutdown.
+
+## Lost devices
+
+A running device that disappears is reported with `zeesdr::reportSourceLost(name, message, extra)` (`engine/zeesdr/engine.h`).
+It may be called from any thread, typically the read worker. Never stop the source from the worker yourself: stop
+handlers join the worker, so the worker would wait for itself. The engine emits `ZSE_EVT_DEVICE_LOST`, then stops the
+source on its own task thread and emits `ZSE_EVT_SOURCE_STOPPED {"reason":"lost"}`. A report that arrives after the user
+stopped or restarted is ignored, and a report made during the start handler is held back until the start succeeded. Set a
+"stop requested" flag in your stop handler before you cancel the read, so a user stop is not reported as a loss.
+Write the message for the user ("The RTL-SDR was unplugged. Plug it back in and press Start.").
+
+## Device availability
+
+Call `zeesdr::reportSourceAvailability(name, hasDevice)` synchronously in the source's constructor, and again after a
+re-scan. On a fresh config the engine picks the first source that reported a device; with none it falls back to `File`.
+A report made later from another thread is too late for that choice.
+
+## Telemetry
+
+Live readouts (levels, detected tones, decoded station names) are published with
+`zeesdr::telemetry().publish(owner, key, value)` (`engine/zeesdr/telemetry/telemetry.h`); a `null` value means
+"unavailable". The shell sees them as `ZSE_EVT_TELEMETRY` events and `zse_get_telemetry(owner)` snapshots.
+
+- Declare each readout as a `readOnly` descriptor in the schema (group "Signal" for the radio), with `help.shortText`.
+  The descriptor's own `value` stays `null`; the live value only travels as telemetry.
+- `signalDbfs` and `snrDb` are reserved engine keys of each VFO; do not publish them yourself. A module may publish
+  its own keys under its settings owner (the radio: `squelchOpen`, `ctcssDetected`, `rdsPI`, `rdsPS`, `rdsRT`, and
+  `rdsProgramType`/`rdsCoverage`/`rdsCallsign` while `rdsAdvanced` is on; RTL-SDR: `overloadFraction`).
+- Publishing is throttled by the engine (at most 10 changes a second per key, equal values dropped, the last value of a
+  burst always arrives). Still publish no more often than your data changes, and from DSP threads only through
+  `zeesdr::publishIfStreaming(fn)`, which runs `fn` only while a source streams, so a late block cannot republish a
+  value after the source stopped.
+- Call `zeesdr::telemetry().clearOwner(owner)` when the readouts stop being true (stop, disable, delete, destructor). It
+  publishes `null` for every key and the snapshot becomes `{}`; otherwise the shell keeps showing the last value.
+- Never take the module's main mutex on a DSP thread, and never wait for a thread that holds it. The radio's `disable()`
+  holds its mutex while it joins the DSP thread, so its tick uses a separate `telemetryMtx` with `try_lock` and skips the
+  tick when busy. Read settings from atomic mirrors in the tick.
+
+## Centre lock
+
+A source whose centre frequency cannot change (the file source: a recording plays at the frequency it was made at) calls
+`zeesdr::vfos().setCenterLocked(true)` when it is selected and `setCenterLocked(false)` when it is deselected. Never assign
+`centerFrequencyLocked` directly: the setter emits `ZSE_EVT_FREQUENCY_CHANGED {"locked"}`. While locked, `zse_tune`
+returns `ZSE_ERR_REJECTED`, and `zse_tune_vfo` accepts only frequencies inside the recording. See "View: centre frequency lock".
+
+## File settings
+
+A `File` setting lists what the shell's file picker should offer in `fileExtensions` (each starting with `.`, e.g.
+`{ ".wav" }` for the file source's `path`); empty means any file. The engine does not enforce it: still validate the
+file when you open it. UNC paths are accepted when the user picks them; presets and imports never carry `File`
+settings.
