@@ -132,7 +132,7 @@ TEST(AutoLevels, NanDtDoesNotPoison) {
     AutoLevels a;
     auto v = flat(-100.0f, -60.0f);
     a.update(v, 0.02);
-    const float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
     a.update(v, nan);
     a.update(v, -1.0);
     a.update(v, std::numeric_limits<double>::infinity() * 0.0);

@@ -4,18 +4,21 @@
      down        13-tap downsample (Jimenez 2014) through the linear sampler: the 4 inner taps at +-1 source texel
                  weigh 0.5, the 9 outer taps at 0 / +-2 form four 2 x 2 boxes of 0.125 each.
      downBright  the same 13 taps for the first bloom level, but every source texel passes the bright pass
-                 (Rec. 709 luminance of the sRGB-encoded colour > gThreshold, else black) BEFORE filtering, so a thin
+                 (colour x smoothstep(gKnee.x, gKnee.y, t), where t is the waterfall's palette level stored in the scene
+                 alpha; the spectrum and empty areas carry t = 0) BEFORE filtering, so a thin
                  bright line is not averaged below the threshold by the bilinear taps. The taps sit on source texel
                  corners, so each is the mean of the 4 bright-passed texels around its corner (6 x 6 loads).
      up          3 x 3 tent upsample (1 2 1 / 2 4 2 / 1 2 1, /16) of the smaller level, added onto the destination by
-                 the additive blend state. */
+                 the blend state: dest = dest x w(dest level) + gScale x tent, so with gScale = w(4) on the first up
+                 pass level 0 ends as the weighted sum of the five levels (weights 1, 1.2, 1.4, 1.6, 1.8). */
 #include "common.hlsli"
 
 cbuffer BlurCB : register(b0) {
     float2 gSrcTexel; /* 1 / source size */
     float2 gSrcSize;  /* source size in texels */
-    float gThreshold; /* downBright only */
-    float3 gPad;
+    float2 gKnee;     /* downBright: the smoothstep knee on the palette level t (0.60, 0.85) */
+    float gScale;     /* up: multiplies the upsampled colour (the coarsest level's weight on the first up pass) */
+    float gPad;
 };
 
 Texture2D<float4> gSrc : register(t0);
@@ -44,8 +47,8 @@ float4 down(FullscreenVsOut i) : SV_Target {
 
 float3 bright(int2 p) {
     p = clamp(p, int2(0, 0), int2(gSrcSize) - 1);
-    float3 v = gSrc.Load(int3(p, 0)).rgb;
-    return dot(v, float3(0.2126, 0.7152, 0.0722)) > gThreshold ? v : float3(0.0, 0.0, 0.0);
+    float4 v = gSrc.Load(int3(p, 0));
+    return v.rgb * smoothstep(gKnee.x, gKnee.y, v.a);
 }
 
 float4 downBright(FullscreenVsOut i) : SV_Target {
@@ -69,5 +72,5 @@ float4 up(FullscreenVsOut i) : SV_Target {
     float3 s = S(uv + t * float2(-1, -1)) + 2.0 * S(uv + t * float2(0, -1)) + S(uv + t * float2(1, -1)) +
                2.0 * S(uv + t * float2(-1, 0)) + 4.0 * S(uv) + 2.0 * S(uv + t * float2(1, 0)) +
                S(uv + t * float2(-1, 1)) + 2.0 * S(uv + t * float2(0, 1)) + S(uv + t * float2(1, 1));
-    return float4(s / 16.0, 1.0);
+    return float4(s * (gScale / 16.0), 1.0);
 }

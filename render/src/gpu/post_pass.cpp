@@ -19,7 +19,7 @@ namespace {
 // cbuffer BlurCB (blur_ps.hlsl).
 struct BlurCb {
     float srcTexel[2], srcSize[2];
-    float threshold, pad[3];
+    float knee[2], scale, pad;
 };
 // cbuffer CompositeCB (composite_ps.hlsl).
 struct CompositeCb {
@@ -119,7 +119,7 @@ HRESULT PostPass::init(ID3D11Device* dev) {
         D3D11_BLEND_DESC b{};
         b.RenderTarget[0].BlendEnable = TRUE;
         b.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
-        b.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+        b.RenderTarget[0].DestBlend = D3D11_BLEND_BLEND_FACTOR;  // dest x the level weight (the blend factor)
         b.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
         b.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
         b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
@@ -171,6 +171,7 @@ HRESULT PostPass::ensure(ID3D11Device* dev, int w, int h) {
     w = std::clamp(w, 1, kMaxTargetDim);
     h = std::clamp(h, 1, kMaxTargetDim);
     if (scene_.tex && w == w_ && h == h_) return S_OK;
+    if (w == failedW_ && h == failedH_) return E_OUTOFMEMORY;  // M1: failed at this size; wait for another size
     releaseTargets();
     HRESULT hr = makeLevel(kSceneFormat, w, h, scene_);
     for (int i = 0; SUCCEEDED(hr) && i < kBloomLevels; ++i)
@@ -180,10 +181,13 @@ HRESULT PostPass::ensure(ID3D11Device* dev, int w, int h) {
     if (SUCCEEDED(hr)) hr = ensureColumns(static_cast<uint32_t>(2 * w + h));
     if (FAILED(hr)) {
         releaseTargets();
+        failedW_ = w;
+        failedH_ = h;
         return hr;
     }
     w_ = w;
     h_ = h;
+    failedW_ = failedH_ = 0;
     return S_OK;
 }
 
@@ -218,17 +222,21 @@ bool PostPass::writeCb(ID3D11DeviceContext* ctx, ID3D11Buffer* cb, const void* d
     return true;
 }
 
-void PostPass::pass(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps, const Level& dst, const Level& src, bool add) {
+bool PostPass::pass(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps, const Level& dst, const Level& src,
+                    float destWeight, float scale) {
     BlurCb c{};
     c.srcTexel[0] = 1.0f / static_cast<float>(src.w);
     c.srcTexel[1] = 1.0f / static_cast<float>(src.h);
     c.srcSize[0] = static_cast<float>(src.w);
     c.srcSize[1] = static_cast<float>(src.h);
-    c.threshold = kBloomThreshold;
-    if (!writeCb(ctx, blurCb_.Get(), &c, sizeof c)) return;
+    c.knee[0] = kBloomKneeLo;
+    c.knee[1] = kBloomKneeHi;
+    c.scale = scale;
+    if (!writeCb(ctx, blurCb_.Get(), &c, sizeof c)) return false;
     ID3D11RenderTargetView* rtv = dst.rtv.Get();
     ctx->OMSetRenderTargets(1, &rtv, nullptr);
-    ctx->OMSetBlendState(add ? additive_.Get() : nullptr, nullptr, 0xFFFFFFFFu);
+    const float factor[4] = {destWeight, destWeight, destWeight, destWeight};
+    ctx->OMSetBlendState(destWeight >= 0 ? additive_.Get() : nullptr, factor, 0xFFFFFFFFu);
     D3D11_VIEWPORT vp{};
     vp.Width = static_cast<float>(dst.w);
     vp.Height = static_cast<float>(dst.h);
@@ -242,6 +250,7 @@ void PostPass::pass(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps, const Level
     ctx->Draw(3, 0);
     ID3D11ShaderResourceView* none = nullptr;
     ctx->PSSetShaderResources(0, 1, &none);
+    return true;
 }
 
 void PostPass::blurChain(ID3D11DeviceContext* ctx, bool bloom, bool frost) {
@@ -253,16 +262,21 @@ void PostPass::blurChain(ID3D11DeviceContext* ctx, bool bloom, bool frost) {
     ctx->VSSetShader(vs_.Get(), nullptr, 0);
     ID3D11SamplerState* s = linear_.Get();
     ctx->PSSetSamplers(0, 1, &s);
+    // M3: a chain is valid only when every one of its passes was drawn.
     if (bloom) {
-        pass(ctx, downBrightPs_.Get(), bloom_[0], scene_, false);
-        for (size_t i = 1; i < bloom_.size(); ++i) pass(ctx, downPs_.Get(), bloom_[i], bloom_[i - 1], false);
-        for (size_t i = bloom_.size() - 1; i > 0; --i) pass(ctx, upPs_.Get(), bloom_[i - 1], bloom_[i], true);
-        bloomValid_ = true;
+        bool ok = pass(ctx, downBrightPs_.Get(), bloom_[0], scene_);
+        for (size_t i = 1; i < bloom_.size(); ++i) ok = ok && pass(ctx, downPs_.Get(), bloom_[i], bloom_[i - 1]);
+        // Weighted upsample: level i-1 = d(i-1) x w(i-1) + tent(level i); the first pass scales level 4 by w(4), so
+        // level 0 ends as sum(w(i) d(i)).
+        for (size_t i = bloom_.size() - 1; ok && i > 0; --i)
+            ok = pass(ctx, upPs_.Get(), bloom_[i - 1], bloom_[i], kBloomWeights[i - 1],
+                      i == bloom_.size() - 1 ? kBloomWeights[i] : 1.0f);
+        bloomValid_ = ok;
     }
     if (frost) {
-        pass(ctx, downPs_.Get(), frost_[0], scene_, false);
-        for (size_t i = 1; i < frost_.size(); ++i) pass(ctx, downPs_.Get(), frost_[i], frost_[i - 1], false);
-        frostValid_ = true;
+        bool ok = pass(ctx, downPs_.Get(), frost_[0], scene_);
+        for (size_t i = 1; i < frost_.size(); ++i) ok = ok && pass(ctx, downPs_.Get(), frost_[i], frost_[i - 1]);
+        frostValid_ = ok;
     }
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
@@ -307,7 +321,9 @@ void PostPass::composite(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* backb
     c.targetSize[0] = static_cast<float>(W);
     c.targetSize[1] = static_cast<float>(H);
     c.lineW = lw;
-    c.bloomGain = kBloomIntensity / static_cast<float>(kBloomLevels);
+    float wsum = 0;
+    for (float wt : kBloomWeights) wsum += wt;
+    c.bloomGain = kBloomGain / wsum;
     c.features = in.features;
     c.flags = (bloomValid_ ? kFlagBloom : 0u) | (frostValid_ ? kFlagFrost : 0u) | (in.drawHandles ? kFlagHandles : 0u);
     c.colW = static_cast<uint32_t>(W);

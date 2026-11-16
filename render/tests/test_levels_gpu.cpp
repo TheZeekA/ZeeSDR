@@ -80,7 +80,7 @@ TEST(Levels, RejectedDisplayLeavesStateUnchanged) {
     const Image before = o.frame(sceneTs(39) + 100 * kMs);
     ASSERT_FALSE(before.bgra.empty());
 
-    const float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
     const std::vector<std::function<void(zsr_display_settings&)>> bad = {
         [](zsr_display_settings& d) { d.palette = 99; },
         [](zsr_display_settings& d) { d.min_db = d.max_db; },

@@ -98,8 +98,8 @@ TEST(Abi, SetViewValidates) {
     zsr_create_desc d = makeDesc(ZSR_TARGET_OFFSCREEN, nullptr, 64, 64);
     zsr_renderer* r = nullptr;
     ASSERT_EQ(zsr_create(&d, &r), ZSR_OK) << zsr_last_error();
-    const double nan = std::numeric_limits<double>::quiet_NaN();
-    const double inf = std::numeric_limits<double>::infinity();
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    constexpr double inf = std::numeric_limits<double>::infinity();
     EXPECT_EQ(zsr_set_view(r, nan, 1e6, 0), ZSR_ERR_INVALID_ARG);
     EXPECT_NE(std::string(zsr_last_error()), "");
     EXPECT_EQ(zsr_set_view(r, 0, nan, 0), ZSR_ERR_INVALID_ARG);

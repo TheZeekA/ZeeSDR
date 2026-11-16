@@ -105,5 +105,6 @@ float4 main(FullscreenVsOut i) : SV_Target {
         }
         c = lerp(c, gLineCol.rgb, saturate(gHalfLine + 0.5 - d));
     }
-    return float4(c, 1.0);
+    return float4(c, 0.0); /* alpha 0: the scene alpha is the waterfall's palette level, which keys bloom (the
+                              spectrum has its own glow); composite writes the backbuffer opaque */
 }

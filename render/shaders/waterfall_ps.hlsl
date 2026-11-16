@@ -66,7 +66,8 @@ float loadLevel(uint level, uint x, uint row) {
     }
 }
 
-float3 colourOf(float db) {
+/* rgb = the LUT colour, a = t (the palette level after contrast; the post pass keys bloom on it). */
+float4 colourOf(float db) {
     float t = saturate((db - gMinDb) * gInvRangeDb);
     t = pow(t, gContrast);
     float u = t * 255.0;
@@ -74,18 +75,18 @@ float3 colourOf(float db) {
     float f = u - i0;
     float3 a = gLut.Load(int2((int)i0, 0)).rgb;
     float3 b = gLut.Load(int2((int)i0 + 1, 0)).rgb;
-    return lerp(a, b, f);
+    return float4(lerp(a, b, f), t);
 }
 
 /* Colour of the pixel whose left edge is px0 (pixels from the rect's left edge) in the row `age` rows older than
    head. */
-float3 rowColour(int age, float px0) {
-    if (gHead < 0 || age < 0 || age >= (int)gRows) return kNight;
+float4 rowColour(int age, float px0) {
+    if (gHead < 0 || age < 0 || age >= (int)gRows) return float4(kNight, 0.0);
     int r = gHead - age;
     if (r < 0) r += (int)gRows;
     uint row = (uint)r;
     float4 m = gMeta[row];
-    if (m.z < 0.5 || !(m.y > 0.0)) return kNight;
+    if (m.z < 0.5 || !(m.y > 0.0)) return float4(kNight, 0.0);
     float width = (float)gWidth;
     float scale = width / m.y;                  /* columns per Hz */
     float low = m.x + gCenterDelta - 0.5 * m.y; /* row's lower band edge relative to the display centre */
@@ -93,7 +94,7 @@ float3 rowColour(int age, float px0) {
     float c0 = (gViewLowHz - low + px0 * gHzPerPx) * scale;
     float c1 = c0 + cpp;
     float cc = c0 + 0.5 * cpp;
-    if (cc < 0.0 || cc >= width) return kNight;
+    if (cc < 0.0 || cc >= width) return float4(kNight, 0.0);
     float db;
     if (cpp < 1.0) {
         float u = cc - 0.5;
@@ -133,7 +134,7 @@ float4 main(FullscreenVsOut i) : SV_Target {
     float r0 = floor(hf);
     float f = hf - r0;
     int ageOlder = (int)(-r0);
-    float3 c = rowColour(ageOlder, px0);
+    float4 c = rowColour(ageOlder, px0);
     if (f > 0.0) c = lerp(c, rowColour(ageOlder - 1, px0), f);
-    return float4(c, 1.0);
+    return c; /* alpha = palette level t (0 for empty rows): the scene alpha the bloom bright pass keys on */
 }
