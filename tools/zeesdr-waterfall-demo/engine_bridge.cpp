@@ -222,6 +222,15 @@ void EngineBridge::workerLoop() {
             job();
         }
     }
+    // The engine is shut down on this thread, the one zse_init ran on (final review item 17): engine objects with thread
+    // affinity are created and destroyed on one thread. The audio sink's RtAudio calls CoInitialize in its constructor
+    // and CoUninitialize in its destructor; destroyed on the host's UI thread, that CoUninitialize would undo the UI
+    // thread's own COM initialisation. zse_shutdown delivers the queued events (still forwarded to the live renderer);
+    // post() refuses new work by now.
+    if (engineInitialised_) {
+        zse_stop();
+        zse_shutdown();
+    }
     std::lock_guard<std::mutex> lk(qm_);
     workerDone_ = true;
     qcv_.notify_all();
@@ -447,7 +456,10 @@ void EngineBridge::onEngineEvent(zse_event_type type, const std::string& owner, 
     };
     switch (type) {
     case ZSE_EVT_FFT_RING_CHANGED:
-        attachRing();  // zse_fft_attach takes no API lock
+        // zse_fft_attach takes no API lock. Events raised inside zse_init arrive before it has returned (the engine is not
+        // running yet) and those drained by zse_shutdown after it: both are skipped. The start-up job attaches the newest
+        // ring after zse_init (refreshFromEngine), so nothing is missed.
+        if (engineInitialised_.load() && !stopped_.load()) attachRing();
         break;
     case ZSE_EVT_VIEW_CHANGED: {
         json j = parse();
@@ -604,15 +616,12 @@ void EngineBridge::stop() {
         jobs_.clear();
         pendingView_.reset();
         qcv_.notify_all();
-        // A zse_* call in flight can block for seconds (the engine bounds it); never wait forever.
+        // The worker finishes its job, then runs zse_stop + zse_shutdown itself (workerLoop). A zse_* call in flight can
+        // block for seconds (the engine bounds it); never wait forever.
         joined = qcv_.wait_for(lk, kWorkerJoinTimeout, [&] { return workerDone_; });
     }
     if (!joined) terminateNow("the engine worker did not finish within 20 s (a zse_* call is stuck)", 4);
     if (worker_.joinable()) worker_.join();
-    if (engineInitialised_) {
-        zse_stop();
-        zse_shutdown();  // delivers the events queued before it (still forwarded to the live renderer)
-    }
     zse_set_event_callback(nullptr, nullptr);
 }
 

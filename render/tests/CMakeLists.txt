@@ -56,6 +56,15 @@ if(TARGET zeesdr-waterfall-demo)
         COMMAND $<TARGET_FILE:zeesdr-waterfall-demo> --synth --offscreen --adapter warp --self-test 60
             --config ${CMAKE_CURRENT_BINARY_DIR}/demo_cfg --modules ${CMAKE_BINARY_DIR}/bin/modules)
     set_tests_properties(Demo.SelfTest PROPERTIES FIXTURES_REQUIRED DemoCfg TIMEOUT 120 RESOURCE_LOCK DemoSynth)
+    # The same self-test on a machine without any audio endpoint (CI runners): ZEESDR_DEMO_FAKE_NO_AUDIO_DEVICES makes
+    # RtAudio enumerate no device, and the demo fails if the audio sink's COM initialisation is undone on another thread
+    # (final review item 17).
+    add_test(NAME Demo.SelfTestNoAudioDevice
+        COMMAND ${CMAKE_COMMAND} -E env ZEESDR_DEMO_FAKE_NO_AUDIO_DEVICES=1
+            $<TARGET_FILE:zeesdr-waterfall-demo> --synth --offscreen --adapter warp --self-test 60
+            --config ${CMAKE_CURRENT_BINARY_DIR}/demo_noaudio_cfg --modules ${CMAKE_BINARY_DIR}/bin/modules)
+    set_tests_properties(Demo.SelfTestNoAudioDevice PROPERTIES TIMEOUT 120 RESOURCE_LOCK DemoSynth
+        FAIL_REGULAR_EXPRESSION "CRASH|test seam: FAIL")
     # --self-test deletes only the engine's own config files, never a directory or a foreign file (a cmake -P test).
     add_test(NAME Demo.SelfTestKeepsForeignFiles
         COMMAND ${CMAKE_COMMAND} -DDEMO=$<TARGET_FILE:zeesdr-waterfall-demo> -DMODULES=${CMAKE_BINARY_DIR}/bin/modules

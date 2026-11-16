@@ -7,11 +7,13 @@
 add_executable(zeesdr-waterfall-demo
     main.cpp
     engine_bridge.cpp
+    crash_report.cpp
+    no_audio_seam.cpp
     demo.manifest
     # The same no-crash-dialog handlers as the tests: a crash on CI exits instead of opening a WER dialog (R32).
     ${CMAKE_CURRENT_SOURCE_DIR}/../../render/tests/support/no_crash_dialogs.cpp)
 target_link_libraries(zeesdr-waterfall-demo PRIVATE
-    zeesdr::abi zeesdr_render zeesdr_test_support zsr_compile_options nlohmann_json::nlohmann_json user32 shell32)
+    zeesdr::abi zeesdr_render zeesdr_test_support zsr_compile_options nlohmann_json::nlohmann_json user32 shell32 dbghelp)
 # demo.manifest (PerMonitorV2 DPI awareness, UTF-8 active code page) is merged with the linker's manifest and embedded
 # by CMake's MSVC .manifest source handling.
 

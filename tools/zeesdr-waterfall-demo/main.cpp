@@ -6,8 +6,11 @@
 // Threads: the UI thread (window, or the offscreen frame loop) owns the renderer (zsr_create/zsr_recover/zsr_destroy);
 // the renderer's callback runs on its render thread (offscreen: the UI thread); engine events arrive on the engine
 // dispatcher thread; every zse_* call runs on the bridge's worker thread.
-// Shutdown order: renderer callbacks stop -> worker joins -> zse_shutdown -> zsr_destroy. Every wait is bounded.
+// Shutdown order: renderer callbacks stop -> the worker runs zse_stop + zse_shutdown (the thread that ran zse_init) and
+// exits -> zsr_destroy. Every wait is bounded.
+#include "crash_report.h"
 #include "engine_bridge.h"
+#include "no_audio_seam.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -903,7 +906,7 @@ int run(App& a) {
         rc = a.exitCode;
     }
 
-    // Shutdown, in order: renderer callbacks stop, the worker joins, zse_shutdown, zsr_destroy.
+    // Shutdown, in order: renderer callbacks stop, the worker shuts the engine down and exits, zsr_destroy.
     a.callbacksOpen = false;
     a.bridge->stop();
     zsr_destroy(a.r);
@@ -920,6 +923,7 @@ int run(App& a) {
 }  // namespace
 
 int main() {
+    installCrashReport();
     SetConsoleOutputCP(CP_UTF8);
     App app;
     std::string why;
@@ -928,10 +932,23 @@ int main() {
         std::fputs(kUsage, why.empty() ? stdout : stderr);
         return why.empty() ? kExitOk : kExitStartup;
     }
+    if (!envVar(L"ZEESDR_DEMO_FAKE_NO_AUDIO_DEVICES").empty()) {
+        // Test seam (Demo.SelfTestNoAudioDevice): the audio sink sees no endpoint, as on a CI runner.
+        std::string seamErr;
+        if (!installNoAudioDevicesSeam(u8path(app.o.modulesDir).wstring(), seamErr)) {
+            err("ZEESDR_DEMO_FAKE_NO_AUDIO_DEVICES: " + seamErr);
+            return kExitStartup;
+        }
+        out("test seam: the audio sink sees no audio devices");
+    }
     g_app = &app;
     SetConsoleCtrlHandler(&onConsoleCtrl, TRUE);
-    const int rc = run(app);
+    int rc = run(app);
     SetConsoleCtrlHandler(&onConsoleCtrl, FALSE);
     g_app = nullptr;
+    if (!envVar(L"ZEESDR_DEMO_FAKE_NO_AUDIO_DEVICES").empty() && noAudioSeamComImbalances() > 0) {
+        out("test seam: FAIL: the audio sink's COM initialisation was undone on another thread");
+        if (rc == kExitOk) rc = kExitSelfTestFailed;
+    }
     return rc;
 }
