@@ -1293,7 +1293,7 @@ bool Renderer::runInteraction(int64_t nowNs) {
     // Host changes first: zsr_set_view (once per call), a new VFO list (tune transitions), the split.
     if (cur_.viewSeq != appliedViewSeq_) {
         appliedViewSeq_ = cur_.viewSeq;
-        interaction_.setHostView(cur_.view, cur_.viewAnimate);
+        interaction_.setHostView(cur_.view, cur_.viewAnimate, static_cast<double>(nowNs) * 1e-9);
     }
     if (!hostVfosSeen_ || cur_.vfos != hostVfos_) {
         hostVfosSeen_ = true;

@@ -281,19 +281,25 @@ typedef struct zsr_pointer_event {
  *     (away = lower frequencies) and HWHEEL (right = higher) pan 10 % of the span per notch.
  *   - A left drag in empty spectrum or waterfall pans, with inertia on release; touch pans the same way. A drag must
  *     move 4 DIP. A drag on a VFO body sends VFO_OFFSET, on a VFO edge VFO_BANDWIDTH (a = bandwidth, b = offset),
- *     each at most once per frame plus the final value on UP; the VFO is previewed locally meanwhile. CANCEL ends a
- *     drag without inertia and without a final request (the view returns to the last one the host knows).
+ *     each at most once per frame plus the final value on UP (only a left UP ends the press). The VFO is previewed
+ *     locally meanwhile, its reference point kept inside the band; after UP the preview holds until the VFO list
+ *     shows the last value sent (+-1 Hz) or for at most 1 s. CANCEL ends a drag without inertia and without a final
+ *     request (the view returns to the last one the host knows). The host MUST send CANCEL when it loses pointer
+ *     capture or focus during a press; a left DOWN of the same pointer_id while a press is still open cancels the
+ *     stale press first (no final request), then starts the new one.
  *   - A double-click in the spectrum or waterfall (GetDoubleClickTime, SM_CXDOUBLECLK) sends TUNE for the selected
  *     VFO ("" without one) at the frequency under the cursor. A click on a bookmark chip sends TUNE with the
  *     bookmark's frequency; the band card's "Tune here" sends TUNE with the band's centre. The card stays up while the
  *     cursor moves from the band strip to it.
  *   - Dragging the splitter changes the split locally and sends SPLIT on UP (clamped to [0.1, 0.8]); the local value
- *     holds until the host's split (zsr_set_display) changes.
+ *     holds until the host's split (zsr_set_display) changes, at most 1 s.
  *   - CURSOR is sent only on a change (SIZE_WE over VFO edges, GRAB while dragging, SIZE_NS over the splitter, HAND
  *     over chips and the card's button, CROSS elsewhere), and again after LEAVE.
  *   - VIEW is sent at most once per frame while the view moves locally, and always with the final view when the
  *     motion settles. A zsr_set_view never causes a VIEW request; a zsr_set_view equal to a VIEW request sent in the
- *     last second is taken as the engine's echo and ignored, so it cannot pull a running animation back.
+ *     last second and not yet acknowledged is taken as the engine's echo and ignored, so it cannot pull a running
+ *     animation back. Echoes are acknowledged in order: the match and every older request are forgotten, so a later
+ *     zsr_set_view with one of those values is applied.
  *   - A VFO whose name was truncated (> 127 bytes) is drawn and hit-tested for the cursor, but sends no request; a
  *     double-click elsewhere sends nothing either when that VFO is the selected one.
  * The queue holds 1024 events: when it is full the oldest MOVE (else the oldest event) is dropped, so a flood of MOVEs

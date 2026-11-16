@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Motion primitives: critically damped spring, animated view, drag inertia. Pure C++, no D3D.
 #pragma once
+#include <cstddef>
 #include <deque>
 #include <optional>
 
@@ -74,6 +75,7 @@ public:
     void release(double tSec);
     double step(double dtSec);  // px moved during dtSec (0 when inactive)
     bool active() const { return active_; }
+    size_t sampleCount() const { return samples_.size(); }  // at most 256
     void stop();
 
 private:
