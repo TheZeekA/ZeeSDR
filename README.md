@@ -7,7 +7,7 @@ A modern, native Windows software-defined-radio receiver built on the
 feature, a GPU-rendered waterfall, and an interface that explains itself
 to beginners.
 
-**Status:** the headless engine (Phase 0) and its C ABI (Phase 1a, see [the handoff](docs/superpowers/phase1a-handoff.md)) are done; the renderer (Phase 1b) and shell come next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
+**Status:** the headless engine (Phase 0), its C ABI (Phase 1a, see [the handoff](docs/superpowers/phase1a-handoff.md)) and the D3D11 waterfall renderer (Phase 1b, see [the handoff](docs/superpowers/phase1b-handoff.md)) are done; the shell comes next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
 
 ## License
 GPLv3. Built on SDR++ by Alexandre Rouma and contributors.
@@ -33,6 +33,45 @@ The repo-root superbuild (`cmake --preset all-x64-debug`, then `build/all-x64-de
 
 The command-line receiver lands at `build/windows-x64-debug/bin/zeesdr-cli.exe`, next to `zeesdr_core.dll` and the
 `modules/` directory.
+
+### Waterfall renderer and demo
+
+`render/` builds `zeesdr_render.dll`, a Direct3D 11 spectrum and waterfall renderer with a C ABI (`zeesdr_render.h`,
+prefix `zsr_`). The superbuild presets (`all-x64-debug`, `all-x64-release`) build the engine, the renderer, its tests and
+the demo. `render/` also configures on its own against an installed engine package
+(`cmake --install build/all-x64-release --prefix build/stage-engine --component engine`, then
+`cmake --preset render-x64-release -S render -DCMAKE_PREFIX_PATH=<abs>/build/stage-engine`); that build skips the demo.
+
+```powershell
+. scripts/devshell.ps1
+cmake --preset all-x64-release
+cmake --build build/all-x64-release
+build\all-x64-release\bin\zeesdr-waterfall-demo.exe --synth --stats
+build\all-x64-release\bin\zeesdr-waterfall-demo.exe --source RTL-SDR --freq 98500000 --stats
+```
+
+Demo options: `--source NAME`, `--file PATH`, `--synth` (generated IQ around 100 MHz), `--freq HZ`, `--config DIR`,
+`--modules DIR`, `--adapter warp|default|N`, `--bandplan PATH`, `--bookmarks PATH`, `--palette-json PATH`,
+`--max-fps N`, `--stats`, `--offscreen`, `--self-test SECONDS`, `--help`. Keys: `P` palette, `A` auto levels,
+`R` peak/average reduction, `B` bloom, `F` persistence, `H` spectrum on/off, `S` snapshot PNG, `Space` start/stop.
+Wheel zooms around the cursor, a drag pans and glides, a double-click tunes, dragging a VFO edge changes its
+bandwidth.
+
+Tests: `ctest --test-dir build/all-x64-debug --output-on-failure -j 4` runs the engine and renderer tests. GPU tests
+use `ZSR_TEST_ADAPTER=warp` (software) in CI; locally they use the default adapter unless you set it (an adapter index
+also works). Select with `-L gpu`, `-L golden`, `-L bench`.
+
+Golden images: `render/tests/golden/*.png` are rendered with text off and compared with a small tolerance. Regenerate
+deliberately with `scripts/update-render-goldens.ps1 [-Preset all-x64-debug] [-Filter <ctest -R regex>]` (it runs the
+golden tests with `ZSR_UPDATE_GOLDENS=1`), then open every changed PNG and check it by eye before committing.
+
+Benchmark: `ctest --test-dir build/all-x64-release -L bench --output-on-failure` logs a `ZSR_BENCH` line. Environment:
+`ZSR_TEST_ADAPTER` (`warp` or an adapter index), `ZSR_BENCH_ENFORCE=1` (fail above 2.0 ms p95 at 3840x2160; hardware
+adapter only), `ZSR_BENCH_FRAMES` (frame count), `ZSR_BENCH_FEATURES`, `ZSR_BENCH_ALLOC`.
+
+`scripts/check-no-imgui.ps1 -BuildDir build/all-x64-release` works for the superbuild; its stale-database hint names the
+engine preset, which does not apply there. See [the Phase 1b handoff](docs/superpowers/phase1b-handoff.md) for the
+design decisions and the owner hardware checklist.
 
 ### Using the engine from another project
 

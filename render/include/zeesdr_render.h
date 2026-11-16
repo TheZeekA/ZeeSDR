@@ -146,8 +146,8 @@ typedef struct zsr_create_desc {
 ZSR_API zsr_status zsr_create(const zsr_create_desc* desc, zsr_renderer** out);
 /* NULL is ok. Stops the render thread, waits for an in-flight callback and releases everything. From inside the
  * callback it only logs and returns. If the render thread does not stop within 10 s (a callback that blocks), the
- * renderer is abandoned: it is leaked rather than freed, zsr_last_error says so, and no further callback starts
- * after zsr_destroy returns (the blocked one may still return later). */
+ * renderer is abandoned: it is leaked rather than freed and zsr_last_error says so. After an abandoned destroy, at
+ * most one callback that was already dispatched may still run or return; no new callback starts. */
 ZSR_API void zsr_destroy(zsr_renderer* r);
 /* Physical pixels. 0 x 0 (minimised) pauses rendering; sizes are clamped to 16384. Waits up to 100 ms for the
  * first present at the new size (HWND/panel). ZSR_ERR_STATE from inside the callback. */
