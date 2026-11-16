@@ -26,4 +26,8 @@ constexpr uint32_t kThreadStopTimeoutMs = 10000;
 // engine's 32 slots this never limits; scene rings with more slots (R1) are ingested in one iteration.
 constexpr size_t kMaxFramesPerPoll = 4096;
 
+// Pointer events queued between frames (zsr_pointer). When full, the oldest are dropped: a flood of MOVEs between two
+// frames only needs the newest positions.
+constexpr size_t kMaxQueuedPointerEvents = 1024;
+
 }  // namespace zsr::gpu

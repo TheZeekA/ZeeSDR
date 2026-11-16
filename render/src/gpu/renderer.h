@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -23,6 +24,7 @@
 #include "gpu/device.h"
 #include "gpu/history.h"
 #include "gpu/target.h"
+#include "gpu/text_layer.h"
 #include "gpu/post_pass.h"
 #include "gpu/spectrum_pass.h"
 #include "gpu/waterfall_pass.h"
@@ -77,14 +79,20 @@ public:
     zsr_status setVfoLabel(const char* vfo, const char* label, std::string& err);
     zsr_status setBookmarksJson(const char* json, std::string& err);
     zsr_status setBandPlanJson(const char* json, std::string& err);
+    // Input and the cursor readout (Task 11). `e` is validated by render_abi.cpp; queued (bounded, oldest dropped) and
+    // consumed at the start of the next frame. This task uses MOVE (cursor position) and LEAVE (no cursor).
+    void pointer(const zsr_pointer_event& e);
+    // The readout of the last rendered frame (v1 fields only; struct_size is left alone).
+    void cursorReadout(zsr_cursor_readout& out) const;
 
     // ---- Test seams ----
     void setOptions(const RenderOptions& o);
     RenderOptions options() const;
     // The next render iteration behaves as if Present/ResizeBuffers returned DXGI_ERROR_DEVICE_REMOVED.
     void debugSimulateDeviceLoss();
+    // (TextEndDraw: the next TextLayer EndDraw result.)
     // Fault injection: the next resize / present / offscreen readback returns hr instead of the real result.
-    enum class FailPoint { Resize, Present, Readback };
+    enum class FailPoint { Resize, Present, Readback, TextEndDraw };
     void debugFailNext(FailPoint p, HRESULT hr);
     // Queues `copies` copies of q for delivery through the callback in one batch (next render iteration).
     void debugPostRequest(const zsr_request& q, int copies = 1);
@@ -109,6 +117,10 @@ public:
     int debugLastPresentInterval() const { return lastPresentInterval_.load(); }
     // Replaces the DWM refresh rate (0 = query DWM again).
     void debugSetRefreshHz(double hz);
+    // The text layer (font families), for inspection by tests.
+    const TextLayer& text() const { return text_; }
+    // The rects the text layer placed in the last rendered frame (a copy, under the state lock).
+    PlacedRects placedRects() const;
     // Messages of severity ERROR or CORRUPTION stored in the device's ID3D11InfoQueue (debug layer); 0 without it.
     uint64_t debugD3DErrorCount() const;
 
@@ -166,6 +178,16 @@ private:
     static int intervalFor(int32_t maxFps, double refreshHz);
     // The overlay geometry of this iteration (VFOs, band strip, bookmarks, time ticks) into compositeIn_.
     void buildCompositeInputs(const View& view, double centerHz, int64_t nowNs);
+    // Task 11: pointer events queued since the last frame -> the cursor state.
+    void consumePointerEvents();
+    // The cursor readout of this frame (region, Hz, dB, age) and the 1-texel waterfall readback; published to readout_.
+    void updateReadout(const View& view, double centerHz, int64_t nowNs);
+    // The latest frame (CPU copy) interpolated at absHz; NaN outside it or without data.
+    float spectrumDbAt(double absHz) const;
+    // The text layer frame of this iteration (after buildCompositeInputs), drawn on the backbuffer.
+    void drawTextLayer(const View& view, double centerHz, float minDb, float maxDb);
+    // Local "HH:MM:SS" of a QPC-based ns timestamp (QPC mapped to the system time at creation).
+    std::string localTimeLabel(int64_t tsNs) const;
 
     // Immutable after create.
     int32_t kind_ = 0;
@@ -227,6 +249,22 @@ private:
     mutable std::atomic<int64_t> refreshCacheNs_{0};
     double refreshHz() const;
     uint32_t historyRowsWanted_ = 2048;  // P6, from the current layout
+    // Task 11: text, cursor and readout. The text layer lives with the device (rendering thread).
+    TextLayer text_;
+    bool textLost_ = false;          // EndDraw reported a lost target/device this iteration
+    bool textErrorLogged_ = false;
+    std::vector<int64_t> tickLabelTs_;  // time-tick label timestamps, parallel to compositeIn_.tickRowsY
+    bool cursorIn_ = false;
+    float cursorX_ = 0, cursorY_ = 0;
+    std::vector<float> latestCpu_;  // the latest ingested frame (spectrum readout)
+    double latestCpuCenterHz_ = 0, latestCpuSpanHz_ = 0;
+    History::TexelKey texelKey_{};  // key and value of the last completed waterfall texel readback
+    float texelDb_ = 0;
+    bool haveTexel_ = false;
+    bool readoutNeedsFrame_ = false;  // a texel readback is in flight: render once more to collect it
+    std::deque<zsr_pointer_event> pointerEvents_;  // taken from pointerQueue_ at the start of the iteration
+    int64_t timeBaseQpcNs_ = 0;   // QPC ns ...
+    uint64_t timeBaseFt_ = 0;     // ... and the system time (FILETIME, 100 ns) at creation
     std::vector<uint8_t> lastFrame_;  // offscreen readback of the last frame
     int lastW_ = 0, lastH_ = 0;
     bool haveFrame_ = false;
@@ -237,8 +275,11 @@ private:
     std::atomic<uint32_t> historyWidth_{0}, historyRows_{0};
 
     // Test seams (fix round 1).
-    std::atomic<HRESULT> failResize_{S_OK}, failPresent_{S_OK}, failReadback_{S_OK};
+    std::atomic<HRESULT> failResize_{S_OK}, failPresent_{S_OK}, failReadback_{S_OK}, failTextDraw_{S_OK};
     std::vector<zsr_request> postedRequests_;  // under stateMutex_
+    std::deque<zsr_pointer_event> pointerQueue_;  // under stateMutex_, bounded (kMaxQueuedPointerEvents)
+    zsr_cursor_readout readout_{};                // under stateMutex_
+    PlacedRects placed_;                          // under stateMutex_
     std::atomic<uint32_t> stopTimeoutMs_{kThreadStopTimeoutMs};
     std::atomic<bool> failThreadStart_{false};
     std::atomic<bool> abandoned_{false};  // the render thread didn't stop in time: never call back again

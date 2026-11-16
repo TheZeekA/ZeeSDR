@@ -81,6 +81,7 @@ HRESULT History::ensure(ID3D11Device* dev, uint32_t bins, uint32_t rows) {
 
 HRESULT History::allocate(uint32_t width, uint32_t rows) {
     levels_.clear();
+    texelPending_ = false;  // the copy in flight reads a texture that is going away
     metaBuf_.Reset();
     metaSrv_.Reset();
     width_ = rows_ = 0;
@@ -172,6 +173,8 @@ HRESULT History::ensureFrameCapacity(uint32_t bins) {
 
 void History::release() {
     levels_.clear();
+    texelStaging_.Reset();
+    texelPending_ = false;
     metaBuf_.Reset();
     metaSrv_.Reset();
     frameBuf_.Reset();
@@ -307,6 +310,7 @@ void History::setCenter(double centerHz) {
 }
 
 void History::clear() {
+    texelPending_ = false;
     std::fill(rowValid_.begin(), rowValid_.end(), uint8_t{0});
     head_ = -1;
     uploadMeta(0, rows_);
@@ -325,6 +329,84 @@ ID3D11ShaderResourceView* History::level(int i) const {
 
 uint32_t History::levelWidth(int i) const {
     return i >= 0 && i < levels() ? levels_[static_cast<size_t>(i)].width : 0;
+}
+
+// ---- Cursor readout (Task 11) ---------------------------------------------------------------------------------------
+
+namespace {
+
+// IEEE 754 binary16 -> float (R16_FLOAT texel).
+float halfToFloat(uint16_t h) {
+    const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
+    const uint32_t exp = (h >> 10) & 0x1Fu;
+    uint32_t mant = h & 0x3FFu;
+    uint32_t bits;
+    if (exp == 0) {
+        if (mant == 0) {
+            bits = sign;
+        } else {  // subnormal: normalise
+            int e = -1;
+            do {
+                ++e;
+                mant <<= 1;
+            } while ((mant & 0x400u) == 0);
+            bits = sign | (static_cast<uint32_t>(127 - 15 - e) << 23) | ((mant & 0x3FFu) << 13);
+        }
+    } else if (exp == 31) {
+        bits = sign | 0x7F800000u | (mant << 13);  // inf / NaN
+    } else {
+        bits = sign | ((exp + 127 - 15) << 23) | (mant << 13);
+    }
+    float f;
+    std::memcpy(&f, &bits, sizeof f);
+    return f;
+}
+
+}  // namespace
+
+bool History::rowAt(uint32_t ageRows, RowInfo& out) const {
+    if (head_ < 0 || ageRows >= rows_) return false;
+    int64_t r = head_ - static_cast<int64_t>(ageRows);
+    if (r < 0) r += rows_;
+    const size_t i = static_cast<size_t>(r);
+    if (!rowValid_[i]) return false;
+    out = RowInfo{static_cast<uint32_t>(r), rowCenter_[i], rowSpan_[i], rowTs_[i]};
+    return true;
+}
+
+bool History::requestTexel(ID3D11DeviceContext* ctx, const TexelKey& key) {
+    if (!ctx || texelPending_ || levels_.empty() || key.row >= rows_ || key.column >= width_) return false;
+    if (!texelStaging_) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = 1;
+        d.Height = 1;
+        d.MipLevels = 1;
+        d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R16_FLOAT;
+        d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_STAGING;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(dev_->CreateTexture2D(&d, nullptr, &texelStaging_))) return false;
+    }
+    const D3D11_BOX box{key.column, key.row, 0, key.column + 1, key.row + 1, 1};
+    ctx->CopySubresourceRegion(texelStaging_.Get(), 0, 0, 0, 0, levels_[0].tex.Get(), 0, &box);
+    texelKey_ = key;
+    texelPending_ = true;
+    return true;
+}
+
+bool History::pollTexel(ID3D11DeviceContext* ctx, TexelKey& key, float& db) {
+    if (!ctx || !texelPending_ || !texelStaging_) return false;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    // DXGI_ERROR_WAS_STILL_DRAWING: not done yet, try again next frame (never stall the render thread).
+    if (FAILED(ctx->Map(texelStaging_.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) return false;
+    uint16_t h = 0;
+    std::memcpy(&h, m.pData, sizeof h);
+    ctx->Unmap(texelStaging_.Get(), 0);
+    texelPending_ = false;
+    key = texelKey_;
+    db = halfToFloat(h);
+    return true;
 }
 
 }  // namespace zsr::gpu

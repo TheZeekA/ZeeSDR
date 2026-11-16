@@ -79,7 +79,8 @@ target_link_libraries(zsr_core PUBLIC zsr_compile_options zsr_engine_headers PRI
 
 # ---- zsr_gpu: D3D11 / D2D / DirectWrite / WIC -- device, targets, renderer, PNG -----------------------------------
 add_library(zsr_gpu STATIC src/gpu/device.cpp src/gpu/target.cpp src/gpu/png_wic.cpp src/gpu/renderer.cpp
-    src/gpu/history.cpp src/gpu/waterfall_pass.cpp src/gpu/spectrum_pass.cpp src/gpu/post_pass.cpp)
+    src/gpu/history.cpp src/gpu/waterfall_pass.cpp src/gpu/spectrum_pass.cpp src/gpu/post_pass.cpp
+    src/gpu/text_layer.cpp)
 target_include_directories(zsr_gpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # Only the allowed Windows SDK libraries (Global Constraints); no d3dcompiler.
 target_link_libraries(zsr_gpu PUBLIC zsr_core zsr_shaders zsr_compile_options

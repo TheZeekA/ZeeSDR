@@ -200,7 +200,8 @@ ZSR_API zsr_status zsr_set_vfo_label(zsr_renderer* r, const char* vfo, const cha
  * cyan)}]. Drawn in the spectrum while ZSR_FEAT_BOOKMARKS is on. */
 ZSR_API zsr_status zsr_set_bookmarks_json(zsr_renderer* r, const char* json);
 /* Replaces the band plan: the SDR++ band-plan JSON {"name", "bands": [{"name", "type"?, "start", "end" (absolute Hz,
- * start < end), "hint"?}]}. Drawn in the band strip while ZSR_FEAT_BAND_STRIP is on. */
+ * start < end), "hint"? (at most 512 bytes, cut at a UTF-8 boundary)}]}. Drawn in the band strip while
+ * ZSR_FEAT_BAND_STRIP is on; hovering a band shows its name and hint in a card. */
 ZSR_API zsr_status zsr_set_band_plan_json(zsr_renderer* r, const char* json);
 
 
@@ -251,6 +252,44 @@ ZSR_API zsr_status zsr_palette_name(zsr_renderer* r, int32_t index, char* buf, s
  * ZSR_ERR_PARSE with a message for hostile or malformed input (state unchanged); ZSR_ERR_STATE once 32 palettes have
  * been imported into this renderer. Imports are not persisted: the host re-imports after zsr_create. */
 ZSR_API zsr_status zsr_import_palette_json(zsr_renderer* r, const char* json, int32_t* out_index);
+
+/* ---- Input and the cursor readout ------------------------------------------------------------------------------ */
+
+typedef enum { ZSR_PTR_DOWN = 1, ZSR_PTR_MOVE, ZSR_PTR_UP, ZSR_PTR_LEAVE, ZSR_PTR_WHEEL, ZSR_PTR_HWHEEL,
+               ZSR_PTR_CANCEL } zsr_pointer_kind;
+typedef enum { ZSR_DEV_MOUSE = 0, ZSR_DEV_TOUCH, ZSR_DEV_PEN, ZSR_DEV_TOUCHPAD } zsr_device;
+#define ZSR_MOD_SHIFT 0x1u
+#define ZSR_MOD_CTRL 0x2u
+#define ZSR_MOD_ALT 0x4u
+
+typedef struct zsr_pointer_event {
+    uint32_t struct_size;
+    int32_t kind;         /* zsr_pointer_kind */
+    int32_t device;       /* zsr_device */
+    uint32_t pointer_id;
+    float x, y;           /* physical pixels relative to the target's top-left; finite */
+    int32_t button;       /* 0 left, 1 right, 2 middle */
+    uint32_t modifiers;   /* ZSR_MOD_* */
+    float wheel_delta;    /* WHEEL_DELTA units: 120 = one notch, positive = away from the user; finite */
+    int64_t time_us;      /* host clock, monotonic */
+} zsr_pointer_event;
+/* Validates the event (ZSR_ERR_INVALID_ARG for a short struct_size, an unknown kind, device, button or modifier bit,
+ * or a non-finite x, y or wheel_delta) and queues it for the next frame. The queue is bounded: when it is full the
+ * oldest events are dropped. MOVE sets the cursor position and LEAVE clears it (the crosshair and the readout);
+ * interaction arrives with Task 12. */
+ZSR_API zsr_status zsr_pointer(zsr_renderer* r, const zsr_pointer_event* e);
+
+typedef struct zsr_cursor_readout {
+    uint32_t struct_size;
+    int32_t region;     /* 0 none, 1 spectrum, 2 waterfall */
+    double hz;          /* absolute frequency under the cursor */
+    float db;           /* spectrum: the latest frame, interpolated at hz. Waterfall: the history texel under the cursor,
+                           read back one frame later (no stall). NaN while unknown (no data under the cursor yet) */
+    float seconds_ago;  /* waterfall only: age of the row under the cursor; 0 elsewhere */
+} zsr_cursor_readout;
+/* The readout of the last rendered frame. out->struct_size must be at least the v1 size; only the v1 fields are
+ * written. Independent of ZSR_FEAT_CROSSHAIR, which only draws the crosshair and the readout card. */
+ZSR_API zsr_status zsr_get_cursor_readout(zsr_renderer* r, zsr_cursor_readout* out);
 
 /* ---- Statistics ---------------------------------------------------------------------------------------------- */
 

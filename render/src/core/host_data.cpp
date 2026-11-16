@@ -16,6 +16,7 @@ constexpr size_t kMaxBytes = 1u << 20;
 constexpr int kMaxDepth = 16;
 constexpr size_t kMaxVfos = 16, kMaxBookmarks = 4096, kMaxBands = 2048;
 constexpr size_t kMaxName = 127;
+constexpr size_t kMaxHint = 512;  // band hints are hover-card text (Task 11)
 constexpr uint32_t kSignalCyan = 0x22D3EEFFu;
 
 bool load(std::string_view text, json& out, std::string& err) {
@@ -68,10 +69,10 @@ bool stringField(const json& j, const char* key, std::string& out, std::string& 
     return true;
 }
 
-// Truncates to kMaxName bytes at a UTF-8 boundary (input is valid UTF-8, checked by checkJsonInput). Returns true if cut.
-bool truncateName(std::string& s) {
-    if (s.size() <= kMaxName) return false;
-    size_t n = kMaxName;
+// Truncates to `max` bytes at a UTF-8 boundary (input is valid UTF-8, checked by checkJsonInput). Returns true if cut.
+bool truncateName(std::string& s, size_t max = kMaxName) {
+    if (s.size() <= max) return false;
+    size_t n = max;
     while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
     s.resize(n);
     return true;
@@ -254,7 +255,7 @@ bool parseBandPlan(std::string_view text, std::vector<BandSegment>& out, std::st
             return false;
         truncateName(s.name);
         truncateName(s.type);
-        truncateName(s.hint);
+        truncateName(s.hint, kMaxHint);
         if (s.type.empty()) s.type = "other";
         if (!(s.startHz < s.endHz)) {
             err = "band start must be below end";

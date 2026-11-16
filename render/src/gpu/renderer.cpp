@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <string_view>
 #include <system_error>
@@ -48,6 +49,15 @@ zsr_status Renderer::create(const zsr_create_desc& desc, std::unique_ptr<Rendere
     r->pending_.w = desc.width_px;
     r->pending_.h = desc.height_px;
     r->pending_.scale = desc.dpi_scale;
+    r->readout_.struct_size = sizeof r->readout_;
+    r->readout_.db = std::numeric_limits<float>::quiet_NaN();
+    // Time labels: QPC ns (the ring timestamps) mapped to the system time once, at creation.
+    {
+        FILETIME ft{};
+        GetSystemTimePreciseAsFileTime(&ft);
+        r->timeBaseQpcNs_ = qpcNowNs();
+        r->timeBaseFt_ = (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+    }
     for (const Palette& p : builtinPalettes()) {
         r->paletteNames_.push_back(p.name);
         r->paletteLuts_.push_back(buildLut(p));
@@ -148,6 +158,9 @@ HRESULT Renderer::createGpu(std::string& err) {
         releaseGpu();
         return hr;
     }
+    // Text (Task 11) is not essential: without it the frame still renders, so a failure is logged, not fatal.
+    if (const HRESULT th = text_.init(gpu_); FAILED(th) || FAILED(text_.bindTarget(target_->backbuffer())))
+        OutputDebugStringA("zeesdr_render: text layer unavailable; drawing without text\n");
     appliedResizeSeq_ = seq;
     appliedLutRev_ = s.lutRev;
     return S_OK;
@@ -161,6 +174,9 @@ HRESULT Renderer::createViews() {
 }
 
 void Renderer::releaseGpu() {
+    text_.release();  // its D2D bitmap references the backbuffer
+    latestCpu_.clear();
+    haveTexel_ = false;
     rtv_.Reset();
     history_.release();
     historyWidth_ = 0;
@@ -266,7 +282,9 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         rseq = resizeSeq_;
         for (const zsr_request& q : postedRequests_) outbox_.push_back(q);
         postedRequests_.clear();
+        pointerEvents_.swap(pointerQueue_);
     }
+    consumePointerEvents();
     if (simLoss) {
         markLost();
         return Step::Lost;
@@ -309,6 +327,7 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         history_.clear();
         resetAutoLevels();
         resetSpectrum();
+        latestCpu_.clear();
         dirty = true;
     }
     if (cur_.display.reduction != appliedReduction_) {
@@ -337,12 +356,15 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         const int w = clampTargetDim(cur_.w), h = clampTargetDim(cur_.h);
         if (w != target_->width() || h != target_->height() || cur_.scale != target_->scale()) {
             // ResizeBuffers needs every reference to the buffers released (spike R4).
+            text_.unbindTarget();  // the D2D bitmap holds the backbuffer too
             rtv_.Reset();
             gpu_.ctx->ClearState();
             gpu_.ctx->Flush();
             HRESULT hr = target_->resize(w, h, cur_.scale);
             if (const HRESULT f = failResize_.exchange(S_OK); f != S_OK) hr = f;
             if (SUCCEEDED(hr)) hr = createViews();
+            if (SUCCEEDED(hr) && text_.context() && FAILED(text_.bindTarget(target_->backbuffer())))
+                OutputDebugStringA("zeesdr_render: text target rebind failed; drawing without text\n");
             if (FAILED(hr)) {
                 if (isDeviceLoss(hr)) {
                     markLost();
@@ -364,6 +386,10 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     if (!dirty && !force) return Step::Idle;
 
     draw(nowNs);
+    if (textLost_) {  // EndDraw: D2DERR_RECREATE_TARGET or a removed device (P13)
+        markLost();
+        return Step::Lost;
+    }
     // Sub-row scrolling (P8) animates until p reaches 1. A newest row stamped in the future (another clock) doesn't.
     const int64_t newest = history_.rowTimestampNs(0);
     const bool scrolling = newest != kNoRowTimestamp && nowNs >= newest && scrollPhase(history_, nowNs) < 1.0f;
@@ -397,7 +423,7 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     {
         std::lock_guard<std::mutex> g(stateMutex_);
         presentedResizeSeq_ = appliedResizeSeq_;
-        if (scrolling) pendingDirty_ = true;
+        if (scrolling || readoutNeedsFrame_) pendingDirty_ = true;  // readout: the texel readback lands next frame
     }
     presentedCv_.notify_all();
     // An occluded present doesn't signal a frame; don't wait on the waitable after it.
@@ -437,15 +463,26 @@ void Renderer::draw(int64_t nowNs) {
     waterfallPass_.draw(ctx, history_, view, center, lay.waterfall, minDb, maxDb, cur_.display.contrast, lut_.Get(),
                         nowNs);
     drawSpectrum(lay.spectrum, view, center, minDb, maxDb);
-    if (!post) {
-        ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
-        return;
-    }
+    // The overlay geometry (CPU); the fallback doesn't draw the overlays but its text uses the same time ticks.
     buildCompositeInputs(view, center, nowNs);
-    bool frost = false;
-    for (const VfoBand& v : compositeIn_.vfoBands) frost |= v.x1 > v.x0 && v.x1 > 0 && v.x0 < lay.freqAxis.w;
-    post_.blurChain(ctx, (cur_.display.features & ZSR_FEAT_BLOOM) != 0, frost);
-    post_.composite(ctx, rtv_.Get(), compositeIn_);
+    if (post) {
+        bool frost = false;
+        for (const VfoBand& v : compositeIn_.vfoBands) frost |= v.x1 > v.x0 && v.x1 > 0 && v.x0 < lay.freqAxis.w;
+        post_.blurChain(ctx, (cur_.display.features & ZSR_FEAT_BLOOM) != 0, frost);
+        post_.composite(ctx, rtv_.Get(), compositeIn_);
+    } else {
+        ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+    }
+    updateReadout(view, center, nowNs);
+    // Task 11: text and cards go on the BACKBUFFER, after the composite (or the fallback's passes): never into the
+    // scene, whose alpha keys the bloom.
+    textLost_ = false;
+    if (cur_.opts.drawText && text_.ready()) {
+        drawTextLayer(view, center, minDb, maxDb);
+    } else {
+        std::lock_guard<std::mutex> g(stateMutex_);
+        placed_ = PlacedRects{};
+    }
 }
 
 void Renderer::buildCompositeInputs(const View& view, double centerHz, int64_t nowNs) {
@@ -460,6 +497,7 @@ void Renderer::buildCompositeInputs(const View& view, double centerHz, int64_t n
     in.bookmarkX.clear();
     in.bookmarkRgba.clear();
     in.tickRowsY.clear();
+    tickLabelTs_.clear();
     const float w = lay.freqAxis.w;  // the target width (the axis exists at every split)
     if (!(view.spanHz > 0) || !(w >= 1.0f)) return;
     // Target x of an offset from the display centre, kept within a few widths of the target so off-screen geometry
@@ -515,7 +553,10 @@ void Renderer::buildCompositeInputs(const View& view, double centerHz, int64_t n
             if (newer == kNoRowTimestamp || older == kNoRowTimestamp) break;
             if (period(newer) == period(older)) continue;
             const double y = std::floor(static_cast<double>(k) - 1.0 + p);
-            if (y >= 0 && y < lay.waterfall.h) in.tickRowsY.push_back(static_cast<float>(lay.waterfall.y + y));
+            if (y >= 0 && y < lay.waterfall.h) {
+                in.tickRowsY.push_back(static_cast<float>(lay.waterfall.y + y));
+                tickLabelTs_.push_back(period(newer) * intervalNs);  // the interval boundary the row crossed
+            }
         }
     }
 }
@@ -554,6 +595,10 @@ void Renderer::ingestFrame(const FrameView& f) {
     if (FAILED(history_.ensure(gpu_.dev.Get(), f.bins, historyRowsWanted_))) return;
     frameCenterHz_ = f.centerHz;
     frameSpanHz_ = f.spanHz;
+    // The spectrum readout reads the latest frame on the CPU (Task 11).
+    latestCpu_.assign(f.data, f.data + f.bins);
+    latestCpuCenterHz_ = f.centerHz;
+    latestCpuSpanHz_ = f.spanHz;
     // Each row is placed from its own frame values (P7), relative to the display centre (P7a).
     const double center = displayCenterHz();
     if (center != history_.center()) history_.setCenter(center);
@@ -851,7 +896,10 @@ Layout Renderer::currentLayout() const {
 namespace zsr::gpu {
 
 void Renderer::debugFailNext(FailPoint p, HRESULT hr) {
-    (p == FailPoint::Resize ? failResize_ : p == FailPoint::Present ? failPresent_ : failReadback_) = hr;
+    (p == FailPoint::Resize    ? failResize_
+     : p == FailPoint::Present ? failPresent_
+     : p == FailPoint::Readback ? failReadback_
+                                : failTextDraw_) = hr;
     std::lock_guard<std::mutex> g(stateMutex_);
     markDirty();
 }
@@ -1160,5 +1208,237 @@ zsr_status Renderer::setBandPlanJson(const char* json, std::string& err) {
 }
 
 void Renderer::debugSetRefreshHz(double hz) { refreshOverrideHz_ = hz; }
+
+}  // namespace zsr::gpu
+
+// ---- Text layer, pointer input and the cursor readout (Task 11) ---------------------------------------------------
+
+namespace zsr::gpu {
+
+void Renderer::pointer(const zsr_pointer_event& e) {
+    std::lock_guard<std::mutex> g(stateMutex_);
+    if (pointerQueue_.size() >= kMaxQueuedPointerEvents) pointerQueue_.pop_front();  // keep the newest
+    pointerQueue_.push_back(e);
+    markDirty();
+}
+
+void Renderer::consumePointerEvents() {
+    // Only the cursor position here; Task 12's Interaction consumes the rest.
+    for (const zsr_pointer_event& e : pointerEvents_) {
+        if (e.kind == ZSR_PTR_MOVE) {
+            cursorIn_ = true;
+            cursorX_ = e.x;
+            cursorY_ = e.y;
+        } else if (e.kind == ZSR_PTR_LEAVE) {
+            cursorIn_ = false;
+        }
+    }
+    pointerEvents_.clear();
+}
+
+void Renderer::cursorReadout(zsr_cursor_readout& out) const {
+    std::lock_guard<std::mutex> g(stateMutex_);
+    out.region = readout_.region;
+    out.hz = readout_.hz;
+    out.db = readout_.db;
+    out.seconds_ago = readout_.seconds_ago;
+}
+
+PlacedRects Renderer::placedRects() const {
+    std::lock_guard<std::mutex> g(stateMutex_);
+    return placed_;
+}
+
+float Renderer::spectrumDbAt(double absHz) const {
+    const size_t n = latestCpu_.size();
+    if (n == 0 || !(latestCpuSpanHz_ > 0) || !std::isfinite(absHz)) return std::numeric_limits<float>::quiet_NaN();
+    // Bin i covers [low + i * binHz, low + (i + 1) * binHz); its value sits at the bin centre.
+    const double binHz = latestCpuSpanHz_ / static_cast<double>(n);
+    const double u = (absHz - (latestCpuCenterHz_ - latestCpuSpanHz_ / 2)) / binHz - 0.5;
+    if (u < -0.5 || u > static_cast<double>(n) - 0.5) return std::numeric_limits<float>::quiet_NaN();
+    const double uc = std::clamp(u, 0.0, static_cast<double>(n - 1));
+    const size_t i0 = static_cast<size_t>(uc);
+    const size_t i1 = std::min(i0 + 1, n - 1);
+    const double t = uc - static_cast<double>(i0);
+    return static_cast<float>(latestCpu_[i0] + (latestCpu_[i1] - latestCpu_[i0]) * t);
+}
+
+void Renderer::updateReadout(const View& view, double centerHz, int64_t nowNs) {
+    ID3D11DeviceContext* ctx = gpu_.ctx.Get();
+    // Collect last frame's texel readback first (1 frame latency, never a stall).
+    History::TexelKey done{};
+    float doneDb = 0;
+    if (history_.pollTexel(ctx, done, doneDb)) {
+        texelKey_ = done;
+        texelDb_ = doneDb;
+        haveTexel_ = true;
+    }
+    zsr_cursor_readout ro{};
+    ro.struct_size = sizeof ro;
+    ro.db = std::numeric_limits<float>::quiet_NaN();
+    readoutNeedsFrame_ = false;
+    const Layout& lay = layout_;
+    if (cursorIn_ && view.spanHz > 0 && lay.freqAxis.w >= 1.0f) {
+        if (lay.spectrum.contains(cursorX_, cursorY_))
+            ro.region = 1;
+        else if (lay.waterfall.contains(cursorX_, cursorY_))
+            ro.region = 2;
+    }
+    if (ro.region != 0) {
+        const double hzPerPx = view.spanHz / lay.freqAxis.w;
+        ro.hz = centerHz + view.offsetHz - view.spanHz / 2 + (cursorX_ - lay.freqAxis.x) * hzPerPx;
+        if (ro.region == 1) {
+            ro.db = spectrumDbAt(ro.hz);
+        } else {
+            // P8: screen row y blends ages floor(y) and floor(y) + 1 with weight p on the older; take the nearer.
+            const double y = std::floor(static_cast<double>(cursorY_ - lay.waterfall.y));
+            const float p = scrollPhase(history_, nowNs);
+            const double age = y + (p <= 0.5f ? 1.0 : 0.0);
+            History::RowInfo ri{};
+            if (age >= 0 && age < static_cast<double>(history_.rows()) &&
+                history_.rowAt(static_cast<uint32_t>(age), ri) && ri.spanHz > 0) {
+                ro.seconds_ago =
+                    static_cast<float>(std::max(0.0, static_cast<double>(nowNs - ri.timestampNs) / 1e9));
+                const double col = (ro.hz - (ri.centerHz - ri.spanHz / 2)) / ri.spanHz * history_.width();
+                if (col >= 0 && col < static_cast<double>(history_.width())) {
+                    const History::TexelKey key{ri.row, static_cast<uint32_t>(col), ri.timestampNs};
+                    if (haveTexel_ && texelKey_ == key) {
+                        ro.db = texelDb_;
+                    } else if (!history_.texelPending()) {
+                        history_.requestTexel(ctx, key);
+                    }
+                    readoutNeedsFrame_ = history_.texelPending();
+                }
+            }
+        }
+    }
+    std::lock_guard<std::mutex> g(stateMutex_);
+    readout_ = ro;
+}
+
+std::string Renderer::localTimeLabel(int64_t tsNs) const {
+    const int64_t ft = static_cast<int64_t>(timeBaseFt_) + (tsNs - timeBaseQpcNs_) / 100;
+    if (ft < 0) return {};
+    FILETIME f{};
+    f.dwLowDateTime = static_cast<DWORD>(static_cast<uint64_t>(ft) & 0xFFFFFFFFu);
+    f.dwHighDateTime = static_cast<DWORD>(static_cast<uint64_t>(ft) >> 32);
+    SYSTEMTIME utc{}, local{};
+    if (!FileTimeToSystemTime(&f, &utc) || !SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local)) return {};
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%02u:%02u:%02u", static_cast<unsigned>(local.wHour),
+                  static_cast<unsigned>(local.wMinute), static_cast<unsigned>(local.wSecond));
+    return buf;
+}
+
+void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, float maxDb) {
+    const Layout& lay = layout_;
+    const float s = cur_.scale;
+    const uint32_t feat = cur_.display.features;
+    TextFrame f;
+    f.layout = lay;
+    f.dpiScale = s;
+    f.theme = cur_.display.theme;
+    const float w = lay.freqAxis.w;
+    const bool haveView = view.spanHz > 0 && bandSpanHz() > 0 && w >= 1.0f;
+    const double low = centerHz + view.offsetHz - view.spanHz / 2;
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    auto xOf = [&](double absHz) {  // target x, kept finite and near the target (as buildCompositeInputs)
+        const double x = lay.freqAxis.x + (absHz - low) / view.spanHz * w;
+        return static_cast<float>(std::clamp(x, -4.0 * w, 5.0 * w));
+    };
+    if (haveView) {
+        f.viewLowHz = low;
+        f.viewSpanHz = view.spanHz;
+        // The spectrum grid's spacing (R26), so the labels sit on the grid lines.
+        f.freqTicks = frequencyTicks(low, low + view.spanHz, w, 90.0 * s);
+    }
+    const DbRange r = spectrumRange(minDb, maxDb);
+    f.dbLo = r.lo;
+    f.dbHi = r.hi;
+    if (lay.spectrum.h >= 1.0f) f.dbTicks = dbTicks(r.lo, r.hi, lay.spectrum.h, 30.0 * s);
+    for (size_t i = 0; i < compositeIn_.tickRowsY.size() && i < tickLabelTs_.size(); ++i) {
+        std::string label = localTimeLabel(tickLabelTs_[i]);
+        if (!label.empty()) f.timeLabels.emplace_back(compositeIn_.tickRowsY[i], std::move(label));
+    }
+    // VFO chips (compositeIn_.vfoBands is index-aligned with the VFO list, up to kMaxVfoBands). A VFO whose passband
+    // is entirely outside the view has no chip.
+    if (cur_.vfos) {
+        const std::vector<VfoInfo>& vs = *cur_.vfos;
+        for (size_t i = 0; i < vs.size() && i < compositeIn_.vfoBands.size(); ++i) {
+            const VfoBand& b = compositeIn_.vfoBands[i];
+            const bool visible = b.x1 >= lay.freqAxis.x && b.x0 <= lay.freqAxis.right();
+            f.vfoChips.push_back({visible ? (b.x0 + b.x1) / 2 : kNaN,
+                                  formatChip(vs[i].label, centerHz + vs[i].geom.offsetHz, vs[i].geom.bandwidthHz),
+                                  b.accent});
+            if (vs[i].selected && (f.primaryVfoChip < 0 || !vs[static_cast<size_t>(f.primaryVfoChip)].selected))
+                f.primaryVfoChip = static_cast<int>(i);
+        }
+        if (f.primaryVfoChip < 0 && !f.vfoChips.empty()) f.primaryVfoChip = 0;
+    }
+    // Bookmark chips: one per bookmark (placed().bookmarkChips is index-aligned with the bookmark list).
+    if ((feat & ZSR_FEAT_BOOKMARKS) != 0 && cur_.bookmarks && haveView) {
+        f.bookmarkChips.reserve(cur_.bookmarks->size());
+        for (const Bookmark& b : *cur_.bookmarks) {
+            const bool inView = b.hz >= low && b.hz <= low + view.spanHz;
+            f.bookmarkChips.push_back({inView ? xOf(b.hz) : kNaN, inView ? b.name : std::string(), b.rgba});
+        }
+    }
+    // Band names (drawn only where they fit) and the hover card of the band under the cursor.
+    if ((feat & ZSR_FEAT_BAND_STRIP) != 0 && cur_.bands && haveView && lay.bandStrip.h >= 1.0f) {
+        const BandSegment* hovered = nullptr;
+        const bool overStrip = cursorIn_ && lay.bandStrip.contains(cursorX_, cursorY_);
+        for (const BandSegment& seg : *cur_.bands) {
+            if (seg.endHz <= low || seg.startHz >= low + view.spanHz) continue;
+            const float x0 = std::max(xOf(seg.startHz), lay.freqAxis.x);
+            const float x1 = std::min(xOf(seg.endHz), lay.freqAxis.right());
+            if (!(x1 > x0)) continue;
+            f.bandLabels.emplace_back(Rect{x0, lay.bandStrip.y, x1 - x0, lay.bandStrip.h}, seg.name);
+            if (overStrip && cursorX_ >= x0 && cursorX_ < x1) hovered = &seg;  // the last (topmost) one wins
+        }
+        if (hovered) {
+            f.hoverCard = true;
+            f.cardTitle = hovered->name;
+            f.cardHint = hovered->hint;
+        }
+    }
+    // Crosshair and readout card (the readout itself doesn't depend on the feature).
+    zsr_cursor_readout ro{};
+    {
+        std::lock_guard<std::mutex> g(stateMutex_);
+        ro = readout_;
+    }
+    if ((feat & ZSR_FEAT_CROSSHAIR) != 0 && ro.region != 0) {
+        f.crosshair = true;
+        f.readoutLines.push_back(formatReadoutFrequency(ro.hz, view.spanHz / w));
+        if (std::isfinite(ro.db)) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%.1f dB", static_cast<double>(ro.db));
+            f.readoutLines.emplace_back(buf);
+        }
+        if (ro.region == 2) f.readoutLines.push_back(formatSecondsAgo(ro.seconds_ago));
+    }
+    f.cx = cursorX_;
+    f.cy = cursorY_;
+
+    ID3D11DeviceContext* ctx = gpu_.ctx.Get();
+    ID3D11RenderTargetView* none = nullptr;
+    ctx->OMSetRenderTargets(1, &none, nullptr);  // D2D binds the backbuffer through its own bitmap
+    HRESULT hr = text_.draw(f);
+    if (const HRESULT fail = failTextDraw_.exchange(S_OK); fail != S_OK) hr = fail;
+    // D2D shares the immediate context: start the next frame (and the readback) from the default state.
+    ctx->ClearState();
+    if (hr == D2DERR_RECREATE_TARGET || isDeviceLoss(hr)) {
+        textLost_ = true;
+    } else if (FAILED(hr)) {
+        if (!textErrorLogged_) {
+            textErrorLogged_ = true;
+            OutputDebugStringA((hrText("zeesdr_render: text EndDraw", hr) + "\n").c_str());
+        }
+    } else {
+        textErrorLogged_ = false;
+    }
+    std::lock_guard<std::mutex> g(stateMutex_);
+    placed_ = text_.placed();
+}
 
 }  // namespace zsr::gpu

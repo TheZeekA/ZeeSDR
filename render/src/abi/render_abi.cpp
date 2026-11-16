@@ -277,6 +277,50 @@ zsr_status zsr_import_palette_json(zsr_renderer* r, const char* json, int32_t* o
     });
 }
 
+zsr_status zsr_pointer(zsr_renderer* r, const zsr_pointer_event* e) {
+    return call("zsr_pointer", r, [&](zsr::gpu::Renderer& x, std::string& err) {
+        if (!e || e->struct_size < sizeof(zsr_pointer_event)) {
+            err = "zsr_pointer: e is NULL or e->struct_size is smaller than zsr_pointer_event v1";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        zsr_pointer_event ev = *e;  // the v1 fields
+        ev.struct_size = sizeof ev;
+        if (ev.kind < ZSR_PTR_DOWN || ev.kind > ZSR_PTR_CANCEL) {
+            err = "zsr_pointer: unknown kind " + std::to_string(ev.kind);
+            return ZSR_ERR_INVALID_ARG;
+        }
+        if (ev.device < ZSR_DEV_MOUSE || ev.device > ZSR_DEV_TOUCHPAD) {
+            err = "zsr_pointer: unknown device " + std::to_string(ev.device);
+            return ZSR_ERR_INVALID_ARG;
+        }
+        if (ev.button < 0 || ev.button > 2) {
+            err = "zsr_pointer: button must be 0 (left), 1 (right) or 2 (middle)";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        if (ev.modifiers & ~(ZSR_MOD_SHIFT | ZSR_MOD_CTRL | ZSR_MOD_ALT)) {
+            err = "zsr_pointer: unknown modifier bits";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        if (!std::isfinite(ev.x) || !std::isfinite(ev.y) || !std::isfinite(ev.wheel_delta)) {
+            err = "zsr_pointer: x, y and wheel_delta must be finite";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        x.pointer(ev);
+        return ZSR_OK;
+    });
+}
+
+zsr_status zsr_get_cursor_readout(zsr_renderer* r, zsr_cursor_readout* out) {
+    return call("zsr_get_cursor_readout", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (!out || out->struct_size < sizeof(zsr_cursor_readout)) {
+            e = "zsr_get_cursor_readout: out is NULL or out->struct_size is smaller than zsr_cursor_readout v1";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        x.cursorReadout(*out);
+        return ZSR_OK;
+    });
+}
+
 zsr_status zsr_get_stats(zsr_renderer* r, zsr_stats* out) {
     return call("zsr_get_stats", r, [&](zsr::gpu::Renderer& x, std::string& e) {
         if (!out || out->struct_size < sizeof(zsr_stats)) {
