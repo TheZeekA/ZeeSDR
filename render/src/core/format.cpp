@@ -14,12 +14,17 @@ std::string fmt(const char* f, double v) {
     return buf;
 }
 
+double clampHz(double hz) {  // keeps llround and the 10^k scaling well inside long long
+    if (!std::isfinite(hz)) return 0;
+    return std::clamp(hz, -1e15, 1e15);
+}
+
 // MHz string for hz rounded to a multiple of 10^k Hz (k in 0..6): integer part, then 6-k decimals in groups of 3.
 std::string mhzGrouped(double hz, int k) {
     k = std::clamp(k, 0, 6);
     long long unit = 1;
     for (int i = 0; i < k; ++i) unit *= 10;
-    if (!std::isfinite(hz)) hz = 0;
+    hz = clampHz(hz);
     const bool neg = hz < 0;
     const long long n = std::llround(std::fabs(hz) / static_cast<double>(unit)) * unit;
     const long long whole = n / 1000000, frac = n % 1000000;
@@ -100,13 +105,14 @@ double timeTickIntervalSec(double secondsPerPx, double minSpacingPx) {
 }
 
 std::string formatChipFrequency(double hz) {
-    const bool kHzMultiple = std::isfinite(hz) && std::llround(hz) % 1000 == 0;
+    const bool kHzMultiple = std::llround(clampHz(hz)) % 1000 == 0;
     return mhzGrouped(hz, kHzMultiple ? 3 : 0);
 }
 
 std::string formatBandwidth(double hz) {
     if (!std::isfinite(hz) || hz < 0) hz = 0;
-    if (hz < 1000) return fmt("%.0f", hz) + " Hz";
+    hz = std::min(hz, 1e15);
+    if (std::round(hz) < 1000) return fmt("%.0f", hz) + " Hz";  // round first: 999.6 is "1 kHz", never "1000 Hz"
     const double khz = std::round(hz / 100.0) / 10.0;  // 0.1 kHz resolution
     if (khz < 1000) return trimmed(khz) + " kHz";
     return trimmed(std::round(hz / 1e5) / 10.0) + " MHz";
@@ -120,9 +126,10 @@ std::string formatReadoutFrequency(double hz, double hzPerPx) {
 
 std::string formatSecondsAgo(double s) {
     if (!(s > 0) || !std::isfinite(s)) s = 0;
-    if (s < 10) return fmt("%.1f", s) + " s ago";
-    if (s < 60) return std::to_string(static_cast<int>(s)) + " s ago";
-    const int total = static_cast<int>(std::min(s, 1e9));
+    s = std::min(s, 1e9);
+    if (std::round(s * 10) < 100) return fmt("%.1f", s) + " s ago";  // 9.96 rounds up to the integer band
+    const int total = static_cast<int>(std::llround(s));
+    if (total < 60) return std::to_string(total) + " s ago";
     char buf[48];
     std::snprintf(buf, sizeof buf, "%d min %02d s ago", total / 60, total % 60);
     return buf;
