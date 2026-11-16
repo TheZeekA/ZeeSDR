@@ -10,7 +10,7 @@ target_link_libraries(zsr_abi_tests PRIVATE zeesdr_render zsr_compile_options GT
 zsr_add_gtest(zsr_abi_tests)
 
 # Pure-C++ core (no D3D, no GPU) and the embedded shader bytecode.
-add_executable(zsr_unit_tests test_shaders.cpp test_view.cpp test_motion.cpp test_layout.cpp test_passband.cpp test_format.cpp test_palette.cpp test_auto_levels.cpp)
+add_executable(zsr_unit_tests test_shaders.cpp test_view.cpp test_motion.cpp test_layout.cpp test_passband.cpp test_format.cpp test_palette.cpp test_auto_levels.cpp test_ring_reader.cpp test_host_data.cpp)
 target_link_libraries(zsr_unit_tests PRIVATE zsr_core zsr_shaders zsr_compile_options GTest::gtest GTest::gtest_main)
 zsr_add_gtest(zsr_unit_tests LABELS unit)
 

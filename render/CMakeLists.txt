@@ -58,12 +58,13 @@ zsr_add_shader(zsr_shaders FILE shaders/clear_ps.hlsl ENTRY main PROFILE ps_5_0 
 # ---- zsr_core: pure C++ (no D3D) -- view maths, motion, clock, and later layout/ticks/levels/palettes/interaction ----
 add_library(zsr_core STATIC src/core/view.cpp src/core/motion.cpp src/core/clock.cpp
     src/core/layout.cpp src/core/passband.cpp src/core/format.cpp
-    src/core/json_guard.cpp src/core/palette.cpp src/core/auto_levels.cpp)
+    src/core/json_guard.cpp src/core/palette.cpp src/core/auto_levels.cpp
+    src/core/ring_reader.cpp src/core/host_data.cpp)
 target_include_directories(zsr_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # builtin_palettes.inc (embed_palettes.cmake) is included by palette.cpp only.
 target_include_directories(zsr_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 find_package(nlohmann_json CONFIG REQUIRED)
-target_link_libraries(zsr_core PUBLIC zsr_compile_options PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(zsr_core PUBLIC zsr_compile_options zsr_engine_headers PRIVATE nlohmann_json::nlohmann_json)
 
 # ---- zeesdr_render.dll -----------------------------------------------------------------------------------------
 add_library(zeesdr_render SHARED src/abi/render_abi.cpp)
