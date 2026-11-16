@@ -174,6 +174,41 @@ TEST(AbiLifecycle, NonObjectConfigIsReset) {
     fs::remove_all(root, ec);
 }
 
+namespace {
+// A config.json whose `key` holds `depth` nested arrays must not crash the engine (copying or dumping such a tree
+// recursed once per level and overflowed the stack): init succeeds on the defaults and the file is kept as a backup.
+void expectDeepConfigStarts(const char* tag, const char* key, size_t depth) {
+    std::string text = std::string("{\"fftSize\": 8192, \"") + key + "\": ";
+    text.append(depth, '[');
+    text.append(depth, ']');
+    text += "}";
+    zse_status r;
+    const fs::path root = initWithConfigText(tag, text, r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    nlohmann::json conf = readConfig(root);
+    EXPECT_EQ(conf["fftSize"], 65536);
+    EXPECT_TRUE(conf["streams"].is_object());
+    EXPECT_TRUE(conf["moduleInstances"].is_object());
+    int backups = 0;
+    for (const auto& e : fs::directory_iterator(root / "config")) {
+        if (e.path().filename().string().rfind("config.json.corrupt-", 0) == 0) backups++;
+    }
+    EXPECT_EQ(backups, 1);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+}  // namespace
+
+TEST(AbiLifecycle, DeeplyNestedStreamsConfigStarts) {
+    REQUIRE_FRESH_PROCESS();
+    expectDeepConfigStarts("deep_streams", "streams", 3000);
+}
+
+TEST(AbiLifecycle, DeeplyNestedModuleInstancesConfigStarts) {
+    REQUIRE_FRESH_PROCESS();
+    expectDeepConfigStarts("deep_instances", "moduleInstances", 200000);
+}
 
 namespace {
 // Initialises the engine on a config.json whose "uiTier" is `storedTier` (raw JSON) and checks that core ui.tier and

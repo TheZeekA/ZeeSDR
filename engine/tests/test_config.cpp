@@ -4,10 +4,12 @@
 #include <gtest/gtest.h>
 #include <config.h>
 #include <zeesdr/config_repair.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <json.hpp>
 #include <memory>
 #include <thread>
@@ -269,6 +271,103 @@ TEST(ConfigManagerSave, PersistentFailureLogsOnceAndBacksOff) {
     }
     flog::zeesdrSetSink(nullptr);
     EXPECT_EQ(g_saveInfos.load(), 1);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+namespace {
+// `depth` nested arrays as the value of `key` inside an otherwise valid config object.
+std::string nestedConfig(const char* key, size_t depth) {
+    std::string s = std::string("{\"fftSize\": 8192, \"") + key + "\": ";
+    s.append(depth, '[');
+    s.append(depth, ']');
+    s += "}";
+    return s;
+}
+
+std::vector<fs::path> corruptBackups(const fs::path& dir) {
+    std::vector<fs::path> out;
+    for (const auto& e : fs::directory_iterator(dir)) {
+        if (e.path().filename().string().rfind("config.json.corrupt-", 0) == 0) out.push_back(e.path());
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::atomic<int> g_corruptWarnings{0};
+void countCorruptLogs(flog::Type type, const std::string& message) {
+    if (type == flog::TYPE_WARNING && message.find("corrupt") != std::string::npos) g_corruptWarnings++;
+}
+}  // namespace
+
+// A config.json nested deeper than 64 levels is treated as corrupt: copying or dumping such a tree recurses once per
+// level and overflowed the stack (crash on every start). Defaults are loaded and the bad file is kept as a backup.
+TEST(ConfigManagerLoad, OverDeepFileIsTreatedAsCorrupt) {
+    for (size_t depth : {size_t(3000), size_t(200000)}) {
+        const fs::path dir = tempDir("deep");
+        { std::ofstream(dir / "config.json", std::ios::binary) << nestedConfig("streams", depth); }
+        ConfigManager cm;
+        cm.setPath(u8(dir / "config.json"));
+        const json def = {{"fftSize", 65536}, {"streams", json::object()}};
+        cm.load(def);
+        EXPECT_TRUE(cm.conf == def) << "depth " << depth << ": the over-deep config was not replaced by the defaults";
+        cm.conf = json::object();  // never print or copy a deep tree in the test either
+        json back;
+        {
+            std::ifstream f(dir / "config.json");
+            ASSERT_NO_THROW(f >> back);
+        }
+        EXPECT_EQ(back["fftSize"], 65536);
+        auto backups = corruptBackups(dir);
+        ASSERT_EQ(backups.size(), 1u) << "depth " << depth;
+        EXPECT_EQ(fs::file_size(backups[0]), nestedConfig("streams", depth).size());
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+}
+
+// Nesting up to the limit is still a valid config.
+TEST(ConfigManagerLoad, NestingAtTheLimitIsAccepted) {
+    const fs::path dir = tempDir("limit");
+    { std::ofstream(dir / "config.json", std::ios::binary) << nestedConfig("streams", 63); }  // 64 with the root
+    ConfigManager cm;
+    cm.setPath(u8(dir / "config.json"));
+    cm.load(json::object());
+    EXPECT_EQ(cm.conf["fftSize"], 8192);
+    EXPECT_TRUE(corruptBackups(dir).empty());
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// An unparseable config is renamed to "<name>.corrupt-<YYYYMMDD-HHMMSS>" before the defaults are written (only the
+// newest three backups are kept) and a warning is logged.
+TEST(ConfigManagerLoad, CorruptFileIsBackedUpNewestThreeKept) {
+    const fs::path dir = tempDir("backup");
+    for (const char* old : {"config.json.corrupt-20200101-000000", "config.json.corrupt-20200102-000000",
+                            "config.json.corrupt-20200103-000000"}) {
+        std::ofstream(dir / old) << "old";
+    }
+    { std::ofstream(dir / "config.json", std::ios::binary) << "{\"fftSize\": 8192, broken"; }
+    g_corruptWarnings = 0;
+    flog::zeesdrSetSink(&countCorruptLogs);
+    ConfigManager cm;
+    cm.setPath(u8(dir / "config.json"));
+    cm.load(json{{"fftSize", 65536}});
+    flog::zeesdrSetSink(nullptr);
+    EXPECT_EQ(cm.conf["fftSize"], 65536);
+    EXPECT_GE(g_corruptWarnings.load(), 1);
+    auto backups = corruptBackups(dir);
+    ASSERT_EQ(backups.size(), 3u);
+    EXPECT_EQ(backups[0].filename(), "config.json.corrupt-20200102-000000");  // the oldest was removed
+    EXPECT_EQ(backups[1].filename(), "config.json.corrupt-20200103-000000");
+    const std::string newest = backups[2].filename().string();
+    ASSERT_EQ(newest.size(), std::string("config.json.corrupt-YYYYMMDD-HHMMSS").size()) << newest;
+    std::string kept;
+    {
+        std::ifstream f(backups[2], std::ios::binary);
+        kept.assign(std::istreambuf_iterator<char>(f), {});
+    }
+    EXPECT_EQ(kept, "{\"fftSize\": 8192, broken");
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
