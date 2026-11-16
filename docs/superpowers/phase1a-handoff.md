@@ -91,6 +91,7 @@ From the build ledger (local, not committed):
 - Ruling: fix wave scope in final-fix-wave.md — all Important + security minors (B-M2 module path, B-M3 UNC at startup) + clamp consistency + header P/Invoke contract + handoff; remaining minors 'can wait' recorded in handoff — cost if wrong: deferred minors resurface in 1b/1c.
 - Ruling-by-fixer (final fix wave): a stored recording path that is not a local drive path (allowlist) opens on the first **Start**, not on select — the engine selects the saved source automatically at start-up, so opening on select would still connect at start-up — cost if wrong: the File source shows the default rate/centre until Start (a 1b/1c UI may want to say "opens on Start").
 - Ruling-by-fixer (final fix wave): "modules" entries containing ".." anywhere (also `a..dll`) are refused, as the item asked — cost: a module file literally named with ".." cannot be listed.
+- Ruling: the final re-review found `\??\UNC\...` bypassing the network-path check, so the start-up open now uses an allowlist (local drive paths only), plus corrupt-config backup edge cases, fixed after the single fix wave as a small security residual — cost if wrong: one extra commit (72131705).
 
 Pre-flight rulings P1–P17 (from the pre-flight conflict scan; P13 rejected above, the rest accepted — cost if wrong: small rework each):
 - P1 shared ABI test fixtures moved into `engine/tests/abi_test_util.h`, one global environment per executable — cost: none beyond a header.
