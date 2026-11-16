@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The spectrum pass (Task 9): averaging and peak hold on the full-resolution FFT frame, per-pixel columns, phosphor
+// persistence and the composited spectrum (line, glow, gradient fill, peak hold, grid, theme background).
+//
+// GPU objects (R13):
+//   avg, peak    RWStructuredBuffer<float> of `bins` (spectrum_accum_cs, once per FFT frame)
+//   columns      RWStructuredBuffer<float4> of the rect's pixel width: (max, min, mean, peakMax) (spectrum_columns_cs)
+//   persistence  R32_FLOAT Texture2D, the rect's size, with a UAV (persistence_cs read-modify-write) and an SRV
+//   grid         dynamic StructuredBuffer<float> of width + height flags (the CPU-computed grid lines)
+// spectrum_ps draws everything opaque into the spectrum rect (fullscreen_vs, viewport = rect).
+#pragma once
+#include <windows.h>
+
+#include <d3d11.h>
+#include <wrl/client.h>
+
+#include <cstdint>
+#include <span>
+
+#include "core/layout.h"
+#include "core/view.h"
+
+namespace zsr::gpu {
+
+// P22: the spectrum's vertical range for active levels [minDb, maxDb]: [min - 0.1 (max - min), max + 0.25 (max - min)].
+struct DbRange {
+    float lo, hi;
+};
+DbRange spectrumRange(float minDb, float maxDb);
+
+// Colours are 0xRRGGBBAA internally (converted to float RGBA for the shader constants).
+constexpr uint32_t kSpectrumBgDark = 0x0B1020FFu;   // Night
+constexpr uint32_t kSpectrumBgLight = 0xF8FAFCFFu;  // P21
+constexpr uint32_t kSpectrumLineDark = 0x22D3EEFFu; // Signal cyan
+constexpr uint32_t kSpectrumLineLight = 0x0E7490FFu;
+constexpr uint32_t kSpectrumPeakHold = 0xFFF7EDFFu; // Warm white (drawn at alpha 0.5)
+
+class SpectrumPass {
+public:
+    HRESULT init(ID3D11Device* dev);
+    // Sizes avg/peak to `bins` (a change restarts averaging: the next frame is the first), and the columns, grid and
+    // persistence resources to the rect's pixel size (a change resets persistence). bins == 0 sizes only the rect
+    // resources; an empty rect releases them. Fails before init() or on another device than init()'s.
+    HRESULT ensure(ID3D11Device* dev, uint32_t bins, const Rect& spectrum);
+    // Per FFT frame, right after History::ingest, with History::latestFrame() (R8). First frame: avg = new; then
+    // avg = a avg + (1 - a) new and peak = max(peak - decay dt, avg).
+    void accumulate(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* frame, uint32_t bins, float averaging,
+                    float decayDbS, double dtSec);
+    // Per display frame (and before updatePersistence): one column per pixel of `spectrum` for the view (relative to
+    // the display centre) over a band of bandSpanHz split into `bins`. A change of view, band, bins or rect resets
+    // persistence.
+    void columns(ID3D11DeviceContext* ctx, const View& view, double bandSpanHz, uint32_t bins, const Rect& spectrum);
+    // The trace geometry persistence_cs uses: the active levels (P22 is derived from them), the reduction and the DPI
+    // scale. Set before updatePersistence (draw() sets it too).
+    void setTraceStyle(float minDb, float maxDb, int reduction, float dpiScale);
+    // Per FFT frame while ZSR_FEAT_PERSISTENCE is on, after columns(): density = density * 0.92 + 0.125 along the trace.
+    void updatePersistence(ID3D11DeviceContext* ctx);
+    // lowDb/highDb are the active levels (the LUT range; the vertical range is spectrumRange of them). gridX/gridY are
+    // target-pixel positions of the vertical / horizontal grid lines (frequency ticks at >= 90 DIP, dB ticks at
+    // >= 30 DIP, R26). Leaves the viewport set to the rect and unbinds its pixel-shader resources.
+    void draw(ID3D11DeviceContext* ctx, const Rect& spectrum, float lowDb, float highDb, uint32_t features,
+              int reduction, int theme, ID3D11ShaderResourceView* lut, float dpiScale, std::span<const float> gridX,
+              std::span<const float> gridY);
+    // Clears the persistence density before its next use.
+    void resetPersistence() { persistResetPending_ = true; }
+    // The next accumulate() is a first frame again (history cleared, ring re-attached).
+    void resetAccumulation() { first_ = true; hasData_ = false; }
+
+    bool hasData() const { return hasData_; }
+    uint32_t bins() const { return bins_; }
+
+private:
+    void applyPersistenceReset(ID3D11DeviceContext* ctx);
+    bool writeCb(ID3D11DeviceContext* ctx, ID3D11Buffer* cb, const void* data, size_t size);
+
+    Microsoft::WRL::ComPtr<ID3D11Device> dev_;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> accumCs_, columnsCs_, persistCs_;
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> accumCb_, columnsCb_, persistCb_, drawCb_;
+
+    Microsoft::WRL::ComPtr<ID3D11Buffer> avgBuf_, peakBuf_;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> avgUav_, peakUav_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> avgSrv_, peakSrv_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> colBuf_;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> colUav_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> colSrv_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> gridBuf_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> gridSrv_;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> persistTex_;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> persistUav_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> persistSrv_;
+
+    uint32_t bins_ = 0;              // avg/peak size
+    uint32_t cols_ = 0, rows_ = 0;   // rect size in pixels (columns, grid, persistence)
+    bool first_ = true;
+    bool hasData_ = false;
+    bool columnsValid_ = false;      // columns() has filled colBuf_ since the last (re)allocation
+    bool persistResetPending_ = true;
+    // The geometry of the last columns() (persistence resets when it changes).
+    View lastView_{0, 0};
+    double lastBand_ = 0;
+    uint32_t lastBins_ = 0;
+    // setTraceStyle.
+    float styleMinDb_ = -110.0f, styleMaxDb_ = -30.0f, styleScale_ = 1.0f;
+    int styleReduction_ = 0;
+};
+
+}  // namespace zsr::gpu
