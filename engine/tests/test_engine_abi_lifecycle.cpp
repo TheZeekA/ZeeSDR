@@ -4,6 +4,8 @@
 // of the process runs and the rest skip.
 #include "abi_test_util.h"
 #include <core.h>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <set>
 
@@ -28,6 +30,9 @@ TEST(AbiLifecycle, InitShutdown) {
     EXPECT_EQ(zse_list_sources(nullptr, 0, &needed), ZSE_ERR_NOT_INITIALIZED);
     EXPECT_NE(std::string(zse_last_error()), "");
     EXPECT_EQ(zse_start(), ZSE_ERR_NOT_INITIALIZED);
+    int isRunning = -1;
+    EXPECT_EQ(zse_is_running(&isRunning), ZSE_ERR_NOT_INITIALIZED);
+    EXPECT_EQ(zse_get_selected_source(nullptr, 0, &needed), ZSE_ERR_NOT_INITIALIZED);
     EXPECT_EQ(zse_set_value("core", "fft.size", "\"4096\""), ZSE_ERR_NOT_INITIALIZED);
     const zse_fft_ring* ring = nullptr;
     EXPECT_EQ(zse_fft_attach(&ring), ZSE_ERR_NOT_INITIALIZED);
@@ -165,6 +170,207 @@ TEST(AbiLifecycle, NonObjectConfigIsReset) {
     nlohmann::json conf = readConfig(root);
     ASSERT_TRUE(conf.is_object());
     EXPECT_EQ(conf["fftSize"], 65536);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+namespace {
+// A config.json whose `key` holds `depth` nested arrays must not crash the engine (copying or dumping such a tree
+// recursed once per level and overflowed the stack): init succeeds on the defaults and the file is kept as a backup.
+void expectDeepConfigStarts(const char* tag, const char* key, size_t depth) {
+    std::string text = std::string("{\"fftSize\": 8192, \"") + key + "\": ";
+    text.append(depth, '[');
+    text.append(depth, ']');
+    text += "}";
+    zse_status r;
+    const fs::path root = initWithConfigText(tag, text, r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    nlohmann::json conf = readConfig(root);
+    EXPECT_EQ(conf["fftSize"], 65536);
+    EXPECT_TRUE(conf["streams"].is_object());
+    EXPECT_TRUE(conf["moduleInstances"].is_object());
+    int backups = 0;
+    for (const auto& e : fs::directory_iterator(root / "config")) {
+        if (e.path().filename().string().rfind("config.json.corrupt-", 0) == 0) backups++;
+    }
+    EXPECT_EQ(backups, 1);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+}  // namespace
+
+TEST(AbiLifecycle, DeeplyNestedStreamsConfigStarts) {
+    REQUIRE_FRESH_PROCESS();
+    expectDeepConfigStarts("deep_streams", "streams", 3000);
+}
+
+TEST(AbiLifecycle, DeeplyNestedModuleInstancesConfigStarts) {
+    REQUIRE_FRESH_PROCESS();
+    expectDeepConfigStarts("deep_instances", "moduleInstances", 200000);
+}
+
+namespace {
+// Initialises the engine on a config.json whose "uiTier" is `storedTier` (raw JSON) and checks that core ui.tier and
+// the saved config come out as "simple".
+void expectUiTierRepaired(const char* tag, const std::string& storedTier) {
+    zse_status r;
+    const fs::path root = initWithConfigText(tag, "{\"uiTier\": " + storedTier + "}", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    EXPECT_EQ(getValue("core", "ui.tier"), "\"simple\"");
+    EXPECT_EQ(zeesdr::settings().visible("core", "ui.tier"), std::optional<bool>(true));
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    EXPECT_EQ(readConfig(root)["uiTier"], "simple");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+}  // namespace
+
+// A wrong-typed "uiTier" is replaced by config::repair before init reads it as a string.
+TEST(AbiLifecycle, UiTierWrongTypeIsRepaired) {
+    REQUIRE_FRESH_PROCESS();
+    expectUiTierRepaired("tier_num", "5");
+}
+
+TEST(AbiLifecycle, UiTierNullIsRepaired) {
+    REQUIRE_FRESH_PROCESS();
+    expectUiTierRepaired("tier_null", "null");
+}
+
+// A string that is not a known tier is reset to "simple" by init (and written back).
+TEST(AbiLifecycle, UiTierUnknownValueIsReset) {
+    REQUIRE_FRESH_PROCESS();
+    expectUiTierRepaired("tier_bad", "\"expert\"");
+}
+
+// A valid stored tier is applied at start-up (core ui.tier).
+TEST(AbiLifecycle, UiTierAdvancedIsLoaded) {
+    REQUIRE_FRESH_PROCESS();
+    zse_status r;
+    const fs::path root = initWithConfigText("tier_adv", R"({"uiTier": "advanced"})", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    EXPECT_EQ(getValue("core", "ui.tier"), "\"advanced\"");
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+namespace {
+// Fake sources File and RTL-SDR (optionally reported as having a device), engine initialised on `configText`;
+// returns the source stored in config.json after shutdown.
+std::string sourceAfterInit(const char* tag, const std::string& configText, bool rtlAvailable) {
+    abitest::FakeSource file("File"), rtl("RTL-SDR");
+    if (rtlAvailable) zeesdr::reportSourceAvailability("RTL-SDR", true);
+    zse_status r;
+    const fs::path root = initWithConfigText(tag, configText, r);
+    EXPECT_EQ(r, ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_shutdown(), ZSE_OK);
+    std::string source = readConfig(root)["source"].get<std::string>();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return source;
+}
+}  // namespace
+
+TEST(AbiLifecycle, FreshConfigPrefersAvailableHardware) {
+    REQUIRE_FRESH_PROCESS();
+    EXPECT_EQ(sourceAfterInit("hw", "{}", true), "RTL-SDR");
+}
+
+TEST(AbiLifecycle, FreshConfigFallsBackToFile) {
+    REQUIRE_FRESH_PROCESS();
+    EXPECT_EQ(sourceAfterInit("nohw", "{}", false), "File");
+}
+
+TEST(AbiLifecycle, SavedSourceWins) {
+    REQUIRE_FRESH_PROCESS();
+    EXPECT_EQ(sourceAfterInit("saved", R"({"source": "File"})", true), "File");
+}
+
+// A config instance whose name collides with an engine owner is refused, and the user is told through a LOG event.
+TEST(AbiLifecycle, RefusedInstanceIsReported) {
+    REQUIRE_FRESH_PROCESS();
+    Recorder rec;  // before init
+    zse_status r;
+    const fs::path root = initWithConfigText("refused", R"({"moduleInstances": {"core": {"module": "radio", "enabled": true}}})", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    auto ev = rec.waitFor([](const Recorder::Event& e) {
+        if (e.type != ZSE_EVT_LOG) return false;
+        const std::string m = e.payload.value("message", std::string());
+        return m.find("'core'") != std::string::npos && m.find("was not created") != std::string::npos;
+    });
+    EXPECT_EQ(ev.type, ZSE_EVT_LOG);
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+// A saved source that is merely not registered is overridden for the session only; the user's choice stays on disk.
+TEST(AbiLifecycle, UnregisteredSavedSourceIsKeptOnDisk) {
+    REQUIRE_FRESH_PROCESS();
+    EXPECT_EQ(sourceAfterInit("gone", R"({"source": "Unplugged"})", false), "Unplugged");
+}
+
+// Engine::shutdown (holding the API mutex, as zse_shutdown does) while a device-lost task waits for that mutex must
+// not hang: the task thread is stopped and joined, and shutdown stops the source itself.
+TEST(SourceLost, ShutdownWhileTaskPendingDoesNotHang) {
+    REQUIRE_FRESH_PROCESS();
+    const fs::path root = unicodeTempDir("lostshutdown");
+    fs::create_directories(root / "modules");
+    ASSERT_EQ(zse_init(u8(root / "config").c_str(), u8(root / "modules").c_str()), ZSE_OK) << zse_last_error();
+    {
+        FakeLost src("FakeLost");
+        ASSERT_EQ(zse_select_source("FakeLost"), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+
+        std::atomic<bool> done{false};
+        std::thread watchdog([&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!done && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (!done) {
+                std::fprintf(stderr, "Engine::shutdown did not return within 5 s\n");
+                std::fflush(stderr);
+                std::_Exit(3);
+            }
+        });
+        {
+            std::lock_guard<std::recursive_mutex> lk(zeesdr::Engine::apiMutex());
+            zeesdr::reportSourceLost("FakeLost", "unplugged");
+            zeesdr::Engine::shutdown();
+            done = true;
+        }
+        watchdog.join();
+        EXPECT_FALSE(zeesdr::Engine::isSourceRunning());
+        EXPECT_EQ(src.stops.load(), 1);  // by shutdown; the abandoned lost task did nothing
+    }
+    EXPECT_EQ(zse_shutdown(), ZSE_OK);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+// Config "modules" entries must be bare file names inside the modules directory: anything with a path separator,
+// "..", a drive or a UNC prefix is skipped with a warning (it would load a DLL from anywhere).
+TEST(AbiLifecycle, ModulePathsOutsideModulesDirAreSkipped) {
+    REQUIRE_FRESH_PROCESS();
+    Recorder rec;  // before init
+    zse_status r;
+    const fs::path root = initWithConfigText("modpaths", R"({"modules": [
+        "..\\evil.dll", "../evil.dll", "C:\\evil.dll", "C:evil.dll", "\\\\host\\share\\evil.dll", "//host/share/evil.dll",
+        "sub/radio.dll", "sub\\radio.dll", "..", "missing.dll"]})", r);
+    ASSERT_EQ(r, ZSE_OK) << zse_last_error();
+    rec.waitFor([](const Recorder::Event& e) {
+        return e.type == ZSE_EVT_LOG && e.payload.value("message", std::string()).find("missing.dll") != std::string::npos;
+    });
+    int refused = 0;
+    bool missingNotFound = false;
+    for (const auto& e : rec.snapshot()) {
+        if (e.type != ZSE_EVT_LOG) continue;
+        const std::string m = e.payload.value("message", std::string());
+        if (m.find("not a bare file name") != std::string::npos) refused++;
+        if (m.find("missing.dll") != std::string::npos && m.find("not found") != std::string::npos) missingNotFound = true;
+    }
+    EXPECT_EQ(refused, 9);
+    EXPECT_TRUE(missingNotFound) << "a bare name is still looked up in the modules directory";
+    ASSERT_EQ(zse_shutdown(), ZSE_OK);
     std::error_code ec;
     fs::remove_all(root, ec);
 }

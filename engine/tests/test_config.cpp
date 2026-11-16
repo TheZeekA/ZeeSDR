@@ -4,13 +4,21 @@
 #include <gtest/gtest.h>
 #include <config.h>
 #include <zeesdr/config_repair.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <json.hpp>
 #include <memory>
 #include <thread>
+#include <vector>
+#include <zeesdr/log_sink.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 namespace fs = std::filesystem;
 using nlohmann::json;
@@ -164,6 +172,253 @@ TEST(ConfigManagerSave, LoadOfDirectoryReleasesLock) {
     }).detach();
     for (int i = 0; i < 500 && !*acquired; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     EXPECT_TRUE(*acquired) << "load() returned with the config mutex held";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// Colour children are drawn by the UI as-is: each must be a "#RRGGBB" / "#RRGGBBAA" string.
+TEST(ConfigRepair, ColorChildrenTypeChecked) {
+    json conf = defaultConfig();
+    conf["bandColors"]["amateur"] = 5;
+    conf["bandColors"]["custom"] = "#12345";
+    conf["vfoColors"]["Radio"] = json::array();
+    conf["vfoColors"]["X"] = "#a1b2c3";
+    conf["vfoColors"]["Y"] = "#A1B2C3d4";
+    conf["vfoColors"]["Z"] = "#GGGGGG";
+    json out = repaired(conf);
+    EXPECT_EQ(out["bandColors"]["amateur"], defaultConfig()["bandColors"]["amateur"]);
+    EXPECT_FALSE(out["bandColors"].contains("custom"));
+    EXPECT_FALSE(out["vfoColors"].contains("Radio"));
+    EXPECT_EQ(out["vfoColors"]["X"], "#a1b2c3");
+    EXPECT_EQ(out["vfoColors"]["Y"], "#A1B2C3d4");
+    EXPECT_FALSE(out["vfoColors"].contains("Z"));
+}
+
+// A save that fails (the parent is a file) is retried by the autosave thread once the problem is gone.
+TEST(ConfigManagerSave, FailedSaveIsRetriedByAutosave) {
+    const fs::path dir = tempDir("retry");
+    const fs::path parent = dir / "blocked";
+    { std::ofstream(parent) << "x"; }  // a file where the parent directory should be
+    ConfigManager cm;
+    cm.setPath(u8(parent / "config.json"));
+    cm.conf = {{"n", 1}};
+    cm.enableAutoSave();
+    cm.acquire();
+    cm.release(true);  // marks the config changed
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));  // at least one failed pass
+    EXPECT_FALSE(fs::exists(parent / "config.json"));
+    fs::remove(parent);
+    fs::create_directories(parent);
+    bool saved = false;
+    for (int i = 0; i < 1000 && !saved; i++) {
+        saved = fs::exists(parent / "config.json");
+        if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    cm.disableAutoSave();
+    EXPECT_TRUE(saved) << "the failed save was not retried";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST(ConfigManagerSave, SetPathNeverThrows) {
+    ConfigManager cm;
+    EXPECT_NO_THROW(cm.setPath(std::string(70000, 'a')));
+    cm.conf = {{"n", 1}};
+    EXPECT_NO_THROW(cm.save());
+    ConfigManager empty;  // no path at all: must not write a stray ".tmp" in the working directory
+    EXPECT_NO_THROW(empty.save());
+    EXPECT_FALSE(fs::exists(".tmp"));
+}
+
+// Test seam defined in config.cpp: steady-clock ms of every ConfigManager::save attempt (process-wide).
+std::vector<long long> zsdrSaveAttemptTimesMs();
+
+namespace {
+std::atomic<int> g_saveErrors{0}, g_saveInfos{0};
+void countSaveLogs(flog::Type type, const std::string& message) {
+    if (type == flog::TYPE_ERROR && message.find("Could not save config") != std::string::npos) g_saveErrors++;
+    if (type == flog::TYPE_INFO && message.find("saved again") != std::string::npos) g_saveInfos++;
+}
+}  // namespace
+
+// A failure that persists must not flood the log (each error line becomes a LOG event) nor re-dump the JSON every
+// second: one error line for the first failure, retries back off 1, 2, 4 ... seconds.
+TEST(ConfigManagerSave, PersistentFailureLogsOnceAndBacksOff) {
+    const fs::path dir = tempDir("backoff");
+    const fs::path parent = dir / "blocked";
+    { std::ofstream(parent) << "x"; }
+    g_saveErrors = 0;
+    g_saveInfos = 0;
+    flog::zeesdrSetSink(&countSaveLogs);
+    const size_t before = zsdrSaveAttemptTimesMs().size();
+    {
+        ConfigManager cm;
+        cm.setPath(u8(parent / "config.json"));
+        cm.conf = {{"n", 1}};
+        cm.acquire();
+        cm.release(true);
+        cm.enableAutoSave();
+        std::vector<long long> t;
+        for (int i = 0; i < 1500 && t.size() < 4; i++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            auto all = zsdrSaveAttemptTimesMs();
+            t.assign(all.begin() + before, all.end());
+        }
+        ASSERT_GE(t.size(), 4u) << "expected several retries";
+        EXPECT_GT(t[3] - t[2], t[1] - t[0] + 1000) << "retry gaps did not grow";
+        EXPECT_EQ(g_saveErrors.load(), 1) << "only the first failure may be logged";
+        fs::remove(parent);  // recovery is logged once
+        fs::create_directories(parent);
+        for (int i = 0; i < 1500 && !fs::exists(parent / "config.json"); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        EXPECT_TRUE(fs::exists(parent / "config.json"));
+        cm.disableAutoSave();
+    }
+    flog::zeesdrSetSink(nullptr);
+    EXPECT_EQ(g_saveInfos.load(), 1);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+namespace {
+// `depth` nested arrays as the value of `key` inside an otherwise valid config object.
+std::string nestedConfig(const char* key, size_t depth) {
+    std::string s = std::string("{\"fftSize\": 8192, \"") + key + "\": ";
+    s.append(depth, '[');
+    s.append(depth, ']');
+    s += "}";
+    return s;
+}
+
+std::vector<fs::path> corruptBackups(const fs::path& dir) {
+    std::vector<fs::path> out;
+    for (const auto& e : fs::directory_iterator(dir)) {
+        if (e.path().filename().string().rfind("config.json.corrupt-", 0) == 0) out.push_back(e.path());
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::atomic<int> g_corruptWarnings{0};
+void countCorruptLogs(flog::Type type, const std::string& message) {
+    if (type == flog::TYPE_WARNING && message.find("corrupt") != std::string::npos) g_corruptWarnings++;
+}
+}  // namespace
+
+// A config.json nested deeper than 64 levels is treated as corrupt: copying or dumping such a tree recurses once per
+// level and overflowed the stack (crash on every start). Defaults are loaded and the bad file is kept as a backup.
+TEST(ConfigManagerLoad, OverDeepFileIsTreatedAsCorrupt) {
+    for (size_t depth : {size_t(3000), size_t(200000)}) {
+        const fs::path dir = tempDir("deep");
+        { std::ofstream(dir / "config.json", std::ios::binary) << nestedConfig("streams", depth); }
+        ConfigManager cm;
+        cm.setPath(u8(dir / "config.json"));
+        const json def = {{"fftSize", 65536}, {"streams", json::object()}};
+        cm.load(def);
+        EXPECT_TRUE(cm.conf == def) << "depth " << depth << ": the over-deep config was not replaced by the defaults";
+        cm.conf = json::object();  // never print or copy a deep tree in the test either
+        json back;
+        {
+            std::ifstream f(dir / "config.json");
+            ASSERT_NO_THROW(f >> back);
+        }
+        EXPECT_EQ(back["fftSize"], 65536);
+        auto backups = corruptBackups(dir);
+        ASSERT_EQ(backups.size(), 1u) << "depth " << depth;
+        EXPECT_EQ(fs::file_size(backups[0]), nestedConfig("streams", depth).size());
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+}
+
+// Nesting up to the limit is still a valid config.
+TEST(ConfigManagerLoad, NestingAtTheLimitIsAccepted) {
+    const fs::path dir = tempDir("limit");
+    { std::ofstream(dir / "config.json", std::ios::binary) << nestedConfig("streams", 63); }  // 64 with the root
+    ConfigManager cm;
+    cm.setPath(u8(dir / "config.json"));
+    cm.load(json::object());
+    EXPECT_EQ(cm.conf["fftSize"], 8192);
+    EXPECT_TRUE(corruptBackups(dir).empty());
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// An unparseable config is renamed to "<name>.corrupt-<YYYYMMDD-HHMMSS>" before the defaults are written (only the
+// newest three backups are kept) and a warning is logged.
+TEST(ConfigManagerLoad, CorruptFileIsBackedUpNewestThreeKept) {
+    const fs::path dir = tempDir("backup");
+    for (const char* old : {"config.json.corrupt-20200101-000000", "config.json.corrupt-20200102-000000",
+                            "config.json.corrupt-20200103-000000"}) {
+        std::ofstream(dir / old) << "old";
+    }
+    { std::ofstream(dir / "config.json", std::ios::binary) << "{\"fftSize\": 8192, broken"; }
+    g_corruptWarnings = 0;
+    flog::zeesdrSetSink(&countCorruptLogs);
+    ConfigManager cm;
+    cm.setPath(u8(dir / "config.json"));
+    cm.load(json{{"fftSize", 65536}});
+    flog::zeesdrSetSink(nullptr);
+    EXPECT_EQ(cm.conf["fftSize"], 65536);
+    EXPECT_GE(g_corruptWarnings.load(), 1);
+    auto backups = corruptBackups(dir);
+    ASSERT_EQ(backups.size(), 3u);
+    EXPECT_EQ(backups[0].filename(), "config.json.corrupt-20200102-000000");  // the oldest was removed
+    EXPECT_EQ(backups[1].filename(), "config.json.corrupt-20200103-000000");
+    const std::string newest = backups[2].filename().string();
+    ASSERT_EQ(newest.size(), std::string("config.json.corrupt-YYYYMMDD-HHMMSS").size()) << newest;
+    std::string kept;
+    {
+        std::ifstream f(backups[2], std::ios::binary);
+        kept.assign(std::istreambuf_iterator<char>(f), {});
+    }
+    EXPECT_EQ(kept, "{\"fftSize\": 8192, broken");
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// A corrupt config that cannot be renamed (another process holds it without delete sharing) must not be overwritten
+// with the defaults: the manager runs on the defaults in memory and refuses every save for this session.
+TEST(ConfigManagerLoad, CorruptFileThatCannotBeRenamedIsNotOverwritten) {
+    const fs::path dir = tempDir("norename");
+    const std::string broken = "{\"fftSize\": 8192, broken";
+    { std::ofstream(dir / "config.json", std::ios::binary) << broken; }
+    HANDLE h = CreateFileW((dir / "config.json").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);  // no FILE_SHARE_DELETE: rename fails, reading works
+    ASSERT_NE(h, INVALID_HANDLE_VALUE);
+    ConfigManager cm;
+    cm.setPath(u8(dir / "config.json"));
+    cm.load(json{{"fftSize", 65536}});
+    CloseHandle(h);
+    EXPECT_EQ(cm.conf["fftSize"], 65536);
+    EXPECT_TRUE(corruptBackups(dir).empty());
+    cm.save();  // the handle is gone, but this session must still not overwrite the user's file
+    std::string kept;
+    {
+        std::ifstream f(dir / "config.json", std::ios::binary);
+        kept.assign(std::istreambuf_iterator<char>(f), {});
+    }
+    EXPECT_EQ(kept, broken);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// Only "<name>.corrupt-YYYYMMDD-HHMMSS" files are pruned; a user's own "config.json.corrupt-keep" is never deleted.
+TEST(ConfigManagerLoad, OnlyStampedBackupsArePruned) {
+    const fs::path dir = tempDir("prune");
+    for (const char* old : {"config.json.corrupt-20200101-000000", "config.json.corrupt-20200102-000000",
+                            "config.json.corrupt-20200103-000000", "config.json.corrupt-keep",
+                            "config.json.corrupt-2020010-0000000", "config.json.corrupt-20200101-00000x"}) {
+        std::ofstream(dir / old) << "old";
+    }
+    { std::ofstream(dir / "config.json", std::ios::binary) << "not json"; }
+    ConfigManager cm;
+    cm.setPath(u8(dir / "config.json"));
+    cm.load(json{{"fftSize", 65536}});
+    EXPECT_FALSE(fs::exists(dir / "config.json.corrupt-20200101-000000"));
+    EXPECT_TRUE(fs::exists(dir / "config.json.corrupt-20200102-000000"));
+    EXPECT_TRUE(fs::exists(dir / "config.json.corrupt-keep"));
+    EXPECT_TRUE(fs::exists(dir / "config.json.corrupt-2020010-0000000"));
+    EXPECT_TRUE(fs::exists(dir / "config.json.corrupt-20200101-00000x"));
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

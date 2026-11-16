@@ -6,8 +6,15 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <map>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <cctype>
 #include <cmath>
 #include <thread>
 #include <vector>
@@ -16,16 +23,34 @@
 #include <utils/flog.h>
 #include <zeesdr/config_repair.h>
 #include <zeesdr/core_settings.h>
+#include <zeesdr/engine_internal.h>
 #include <zeesdr/events/event_bus.h>
+#include <zeesdr/events/log_forwarder.h>
+#include <zeesdr/log_sink.h>
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
+#include <zeesdr/telemetry/signal_meter.h>
+#include <zeesdr/telemetry/telemetry.h>
+#include <zeesdr/tuning/tuner.h>
 #include <zeesdr/view/vfo_registry.h>
 
 namespace zeesdr {
 
+using detail::ConfigLock;
+using detail::engineRunning;
+
 namespace {
 
 enum class EngineState { Never, Running, Failed, ShutDown };  // Failed: init threw after an irreversible step
+
+// flog warnings/errors -> ZSE_EVT_LOG. The forwarder is leaked: flog can be called during static destruction.
+void forwardLog(flog::Type type, const std::string& message) {
+    static LogForwarder* fwd = new LogForwarder([](const std::string& level, const std::string& msg, uint64_t suppressed) {
+        nlohmann::json p = {{"level", level}, {"message", truncateUtf8(msg, 1024)}, {"suppressed", suppressed}};
+        events().emit(ZSE_EVT_LOG, "core", p);
+    });
+    fwd->onLog(type, message);
+}
 std::mutex engineMtx;
 EngineState engineState = EngineState::Never;
 
@@ -43,13 +68,72 @@ dsp::stream<dsp::complex_t> dummyStream;  // IQ front end input until a source i
 // Frame metadata: center_hz = vfos().viewCenterHz (the engine's view centre, which replaces gui::waterfall's
 // centre frequency; kept current by onRetune below), sample_rate = iqFrontEnd.getEffectiveSamplerate() (rate after
 // decimation, i.e. the FFT span; a plain double inside upstream IQFrontEnd, read here as upstream's GUI did).
+// The frame fields after `holding` are FFT-thread-only too: the frame being written (null if beginWrite refused it)
+// and its labels, for the signal meter, which runs in release on the frame just written.
 struct FftFeed {
     std::atomic<uint32_t> bins{0};
     std::atomic<bool> paused{false};
     std::atomic<int> inFlight{0};
     bool holding = false;
+    float* frame = nullptr;
+    uint32_t frameBins = 0;
+    double frameSpanHz = 0;
+    std::chrono::steady_clock::time_point lastMeter{};
 };
 FftFeed fftFeed;
+
+// ---- Per-VFO signal meter (telemetry "signalDbfs" / "snrDb", owner = VFO name) ----
+// The FFT thread measures every VFO on the frame it just wrote, at most every kMeterInterval, and publishes the values
+// rounded to 0.1 (equal values then dedupe in Telemetry). meterMtx is held by the FFT thread for the whole measure +
+// publish step and by every path that nulls or clears VFO meters (clearVfoTelemetry, the VFO removal handler), so no
+// value can be published after the null that a stop or removal just published. meterActive (guarded by meterMtx) is
+// set by Engine::startSource before the source starts and cleared by clearVfoTelemetry. Module DSP threads publish
+// their readouts through publishIfStreaming (try-locks meterMtx, publishes only while meterActive).
+// Lock order: [module lock, e.g. the radio's telemetryMtx] -> meterMtx -> VfoRegistry lock (list/get, released before
+// publishing) / Telemetry lock -> EventBus lock. Nothing that holds one of those ever takes meterMtx (or a module
+// lock), meterMtx is never held while a thread is joined, and the FFT thread never takes an API lock (engineMtx,
+// apiMutex, sourceMtx, config lock), so the meter cannot block the API and the API never waits on the meter for long.
+constexpr auto kMeterInterval = std::chrono::milliseconds(100);
+constexpr const char* kSignalKey = "signalDbfs";
+constexpr const char* kSnrKey = "snrDb";
+std::mutex meterMtx;
+bool meterActive = false;
+uint64_t vfoMeterSub = 0;  // vfos().onChanged subscription (VFO removal -> clearOwner); 0 = none
+
+double round1(double v) { return std::round(v * 10.0) / 10.0; }
+
+void publishMeters(const float* frame, uint32_t bins, double spanHz) {
+    std::lock_guard<std::mutex> lk(meterMtx);
+    if (!meterActive) { return; }
+    for (const VfoState& v : vfos().list()) {
+        float strength = 0, snr = 0;
+        nlohmann::json s, n;  // null: cannot be measured (outside the band)
+        if (meter::vfoSignalInfo(frame, bins, spanHz, tuning::centerOffsetOf(v), v.bandwidthHz, strength, snr) &&
+            std::isfinite(strength) && std::isfinite(snr)) {
+            s = round1(strength);
+            n = round1(snr);
+        }
+        telemetry().publish(v.name, kSignalKey, std::move(s));
+        telemetry().publish(v.name, kSnrKey, std::move(n));
+    }
+}
+
+// Stops metering and clears the telemetry of every VFO owner (null, unthrottled, for every key: the engine's meter keys
+// and the readouts a module publishes under its VFO's name, such as the radio's squelchOpen/rdsPS). Called on every
+// SOURCE_STOPPED (emitSourceStopped, before the event) and after a failed start. Module readouts go through
+// publishIfStreaming, which takes meterMtx and checks meterActive, so a late DSP block cannot republish after this.
+void clearVfoTelemetry() {
+    {
+        std::lock_guard<std::mutex> lk(meterMtx);
+        meterActive = false;
+        for (const VfoState& v : vfos().list()) { telemetry().clearOwner(v.name); }
+    }
+    // clearOwner queues its nulls in the Telemetry outbox and only delivers them itself if no other thread (the
+    // flusher, a module) is delivering at the moment: wait until they are in the event queue, so they precede the
+    // caller's SOURCE_STOPPED. Waited for after meterMtx is released; the other deliverer's sink is EventBus::emit,
+    // which never blocks (it drops on overflow), so this always ends.
+    telemetry().waitDelivered();
+}
 
 float* acquireFFTBuffer(void* ctx) {
     auto* feed = static_cast<FftFeed*>(ctx);
@@ -60,21 +144,45 @@ float* acquireFFTBuffer(void* ctx) {
     }
     feed->holding = true;
     const double centerHz = vfos().viewCenterHz.load(std::memory_order_relaxed);
-    return fftRing().beginWrite(feed->bins.load(), centerHz, sigpath::iqFrontEnd.getEffectiveSamplerate());
+    feed->frameBins = feed->bins.load();
+    feed->frameSpanHz = sigpath::iqFrontEnd.getEffectiveSamplerate();
+    feed->frame = fftRing().beginWrite(feed->frameBins, centerHz, feed->frameSpanHz);
+    return feed->frame;
 }
 void releaseFFTBuffer(void* ctx) {
     auto* feed = static_cast<FftFeed*>(ctx);
     if (!feed->holding) { return; }  // acquire saw paused
     fftRing().endWrite();            // no-op if beginWrite refused the frame
+    // Meter on the frame just written. Still "in flight": Engine::setFFTSize cannot reallocate the ring meanwhile, and
+    // only this thread writes the slot (again 32 frames later). Retired allocations are never freed anyway.
+    if (feed->frame != nullptr) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - feed->lastMeter >= kMeterInterval) {
+            feed->lastMeter = now;
+            try {
+                publishMeters(feed->frame, feed->frameBins, feed->frameSpanHz);
+            }
+            catch (const std::exception& e) {
+                flog::error("Signal meter failed: {0}", e.what());
+            }
+            catch (...) {
+                flog::error("Signal meter failed");
+            }
+        }
+        feed->frame = nullptr;
+    }
     feed->holding = false;
     feed->inFlight.fetch_sub(1);
 }
 
-// sourceManager.onRetune -> view centre (replaces upstream's gui::waterfall.setCenterFrequency in tuning.cpp).
+// sourceManager.onRetune -> view centre + ZSE_EVT_FREQUENCY_CHANGED (replaces upstream's
+// gui::waterfall.setCenterFrequency in tuning.cpp). Runs on every retune, also one a module starts.
 // onRetune carries freq + tuneOffset (the hardware frequency). Frequency offsets are not ported yet, so the
 // offset is 0 and this equals the displayed centre; when offsets land, subtract the offset here.
-void onRetune(double freq, void*) { vfos().viewCenterHz.store(freq); }
+void onRetune(double freq, void*) { detail::setCenterFrequency(freq); }
 EventHandler<double> retuneHandler(onRetune, nullptr);
+// vfos().onCenterLockChanged -> FREQUENCY_CHANGED {"locked"} (a lock flip without a retune). 0 = not subscribed.
+uint64_t centerLockSub = 0;
 
 // Paths: every std::string path inside the engine (config path, core::args["root"], conf["modulesDirectory"], module
 // paths) is UTF-8. path::string() would use the ANSI code page and mangle or reject non-ASCII characters.
@@ -100,12 +208,41 @@ std::filesystem::path fromU8(const std::string& s) {
 std::recursive_mutex sourceMtx;
 std::string selectedSourceName;
 bool sourceIsRunning = false;
+// Device-lost bookkeeping (also guarded by sourceMtx). Every start attempt is a new run: Engine::startSource bumps
+// sourceRunId before the start handler runs (sourceStarting while it runs), so a loss reported by a worker the start
+// handler spawned is accepted, and a task for an older run can tell that its run has ended.
+uint64_t sourceRunId = 0;
+bool sourceStarting = false;
+uint64_t lostReportedRun = 0;  // run whose loss was already reported (runs start at 1)
+// A loss reported while sourceStarting (from inside the start handler, or by a worker it spawned before the start
+// returned): its DEVICE_LOST payload, held back until Engine::startSource knows the outcome. Emitted after
+// SOURCE_STARTED (and the stop task posted then) if the start succeeded, dropped if it failed.
+std::optional<nlohmann::json> pendingLostPayload;
 
 // reportSourceStartFailed() capture, armed only while Engine::startSource runs the source's start handler.
 std::mutex startFailMtx;
 bool startInProgress = false;
 bool startFailed = false;
 std::string startFailMessage;
+
+// Every ZSE_EVT_SOURCE_STOPPED goes through here: {} for a stop, {"reason": reason} otherwise ("lost").
+// The VFO owners' telemetry is cleared first (P10), so every stop reason (user stop, device lost, unregister,
+// shutdown) clears it and the UI sees the nulls before SOURCE_STOPPED.
+void emitSourceStopped(const std::string& name, const char* reason = nullptr) {
+    clearVfoTelemetry();
+    if (reason != nullptr) {
+        events().emit(ZSE_EVT_SOURCE_STOPPED, name, nlohmann::json{{"reason", reason}});
+    }
+    else {
+        events().emit(ZSE_EVT_SOURCE_STOPPED, name, "{}");
+    }
+}
+
+// Sets the visibleWhen context "@source" to selectedSourceName. Called with sourceMtx held, right after every change of
+// selectedSourceName, so concurrent selection changes cannot leave a stale value behind. Lock order: sourceMtx ->
+// registry lock (a leaf: the registry calls nothing while holding it); onVisibilityChanged then runs with sourceMtx
+// held, and its only engine subscriber (engine_abi) just queues an event.
+void syncSourceContextLocked() { settings().setContext("@source", selectedSourceName); }
 
 // The selected source is going away: SourceManager deselects it (upstream sources stop in deselect).
 void onSourceUnregister(std::string name, void*) {
@@ -116,14 +253,128 @@ void onSourceUnregister(std::string name, void*) {
         wasRunning = sourceIsRunning;
         sourceIsRunning = false;
         selectedSourceName.clear();
+        syncSourceContextLocked();
     }
-    if (wasRunning) { events().emit(ZSE_EVT_SOURCE_STOPPED, name, "{}"); }
+    if (wasRunning) { emitSourceStopped(name); }
 }
 EventHandler<std::string> sourceUnregisterHandler(onSourceUnregister, nullptr);
 
-bool engineRunning() {
+}  // namespace
+
+bool publishIfStreaming(const std::function<void()>& fn) {
+    std::unique_lock<std::mutex> lk(meterMtx, std::try_to_lock);
+    if (!lk.owns_lock() || !meterActive) { return false; }
+    fn();
+    return true;
+}
+
+bool detail::engineRunning() {
     std::lock_guard<std::mutex> lk(engineMtx);
     return engineState == EngineState::Running;
+}
+
+namespace {
+
+// ---- Engine task thread ----
+// Runs work that must not happen on the thread asking for it: a device-lost report usually comes from the source's
+// worker, and the source's stop handler joins that worker. Started by Engine::init, stopped and joined by
+// Engine::shutdown BEFORE it takes engineMtx. Each task runs with Engine::apiMutex() held, so it serialises with the
+// C ABI. The mutex is taken by polling try_lock every 10 ms until it is acquired or `stop_` is set: zse_shutdown holds
+// apiMutex while it calls Engine::shutdown, which then joins this thread. The wait never touches engineMtx (P2).
+// Leaked on purpose: a joinable std::thread destroyed at DLL unload (process exit without shutdown) would terminate.
+class TaskThread {
+public:
+    void start() {
+        std::lock_guard<std::mutex> jl(joinMtx_);
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            stop_ = false;
+        }
+        if (!th_.joinable()) { th_ = std::thread([this] { run(); }); }
+    }
+    void post(std::function<void()> fn) {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (stop_) { return; }
+            q_.push_back(std::move(fn));
+        }
+        cv_.notify_one();
+    }
+    // Pending and in-wait tasks are dropped. Idempotent; safe to call when never started.
+    void stopAndJoin() {
+        std::lock_guard<std::mutex> jl(joinMtx_);
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        if (th_.joinable()) { th_.join(); }
+        std::lock_guard<std::mutex> lk(m_);
+        q_.clear();
+    }
+
+private:
+    void run() {
+        for (;;) {
+            std::function<void()> fn;
+            {
+                std::unique_lock<std::mutex> lk(m_);
+                cv_.wait(lk, [&] { return stop_.load() || !q_.empty(); });
+                if (stop_) { return; }
+                fn = std::move(q_.front());
+                q_.pop_front();
+            }
+            bool locked = false;
+            while (!stop_) {
+                if (Engine::apiMutex().try_lock()) {
+                    locked = true;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            if (!locked) { return; }  // shutdown: the source is stopped there anyway
+            std::lock_guard<std::recursive_mutex> api(Engine::apiMutex(), std::adopt_lock);
+            try {
+                fn();
+            }
+            catch (const std::exception& e) {
+                flog::error("Engine task failed: {0}", e.what());
+            }
+            catch (...) {
+                flog::error("Engine task failed");
+            }
+        }
+    }
+
+    std::mutex joinMtx_;  // serialises start/stopAndJoin (std::thread::join from two threads is undefined)
+    std::mutex m_;        // guards q_; stop_ is written under it so the condition variable cannot miss it
+    std::condition_variable cv_;
+    std::deque<std::function<void()>> q_;
+    std::atomic<bool> stop_{false};
+    std::thread th_;
+};
+TaskThread& tasks() {
+    static TaskThread* t = new TaskThread;
+    return *t;
+}
+
+// Device-lost task (engine task thread, apiMutex held): stop the source if run `run` of `name` is still the current one.
+void handleSourceLost(const std::string& name, uint64_t run) {
+    if (!engineRunning()) { return; }
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        if (name != selectedSourceName || !sourceIsRunning || sourceRunId != run) {
+            flog::info("Source '{0}': device-lost report is stale (stopped or restarted since), ignoring it", name);
+            return;
+        }
+    }
+    // Directly, not Engine::stopSource: that one emits a plain SOURCE_STOPPED {}
+    sigpath::sourceManager.stop();
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        sourceIsRunning = false;
+    }
+    emitSourceStopped(name, "lost");
 }
 
 bool isValidFFTSize(long long s) { return s >= 1024 && s <= 524288 && (s & (s - 1)) == 0; }
@@ -179,8 +430,9 @@ json defaultConfig() {
 
     defConfig["theme"] = "Dark";
     defConfig["uiScale"] = 1.0f;
+    defConfig["uiTier"] = "simple";  // core setting ui.tier: "simple" or "advanced" (validated by initLocked)
 
-    // Module files to load (relative names resolve against Engine::init's modulesDir)
+    // Module files to load: bare file names inside Engine::init's modulesDir (moduleFileNameProblem)
     defConfig["modules"] = json::array();
     for (const char* m : kDefaultModules) { defConfig["modules"].push_back(m); }
 
@@ -220,6 +472,13 @@ json defaultConfig() {
 bool sameKind(const json& v, const json& def) {
     if (def.is_number()) { return v.is_number(); }
     return v.type() == def.type();
+}
+
+bool isHexColor(const json& v) {
+    if (!v.is_string()) { return false; }
+    const std::string& s = v.get_ref<const std::string&>();
+    if ((s.size() != 7 && s.size() != 9) || s[0] != '#') { return false; }
+    return std::all_of(s.begin() + 1, s.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
 }
 
 // Same repair/migration steps as sdrpp_main(), plus type checks so a hand-edited or corrupt config can never make a
@@ -289,6 +548,25 @@ bool repairConfigImpl(json& conf, const json& defConfig) {
         conf["streams"].erase(key);
         changed = true;
     }
+
+    // Colours: each child must be "#RRGGBB" or "#RRGGBBAA"; others are removed, missing default band colours restored
+    for (const char* group : {"bandColors", "vfoColors"}) {
+        std::vector<std::string> badColors;
+        for (auto const& item : conf[group].items()) {
+            if (!isHexColor(item.value())) { badColors.push_back(item.key()); }
+        }
+        for (const auto& key : badColors) {
+            flog::warn("Colour {0}.{1} in config is not valid, removing it", group, key);
+            conf[group].erase(key);
+            changed = true;
+        }
+    }
+    for (auto const& item : defConfig["bandColors"].items()) {
+        if (!conf["bandColors"].contains(item.key())) {
+            conf["bandColors"][item.key()] = item.value();
+            changed = true;
+        }
+    }
     return changed;
 }
 
@@ -324,16 +602,20 @@ int validDecimation(const json& v) {
     return (d >= 1 && d <= 64 && (d & (d - 1)) == 0) ? (int)d : 1;
 }
 
-// Holds core::configManager for a scope: no return or exception leaves it acquired.
-class ConfigLock {
-public:
-    ConfigLock() { core::configManager.acquire(); }
-    ~ConfigLock() { core::configManager.release(modified); }
-    ConfigLock(const ConfigLock&) = delete;
-    ConfigLock& operator=(const ConfigLock&) = delete;
-    json& conf() { return core::configManager.conf; }
-    bool modified = false;
-};
+// Sources that reported a usable device (reportSourceAvailability); guarded by its own mutex, callable before init.
+std::mutex availabilityMtx;
+std::map<std::string, bool> sourceAvailability;
+
+// Source for a fresh config: the first source with a usable device, else "File", else the first registered.
+std::string defaultSource(const std::vector<std::string>& sources) {
+    std::lock_guard<std::mutex> lk(availabilityMtx);
+    for (const auto& s : sources) {
+        auto it = sourceAvailability.find(s);
+        if (it != sourceAvailability.end() && it->second) { return s; }
+    }
+    if (std::find(sources.begin(), sources.end(), "File") != sources.end()) { return "File"; }
+    return sources.front();
+}
 
 void loadModules(const std::filesystem::path& modulesDir) {
     json modules, modList;
@@ -349,8 +631,13 @@ void loadModules(const std::filesystem::path& modulesDir) {
     }
     for (auto const& entry : modules) {
         if (!entry.is_string()) { continue; }
-        std::filesystem::path p = fromU8(entry.get<std::string>());
-        if (p.is_relative()) { p = modulesDir / p; }
+        const std::string name = entry.get<std::string>();
+        const std::string problem = moduleFileNameProblem(name);
+        if (!problem.empty()) {
+            flog::warn("Module '{0}' in the config is not a bare file name in the modules directory ({1}), skipping", name, problem);
+            continue;
+        }
+        const std::filesystem::path p = modulesDir / fromU8(name);
         if (!std::filesystem::is_regular_file(p)) {
             flog::warn("Module {0} not found, skipping", u8str(p));
             continue;
@@ -364,13 +651,13 @@ void loadModules(const std::filesystem::path& modulesDir) {
         if (!inst.is_object() || !inst.contains("module") || !inst["module"].is_string()) { continue; }
         std::string mod = inst["module"];
         bool enabled = !inst.contains("enabled") || !inst["enabled"].is_boolean() || inst["enabled"].get<bool>();
-        if (core::moduleManager.modules.find(mod) == core::moduleManager.modules.end()) {
-            flog::warn("Module '{0}' for instance '{1}' is not loaded, skipping", mod, name);
-            continue;
-        }
         const std::string problem = instanceNameProblem(name);
         if (!problem.empty()) {
-            flog::warn("Skipping module instance '{0}' from the config: {1}", name, problem);
+            flog::warn("Module instance '{0}' from the config was not created: {1}", name, problem);
+            continue;
+        }
+        if (core::moduleManager.modules.find(mod) == core::moduleManager.modules.end()) {
+            flog::warn("Module instance '{0}' from the config was not created: module '{1}' is not loaded", name, mod);
             continue;
         }
         flog::info("Initializing {0} ({1})", name, mod);
@@ -398,6 +685,8 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     core::configManager.enableAutoSave();
     int fftSize, fftWindow;
     double fftRate, frequency;
+    bool centerTuning;
+    std::string uiTier;
     {
         ConfigLock cfg;
         config::repair(cfg.conf(), defConfig);
@@ -407,10 +696,18 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
         fftRate = validFFTRate(cfg.conf()["fftRate"]);
         fftWindow = validFFTWindow(cfg.conf()["fftWindow"]);
         frequency = cfg.conf()["frequency"].get<double>();  // a number after repair
-        if (!std::isfinite(frequency) || frequency < 0) { frequency = defConfig["frequency"].get<double>(); }
+        if (!std::isfinite(frequency) || frequency < 0 || frequency > Engine::kMaxFrequencyHz) { frequency = defConfig["frequency"].get<double>(); }
+        centerTuning = cfg.conf()["centerTuning"].get<bool>();  // a bool after repair (upstream MainWindow::init)
+        uiTier = cfg.conf()["uiTier"].get<std::string>();       // a string after repair, but maybe not a known tier
+        if (uiTier != "simple" && uiTier != "advanced") {
+            uiTier = "simple";
+            cfg.conf()["uiTier"] = uiTier;
+        }
     }
-    // Owner "core" settings fft.size / fft.rate / fft.window reflect the loaded values
+    core_settings::uiTierChanged(uiTier);  // core ui.tier and the visibleWhen context "@tier"
+    // Owner "core" settings fft.size / fft.rate / fft.window and tuning.mode reflect the loaded values
     core_settings::fftChanged(fftSize, fftRate, fftWindow);
+    core_settings::tuningModeChanged(centerTuning ? core_settings::TuningMode::Center : core_settings::TuningMode::Normal);
 
     // IQ front end (upstream MainWindow::init), 8 MHz until a source sets its rate. FFT frames go to fftRing().
     irreversible = true;
@@ -418,6 +715,20 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     vfos().viewCenterHz = frequency;
     sigpath::sourceManager.onRetune.bindHandler(&retuneHandler);
     sigpath::sourceManager.onSourceUnregister.bindHandler(&sourceUnregisterHandler);
+    centerLockSub = vfos().onCenterLockChanged.subscribe([](const bool&) { detail::emitFrequencyChanged(); });
+    detail::bindVfoOffsets();  // before modules create their VFOs
+    // A removed VFO's telemetry is cleared (null for every key). Under meterMtx, so an FFT-thread measurement that listed
+    // the VFO before its removal has published before the clear; get() re-checks that it was not added again since.
+    vfoMeterSub = vfos().onChanged.subscribe([](const std::string& name) {
+        try {
+            if (vfos().get(name)) { return; }  // not a removal (offset/bandwidth/selection change): skip meterMtx
+            std::lock_guard<std::mutex> lk(meterMtx);
+            if (!vfos().get(name)) { telemetry().clearOwner(name); }
+        }
+        catch (const std::exception& e) {
+            flog::error("Clearing telemetry of VFO '{0}' failed: {1}", name, e.what());
+        }
+    });
     const uint32_t ringGen = fftRing().reallocate((std::max)(fftRing().header()->max_bins, (uint32_t)fftSize));
     fftFeed.bins.store((uint32_t)fftSize, std::memory_order_release);
     sigpath::iqFrontEnd.init(&dummyStream, 8000000, true, 1, false, fftSize, fftRate, fftWindowFromConfig(fftWindow), acquireFFTBuffer, releaseFFTBuffer, &fftFeed);
@@ -443,10 +754,22 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     std::vector<std::string> sources = sigpath::sourceManager.getSourceNames();
     if (!sources.empty()) {
         bool known = std::find(sources.begin(), sources.end(), selectedSource) != sources.end();
-        const std::string pick = known ? selectedSource : sources.front();
+        std::string pick = selectedSource;
+        if (!known) {
+            pick = defaultSource(sources);
+            if (selectedSource.empty()) {  // fresh config: record the pick. A saved but unregistered source is only overridden for this session.
+                ConfigLock cfg;
+                cfg.conf()["source"] = pick;
+                cfg.modified = true;
+            }
+        }
         sigpath::sourceManager.selectSource(pick);
         std::lock_guard<std::recursive_mutex> slk(sourceMtx);
         selectedSourceName = pick;
+    }
+    {
+        std::lock_guard<std::recursive_mutex> slk(sourceMtx);
+        syncSourceContextLocked();  // "" when no source is registered
     }
     sigpath::iqFrontEnd.setDCBlocking(iqCorrection);
     sigpath::iqFrontEnd.setInvertIQ(invertIQ);
@@ -473,6 +796,17 @@ std::string instanceNameProblem(const std::string& name) {
     return "";
 }
 
+std::string moduleFileNameProblem(const std::string& name) {
+    if (name.empty() || name == ".") { return "the name is empty"; }
+    if (name.find("..") != std::string::npos) { return "it contains \"..\""; }
+    for (unsigned char c : name) {
+        if (c == '/' || c == '\\') { return "it contains a path separator"; }
+        if (c == ':') { return "it contains ':' (drive or stream)"; }
+        if (c < 0x20 || c == 0x7F) { return "it contains a control character"; }
+    }
+    return "";
+}
+
 int Engine::init(const std::filesystem::path& configDir, const std::filesystem::path& modulesDir) {
     std::unique_lock<std::mutex> lk(engineMtx);
     if (engineState != EngineState::Never) {
@@ -494,6 +828,8 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
         return ERR_CONFIG_DIR;
     }
     engineState = EngineState::Running;
+    flog::zeesdrSetSink(&forwardLog);  // before modules load, so their warnings reach the UI
+    telemetry();  // construct the hub (and start its flusher) here rather than on the FFT thread's first frame
 
     const std::filesystem::path absModules = std::filesystem::absolute(modulesDir, ec);
     const std::filesystem::path absConfig = std::filesystem::absolute(configDir, ec);
@@ -509,10 +845,12 @@ int Engine::init(const std::filesystem::path& configDir, const std::filesystem::
         else {
             core::configManager.disableAutoSave();
             engineState = EngineState::Never;  // nothing irreversible happened yet: init may be retried
+            flog::zeesdrSetSink(nullptr);
         }
         throw;
     }
 
+    tasks().start();  // under engineMtx (engineMtx -> task locks; shutdown never holds a task lock while taking engineMtx)
     flog::info("Ready.");
     lk.unlock();
     if (ringGen) { fftRing().onGenerationChanged.emit(ringGen); }  // outside engineMtx
@@ -569,6 +907,7 @@ int Engine::selectSource(const std::string& name) {
     {
         std::lock_guard<std::recursive_mutex> lk(sourceMtx);
         selectedSourceName = name;
+        syncSourceContextLocked();
     }
     double frequency;
     {
@@ -580,7 +919,7 @@ int Engine::selectSource(const std::string& name) {
     }
     // As Engine::init: a source without a fixed centre is tuned to the configured frequency (otherwise it keeps
     // whatever it was tuned to before, and the view centre still shows the previous source's fixed frequency).
-    if (!vfos().centerFrequencyLocked.load() && std::isfinite(frequency) && frequency >= 0) { sigpath::sourceManager.tune(frequency); }
+    if (!vfos().centerFrequencyLocked.load() && std::isfinite(frequency) && frequency >= 0 && frequency <= kMaxFrequencyHz) { sigpath::sourceManager.tune(frequency); }
     return OK;
 }
 
@@ -597,12 +936,19 @@ int Engine::startSource(std::string& error) {
         if (selectedSourceName.empty()) { return ERR_NO_SOURCE; }
         if (sourceIsRunning) { return OK; }
         name = selectedSourceName;
+        ++sourceRunId;          // a new run: device-lost reports for older runs are stale from here on
+        sourceStarting = true;  // a worker spawned by the start handler may report a loss before we return
+        pendingLostPayload.reset();
     }
     {
         std::lock_guard<std::mutex> lk(startFailMtx);
         startInProgress = true;
         startFailed = false;
         startFailMessage.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(meterMtx);
+        meterActive = true;  // before the start handler: the first frames are metered
     }
     sigpath::sourceManager.start();  // runs the source's start handler on this thread
     bool failed;
@@ -612,12 +958,31 @@ int Engine::startSource(std::string& error) {
         failed = startFailed;
         error = startFailMessage;
     }
-    if (failed) { return ERR_SOURCE_FAILED; }
+    std::optional<nlohmann::json> lostWhileStarting;
+    uint64_t run;
     {
+        // A loss report made during the start is in pendingLostPayload (taken here). SOURCE_STARTED and that held-back
+        // DEVICE_LOST are queued under sourceMtx, so a report made after this block (which sees !sourceStarting and
+        // emits directly, and lostReportedRun stops a second one) is always queued after SOURCE_STARTED.
+        // Lock order sourceMtx -> EventBus lock, as syncSourceContextLocked (emit only queues, never blocks).
         std::lock_guard<std::recursive_mutex> lk(sourceMtx);
-        sourceIsRunning = true;
+        sourceStarting = false;
+        sourceIsRunning = !failed;
+        lostWhileStarting = std::move(pendingLostPayload);
+        pendingLostPayload.reset();
+        run = sourceRunId;
+        if (!failed) {
+            events().emit(ZSE_EVT_SOURCE_STARTED, name, "{}");
+            if (lostWhileStarting) { events().emit(ZSE_EVT_DEVICE_LOST, name, *lostWhileStarting); }
+        }
     }
-    events().emit(ZSE_EVT_SOURCE_STARTED, name, "{}");
+    if (failed) {
+        if (lostWhileStarting) { flog::info("Source '{0}': the start failed, dropping the device-lost report made during it", name); }
+        clearVfoTelemetry();  // no SOURCE_STOPPED for a start that failed; drop anything metered meanwhile
+        return ERR_SOURCE_FAILED;
+    }
+    // The stop runs on the engine task thread (it needs Engine::apiMutex, which the caller holds), as for any loss
+    if (lostWhileStarting) { tasks().post([name, run] { handleSourceLost(name, run); }); }
     return OK;
 }
 
@@ -634,16 +999,26 @@ int Engine::stopSource() {
         std::lock_guard<std::recursive_mutex> lk(sourceMtx);
         sourceIsRunning = false;
     }
-    events().emit(ZSE_EVT_SOURCE_STOPPED, name, "{}");
+    emitSourceStopped(name);
     return OK;
+}
+
+bool Engine::isSourceRunning() {
+    std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+    return sourceIsRunning;
+}
+
+std::recursive_mutex& Engine::apiMutex() {
+    static std::recursive_mutex m;
+    return m;
 }
 
 int Engine::tune(double hz) {
     if (!engineRunning()) { return ERR_NOT_RUNNING; }
-    if (!std::isfinite(hz) || hz < 0) { return ERR_INVALID_ARG; }
+    if (!std::isfinite(hz) || hz < 0 || hz > kMaxFrequencyHz) { return ERR_INVALID_ARG; }
     if (vfos().centerFrequencyLocked.load()) { return ERR_CENTER_LOCKED; }
     if (selectedSource().empty()) {
-        vfos().viewCenterHz.store(hz);  // the source is tuned to conf["frequency"] when the engine next starts
+        detail::setCenterFrequency(hz);  // the source is tuned to conf["frequency"] when one is selected
     }
     else {
         sigpath::sourceManager.tune(hz);  // onRetune moves the view centre
@@ -651,6 +1026,36 @@ int Engine::tune(double hz) {
     ConfigLock cfg;
     cfg.conf()["frequency"] = hz;
     cfg.modified = true;
+    return OK;
+}
+
+void detail::instancesChanged() {
+    json instances = json::object();
+    for (auto& [name, inst] : core::moduleManager.instances) {
+        instances[name]["module"] = inst.module.info->name;
+        instances[name]["enabled"] = inst.instance->isEnabled();
+    }
+    {
+        ConfigLock cfg;
+        cfg.conf()["moduleInstances"] = std::move(instances);
+        cfg.modified = true;
+    }
+    events().emit(ZSE_EVT_MODULES_CHANGED, core_settings::kOwner, "{}");
+}
+
+// Locks: apiMutex only (recursive; the C ABI already holds it). The module's disable() joins its DSP threads on this
+// thread with its own lock held (the radio's radioMtx); no engine lock is held here at that point (engineMtx is
+// released by engineRunning, the config lock is taken only afterwards by instancesChanged), and the threads being
+// joined never wait for apiMutex, engineMtx or the config lock (they only try-lock the meter lock), so the join ends.
+int Engine::enableInstance(const std::string& name, bool enabled) {
+    std::lock_guard<std::recursive_mutex> api(apiMutex());
+    if (!engineRunning()) { return ERR_NOT_RUNNING; }
+    auto it = core::moduleManager.instances.find(name);
+    if (it == core::moduleManager.instances.end()) { return ERR_UNKNOWN_INSTANCE; }
+    if (it->second.instance->isEnabled() == enabled) { return OK; }
+    if (enabled) { core::moduleManager.enableInstance(name); }
+    else { core::moduleManager.disableInstance(name); }
+    detail::instancesChanged();
     return OK;
 }
 
@@ -662,9 +1067,47 @@ void reportSourceStartFailed(const std::string& source, const std::string& messa
     startFailMessage = source + ": " + message;
 }
 
+void reportSourceLost(const std::string& source, const std::string& message, const nlohmann::json& extra) {
+    uint64_t run = 0;
+    nlohmann::json payload;
+    {
+        std::lock_guard<std::recursive_mutex> lk(sourceMtx);
+        if (source != selectedSourceName || !(sourceIsRunning || sourceStarting)) {
+            flog::info("Source '{0}' reported a lost device but is not the running source, ignoring it", source);
+            return;
+        }
+        if (lostReportedRun == sourceRunId) { return; }  // this run's loss is already being handled
+        run = sourceRunId;
+        lostReportedRun = run;
+        payload = extra.is_object() ? extra : nlohmann::json::object();
+        payload["message"] = message;
+        if (sourceStarting) {
+            // Not started yet: Engine::startSource emits it after SOURCE_STARTED, or drops it if the start fails
+            flog::info("Source '{0}' lost its device while starting: {1}", source, message);
+            pendingLostPayload = std::move(payload);
+            return;
+        }
+    }
+    flog::info("Source '{0}' lost its device: {1}", source, message);
+    events().emit(ZSE_EVT_DEVICE_LOST, source, payload);
+    tasks().post([source, run] { handleSourceLost(source, run); });
+}
+
+void reportSourceAvailability(const std::string& source, bool hasDevice) {
+    std::lock_guard<std::mutex> lk(availabilityMtx);
+    sourceAvailability[source] = hasDevice;
+}
+
 void Engine::shutdown() {
+    // Before engineMtx (P2): a task waiting for apiMutex (held by zse_shutdown) gives up, and a running task, which
+    // may take engineMtx, finishes first.
+    tasks().stopAndJoin();
     std::lock_guard<std::mutex> lk(engineMtx);
     if (engineState != EngineState::Running) { return; }
+    {
+        std::lock_guard<std::mutex> alk(availabilityMtx);
+        sourceAvailability.clear();
+    }
 
     // Stop the source first (upstream sources also stop when their instance is deleted)
     std::string runningSource;
@@ -678,7 +1121,7 @@ void Engine::shutdown() {
             std::lock_guard<std::recursive_mutex> slk(sourceMtx);
             sourceIsRunning = false;
         }
-        events().emit(ZSE_EVT_SOURCE_STOPPED, runningSource, "{}");
+        emitSourceStopped(runningSource);
     }
 
     // Delete instances first so their streams/VFOs unregister, then end each module (upstream only ends them).
@@ -689,12 +1132,21 @@ void Engine::shutdown() {
 
     sigpath::sourceManager.onRetune.unbindHandler(&retuneHandler);
     sigpath::sourceManager.onSourceUnregister.unbindHandler(&sourceUnregisterHandler);
+    vfos().onCenterLockChanged.unsubscribe(centerLockSub);
+    centerLockSub = 0;
+    detail::unbindVfoOffsets();  // after the instances (and their VFOs) are gone
+    vfos().onChanged.unsubscribe(vfoMeterSub);  // likewise: their removal has cleared their telemetry
+    vfoMeterSub = 0;
     sigpath::iqFrontEnd.stop();
+    // After the FFT thread and every telemetry producer of the engine have stopped: join the flusher (never from
+    // DllMain: the hub is leaked) and emit what is still pending, before zse_shutdown drains the event queue.
+    telemetry().stopFlusher();
 
     core::configManager.disableAutoSave();
     core::configManager.save();
     engineState = EngineState::ShutDown;
     flog::info("Engine shut down");
+    flog::zeesdrSetSink(nullptr);  // after the last log line
 }
 
 }  // namespace zeesdr

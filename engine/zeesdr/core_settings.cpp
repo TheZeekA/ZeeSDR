@@ -2,6 +2,7 @@
 #include <zeesdr/core_settings.h>
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -105,6 +106,56 @@ void appendFftDescriptors(std::vector<SettingDescriptor>& descs) {
     descs.push_back(std::move(window));
 }
 
+// ---- Tuning mode ----
+const char* const kTuningMode = "tuning.mode";
+std::atomic<TuningMode> currentTuningMode{TuningMode::Normal};
+
+const char* tuningModeName(TuningMode m) { return m == TuningMode::Center ? "center" : "normal"; }
+
+void appendTuningDescriptors(std::vector<SettingDescriptor>& descs) {
+    SettingDescriptor mode;
+    mode.key = kTuningMode;
+    mode.group = "Tuning";
+    mode.label = "Tuning mode";
+    mode.type = SettingType::Enum;
+    mode.options = {{"normal", "Normal", "The marker moves across the band; the band follows only at its edges (default)"},
+                    {"center", "Center", "The band is recentred on every frequency you tune to"}};
+    mode.defaultValue = "normal";
+    mode.tier = Tier::Advanced;
+    mode.help = {"What moves when you click or type a frequency: the tuning marker, or the whole band",
+                 "The receiver shows a band of frequencies around a centre. Tuning puts the selected marker (VFO) on "
+                 "the frequency you chose.",
+                 "Normal moves only the marker while the frequency is inside the band, and retunes the centre when it "
+                 "is not. Center always retunes so the chosen frequency sits in the middle of the band.",
+                 "Leave it on Normal. Choose Center if you prefer the waterfall to stay centred on what you listen to. "
+                 "Recordings cannot be retuned: there the marker always moves."};
+    descs.push_back(std::move(mode));
+}
+
+// ---- UI tier ----
+const char* const kUiTier = "ui.tier";
+
+void appendUiDescriptors(std::vector<SettingDescriptor>& descs) {
+    SettingDescriptor tier;
+    tier.key = kUiTier;
+    tier.group = "Interface";
+    tier.label = "Settings shown";
+    tier.type = SettingType::Enum;
+    tier.options = {{"simple", "Simple", "Only the settings most people need (default)"},
+                    {"advanced", "Advanced", "Every setting, including the ones for experienced users"}};
+    tier.defaultValue = "simple";
+    tier.tier = Tier::Simple;
+    tier.help = {"Show only the essential settings, or all of them",
+                 "Every setting is marked as simple or advanced. Simple covers what you need to listen to a station: "
+                 "the source, frequency, mode, volume and a few more. Advanced adds the fine-tuning controls of the "
+                 "receiver, the display and the decoders.",
+                 "Advanced shows more settings and more choices in each panel. Nothing about reception changes: "
+                 "hidden settings keep their values either way.",
+                 "Stay on Simple while you are getting started. Switch to Advanced when you want to adjust something "
+                 "Simple does not show; you can switch back at any time."};
+    descs.push_back(std::move(tier));
+}
+
 void persist(const char* configKey, const nlohmann::json& v) {
     ::core::configManager.acquire();
     ::core::configManager.conf[configKey] = v;
@@ -147,6 +198,8 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
                                                 const std::vector<std::string>& providers) {
     std::vector<SettingDescriptor> descs;
     appendFftDescriptors(descs);
+    appendTuningDescriptors(descs);
+    appendUiDescriptors(descs);
     for (const auto& [name, apply] : streams) {
         SettingDescriptor vol;
         vol.key = kPrefix + name + kVolume;
@@ -208,6 +261,21 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
 // Registry change handler for owner "core".
 bool onSet(const std::string& key, nlohmann::json& value) {
     if (key.rfind("fft.", 0) == 0) return onFftSet(key, value);
+    if (key == kUiTier) {  // "simple" or "advanced" (validated against the options)
+        // Applied before the registry stores the value, like the other core handlers. Safe: after a handler returns
+        // true, set() can only fail to store if the owner was unregistered meanwhile (UnknownOwner) or a coerced
+        // value no longer validates; this handler does not coerce and owner "core" is never unregistered (it lives
+        // for the whole process), so config "uiTier", "@tier" and the stored value cannot diverge.
+        persist("uiTier", value);
+        settings().setContext("@tier", value);  // delivered after this set's SETTING_CHANGED (registry.h)
+        return true;
+    }
+    if (key == kTuningMode) {  // value is "normal" or "center" (validated against the options)
+        const TuningMode m = value.get<std::string>() == "center" ? TuningMode::Center : TuningMode::Normal;
+        currentTuningMode.store(m);
+        persist("centerTuning", m == TuningMode::Center);
+        return true;
+    }
     if (key.rfind(kPrefix, 0) != 0) return false;
     std::string field;
     std::string name;
@@ -239,8 +307,9 @@ bool onSet(const std::string& key, nlohmann::json& value) {
 // Publishes the current schema. Descriptors are built under s.mtx (which onSet also takes), but the registry is
 // called after releasing it, so onSchemaChanged never fires under s.mtx. publishMtx serialises publications so a
 // later schema cannot be overtaken by an earlier one; it is recursive so an onSchemaChanged subscriber may
-// re-enter addStream/removeStream on the same thread.
-void publishSchema(State& s) {
+// re-enter addStream/removeStream on the same thread. `values`: actual values of keys this publication adds (see
+// SettingsRegistry::replaceDescriptors).
+void publishSchema(State& s, const std::map<std::string, nlohmann::json>& values = {}) {
     std::lock_guard<std::recursive_mutex> pub(s.publishMtx);
     std::vector<SettingDescriptor> descs;
     {
@@ -252,7 +321,7 @@ void publishSchema(State& s) {
         s.registered = settings().registerOwner(kOwner, std::move(descs), onSet);
     }
     else {
-        settings().replaceDescriptors(kOwner, std::move(descs));
+        settings().replaceDescriptors(kOwner, std::move(descs), values);
     }
 }
 
@@ -264,7 +333,12 @@ void addStream(const std::string& stream, float volume, bool muted, const std::s
         std::lock_guard<std::recursive_mutex> lk(s.mtx);
         s.streams[stream] = std::move(apply);
     }
-    publishSchema(s);
+    // The stream's keys enter the schema with its real values, not the descriptor defaults (a recreated stream
+    // would otherwise show volume 1.0 until streamChanged below). streamChanged still follows: it is what announces
+    // the values (SETTING_CHANGED) and covers a first publication that registers the owner.
+    publishSchema(s, {{kPrefix + stream + kVolume, static_cast<double>(volume)},
+                      {kPrefix + stream + kMuted, muted},
+                      {kPrefix + stream + kSink, sink}});
     streamChanged(stream, volume, muted, sink);
 }
 
@@ -302,6 +376,29 @@ void fftChanged(int size, double rate, int window) {
     settings().setFromModule(kOwner, kFftSize, std::to_string(size));
     settings().setFromModule(kOwner, kFftRate, rate);
     settings().setFromModule(kOwner, kFftWindow, kWindowNames[window < 0 ? 0 : window > 2 ? 2 : window]);
+}
+
+TuningMode tuningMode() { return currentTuningMode.load(); }
+
+void tuningModeChanged(TuningMode mode) {
+    State& s = state();
+    {
+        std::lock_guard<std::recursive_mutex> pub(s.publishMtx);
+        if (!s.registered) publishSchema(s);
+    }
+    currentTuningMode.store(mode);
+    settings().setFromModule(kOwner, kTuningMode, tuningModeName(mode));
+}
+
+void uiTierChanged(const std::string& tier) {
+    State& s = state();
+    {
+        std::lock_guard<std::recursive_mutex> pub(s.publishMtx);
+        if (!s.registered) publishSchema(s);
+    }
+    const std::string valid = tier == "advanced" ? "advanced" : "simple";
+    settings().setFromModule(kOwner, kUiTier, valid);
+    settings().setContext("@tier", valid);
 }
 
 }  // namespace zeesdr::core_settings

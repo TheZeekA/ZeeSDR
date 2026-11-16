@@ -9,7 +9,9 @@
 - Edit the upstream file in place under `engine/sdrpp/`. Mark each change with a `// ZeeSDR:` comment and add a
   row to the table in `docs/upstream-sync.md`.
 - Replace only the UI: `imgui.h`, `gui/*`, `SmGui`, `menuHandler` bodies, `gui::waterfall`, `gui::freqSelect`,
-  `tuner::`. Worker threads and DSP code stay as they are. Never touch `engine/sdrpp/core/src/dsp/`.
+  `tuner::`. Worker threads and DSP code stay as they are. Never touch `engine/sdrpp/core/src/dsp/` (the only
+  exception is the recorded ZeeSDR lost-wakeup patches in `dsp/buffer/ring_buffer.h` and `dsp/buffer/frame_buffer.h`;
+  see `docs/upstream-sync.md`).
 - Paths in settings and configs are UTF-8 `std::string`s. Open files through
   `std::filesystem::path(std::u8string(s.begin(), s.end()))`, never the narrow `fstream`/`fopen` overloads.
 
@@ -51,6 +53,24 @@ if (ownerRegistered) zeesdr::settings().setFromModule("source.File", "path", pat
   `sigpath::sourceManager.tune`, which calls back into the module's `tune` handler. `core::setInputSampleRate`
   does not call back, but restarts the DSP chain, so file_source also calls it without the lock.
 
+### Descriptor fields added in ABI v2 (Phase 1a Task 7)
+
+- `visibleWhen` is evaluated by the engine. The schema carries `"visible": bool` per setting, and
+  `ZSE_EVT_VISIBILITY_CHANGED {"visible": {"<key>": bool}}` reports the keys that flip (after `set`,
+  `setFromModule`, `replaceDescriptors`, or a context change). An expression may use the owner's own keys and the
+  context variables `@source` (selected source name, `""` when none) and `@tier` (core setting `ui.tier`:
+  `'simple'` or `'advanced'`). An empty expression, or one that does not parse, counts as visible. Lint still
+  fails the build on a bad expression. `visible` reflects `visibleWhen` only, because the shell does the tier
+  filtering (the user can pin advanced settings into Simple). Do not use `@tier` just to hide advanced settings;
+  that is what `tier` is for.
+- `readOnly = true` marks a readout (signal level, detected device, decoded station name). It is schema only: its
+  `value` is always `null`, `set` returns `SetResult::ReadOnly` (the ABI returns `ZSE_ERR_REJECTED`,
+  `"'<owner>'/'<key>' is read-only"`), and `setFromModule` ignores it. Publish the live value as telemetry. Any type
+  except `Action` (lint error). A read-only setting needs only `help.shortText`, even in the simple tier.
+- `fileExtensions` (File type only, each starting with `.`; lint checks both) lists what the shell's file picker
+  offers, e.g. `{".wav"}` for file_source's `path`. Empty means any file. The schema carries it as
+  `"fileExtensions"` on `file` settings.
+
 ## Mode-dependent settings (radio, Task 10)
 
 When a menu shows different controls depending on a mode (the radio's demodulators), register one stable schema:
@@ -67,10 +87,12 @@ Beware `for (auto& [k, v] : f().items())` over a temporary `json`: the temporary
 
 ## View: centre frequency lock
 
-`gui::waterfall.centerFrequencyLocked` is now `zeesdr::vfos().centerFrequencyLocked`. A source whose centre cannot
+`gui::waterfall.centerFrequencyLocked` is now `zeesdr::vfos().centerFrequencyLocked`, written only through
+`zeesdr::vfos().setCenterLocked(bool)` (it emits `ZSE_EVT_FREQUENCY_CHANGED {"locked"}`). A source whose centre cannot
 change sets it in its select handler and clears it on deselect (file_source: a recording plays at the frequency it
 was made at). While it is set, `Engine::tune` returns `ERR_CENTER_LOCKED` (`zse_tune`: `ZSE_ERR_REJECTED`,
-nothing changes) and `Engine::init` skips its start-up retune, so the view and FFT centre stay on the source's
+nothing changes), `Engine::tuneVfo` only moves VFOs inside the band, and `Engine::init` skips its start-up retune, so
+the view and FFT centre stay on the source's
 frequency. Selecting a source without the lock afterwards (`Engine::selectSource`) tunes it to the configured
 frequency, as start-up does. Live devices (RTL-SDR) leave it alone. `tuner::tune(TUNER_MODE_IQ_ONLY, "", f)` becomes
 `sigpath::sourceManager.tune(f)`.
@@ -108,8 +130,15 @@ the handler, after applying a value: `config.acquire(); config.conf[key] = v; co
 - A source whose start handler cannot start (no file, device missing, open failed) calls
   `zeesdr::reportSourceStartFailed(sourceName, message)` and returns. `zse_start` then fails with
   `ZSE_ERR_DEVICE` and `message` in `zse_last_error`. Upstream just returned silently.
-- Runtime faults go through the event bus: `zeesdr::events().emit(ZSE_EVT_DEVICE_LOST, sourceName,
-  json{{"message", "..."}})`. `emit` never throws and replaces invalid UTF-8 (device names) with U+FFFD.
+- A running device that goes away (the read loop ends without a stop request) is reported with
+  `zeesdr::reportSourceLost(sourceName, message, json{{"code", ret}})` from the worker: the engine emits
+  `ZSE_EVT_DEVICE_LOST` and stops the source on its own thread (`SOURCE_STOPPED {"reason":"lost"}`). Set a stopping
+  flag in the stop handler before cancelling the read, so a user stop is not reported as a loss (the RTL-SDR source
+  uses `ReadEndGate`, `rtl_sdr_source/src/device_loss.h`). Other runtime faults go through the event bus:
+  `zeesdr::events().emit(ZSE_EVT_OVERLOAD, sourceName, json{...})`. `emit` never throws and replaces invalid UTF-8
+  (device names) with U+FFFD.
+- Sources that can tell whether a device is present call `zeesdr::reportSourceAvailability(sourceName, bool)` in
+  their constructor (it decides the start-up source on a fresh config) and again when they re-scan.
 - Messages are for the user: say what went wrong and what to do ("Recording not found: <path>. Check that the
   file still exists, or pick another one.").
 
@@ -142,9 +171,63 @@ Put the rest in `Tier::Advanced`. Fill `related` with keys of the same owner tha
 
 - [ ] `zeesdr::lintOwner` clean for the owner (a test checks it).
 - [ ] No `imgui.h`, `gui/*`, `smgui.h`, GLFW or OpenGL includes: `scripts/check-no-imgui.ps1` exits 0.
-- [ ] DSP and worker code untouched; `git diff --stat engine/sdrpp/core/src/dsp` is empty.
+- [ ] DSP and worker code untouched: `git diff --stat engine/sdrpp/core/src/dsp` against the previous upstream-synced
+  commit lists only the allowlisted lost-wakeup patches (`dsp/buffer/ring_buffer.h`, `dsp/buffer/frame_buffer.h`).
 - [ ] Start failures call `reportSourceStartFailed`; runtime faults emit events.
 - [ ] Settings persist in the module config and are loaded back at start-up (tested).
 - [ ] File paths handled as UTF-8.
 - [ ] File/device data validated before it reaches the DSP, with a broken-input test for each check.
 - [ ] Every upstream edit logged in `docs/upstream-sync.md`.
+
+## Lost devices
+
+A running device that disappears is reported with `zeesdr::reportSourceLost(name, message, extra)` (`engine/zeesdr/engine.h`).
+It may be called from any thread, typically the read worker. Never stop the source from the worker yourself: stop
+handlers join the worker, so the worker would wait for itself. The engine emits `ZSE_EVT_DEVICE_LOST`, then stops the
+source on its own task thread and emits `ZSE_EVT_SOURCE_STOPPED {"reason":"lost"}`. A report that arrives after the user
+stopped or restarted is ignored, and a report made during the start handler is held back until the start succeeded. Set a
+"stop requested" flag in your stop handler before you cancel the read, so a user stop is not reported as a loss.
+Write the message for the user ("The RTL-SDR was unplugged. Plug it back in and press Start.").
+
+## Device availability
+
+A source that can tell whether a usable device is present (RTL-SDR after enumeration) must call
+`zeesdr::reportSourceAvailability(name, hasDevice)` synchronously in its constructor, before `registerSource` returns
+control to the engine, and again after a re-scan. `Engine::init` picks the default source on a fresh config right after
+the modules load: the first source that reported a device wins, with none it falls back to `File`. A report made later
+(another thread, a deferred scan) is too late for that choice. The report is forgotten at shutdown.
+
+## Telemetry
+
+Live readouts (levels, detected tones, decoded station names) are published with
+`zeesdr::telemetry().publish(owner, key, value)` (`engine/zeesdr/telemetry/telemetry.h`); a `null` value means
+"unavailable". The shell sees them as `ZSE_EVT_TELEMETRY` events and `zse_get_telemetry(owner)` snapshots.
+
+- Declare each readout as a `readOnly` descriptor in the schema (group "Signal" for the radio), with `help.shortText`.
+  The descriptor's own `value` stays `null`; the live value only travels as telemetry.
+- `signalDbfs` and `snrDb` are reserved engine keys of each VFO; do not publish them yourself. A module may publish
+  its own keys under its settings owner (the radio: `squelchOpen`, `ctcssDetected`, `rdsPI`, `rdsPS`, `rdsRT`, and
+  `rdsProgramType`/`rdsCoverage`/`rdsCallsign` while `rdsAdvanced` is on; RTL-SDR: `overloadFraction`).
+- Publishing is throttled by the engine (at most 10 changes a second per key, equal values dropped, the last value of a
+  burst always arrives). Still publish no more often than your data changes, and from DSP threads only through
+  `zeesdr::publishIfStreaming(fn)`, which runs `fn` only while a source streams, so a late block cannot republish a
+  value after the source stopped.
+- Call `zeesdr::telemetry().clearOwner(owner)` when the readouts stop being true (stop, disable, delete, destructor). It
+  publishes `null` for every key and the snapshot becomes `{}`; otherwise the shell keeps showing the last value.
+- Never take the module's main mutex on a DSP thread, and never wait for a thread that holds it. The radio's `disable()`
+  holds its mutex while it joins the DSP thread, so its tick uses a separate `telemetryMtx` with `try_lock` and skips the
+  tick when busy. Read settings from atomic mirrors in the tick.
+
+## Centre lock
+
+A source whose centre frequency cannot change (the file source: a recording plays at the frequency it was made at) calls
+`zeesdr::vfos().setCenterLocked(true)` when it is selected and `setCenterLocked(false)` when it is deselected. Never assign
+`centerFrequencyLocked` directly: the setter emits `ZSE_EVT_FREQUENCY_CHANGED {"locked"}`. While locked, `zse_tune`
+returns `ZSE_ERR_REJECTED`, and `zse_tune_vfo` accepts only frequencies inside the recording. See [View: centre frequency lock](#view-centre-frequency-lock).
+
+## File settings
+
+A `File` setting lists what the shell's file picker should offer in `fileExtensions` (each starting with `.`, e.g.
+`{ ".wav" }` for the file source's `path`); empty means any file. The engine does not enforce it: still validate the
+file when you open it. UNC paths are accepted when the user picks them; presets and imports never carry `File`
+settings.

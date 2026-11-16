@@ -88,7 +88,10 @@ ZSE_FFT_INLINE const float* zse_fft_slot_data(const zse_fft_slot_header* s) {
     return (const float*)((const unsigned char*)s + ZSE_FFT_SLOT_DATA_OFFSET);
 }
 
-#ifdef __cplusplus
+// The C++ owner class below needs engine-internal headers (zeesdr/api.h, events/signal.h) that are not installed.
+// Consumers of the installed/abi headers (zeesdr::abi defines ZSE_FFT_RING_NO_CXX) see only the C part above,
+// which is self-contained (<stddef.h>, <stdint.h>) in C and in C++.
+#if defined(__cplusplus) && !defined(ZSE_FFT_RING_NO_CXX)
 #include <atomic>
 #include <memory>
 #include <mutex>

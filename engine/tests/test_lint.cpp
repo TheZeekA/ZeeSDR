@@ -170,3 +170,38 @@ TEST(Lint, ActionNeedsNoDefault) {
     d.max = 10;
     EXPECT_TRUE(lintOwner("m", {d}).empty());
 }
+
+TEST(Lint, ReadOnlyNeedsOnlyShortHelp) {
+    auto level = good("level");
+    level.readOnly = true;
+    level.help = {"Signal level of the received station", "", "", ""};  // simple tier, short help only
+    EXPECT_TRUE(lintOwner("m", {level}).empty());
+
+    level.help.shortText.clear();
+    EXPECT_TRUE(hasError(lintOwner("m", {level}), "level", "missing help.shortText"));
+}
+
+TEST(Lint, ReadOnlyActionIsError) {
+    auto act = good("go");
+    act.type = SettingType::Action;
+    act.defaultValue = nullptr;
+    act.readOnly = true;
+    EXPECT_TRUE(hasError(lintOwner("m", {act}), "go", "read-only"));
+}
+
+TEST(Lint, FileExtensionsRules) {
+    auto file = good("path");
+    file.type = SettingType::File;
+    file.defaultValue = "";
+    file.fileExtensions = {".wav", ".iq"};
+    EXPECT_TRUE(lintOwner("m", {file}).empty());
+
+    file.fileExtensions = {".wav", "raw"};
+    EXPECT_TRUE(hasError(lintOwner("m", {file}), "path", "'raw'"));
+    file.fileExtensions = {""};
+    EXPECT_TRUE(hasError(lintOwner("m", {file}), "path", "must start with '.'"));
+
+    auto num = good("n");
+    num.fileExtensions = {".wav"};
+    EXPECT_TRUE(hasError(lintOwner("m", {num}), "n", "fileExtensions"));
+}

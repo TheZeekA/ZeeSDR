@@ -28,6 +28,8 @@ struct SettingDescriptor {
     std::string visibleWhen;  // "" = always
     Help help;
     std::vector<std::string> related;
+    bool readOnly = false;                    // telemetry readout: schema only, value via zse_get_telemetry; any type but Action
+    std::vector<std::string> fileExtensions;  // File type: e.g. {".wav"}; empty = any file
 };
 
 } // namespace zeesdr

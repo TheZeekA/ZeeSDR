@@ -15,6 +15,7 @@ namespace zeesdr {
 //  - overloaded: at most once per second while the overload lasts;
 //  - cleared: once, after the overload has been absent for 3 consecutive windows (300 ms), so a signal that flickers
 //    around the limit does not flood the event queue.
+// takeWindowFraction() additionally hands out every completed window's fraction once (overloadFraction telemetry).
 // Not thread-safe: one instance belongs to the sample worker.
 class OverloadMeter {
 public:
@@ -36,6 +37,15 @@ public:
         active_ = false;
         haveLast_ = false;
         lastReport_ = 0;
+        windowFraction_.reset();
+    }
+
+    // ZeeSDR: the clipped fraction of the last completed window, once per window (nullopt until the next
+    // window completes), for the overloadFraction telemetry. Independent of the reports process() returns.
+    std::optional<double> takeWindowFraction() {
+        std::optional<double> f = windowFraction_;
+        windowFraction_.reset();
+        return f;
     }
 
     // buf: interleaved unsigned 8-bit I/Q as delivered by librtlsdr; len in bytes. nowSeconds: any monotonic clock.
@@ -52,6 +62,7 @@ public:
 
         const double fraction = static_cast<double>(clipped_) / static_cast<double>(total_);
         total_ = clipped_ = 0;
+        windowFraction_ = fraction;
 
         if (fraction > kThreshold) {
             cleanWindows_ = 0;
@@ -76,6 +87,7 @@ private:
     int cleanWindows_ = 0;
     bool active_ = false, haveLast_ = false;
     double lastReport_ = 0;
+    std::optional<double> windowFraction_;  // completed window not yet taken
 };
 
 }  // namespace zeesdr

@@ -95,6 +95,10 @@ void VfoRegistry::select(const std::string& name) {
     onChanged.emit(name);
 }
 
+void VfoRegistry::setCenterLocked(bool locked) {
+    if (centerFrequencyLocked.exchange(locked) != locked) onCenterLockChanged.emit(locked);
+}
+
 VfoRegistry& vfos() {
     static VfoRegistry instance;
     return instance;
