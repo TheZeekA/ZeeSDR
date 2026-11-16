@@ -21,6 +21,7 @@ constexpr uint32_t kWaitableTimeoutMs = 1000;  // after a present
 constexpr uint32_t kIdleWakeTimeoutMs = 50;    // otherwise; also the ring poll interval
 constexpr uint32_t kResizeWaitMs = 100;        // zsr_resize waits for the first present at the new size (spike R4)
 constexpr uint32_t kThreadStopTimeoutMs = 10000;
+constexpr uint32_t kSnapshotWaitMs = 5000;  // zsr_snapshot_png waits for the render thread (HWND/panel)
 
 // Most FFT frames ingested per render iteration. RingReader caps a poll at the ring's slot count, so with the
 // engine's 32 slots this never limits; scene rings with more slots (R1) are ingested in one iteration.

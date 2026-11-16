@@ -353,6 +353,11 @@ zsr_status zsr_get_cursor_readout(zsr_renderer* r, zsr_cursor_readout* out) {
     });
 }
 
+zsr_status zsr_snapshot_png(zsr_renderer* r, const char* path_utf8) {
+    return call("zsr_snapshot_png", r,
+                [&](zsr::gpu::Renderer& x, std::string& e) { return x.snapshotPng(path_utf8, e); });
+}
+
 zsr_status zsr_get_stats(zsr_renderer* r, zsr_stats* out) {
     return call("zsr_get_stats", r, [&](zsr::gpu::Renderer& x, std::string& e) {
         if (!out || out->struct_size < sizeof(zsr_stats)) {

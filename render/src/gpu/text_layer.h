@@ -97,6 +97,11 @@ public:
                   double spanHz, const Rect& timeColumn, const std::vector<std::pair<float, std::string>>& timeLabels,
                   int theme, float dpiScale);
 
+    // One line of Cascadia Mono text (dark-background colour) at (x, y), ellipsis-trimmed at maxWidth. For the
+    // snapshot's header; same between-BeginDraw/EndDraw rule as drawAxes.
+    void drawLabel(ID2D1DeviceContext* dc, const std::string& utf8, float x, float y, float maxWidth,
+                   float dpiScale);
+
     std::wstring monoFamily() const { return monoFamily_; }
     std::wstring uiFamily() const { return uiFamily_; }
     // The rects of the last draw() (hit testing in Task 12). bookmarkChips has one entry per TextFrame::bookmarkChips

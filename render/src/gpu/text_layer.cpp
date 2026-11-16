@@ -259,13 +259,24 @@ void TextLayer::drawAxes(ID2D1DeviceContext* dc, const Rect& freqAxis, const std
         for (const auto& [y, label] : timeLabels) {
             IDWriteTextLayout* l = layoutFor(label, Font::Mono);
             const Size sz = sizeOf(l);
-            if (!l || !finite(y) || sz.w + 4 * s > timeColumn.w) continue;
+            if (!l || !finite(y) || sz.w > timeColumn.w + 2.0f * s) continue;  // 2 DIP of slack: edge bearing
             float top = y - 1.0f * s - sz.h;  // above the line
             if (top < timeColumn.y) top = y + 2.0f * s;  // no room above: below it
             if (top < timeColumn.y || top + sz.h > timeColumn.bottom()) continue;
-            text(l, timeColumn.x + 4.0f * s, top, colour);
+            // 4 DIP in from the left edge; a column too narrow for that (the snapshot's 56 DIP margin) centres it.
+            const float pad = timeColumn.w - sz.w >= 4.0f * s ? 4.0f * s : (timeColumn.w - sz.w) / 2;  // may be slightly negative
+            text(l, timeColumn.x + pad, top, colour);
         }
     }
+}
+
+void TextLayer::drawLabel(ID2D1DeviceContext* dc, const std::string& utf8, float x, float y, float maxWidth,
+                          float dpiScale) {
+    if (!dc || dc != dc_.Get()) return;
+    const float s = dpiScale > 0 && finite(dpiScale) ? dpiScale : 1.0f;
+    if (FAILED(ensureFormats(s))) return;
+    IDWriteTextLayout* l = layoutFor(utf8, Font::Mono, Fit::Trim, maxWidth);
+    text(l, x, y, kTextDark);
 }
 
 void TextLayer::drawDbLabels(const TextFrame& f, uint32_t colour) {
