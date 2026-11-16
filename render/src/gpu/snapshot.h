@@ -11,6 +11,7 @@
 #include <d3d11.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -49,6 +50,10 @@ zsr_status snapshotPathToWide(const char* utf8, std::wstring& out, std::string& 
 
 // Writes the PNG to "<path>.tmp" and moves it over `path`. ZSR_ERR_IO with the HRESULT in err on any failure; the
 // .tmp is removed on every failure.
-zsr_status writePngAtomic(const std::wstring& path, const std::vector<uint8_t>& bgra, int w, int h, std::string& err);
+// `wanted` (may be empty) is checked immediately before the move: false deletes the temp file and returns
+// ZSR_ERR_STATE. The temp name is unique per call ("<path>.<pid>-<n>.tmp"), so concurrent snapshots to one path never
+// collide and a user's own "<path>.tmp" is never touched.
+zsr_status writePngAtomic(const std::wstring& path, const std::vector<uint8_t>& bgra, int w, int h, std::string& err,
+                          const std::function<bool()>& wanted = {});
 
 }  // namespace zsr::gpu

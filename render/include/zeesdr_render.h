@@ -342,13 +342,14 @@ ZSR_API zsr_status zsr_get_cursor_readout(zsr_renderer* r, zsr_cursor_readout* o
  * a header "ZeeSDR - <centre frequency> - <YYYY-MM-DD HH:MM:SS>" (middle-dot separators) in the top margin, time labels in the left margin
  * and a frequency axis along the bottom margin. The image is fully opaque.
  * path_utf8 is untrusted: NULL, empty, invalid UTF-8 or a Win32 device-namespace path gives ZSR_ERR_INVALID_ARG.
- * The PNG is written to "<path>.tmp" and moved over path; a WIC or file failure gives ZSR_ERR_IO (the message carries
+ * The PNG is written to a unique temporary file next to path and moved over path; a WIC or file failure gives ZSR_ERR_IO (the message carries
  * the HRESULT) and no .tmp is left behind.
  * Blocks until the file is written. HWND and panel targets: the request is handed to the render thread and the
  * caller waits up to 5 s (ZSR_ERR_INTERNAL on timeout); if the renderer is destroyed or the device is lost meanwhile
  * the caller is released with ZSR_ERR_STATE or ZSR_ERR_DEVICE_LOST. Offscreen: rendered synchronously on the calling
  * thread at the now_ns of the last zsr_render_frame (ZSR_ERR_STATE if none has been rendered yet).
- * ZSR_ERR_STATE from inside the callback. */
+ * On the 5 s timeout the request is cancelled: a snapshot still queued is dropped, and one already being rendered
+ * deletes its temp file instead of replacing the target. ZSR_ERR_STATE from inside the callback. */
 ZSR_API zsr_status zsr_snapshot_png(zsr_renderer* r, const char* path_utf8);
 
 /* ---- Statistics ---------------------------------------------------------------------------------------------- */

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -208,7 +209,8 @@ private:
     // Rendering thread (offscreen: the caller): redraws the current frame at nowNs without crosshair / hover card,
     // composes the image from it and writes `path`. Restores the placed rects; the live frame is redrawn by the next
     // iteration (HWND).
-    zsr_status runSnapshot(const std::wstring& path, int64_t nowNs, std::string& err);
+    zsr_status runSnapshot(const std::wstring& path, int64_t nowNs, std::string& err,
+                          const std::function<bool()>& wanted = {});
     // Rendering thread: runs every queued job.
     void serviceSnapshots();
     // Completes every queued job with (status, msg) and, with stopAccepting, refuses new ones. Any thread.

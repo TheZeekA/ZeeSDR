@@ -1700,7 +1700,10 @@ void Renderer::serviceSnapshots() {
         std::string err;
         zsr_status st = ZSR_ERR_INTERNAL;
         try {
-            st = runSnapshot(job->path, qpcNowNs(), err);
+            st = runSnapshot(job->path, qpcNowNs(), err, [&job] {
+                std::lock_guard<std::mutex> g(job->m);
+                return !job->cancelled && !job->done;
+            });
         } catch (const std::bad_alloc&) {
             err = "zsr_snapshot_png: out of memory";
         } catch (...) {
@@ -1713,7 +1716,8 @@ void Renderer::serviceSnapshots() {
     }
 }
 
-zsr_status Renderer::runSnapshot(const std::wstring& path, int64_t nowNs, std::string& err) {
+zsr_status Renderer::runSnapshot(const std::wstring& path, int64_t nowNs, std::string& err,
+                                const std::function<bool()>& wanted) {
     if (deviceLost_) {
         err = "zsr_snapshot_png: the device was lost; call zsr_recover";
         return ZSR_ERR_DEVICE_LOST;
@@ -1786,7 +1790,7 @@ zsr_status Renderer::runSnapshot(const std::wstring& path, int64_t nowNs, std::s
         err = hrText("zsr_snapshot_png: composing the image", hr);
         return ZSR_ERR_INTERNAL;
     }
-    return writePngAtomic(path, bgra, iw, ih, err);
+    return writePngAtomic(path, bgra, iw, ih, err, wanted);
 }
 
 zsr_status Renderer::snapshotPng(const char* pathUtf8, std::string& err) {
