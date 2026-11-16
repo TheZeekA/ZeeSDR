@@ -8,8 +8,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <span>
 #include <system_error>
 #include <utility>
+
+#include <dwmapi.h>
 
 #include "core/clock.h"
 #include "core/palette.h"
@@ -42,6 +45,10 @@ zsr_status Renderer::create(const zsr_create_desc& desc, std::unique_ptr<Rendere
     r->pending_.w = desc.width_px;
     r->pending_.h = desc.height_px;
     r->pending_.scale = desc.dpi_scale;
+    for (const Palette& p : builtinPalettes()) {
+        r->paletteNames_.push_back(p.name);
+        r->paletteLuts_.push_back(buildLut(p));
+    }
 
     if (r->kind_ == ZSR_TARGET_HWND) {
         r->hwnd_ = static_cast<HWND>(desc.target);
@@ -83,10 +90,12 @@ Renderer::~Renderer() {
 HRESULT Renderer::createGpu(std::string& err) {
     State s;
     uint64_t seq = 0;
+    std::array<uint32_t, 256> lutData{};
     {
         std::lock_guard<std::mutex> g(stateMutex_);
         s = pending_;
         seq = resizeSeq_;
+        lutData = paletteLuts_[static_cast<size_t>(s.display.palette)];
     }
     HRESULT hr = createDevice(adapter_, debugLayer_, gpu_);
     if (FAILED(hr)) {
@@ -135,6 +144,7 @@ HRESULT Renderer::createGpu(std::string& err) {
         return hr;
     }
     appliedResizeSeq_ = seq;
+    appliedLutRev_ = s.lutRev;
     return S_OK;
 }
 
@@ -232,9 +242,15 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     bool dirty = false, simLoss = false, ringChanged = false;
     const zse_fft_ring* ring = nullptr;
     uint64_t rseq = 0;
+    bool newLut = false;
+    std::array<uint32_t, 256> lutData{};
     {
         std::lock_guard<std::mutex> g(stateMutex_);
         cur_ = pending_;
+        if (cur_.lutRev != appliedLutRev_) {
+            newLut = true;
+            lutData = paletteLuts_[static_cast<size_t>(cur_.display.palette)];
+        }
         dirty = std::exchange(pendingDirty_, false);
         simLoss = std::exchange(simulateLoss_, false);
         ringChanged = std::exchange(ringChanged_, false);
@@ -253,9 +269,23 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         generationSeen_ = false;
         dirty = true;
     }
+    if (newLut) {
+        // The next frame recolours the whole history: the raw dB rows are coloured at draw time.
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> lut;
+        if (SUCCEEDED(createLutTexture(gpu_.dev.Get(), lutData, lut))) {
+            lut_ = std::move(lut);
+            appliedLutRev_ = cur_.lutRev;
+            dirty = true;
+        } else {
+            dirty = true;  // retried next iteration
+            OutputDebugStringA("zeesdr_render: palette LUT upload failed\n");
+        }
+    }
+    const bool bandStrip = (cur_.display.features & ZSR_FEAT_BAND_STRIP) != 0;
     // P6: one history row per physical pixel row of the waterfall, at least 2048.
-    historyRowsWanted_ = historyRowsFor(
-        computeLayout(clampTargetDim(cur_.w), clampTargetDim(cur_.h), cur_.scale, cur_.split, false).waterfall.h);
+    historyRowsWanted_ = historyRowsFor(computeLayout(clampTargetDim(cur_.w), clampTargetDim(cur_.h), cur_.scale,
+                                                      cur_.display.split, bandStrip)
+                                            .waterfall.h);
     if (history_.bins() != 0 && history_.rows() != historyRowsWanted_) {
         if (SUCCEEDED(history_.ensure(gpu_.dev.Get(), history_.bins(), historyRowsWanted_))) dirty = true;
     }
@@ -266,8 +296,8 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         history_.clear();
         dirty = true;
     }
-    if (cur_.reduction != appliedReduction_) {
-        appliedReduction_ = cur_.reduction;
+    if (cur_.display.reduction != appliedReduction_) {
+        appliedReduction_ = cur_.display.reduction;
         history_.rebuildPyramid(gpu_.ctx.Get(), appliedReduction_);
         dirty = true;
     }
@@ -333,7 +363,7 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
             haveFrame_ = true;
         }
     } else {
-        hr = target_->present(1);  // k = 1 until Task 8's max_fps
+        hr = target_->present(static_cast<UINT>(intervalFor(cur_.display.max_fps, refreshHz())));  // R14
         if (const HRESULT f = failPresent_.exchange(S_OK); f != S_OK) hr = f;
     }
     if (isDeviceLoss(hr)) {
@@ -366,13 +396,18 @@ void Renderer::draw(int64_t nowNs) {
     vp.Height = static_cast<float>(target_->height());
     vp.MaxDepth = 1.0f;
     ctx->RSSetViewports(1, &vp);
-    // No optional extras until Task 8 (features = 0).
     ctx->ClearRenderTargetView(rtv, kNightRgba);
-    const Layout lay = computeLayout(target_->width(), target_->height(), cur_.scale, cur_.split, false);
+    const Layout lay = computeLayout(target_->width(), target_->height(), cur_.scale, cur_.display.split,
+                                    (cur_.display.features & ZSR_FEAT_BAND_STRIP) != 0);
     const double center = displayCenterHz();
     if (history_.width() != 0 && center != history_.center()) history_.setCenter(center);
-    // Manual levels until Task 8: -110 / -30 dB, contrast 1.
-    waterfallPass_.draw(ctx, history_, displayView(), center, lay.waterfall, kDefaultMinDb, kDefaultMaxDb, 1.0f,
+    float minDb = cur_.display.min_db, maxDb = cur_.display.max_db;
+    if (cur_.display.auto_levels != 0 && autoLevels_.valid()) {
+        const Levels l = autoLevels_.levels();
+        minDb = l.minDb;
+        maxDb = l.maxDb;
+    }
+    waterfallPass_.draw(ctx, history_, displayView(), center, lay.waterfall, minDb, maxDb, cur_.display.contrast,
                         lut_.Get(), nowNs);
 }
 
@@ -387,6 +422,7 @@ void Renderer::ingestFrame(const FrameView& f) {
     const double center = displayCenterHz();
     if (center != history_.center()) history_.setCenter(center);
     history_.ingest(gpu_.ctx.Get(), f, appliedReduction_);
+    if (cur_.display.auto_levels != 0) updateAutoLevels(f);
     // history_.latestFrame() holds this frame until the next ingest: Task 9 accumulates the spectrum here (R8).
 }
 
@@ -631,17 +667,10 @@ void Renderer::debugSimulateDeviceLoss() {
     markDirty();
 }
 
-void Renderer::setSplit(float split) {
-    std::lock_guard<std::mutex> g(stateMutex_);
-    pending_.split = std::clamp(std::isfinite(split) ? split : 0.3f, 0.0f, 1.0f);
-    markDirty();
-}
-
 Layout Renderer::currentLayout() const {
     std::lock_guard<std::mutex> g(stateMutex_);
-    // The band strip is a display feature (Task 8+); off while features = 0.
     return computeLayout(std::min(pending_.w, kMaxTargetDim), std::min(pending_.h, kMaxTargetDim), pending_.scale,
-                         pending_.split, false);
+                         pending_.display.split, (pending_.display.features & ZSR_FEAT_BAND_STRIP) != 0);
 }
 
 }  // namespace zsr::gpu
@@ -667,7 +696,7 @@ void Renderer::debugFailNextThreadStart() { failThreadStart_ = true; }
 
 void Renderer::setReduction(int reduction) {
     std::lock_guard<std::mutex> g(stateMutex_);
-    pending_.reduction = reduction == kReduceAverage ? kReduceAverage : kReducePeak;
+    pending_.display.reduction = reduction == kReduceAverage ? ZSR_REDUCE_AVERAGE : ZSR_REDUCE_PEAK;
     markDirty();
 }
 
@@ -688,5 +717,167 @@ uint64_t Renderer::debugD3DErrorCount() const {
     }
     return errors;
 }
+
+}  // namespace zsr::gpu
+
+// ---- Display settings, palettes, auto-levels and the frame cap (Task 8) -------------------------------------------
+
+namespace zsr::gpu {
+
+zsr_display_settings defaultDisplaySettings() {
+    zsr_display_settings d{};
+    d.struct_size = sizeof d;
+    d.palette = 0;
+    d.auto_levels = 1;
+    d.min_db = kDefaultMinDb;
+    d.max_db = kDefaultMaxDb;
+    d.contrast = 1.0f;
+    d.reduction = ZSR_REDUCE_PEAK;
+    d.split = 0.3f;
+    d.features = ZSR_FEAT_GLOW | ZSR_FEAT_FILL | ZSR_FEAT_PEAK_HOLD | ZSR_FEAT_TIME_TICKS | ZSR_FEAT_VIGNETTE |
+                 ZSR_FEAT_BAND_STRIP | ZSR_FEAT_BOOKMARKS | ZSR_FEAT_CROSSHAIR;
+    d.spectrum_averaging = 0.3f;
+    d.peak_hold_decay_db_s = 10.0f;
+    d.max_fps = 0;
+    d.theme = ZSR_THEME_DARK;
+    return d;
+}
+
+namespace {
+
+constexpr uint32_t kKnownFeatures = ZSR_FEAT_GLOW | ZSR_FEAT_FILL | ZSR_FEAT_PEAK_HOLD | ZSR_FEAT_PERSISTENCE |
+                                    ZSR_FEAT_BLOOM | ZSR_FEAT_TIME_TICKS | ZSR_FEAT_VIGNETTE | ZSR_FEAT_BAND_STRIP |
+                                    ZSR_FEAT_BOOKMARKS | ZSR_FEAT_CROSSHAIR;
+constexpr int32_t kMaxImportedPalettes = 32;
+
+bool inRange(float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; }
+
+double queryDwmRefreshHz() {
+    DWM_TIMING_INFO t{};
+    t.cbSize = sizeof t;
+    if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &t)) && t.rateRefresh.uiDenominator != 0 &&
+        t.rateRefresh.uiNumerator != 0) {
+        const double hz = static_cast<double>(t.rateRefresh.uiNumerator) / t.rateRefresh.uiDenominator;
+        if (hz >= 10.0 && hz <= 1000.0) return hz;
+    }
+    return 60.0;
+}
+
+}  // namespace
+
+zsr_status Renderer::setDisplay(const zsr_display_settings* sp, std::string& err) {
+    if (!sp || sp->struct_size < sizeof(zsr_display_settings)) {
+        err = "zsr_set_display: s is NULL or s->struct_size is smaller than zsr_display_settings v1";
+        return ZSR_ERR_INVALID_ARG;
+    }
+    const zsr_display_settings s = *sp;  // the v1 fields
+    auto bad = [&](const char* msg) {
+        err = std::string("zsr_set_display: ") + msg;
+        return ZSR_ERR_INVALID_ARG;
+    };
+    // Everything is validated before anything is applied (R15).
+    if (!std::isfinite(s.min_db) || !std::isfinite(s.max_db) || s.min_db >= s.max_db)
+        return bad("min_db and max_db must be finite with min_db < max_db");
+    if (!inRange(s.contrast, 0.25f, 4.0f)) return bad("contrast must be in [0.25, 4]");
+    if (s.reduction != ZSR_REDUCE_PEAK && s.reduction != ZSR_REDUCE_AVERAGE)
+        return bad("reduction must be ZSR_REDUCE_PEAK or ZSR_REDUCE_AVERAGE");
+    if (!(s.split == 0.0f || inRange(s.split, 0.1f, 0.8f))) return bad("split must be 0 or in [0.1, 0.8]");
+    if (s.features & ~kKnownFeatures) return bad("features has unknown bits");
+    if (!inRange(s.spectrum_averaging, 0.0f, 0.95f)) return bad("spectrum_averaging must be in [0, 0.95]");
+    if (!inRange(s.peak_hold_decay_db_s, 0.0f, 200.0f)) return bad("peak_hold_decay_db_s must be in [0, 200]");
+    if (s.max_fps < 0 || s.max_fps > 1000) return bad("max_fps must be in [0, 1000]");
+    if (s.theme != ZSR_THEME_DARK && s.theme != ZSR_THEME_LIGHT) return bad("theme must be ZSR_THEME_DARK or _LIGHT");
+    std::lock_guard<std::mutex> g(stateMutex_);
+    if (s.palette < 0 || s.palette >= static_cast<int32_t>(paletteLuts_.size()))
+        return bad("palette is outside [0, zsr_palette_count)");
+    if (s.palette != pending_.display.palette) ++pending_.lutRev;
+    pending_.display = s;
+    pending_.display.struct_size = sizeof(zsr_display_settings);
+    pending_.display.auto_levels = s.auto_levels != 0 ? 1 : 0;
+    markDirty();
+    return ZSR_OK;
+}
+
+int32_t Renderer::paletteCount() const {
+    std::lock_guard<std::mutex> g(stateMutex_);
+    return static_cast<int32_t>(paletteLuts_.size());
+}
+
+bool Renderer::paletteName(int32_t index, std::string& out) const {
+    std::lock_guard<std::mutex> g(stateMutex_);
+    if (index < 0 || index >= static_cast<int32_t>(paletteNames_.size())) return false;
+    out = paletteNames_[static_cast<size_t>(index)];
+    return true;
+}
+
+zsr_status Renderer::importPalette(const char* json, int32_t& outIndex, std::string& err) {
+    Palette p;
+    std::string perr;
+    if (!parsePaletteJson(json, p, perr)) {  // size, UTF-8 and depth limits are checked inside
+        err = "zsr_import_palette_json: " + perr;
+        return ZSR_ERR_PARSE;
+    }
+    const auto lut = buildLut(p);
+    std::lock_guard<std::mutex> g(stateMutex_);
+    if (importedPalettes_ >= kMaxImportedPalettes) {
+        err = "zsr_import_palette_json: at most 32 palettes can be imported per renderer";
+        return ZSR_ERR_STATE;
+    }
+    ++importedPalettes_;
+    paletteNames_.push_back(p.name);
+    paletteLuts_.push_back(lut);
+    outIndex = static_cast<int32_t>(paletteLuts_.size()) - 1;
+    return ZSR_OK;
+}
+
+void Renderer::updateAutoLevels(const FrameView& f) {
+    double dt = 0.0;
+    if (autoHaveTs_) dt = std::clamp(static_cast<double>(f.timestampNs - autoLastTsNs_) * 1e-9, 0.0, 5.0);
+    autoHaveTs_ = true;
+    autoLastTsNs_ = f.timestampNs;
+    size_t i0 = 0, i1 = f.bins;
+    const View v = displayView();
+    if (v.spanHz > 0 && f.spanHz > 0 && f.bins > 0) {
+        // The bins inside the current view: the view window in Hz, mapped through this frame's own centre and span.
+        const double centre = displayCenterHz() + v.offsetHz;
+        const double lo = centre - v.spanHz / 2, hi = centre + v.spanHz / 2;
+        const double flo = f.centerHz - f.spanHz / 2, binHz = f.spanHz / f.bins;
+        const double a = std::clamp(std::floor((lo - flo) / binHz), 0.0, static_cast<double>(f.bins));
+        const double b = std::clamp(std::ceil((hi - flo) / binHz), 0.0, static_cast<double>(f.bins));
+        if (b > a) {
+            i0 = static_cast<size_t>(a);
+            i1 = static_cast<size_t>(b);
+        }
+    }
+    autoLevels_.update(std::span<const float>(f.data + i0, i1 - i0), dt);
+}
+
+int Renderer::intervalFor(int32_t maxFps, double refresh) {
+    if (maxFps <= 0) return 1;
+    const double k = std::ceil(refresh / static_cast<double>(maxFps));
+    return static_cast<int>(std::clamp(k, 1.0, 4.0));
+}
+
+double Renderer::refreshHz() const {
+    if (const double o = refreshOverrideHz_.load(); o > 0) return o;
+    const int64_t now = qpcNowNs();
+    const double cached = refreshCacheHz_.load();
+    if (cached > 0 && now - refreshCacheNs_.load() < 1'000'000'000) return cached;
+    const double hz = queryDwmRefreshHz();
+    refreshCacheHz_ = hz;
+    refreshCacheNs_ = now;
+    return hz;
+}
+
+int Renderer::presentInterval() const {
+    int32_t fps;
+    {
+        std::lock_guard<std::mutex> g(stateMutex_);
+        fps = pending_.display.max_fps;
+    }
+    return intervalFor(fps, refreshHz());
+}
+
+void Renderer::debugSetRefreshHz(double hz) { refreshOverrideHz_ = hz; }
 
 }  // namespace zsr::gpu

@@ -23,6 +23,7 @@
 #include "gpu/renderer.h"
 #include "support/fake_ring.h"
 #include "support/golden.h"
+#include "support/level_metric.h"
 #include "support/offscreen.h"
 #include "support/scene.h"
 #include "support/test_env.h"
@@ -64,7 +65,7 @@ int rectHeight(const zsr::Rect& wf) { return static_cast<int>(std::lround(wf.y +
 struct Scene {
     Offscreen o;
     explicit Scene(uint32_t flags = 0) : o(640, 400, 1.0f, flags) {
-        if (o.r) o.impl()->setSplit(0.3f);
+        if (o.r) pixelDisplayDefaults(o.r, 0.3f);
     }
     bool attach(FakeRing& ring) { return o.r && zsr_attach_ring(o.r, ring.header()) == ZSR_OK; }
 };
@@ -74,27 +75,6 @@ uint64_t splitmix(uint64_t x) {
     x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
     return x ^ (x >> 31);
-}
-
-// The palette-inverse level metric: the dB whose Aurora LUT entry (CPU buildLut) is nearest to the pixel in RGB,
-// as min + (max - min) * t over the renderer's manual display range (-110 / -30 dB until Task 8).
-double levelAt(const Image& img, int x, int y) {
-    static const std::array<uint32_t, 256> lut = zsr::buildLut(zsr::builtinPalettes().front());
-    const double lo = zsr::gpu::kDefaultMinDb, hi = zsr::gpu::kDefaultMaxDb;
-    if (x < 0 || y < 0 || x >= img.w || y >= img.h) return lo;
-    const uint8_t* p = &img.bgra[(static_cast<size_t>(y) * img.w + x) * 4];
-    int best = 0;
-    long bestD = LONG_MAX;
-    for (int i = 0; i < 256; ++i) {
-        const long dr = long(p[2]) - long(lut[i] & 0xFFu), dg = long(p[1]) - long((lut[i] >> 8) & 0xFFu),
-                   db = long(p[0]) - long((lut[i] >> 16) & 0xFFu);
-        const long d = dr * dr + dg * dg + db * db;
-        if (d < bestD) {
-            bestD = d;
-            best = i;
-        }
-    }
-    return lo + (hi - lo) * best / 255.0;
 }
 
 // Mean levelAt over [x0, x1) of row y, skipping [skip0, skip1).

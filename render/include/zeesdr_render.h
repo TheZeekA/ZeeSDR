@@ -179,6 +179,55 @@ ZSR_API zsr_status zsr_set_sample_rate(zsr_renderer* r, double effective_hz);
  * (ZSR_ERR_INVALID_ARG otherwise); the renderer clamps to the band. animate != 0 springs to the new view. */
 ZSR_API zsr_status zsr_set_view(zsr_renderer* r, double offset_hz, double span_hz, int32_t animate);
 
+
+/* ---- Display settings and palettes ----------------------------------------------------------------------------- */
+
+#define ZSR_REDUCE_PEAK 0    /* waterfall column reduction: keep the maximum */
+#define ZSR_REDUCE_AVERAGE 1 /* mean of the dB values */
+#define ZSR_THEME_DARK 0
+#define ZSR_THEME_LIGHT 1
+#define ZSR_FEAT_GLOW 0x001u
+#define ZSR_FEAT_FILL 0x002u
+#define ZSR_FEAT_PEAK_HOLD 0x004u
+#define ZSR_FEAT_PERSISTENCE 0x008u
+#define ZSR_FEAT_BLOOM 0x010u
+#define ZSR_FEAT_TIME_TICKS 0x020u
+#define ZSR_FEAT_VIGNETTE 0x040u
+#define ZSR_FEAT_BAND_STRIP 0x080u
+#define ZSR_FEAT_BOOKMARKS 0x100u
+#define ZSR_FEAT_CROSSHAIR 0x200u
+
+typedef struct zsr_display_settings {
+    uint32_t struct_size;
+    int32_t palette;      /* index in [0, zsr_palette_count) */
+    int32_t auto_levels;  /* non-zero: min/max follow the signal; min_db/max_db are used when 0 */
+    float min_db, max_db; /* finite, min_db < max_db */
+    float contrast;       /* [0.25, 4]; the colour position is t^contrast */
+    int32_t reduction;    /* ZSR_REDUCE_* */
+    float split;          /* spectrum fraction of the height: 0 (waterfall only) or [0.1, 0.8] */
+    uint32_t features;    /* ZSR_FEAT_* */
+    float spectrum_averaging;      /* [0, 0.95] */
+    float peak_hold_decay_db_s;    /* [0, 200] */
+    int32_t max_fps;      /* 0 = every vblank; else present every min(ceil(refresh/max_fps), 4) vblanks, so the
+                             lowest effective cap is refresh/4. [0, 1000] */
+    int32_t theme;        /* ZSR_THEME_* */
+} zsr_display_settings;
+
+/* Writes the defaults: palette 0 (Aurora), auto_levels 1, -110 / -30 dB, contrast 1, PEAK, split 0.3, features GLOW |
+ * FILL | PEAK_HOLD | TIME_TICKS | VIGNETTE | BAND_STRIP | BOOKMARKS | CROSSHAIR, averaging 0.3, decay 10 dB/s,
+ * max_fps 0, theme DARK. out->struct_size must be at least the v1 size. */
+ZSR_API zsr_status zsr_display_defaults(zsr_display_settings* out);
+/* Validates everything first: on ZSR_ERR_INVALID_ARG nothing is applied and zsr_last_error names the field. */
+ZSR_API zsr_status zsr_set_display(zsr_renderer* r, const zsr_display_settings* s);
+/* 7 built-ins (Aurora, Ember, Ocean, Viridis, Turbo, Grayscale, Cividis) plus the imported ones. */
+ZSR_API zsr_status zsr_palette_count(zsr_renderer* r, int32_t* count);
+/* UTF-8 name of palette `index` in the (buf, cap, needed) convention; ZSR_ERR_INVALID_ARG for an index out of range. */
+ZSR_API zsr_status zsr_palette_name(zsr_renderer* r, int32_t index, char* buf, size_t cap, size_t* needed);
+/* Imports a ZeeSDR palette or an SDR++ colormap (JSON). *out_index (may be NULL) receives the new palette's index.
+ * ZSR_ERR_PARSE with a message for hostile or malformed input (state unchanged); ZSR_ERR_STATE once 32 palettes have
+ * been imported into this renderer. Imports are not persisted: the host re-imports after zsr_create. */
+ZSR_API zsr_status zsr_import_palette_json(zsr_renderer* r, const char* json, int32_t* out_index);
+
 /* ---- Statistics ---------------------------------------------------------------------------------------------- */
 
 typedef struct zsr_stats {
