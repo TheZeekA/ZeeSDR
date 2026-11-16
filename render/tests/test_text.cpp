@@ -646,6 +646,23 @@ TEST(Text, ControlCharactersStayOneLine) {
     EXPECT_FLOAT_EQ(chips[1].h, chips[0].h);
 }
 
+// U+2028, U+2029 and U+0085 are hard breaks to DirectWrite: they become spaces too.
+TEST(Text, UnicodeLineSeparatorsStayOneLine) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_BOOKMARKS);
+    ASSERT_EQ(zsr_set_bookmarks_json(s.o.r, R"([{"name":"Alpha","frequency":99500000},
+        {"name":"A\u2028B\u2029C\u0085D","frequency":100500000}])"),
+              ZSR_OK)
+        << zsr_last_error();
+    s.frame();
+    const std::vector<zsr::Rect> chips = s.o.impl()->placedRects().bookmarkChips;
+    ASSERT_EQ(chips.size(), 2u);
+    ASSERT_GT(chips[0].h, 0.0f);
+    ASSERT_GT(chips[1].h, 0.0f);
+    EXPECT_FLOAT_EQ(chips[1].h, chips[0].h);
+}
+
 // ---- Light theme ------------------------------------------------------------------------------------------------------
 
 // dB labels are #1F2937 on the light spectrum; the readout card is light (white at 0.85) over the waterfall.

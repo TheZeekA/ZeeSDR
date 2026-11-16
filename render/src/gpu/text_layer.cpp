@@ -20,7 +20,7 @@ constexpr uint32_t kCardLight = 0xFFFFFFFFu;  // card fill in the light theme (P
 constexpr float kCardAlpha = 0.85f;           // card and chip fill alpha (bookmark chips: Deep at 0.85)
 constexpr float kCrosshairAlpha = 0.35f;
 
-std::wstring widen(const std::string& s) {
+std::wstring widen(std::string_view s) {
     if (s.empty()) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
     if (n <= 0) return {};
@@ -138,27 +138,50 @@ HRESULT TextLayer::ensureFormats(float dpiScale) {
     return S_OK;
 }
 
-IDWriteTextLayout* TextLayer::layoutFor(const std::string& utf8, Font font, Fit fit, float maxWidth) {
+void TextFrame::reset() {
+    layout = Layout{};
+    dpiScale = 1.0f;
+    theme = 0;
+    freqTicks.clear();
+    dbTicks.clear();
+    viewLowHz = viewSpanHz = 0;
+    dbLo = dbHi = 0;
+    timeLabels.clear();
+    vfoChips.clear();
+    bookmarkChips.clear();
+    primaryVfoChip = -1;
+    bandLabels.clear();
+    crosshair = false;
+    cx = cy = 0;
+    readoutLines.clear();
+    hoverCard = false;
+    cardTitle.clear();
+    cardHint.clear();
+    cardX = std::numeric_limits<float>::quiet_NaN();
+    // vfoTexts keeps its strings: the renderer assigns into them.
+}
+
+IDWriteTextLayout* TextLayer::layoutFor(std::string_view utf8, Font font, Fit fit, float maxWidth) {
     if (utf8.empty() || !uiFormat_) return nullptr;
     const float mw = fit != Fit::Line && maxWidth > 0 && finite(maxWidth) ? std::floor(maxWidth) : 0.0f;
     if (fit != Fit::Line && mw < 1.0f) return nullptr;  // no room at all
-    // Untrusted host strings: C0 control characters (\n, \r, \t, ...) become spaces, so a name stays one line. UTF-8
-    // continuation and lead bytes are all >= 0x80, so this byte-wise replacement never touches a multi-byte character.
-    std::string clean(utf8);
-    for (char& ch : clean)
-        if (static_cast<unsigned char>(ch) < 0x20) ch = ' ';
-    std::string key;
-    key.reserve(clean.size() + 8);
-    key.push_back(font == Font::Ui ? 'u' : 'm');
-    key.push_back(static_cast<char>('0' + static_cast<int>(fit)));
-    key.append(reinterpret_cast<const char*>(&mw), sizeof mw);
-    key.append(clean);
-    if (auto it = index_.find(key); it != index_.end()) {
+    // The cache is keyed on the raw string, built in a reused buffer: a hit costs no allocation and no cleaning. The
+    // untrusted host string is cleaned only on a miss (below).
+    keyScratch_.clear();
+    keyScratch_.push_back(font == Font::Ui ? 'u' : 'm');
+    keyScratch_.push_back(static_cast<char>('0' + static_cast<int>(fit)));
+    keyScratch_.append(reinterpret_cast<const char*>(&mw), sizeof mw);
+    keyScratch_.append(utf8);
+    if (auto it = index_.find(keyScratch_); it != index_.end()) {
         lru_.splice(lru_.begin(), lru_, it->second);  // most recently used first
         return it->second->layout.Get();
     }
-    const std::wstring w = widen(clean);
+    std::wstring w = widen(utf8);
     if (w.empty()) return nullptr;
+    // Line and paragraph breaks become spaces so a name stays one line: the C0 control characters (\n, \r, \t, ...), NEL
+    // (U+0085), LINE SEPARATOR (U+2028) and PARAGRAPH SEPARATOR (U+2029), which DirectWrite treats as hard breaks.
+    for (wchar_t& ch : w)
+        if (ch < 0x20 || ch == 0x0085 || ch == 0x2028 || ch == 0x2029) ch = L' ';
     ComPtr<IDWriteTextLayout> l;
     IDWriteTextFormat* fmt = font == Font::Ui ? uiFormat_.Get() : monoFormat_.Get();
     if (FAILED(dwrite_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), fmt, mw > 0 ? mw : 100000.0f,
@@ -177,8 +200,8 @@ IDWriteTextLayout* TextLayer::layoutFor(const std::string& utf8, Font font, Fit 
         index_.erase(lru_.back().key);
         lru_.pop_back();
     }
-    lru_.push_front(Entry{key, l});
-    index_[key] = lru_.begin();
+    lru_.push_front(Entry{keyScratch_, l});
+    index_[keyScratch_] = lru_.begin();
     return l.Get();
 }
 

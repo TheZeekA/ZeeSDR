@@ -52,8 +52,14 @@ std::string trimmed(double v) {  // one decimal, trailing ".0" dropped
 
 std::vector<Tick> frequencyTicks(double lowAbsHz, double highAbsHz, double widthPx, double minSpacingPx) {
     std::vector<Tick> out;
+    frequencyTicks(lowAbsHz, highAbsHz, widthPx, minSpacingPx, out);
+    return out;
+}
+
+void frequencyTicks(double lowAbsHz, double highAbsHz, double widthPx, double minSpacingPx, std::vector<Tick>& out) {
+    out.clear();
     const double span = highAbsHz - lowAbsHz;
-    if (!(span > 0) || !(widthPx > 0) || !std::isfinite(span)) return out;
+    if (!(span > 0) || !(widthPx > 0) || !std::isfinite(span)) return;
     const double minPx = minSpacingPx > 1 ? minSpacingPx : 1;
     const double target = span / widthPx * minPx;  // smallest acceptable step in Hz
     double step = 0;
@@ -66,7 +72,7 @@ std::vector<Tick> frequencyTicks(double lowAbsHz, double highAbsHz, double width
             }
         }
     }
-    if (step == 0) return out;
+    if (step == 0) return;
     const int decimals = std::max(0, static_cast<int>(std::ceil(-std::log10(step / 1e6))));
     const double first = std::ceil(lowAbsHz / step), last = std::floor(highAbsHz / step + 1e-9);
     for (double i = first; i <= last; i += 1) {
@@ -75,13 +81,18 @@ std::vector<Tick> frequencyTicks(double lowAbsHz, double highAbsHz, double width
         std::snprintf(buf, sizeof buf, "%.*f", decimals, value / 1e6);
         out.push_back({value, buf});
     }
-    return out;
 }
 
 std::vector<Tick> dbTicks(double minDb, double maxDb, double heightPx, double minSpacingPx) {
     std::vector<Tick> out;
+    dbTicks(minDb, maxDb, heightPx, minSpacingPx, out);
+    return out;
+}
+
+void dbTicks(double minDb, double maxDb, double heightPx, double minSpacingPx, std::vector<Tick>& out) {
+    out.clear();
     const double range = maxDb - minDb;
-    if (!(range > 0) || !(heightPx > 0) || !std::isfinite(range)) return out;
+    if (!(range > 0) || !(heightPx > 0) || !std::isfinite(range)) return;
     double step = 20;
     for (double c : {1.0, 2.0, 5.0, 10.0, 20.0}) {
         if (c / range * heightPx >= minSpacingPx) {
@@ -94,7 +105,6 @@ std::vector<Tick> dbTicks(double minDb, double maxDb, double heightPx, double mi
         const double value = i * step + 0.0;  // no "-0"
         out.push_back({value, fmt("%.0f", value)});
     }
-    return out;
 }
 
 double timeTickIntervalSec(double secondsPerPx, double minSpacingPx) {

@@ -24,6 +24,7 @@
 #include "core/view.h"
 #include "gpu/constants.h"
 #include "gpu/device.h"
+#include "gpu/gpu_timer.h"
 #include "gpu/history.h"
 #include "gpu/target.h"
 #include "gpu/text_layer.h"
@@ -134,6 +135,10 @@ public:
     PlacedRects placedRects() const;
     // Messages of severity ERROR or CORRUPTION stored in the device's ID3D11InfoQueue (debug layer); 0 without it.
     uint64_t debugD3DErrorCount() const;
+    // Task 14: the mean of the last 240 collected frames per pass, in pass order (ingest, waterfall, spectrum, post, text).
+    std::vector<std::pair<std::string, float>> debugPassMeansMs() const;
+    // The adapter description (UTF-8) of the current device; empty before creation.
+    std::string debugAdapterName() const;
 
 private:
     Renderer() = default;
@@ -160,6 +165,7 @@ private:
         std::shared_ptr<const std::vector<BandSegment>> bands;
     };
     enum class Step { Idle, Presented, Occluded, Lost };
+    struct StepStats;  // per-step statistics guard (renderer.cpp)
 
     HRESULT createGpu(std::string& err);  // device + target + views, on the calling thread
     void releaseGpu();
@@ -261,6 +267,8 @@ private:
     bool spectrumHaveTs_ = false;
     bool persistenceOn_ = false;      // ZSR_FEAT_PERSISTENCE in the last iteration (turning it on starts clean)
     std::vector<float> gridX_, gridY_;  // spectrum grid line positions, reused every frame (M6)
+    std::vector<Tick> gridTicks_;       // the ticks they come from, reused
+    TextFrame textFrame_;               // the text layer input of the iteration, reused every frame
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> lut_;  // the selected palette
     double frameCenterHz_ = 0, frameSpanHz_ = 0;  // of the latest ingested frame (P7a fallback)
     bool generationSeen_ = false;  // the current ring's generation change has already cleared the history
@@ -334,8 +342,46 @@ private:
 
     std::atomic<bool> deviceLost_{false};
     std::atomic<bool> warp_{false};
+    std::string adapterName_;  // set by createGpu on the creating thread, read after create
     std::atomic<uint64_t> framesRendered_{0}, ingested_{0}, dropped_{0};
     std::atomic<uint32_t> historyWidth_{0}, historyRows_{0};
+
+    // ---- Statistics (Task 14) ----
+    static constexpr size_t kStatWindow = 240;  // frames in the GPU and frame-interval percentiles
+    static constexpr size_t kPresentSamples = 128;
+    struct GpuFrame {
+        float total = 0;
+        float pass[GpuTimer::kMaxMarks] = {};
+    };
+    // Rendering thread: collects every finished timer frame and samples the CPU time; called at the end of each step.
+    void finishStats();
+    // Rendering thread: one frame was presented (or read back) at nowQpcNs: the interval and the DXGI statistics.
+    void recordPresent(int64_t nowQpcNs);
+    void sampleThreadCpu(int64_t nowQpcNs);
+    GpuTimer timer_;  // rendering thread
+    std::vector<std::pair<const char*, float>> timerPasses_;  // reused by finishStats
+    int64_t lastPresentQpcNs_ = 0;
+    int64_t lastPresentSampleNs_ = 0;
+    // CPU load window (rendering thread): thread cycles and TSC at its start.
+    DWORD cpuThreadId_ = 0;
+    uint64_t cpuCycles0_ = 0, cpuTsc0_ = 0;
+    int64_t cpuQpc0_ = 0;
+    std::atomic<float> cpuPct_{-1.0f};
+    mutable std::mutex statsMutex_;  // guards the rings below (written by the rendering thread, read by zsr_get_stats)
+    std::array<GpuFrame, kStatWindow> gpuFrames_{};
+    const char* passNames_[GpuTimer::kMaxMarks] = {};
+    int passCount_ = 0;
+    size_t gpuCount_ = 0, gpuNext_ = 0;
+    float gpuLast_ = -1.0f;
+    std::array<float, kStatWindow> intervals_{};
+    size_t intervalCount_ = 0, intervalNext_ = 0;
+    struct PresentSample {
+        int64_t qpcNs;
+        uint32_t present, refresh;
+    };
+    std::array<PresentSample, kPresentSamples> presentSamples_{};
+    size_t presentSampleCount_ = 0, presentSampleNext_ = 0;
+    bool presentStatsFailed_ = false;
 
     // Test seams (fix round 1).
     std::atomic<HRESULT> failResize_{S_OK}, failPresent_{S_OK}, failReadback_{S_OK}, failTextDraw_{S_OK};

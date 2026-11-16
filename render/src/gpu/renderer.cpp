@@ -16,6 +16,8 @@
 #include <utility>
 
 #include <dwmapi.h>
+#include <dxgi.h>
+#include <intrin.h>
 
 #include "core/clock.h"
 #include "core/format.h"
@@ -168,6 +170,19 @@ HRESULT Renderer::createGpu(std::string& err) {
     // Text (Task 11) is not essential: without it the frame still renders, so a failure is logged, not fatal.
     if (const HRESULT th = text_.init(gpu_); FAILED(th) || FAILED(text_.bindTarget(target_->backbuffer())))
         OutputDebugStringA("zeesdr_render: text layer unavailable; drawing without text\n");
+    // GPU timing is not essential either: without queries the timings stay at -1.
+    if (FAILED(timer_.init(gpu_.dev.Get()))) OutputDebugStringA("zeesdr_render: GPU timestamp queries unavailable\n");
+    adapterName_.clear();
+    {
+        ComPtr<IDXGIDevice> dxgiDev;
+        ComPtr<IDXGIAdapter> adapter;
+        DXGI_ADAPTER_DESC ad{};
+        if (SUCCEEDED(gpu_.dev.As(&dxgiDev)) && SUCCEEDED(dxgiDev->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&ad))) {
+            char u8[256] = {};
+            if (WideCharToMultiByte(CP_UTF8, 0, ad.Description, -1, u8, sizeof u8 - 1, nullptr, nullptr) > 0)
+                adapterName_ = u8;
+        }
+    }
     appliedResizeSeq_ = seq;
     appliedLutRev_ = s.lutRev;
     return S_OK;
@@ -181,6 +196,7 @@ HRESULT Renderer::createViews() {
 }
 
 void Renderer::releaseGpu() {
+    timer_.release();  // its queries belong to the device
     text_.release();  // its D2D bitmap references the backbuffer
     wfHave_ = spHave_ = false;  // the readback staging resources go with the device
     rtv_.Reset();
@@ -289,7 +305,19 @@ void Renderer::markDirty() {
     SetEvent(wakeEvent_);
 }
 
+// Ends the iteration statistics work on every exit path: an open timer frame (nothing was drawn) is aborted, then the
+// finished frames are collected (never blocking).
+struct Renderer::StepStats {
+    Renderer& r;
+    explicit StepStats(Renderer& rr) : r(rr) {}
+    ~StepStats() {
+        if (r.gpu_.ctx && r.timer_.frameOpen()) r.timer_.abortFrame(r.gpu_.ctx.Get());
+        r.finishStats();
+    }
+};
+
 Renderer::Step Renderer::step(bool force, int64_t nowNs) {
+    StepStats statsGuard(*this);
     bool dirty = false, simLoss = false, ringChanged = false;
     const zse_fft_ring* ring = nullptr;
     uint64_t rseq = 0;
@@ -361,7 +389,9 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         history_.rebuildPyramid(gpu_.ctx.Get(), appliedReduction_);
         dirty = true;
     }
+    if (gpu_.ctx) timer_.beginFrame(gpu_.ctx.Get());
     const size_t n = reader_.poll([this](const FrameView& f) { ingestFrame(f); }, kMaxFramesPerPoll);
+    if (gpu_.ctx) timer_.mark(gpu_.ctx.Get(), "ingest");
     historyWidth_ = history_.width();
     historyRows_ = history_.rows();
     if (n) {
@@ -446,6 +476,7 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         return Step::Idle;
     }
     ++framesRendered_;
+    recordPresent(qpcNowNs());
     {
         std::lock_guard<std::mutex> g(stateMutex_);
         presentedResizeSeq_ = appliedResizeSeq_;
@@ -489,7 +520,9 @@ void Renderer::draw(int64_t nowNs) {
     const View view = displayView();
     waterfallPass_.draw(ctx, history_, view, center, lay.waterfall, minDb, maxDb, cur_.display.contrast, lut_.Get(),
                         nowNs);
+    timer_.mark(ctx, "waterfall");
     drawSpectrum(lay.spectrum, view, center, minDb, maxDb);
+    timer_.mark(ctx, "spectrum");
     // The overlay geometry (CPU); the fallback doesn't draw the overlays but its text uses the same time ticks.
     buildCompositeInputs(view, center, nowNs);
     if (post) {
@@ -506,6 +539,7 @@ void Renderer::draw(int64_t nowNs) {
     }
     // Task 11: text and cards go on the BACKBUFFER, after the composite (or the fallback's passes): never into the
     // scene, whose alpha keys the bloom.
+    timer_.mark(ctx, "post");
     textLost_ = false;
     if (cur_.opts.drawText && text_.ready()) {
         drawTextLayer(view, center, minDb, maxDb);
@@ -513,6 +547,8 @@ void Renderer::draw(int64_t nowNs) {
         std::lock_guard<std::mutex> g(stateMutex_);
         placed_ = PlacedRects{};
     }
+    timer_.mark(ctx, "text");
+    timer_.endFrame(ctx);
 }
 
 void Renderer::buildCompositeInputs(const View& view, double centerHz, int64_t nowNs) {
@@ -604,11 +640,13 @@ void Renderer::drawSpectrum(const Rect& sp, const View& view, double centerHz, f
     gridY_.clear();
     if (band > 0 && view.spanHz > 0) {
         const double low = centerHz + view.offsetHz - view.spanHz / 2;
-        for (const Tick& t : frequencyTicks(low, low + view.spanHz, sp.w, 90.0 * cur_.scale))
+        frequencyTicks(low, low + view.spanHz, sp.w, 90.0 * cur_.scale, gridTicks_);
+        for (const Tick& t : gridTicks_)
             gridX_.push_back(static_cast<float>(sp.x + (t.value - low) / view.spanHz * sp.w));
     }
     const DbRange r = spectrumRange(minDb, maxDb);
-    for (const Tick& t : dbTicks(r.lo, r.hi, sp.h, 30.0 * cur_.scale))
+    dbTicks(r.lo, r.hi, sp.h, 30.0 * cur_.scale, gridTicks_);
+    for (const Tick& t : gridTicks_)
         gridY_.push_back(static_cast<float>(sp.y + (r.hi - t.value) / (r.hi - r.lo) * sp.h));
     spectrum_.draw(ctx, sp, minDb, maxDb, cur_.display.features, cur_.display.reduction, cur_.display.theme,
                    lut_.Get(), cur_.scale, gridX_, gridY_);
@@ -880,20 +918,138 @@ zsr_status Renderer::setView(double offsetHz, double spanHz, bool animate, std::
     return ZSR_OK;
 }
 
+namespace {
+
+// The p-quantile (nearest rank on the sorted copy) of v; -1 for no samples.
+float quantile(std::vector<float>& v, double p) {
+    if (v.empty()) return -1.0f;
+    const size_t k = std::min(v.size() - 1, static_cast<size_t>(p * static_cast<double>(v.size() - 1) + 0.5));
+    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(k), v.end());
+    return v[k];
+}
+
+}  // namespace
+
+void Renderer::finishStats() {
+    if (gpu_.ctx && !deviceLost_) {
+        float total = 0;
+        while (timer_.collect(gpu_.ctx.Get(), total, timerPasses_)) {
+            std::lock_guard<std::mutex> g(statsMutex_);
+            GpuFrame& f = gpuFrames_[gpuNext_];
+            f = GpuFrame{};
+            f.total = total;
+            passCount_ = static_cast<int>(timerPasses_.size());
+            for (size_t i = 0; i < timerPasses_.size() && i < GpuTimer::kMaxMarks; ++i) {
+                f.pass[i] = timerPasses_[i].second;
+                passNames_[i] = timerPasses_[i].first;
+            }
+            gpuNext_ = (gpuNext_ + 1) % kStatWindow;
+            gpuCount_ = std::min(gpuCount_ + 1, kStatWindow);
+            gpuLast_ = total;
+        }
+    }
+    sampleThreadCpu(qpcNowNs());
+}
+
+void Renderer::sampleThreadCpu(int64_t nowQpcNs) {
+    // Thread cycles over the elapsed TSC (spike pitfall 9: QueryThreadCycleTime counts cycles, not time). A window is at
+    // least 1 s; a different calling thread (offscreen) starts a new window.
+    const DWORD tid = GetCurrentThreadId();
+    ULONG64 cycles = 0;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &cycles)) return;
+    const uint64_t tsc = __rdtsc();
+    if (tid != cpuThreadId_ || cpuQpc0_ == 0) {
+        cpuThreadId_ = tid;
+        cpuCycles0_ = cycles;
+        cpuTsc0_ = tsc;
+        cpuQpc0_ = nowQpcNs;
+        cpuPct_ = -1.0f;
+        return;
+    }
+    if (nowQpcNs - cpuQpc0_ < 1'000'000'000) return;
+    const double dTsc = static_cast<double>(tsc - cpuTsc0_);
+    if (dTsc > 0)
+        cpuPct_ = static_cast<float>(std::clamp(100.0 * static_cast<double>(cycles - cpuCycles0_) / dTsc, 0.0, 100.0));
+    cpuCycles0_ = cycles;
+    cpuTsc0_ = tsc;
+    cpuQpc0_ = nowQpcNs;
+}
+
+void Renderer::recordPresent(int64_t nowQpcNs) {
+    std::lock_guard<std::mutex> g(statsMutex_);
+    if (lastPresentQpcNs_ != 0) {
+        intervals_[intervalNext_] = static_cast<float>(static_cast<double>(nowQpcNs - lastPresentQpcNs_) / 1e6);
+        intervalNext_ = (intervalNext_ + 1) % kStatWindow;
+        intervalCount_ = std::min(intervalCount_ + 1, kStatWindow);
+    }
+    lastPresentQpcNs_ = nowQpcNs;
+    if (offscreen() || !target_) return;
+    // DXGI frame statistics at most every 100 ms: 128 samples cover more than the 10 s asked for.
+    if (lastPresentSampleNs_ != 0 && nowQpcNs - lastPresentSampleNs_ < 100'000'000) return;
+    lastPresentSampleNs_ = nowQpcNs;
+    uint32_t pc = 0, rc = 0;
+    if (!target_->frameStatistics(pc, rc)) {
+        presentStatsFailed_ = true;  // the spike saw failures: report -1 until a sample succeeds again
+        presentSampleCount_ = presentSampleNext_ = 0;
+        return;
+    }
+    presentStatsFailed_ = false;
+    presentSamples_[presentSampleNext_] = {nowQpcNs, pc, rc};
+    presentSampleNext_ = (presentSampleNext_ + 1) % kPresentSamples;
+    presentSampleCount_ = std::min(presentSampleCount_ + 1, kPresentSamples);
+}
+
 void Renderer::getStats(zsr_stats& out) const {
     out.adapter_is_warp = warp_ ? 1 : 0;
     out.frames_rendered = framesRendered_;
     out.fft_frames_ingested = ingested_;
     out.fft_frames_dropped = dropped_;
-    // Timing and presentation statistics arrive in Task 14.
-    out.gpu_ms_last = out.gpu_ms_p50 = out.gpu_ms_p95 = out.gpu_ms_p99 = -1.0f;
-    out.frame_interval_ms_p50 = out.frame_interval_ms_p99 = -1.0f;
-    out.render_thread_cpu_pct = -1.0f;
-    out.refresh_hz = -1.0f;
+    std::vector<float> gpu, iv;
+    out.gpu_ms_last = -1.0f;
     out.present_count_delta = out.present_refresh_count_delta = -1;
+    {
+        std::lock_guard<std::mutex> g(statsMutex_);
+        gpu.reserve(gpuCount_);
+        for (size_t i = 0; i < gpuCount_; ++i) gpu.push_back(gpuFrames_[i].total);
+        iv.assign(intervals_.begin(), intervals_.begin() + static_cast<std::ptrdiff_t>(intervalCount_));
+        if (gpuCount_ != 0) out.gpu_ms_last = gpuLast_;
+        // The newest sample against the oldest one within 10 s of it.
+        if (!presentStatsFailed_ && presentSampleCount_ >= 2) {
+            const size_t newest = (presentSampleNext_ + kPresentSamples - 1) % kPresentSamples;
+            const PresentSample n = presentSamples_[newest];
+            PresentSample o = n;
+            for (size_t k = 1; k < presentSampleCount_; ++k) {
+                const PresentSample& c = presentSamples_[(newest + kPresentSamples - k) % kPresentSamples];
+                if (n.qpcNs - c.qpcNs > 10'000'000'000) break;
+                o = c;
+            }
+            out.present_count_delta = static_cast<int64_t>(static_cast<uint32_t>(n.present - o.present));
+            out.present_refresh_count_delta = static_cast<int64_t>(static_cast<uint32_t>(n.refresh - o.refresh));
+        }
+    }
+    out.gpu_ms_p50 = quantile(gpu, 0.50);
+    out.gpu_ms_p95 = quantile(gpu, 0.95);
+    out.gpu_ms_p99 = quantile(gpu, 0.99);
+    out.frame_interval_ms_p50 = quantile(iv, 0.50);
+    out.frame_interval_ms_p99 = quantile(iv, 0.99);
+    out.render_thread_cpu_pct = cpuPct_;
+    out.refresh_hz = static_cast<float>(refreshHz());
     out.history_width = historyWidth_;
     out.history_rows = historyRows_;
 }
+
+std::vector<std::pair<std::string, float>> Renderer::debugPassMeansMs() const {
+    std::vector<std::pair<std::string, float>> r;
+    std::lock_guard<std::mutex> g(statsMutex_);
+    for (int p = 0; p < passCount_; ++p) {
+        double sum = 0;
+        for (size_t i = 0; i < gpuCount_; ++i) sum += gpuFrames_[i].pass[p];
+        r.emplace_back(passNames_[p], gpuCount_ ? static_cast<float>(sum / static_cast<double>(gpuCount_)) : -1.0f);
+    }
+    return r;
+}
+
+std::string Renderer::debugAdapterName() const { return adapterName_; }
 
 // ---- Test seams -------------------------------------------------------------------------------------------------
 
@@ -1532,7 +1688,8 @@ void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, flo
     const Layout& lay = layout_;
     const float s = cur_.scale;
     const uint32_t feat = cur_.display.features;
-    TextFrame f;
+    TextFrame& f = textFrame_;  // reused every frame: no per-frame allocations once the capacities have grown
+    f.reset();
     f.layout = lay;
     f.dpiScale = s;
     f.theme = cur_.display.theme;
@@ -1548,26 +1705,29 @@ void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, flo
         f.viewLowHz = low;
         f.viewSpanHz = view.spanHz;
         // The spectrum grid's spacing (R26), so the labels sit on the grid lines.
-        f.freqTicks = frequencyTicks(low, low + view.spanHz, w, 90.0 * s);
+        frequencyTicks(low, low + view.spanHz, w, 90.0 * s, f.freqTicks);
     }
     const DbRange r = spectrumRange(minDb, maxDb);
     f.dbLo = r.lo;
     f.dbHi = r.hi;
-    if (lay.spectrum.h >= 1.0f) f.dbTicks = dbTicks(r.lo, r.hi, lay.spectrum.h, 30.0 * s);
+    if (lay.spectrum.h >= 1.0f) dbTicks(r.lo, r.hi, lay.spectrum.h, 30.0 * s, f.dbTicks);
     for (size_t i = 0; i < compositeIn_.tickRowsY.size() && i < tickLabelTs_.size(); ++i) {
-        std::string label = localTimeLabel(tickLabelTs_[i]);
+        std::string label = localTimeLabel(tickLabelTs_[i]);  // 8 characters: small-string, no heap
         if (!label.empty()) f.timeLabels.emplace_back(compositeIn_.tickRowsY[i], std::move(label));
     }
     // VFO chips (compositeIn_.vfoBands is index-aligned with the VFO list, up to kMaxVfoBands). A VFO whose passband
     // is entirely outside the view has no chip.
     if (cur_.vfos) {
         const std::vector<VfoInfo>& vs = *cur_.vfos;
-        for (size_t i = 0; i < vs.size() && i < compositeIn_.vfoBands.size(); ++i) {
+        const size_t nChips = std::min(vs.size(), compositeIn_.vfoBands.size());
+        // The chip texts first: the chips below view them, so vfoTexts must not reallocate afterwards.
+        if (f.vfoTexts.size() < nChips) f.vfoTexts.resize(nChips);
+        for (size_t i = 0; i < nChips; ++i)
+            f.vfoTexts[i] = formatChip(vs[i].label, centerHz + vs[i].geom.offsetHz, vs[i].geom.bandwidthHz);
+        for (size_t i = 0; i < nChips; ++i) {
             const VfoBand& b = compositeIn_.vfoBands[i];
             const bool visible = b.x1 >= lay.freqAxis.x && b.x0 <= lay.freqAxis.right();
-            f.vfoChips.push_back({visible ? (b.x0 + b.x1) / 2 : kNaN,
-                                  formatChip(vs[i].label, centerHz + vs[i].geom.offsetHz, vs[i].geom.bandwidthHz),
-                                  b.accent});
+            f.vfoChips.push_back({visible ? (b.x0 + b.x1) / 2 : kNaN, std::string_view(f.vfoTexts[i]), b.accent});
             if (vs[i].selected && (f.primaryVfoChip < 0 || !vs[static_cast<size_t>(f.primaryVfoChip)].selected))
                 f.primaryVfoChip = static_cast<int>(i);
         }
@@ -1578,7 +1738,7 @@ void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, flo
         f.bookmarkChips.reserve(cur_.bookmarks->size());
         for (const Bookmark& b : *cur_.bookmarks) {
             const bool inView = b.hz >= low && b.hz <= low + view.spanHz;
-            f.bookmarkChips.push_back({inView ? xOf(b.hz) : kNaN, inView ? b.name : std::string(), b.rgba});
+            f.bookmarkChips.push_back({inView ? xOf(b.hz) : kNaN, inView ? std::string_view(b.name) : std::string_view(), b.rgba});
         }
     }
     // Band names (drawn only where they fit) and the hover card of the band under the cursor.
