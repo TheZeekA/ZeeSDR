@@ -180,10 +180,9 @@ private:
     void buildCompositeInputs(const View& view, double centerHz, int64_t nowNs);
     // Task 11: pointer events queued since the last frame -> the cursor state.
     void consumePointerEvents();
-    // The cursor readout of this frame (region, Hz, dB, age) and the 1-texel waterfall readback; published to readout_.
+    // The cursor readout of this frame (region, Hz, dB, age) from the no-wait readbacks of what is drawn: the spectrum
+    // column and the waterfall texels the shader combines. Published to readout_.
     void updateReadout(const View& view, double centerHz, int64_t nowNs);
-    // The latest frame (CPU copy) interpolated at absHz; NaN outside it or without data.
-    float spectrumDbAt(double absHz) const;
     // The text layer frame of this iteration (after buildCompositeInputs), drawn on the backbuffer.
     void drawTextLayer(const View& view, double centerHz, float minDb, float maxDb);
     // Local "HH:MM:SS" of a QPC-based ns timestamp (QPC mapped to the system time at creation).
@@ -256,12 +255,23 @@ private:
     std::vector<int64_t> tickLabelTs_;  // time-tick label timestamps, parallel to compositeIn_.tickRowsY
     bool cursorIn_ = false;
     float cursorX_ = 0, cursorY_ = 0;
-    std::vector<float> latestCpu_;  // the latest ingested frame (spectrum readout)
-    double latestCpuCenterHz_ = 0, latestCpuSpanHz_ = 0;
-    History::TexelKey texelKey_{};  // key and value of the last completed waterfall texel readback
-    float texelDb_ = 0;
-    bool haveTexel_ = false;
-    bool readoutNeedsFrame_ = false;  // a texel readback is in flight: render once more to collect it
+    // Readouts read back what is drawn (fix round 1), one frame later, and keep the last completed value while a new
+    // readback is in flight. Waterfall: the texels the shader combines at its pyramid level.
+    struct WfCombine {
+        bool lerp = false;  // below one column per pixel: level 0 interpolated (t between the 2 texels)
+        float t = 0;
+        int reduction = 0;  // the reduction active when the readback was issued
+    };
+    History::TexelKey wfDone_{};       // key of the last completed waterfall readback
+    float wfTexels_[History::kMaxReadTexels] = {};
+    WfCombine wfDoneCombine_{}, wfPendingCombine_{};
+    bool wfHave_ = false;
+    // Spectrum: the drawn column (float4 max, min, mean, peakMax).
+    uint32_t spDoneCol_ = 0;
+    uint64_t spDoneSerial_ = 0;
+    std::array<float, 4> spDone_{};
+    bool spHave_ = false;
+    bool readoutNeedsFrame_ = false;  // a readout readback is in flight: render once more to collect it
     std::deque<zsr_pointer_event> pointerEvents_;  // taken from pointerQueue_ at the start of the iteration
     int64_t timeBaseQpcNs_ = 0;   // QPC ns ...
     uint64_t timeBaseFt_ = 0;     // ... and the system time (FILETIME, 100 ns) at creation

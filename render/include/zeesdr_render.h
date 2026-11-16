@@ -283,8 +283,11 @@ typedef struct zsr_cursor_readout {
     uint32_t struct_size;
     int32_t region;     /* 0 none, 1 spectrum, 2 waterfall */
     double hz;          /* absolute frequency under the cursor */
-    float db;           /* spectrum: the latest frame, interpolated at hz. Waterfall: the history texel under the cursor,
-                           read back one frame later (no stall). NaN while unknown (no data under the cursor yet) */
+    float db;           /* what is drawn at the cursor pixel: spectrum, the line's column (averaged, max or mean
+                           by the reduction); waterfall, the history texels the shader combines for the pixel, reduced
+                           with the active reduction. Read back one frame later (no stall); while a new readback is in
+                           flight the last completed value is kept. NaN until a value exists or where nothing is drawn
+                           (no data) */
     float seconds_ago;  /* waterfall only: age of the row under the cursor; 0 elsewhere */
 } zsr_cursor_readout;
 /* The readout of the last rendered frame. out->struct_size must be at least the v1 size; only the v1 fields are

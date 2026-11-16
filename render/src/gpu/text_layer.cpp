@@ -19,7 +19,6 @@ constexpr uint32_t kNight = 0x0B1020FFu;
 constexpr uint32_t kCardLight = 0xFFFFFFFFu;  // card fill in the light theme (P21)
 constexpr float kCardAlpha = 0.85f;           // card and chip fill alpha (bookmark chips: Deep at 0.85)
 constexpr float kCrosshairAlpha = 0.35f;
-constexpr float kHintWrapDip = 260.0f;
 
 std::wstring widen(const std::string& s) {
     if (s.empty()) return {};
@@ -72,6 +71,8 @@ void TextLayer::release() {
     unbindTarget();
     lru_.clear();
     index_.clear();
+    uiEllipsis_.Reset();
+    monoEllipsis_.Reset();
     uiFormat_.Reset();
     monoFormat_.Reset();
     formatScale_ = 0;
@@ -112,6 +113,8 @@ HRESULT TextLayer::ensureFormats(float dpiScale) {
     // New formats invalidate every cached layout (they were built from the old ones).
     lru_.clear();
     index_.clear();
+    uiEllipsis_.Reset();
+    monoEllipsis_.Reset();
     uiFormat_.Reset();
     monoFormat_.Reset();
     formatScale_ = 0;
@@ -128,30 +131,48 @@ HRESULT TextLayer::ensureFormats(float dpiScale) {
         monoFormat_.Reset();
         return hr;
     }
+    // Ellipsis signs for trimmed one-line layouts (chips, card lines).
+    if (FAILED(dwrite_->CreateEllipsisTrimmingSign(uiFormat_.Get(), &uiEllipsis_))) uiEllipsis_.Reset();
+    if (FAILED(dwrite_->CreateEllipsisTrimmingSign(monoFormat_.Get(), &monoEllipsis_))) monoEllipsis_.Reset();
     formatScale_ = dpiScale;
     return S_OK;
 }
 
-IDWriteTextLayout* TextLayer::layoutFor(const std::string& utf8, Font font, float maxWidth) {
+IDWriteTextLayout* TextLayer::layoutFor(const std::string& utf8, Font font, Fit fit, float maxWidth) {
     if (utf8.empty() || !uiFormat_) return nullptr;
-    const float mw = maxWidth > 0 && finite(maxWidth) ? std::round(maxWidth) : 0.0f;
+    const float mw = fit != Fit::Line && maxWidth > 0 && finite(maxWidth) ? std::floor(maxWidth) : 0.0f;
+    if (fit != Fit::Line && mw < 1.0f) return nullptr;  // no room at all
+    // Untrusted host strings: C0 control characters (\n, \r, \t, ...) become spaces, so a name stays one line. UTF-8
+    // continuation and lead bytes are all >= 0x80, so this byte-wise replacement never touches a multi-byte character.
+    std::string clean(utf8);
+    for (char& ch : clean)
+        if (static_cast<unsigned char>(ch) < 0x20) ch = ' ';
     std::string key;
-    key.reserve(utf8.size() + 8);
+    key.reserve(clean.size() + 8);
     key.push_back(font == Font::Ui ? 'u' : 'm');
+    key.push_back(static_cast<char>('0' + static_cast<int>(fit)));
     key.append(reinterpret_cast<const char*>(&mw), sizeof mw);
-    key.append(utf8);
+    key.append(clean);
     if (auto it = index_.find(key); it != index_.end()) {
         lru_.splice(lru_.begin(), lru_, it->second);  // most recently used first
         return it->second->layout.Get();
     }
-    const std::wstring w = widen(utf8);
+    const std::wstring w = widen(clean);
     if (w.empty()) return nullptr;
     ComPtr<IDWriteTextLayout> l;
     IDWriteTextFormat* fmt = font == Font::Ui ? uiFormat_.Get() : monoFormat_.Get();
     if (FAILED(dwrite_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), fmt, mw > 0 ? mw : 100000.0f,
                                          100000.0f, &l)))
         return nullptr;
-    l->SetWordWrapping(mw > 0 ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (fit == Fit::Wrap) {
+        l->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);  // a space-free hint still breaks
+    } else {
+        l->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        if (fit == Fit::Trim) {
+            const DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            l->SetTrimming(&trim, font == Font::Ui ? uiEllipsis_.Get() : monoEllipsis_.Get());
+        }
+    }
     if (lru_.size() >= kTextLayoutCacheSize) {
         index_.erase(lru_.back().key);
         lru_.pop_back();
@@ -164,7 +185,8 @@ IDWriteTextLayout* TextLayer::layoutFor(const std::string& utf8, Font font, floa
 TextLayer::Size TextLayer::sizeOf(IDWriteTextLayout* l) const {
     DWRITE_TEXT_METRICS m{};
     if (!l || FAILED(l->GetMetrics(&m))) return {0, 0};
-    return {m.widthIncludingTrailingWhitespace, m.height};
+    // A trimmed or wrapped layout never reports more than its box.
+    return {std::min(m.widthIncludingTrailingWhitespace, l->GetMaxWidth()), m.height};
 }
 
 void TextLayer::text(IDWriteTextLayout* l, float x, float y, uint32_t rgba) {
@@ -279,9 +301,12 @@ void TextLayer::drawVfoChips(const TextFrame& f) {
     const bool light = f.theme == 1;
     for (size_t i = 0; i < f.vfoChips.size(); ++i) {
         const TextFrame::Chip& c = f.vfoChips[i];
-        IDWriteTextLayout* l = layoutFor(c.text, Font::Mono);
+        if (!finite(c.x)) continue;
+        // At most 160 DIP (and the spectrum width): longer text is ellipsis-trimmed.
+        const float maxText = std::min(kMaxChipDip * s, sp.w) - 16.0f * s;
+        IDWriteTextLayout* l = layoutFor(c.text, Font::Mono, Fit::Trim, maxText);
         const Size sz = sizeOf(l);
-        if (!l || !finite(c.x)) continue;
+        if (!l) continue;
         const float w = sz.w + 16.0f * s, h = sz.h + 6.0f * s;
         if (w > sp.w || h + 4.0f * s > sp.h) continue;  // no room in the spectrum
         // Centred on the passband, clamped inside the spectrum rect.
@@ -309,7 +334,8 @@ void TextLayer::drawBookmarkChips(const TextFrame& f) {
     const float gap = 2.0f * s;
     for (size_t i : order) {
         const TextFrame::Chip& c = f.bookmarkChips[i];
-        IDWriteTextLayout* l = layoutFor(c.text, Font::Ui);
+        const float maxText = std::min(kMaxChipDip * s, wf.w) - 12.0f * s;  // at most 160 DIP, trimmed
+        IDWriteTextLayout* l = layoutFor(c.text, Font::Ui, Fit::Trim, maxText);
         const Size sz = sizeOf(l);
         if (!l) continue;
         const float w = sz.w + 12.0f * s, h = sz.h + 4.0f * s;
@@ -342,10 +368,12 @@ void TextLayer::drawCrosshair(const TextFrame& f) {
     dc_->DrawLine(D2D1::Point2F(0, y), D2D1::Point2F(targetW_, y), brush_.Get(), 1.0f);
     dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     // The readout card: 12 DIP right of and below the cursor, flipped to stay inside the target.
+    const float padX = 8.0f * s, padY = 5.0f * s, off = 12.0f * s;
+    const float maxCard = std::min(kMaxCardDip * s, targetW_);  // at most 260 DIP, lines trimmed
     std::vector<IDWriteTextLayout*> ls;
     float w = 0, h = 0;
     for (const std::string& line : f.readoutLines) {
-        IDWriteTextLayout* l = layoutFor(line, Font::Mono);
+        IDWriteTextLayout* l = layoutFor(line, Font::Mono, Fit::Trim, maxCard - 2 * padX);
         if (!l) continue;
         const Size sz = sizeOf(l);
         ls.push_back(l);
@@ -353,7 +381,6 @@ void TextLayer::drawCrosshair(const TextFrame& f) {
         h += sz.h;
     }
     if (ls.empty()) return;
-    const float padX = 8.0f * s, padY = 5.0f * s, off = 12.0f * s;
     w += 2 * padX;
     h += 2 * padY;
     float cx = f.cx + off, cy = f.cy + off;
@@ -374,15 +401,22 @@ void TextLayer::drawCrosshair(const TextFrame& f) {
 void TextLayer::drawHoverCard(const TextFrame& f) {
     const float s = formatScale_;
     if (f.cardTitle.empty() || !finite(f.cx)) return;
-    IDWriteTextLayout* title = layoutFor(f.cardTitle, Font::Ui);
-    IDWriteTextLayout* hint = f.cardHint.empty() ? nullptr : layoutFor(f.cardHint, Font::Ui, kHintWrapDip * s);
-    IDWriteTextLayout* tune = layoutFor("Tune here", Font::Ui);
+    const float pad = 8.0f * s, gap = 4.0f * s;
+    // At most 260 DIP wide (and the target): the title is trimmed, the hint wraps with emergency breaks.
+    const float maxCard = std::min(kMaxCardDip * s, targetW_);
+    const float inner = maxCard - 2 * pad;
+    IDWriteTextLayout* title = layoutFor(f.cardTitle, Font::Ui, Fit::Trim, inner);
+    IDWriteTextLayout* hint = f.cardHint.empty() ? nullptr : layoutFor(f.cardHint, Font::Ui, Fit::Wrap, inner);
+    IDWriteTextLayout* tune = layoutFor("Tune here", Font::Ui, Fit::Trim, inner - 16.0f * s);
     if (!title || !tune) return;
     const Size ts = sizeOf(title), hs = sizeOf(hint), bs = sizeOf(tune);
-    const float pad = 8.0f * s, gap = 4.0f * s;
     const float btnW = bs.w + 16.0f * s, btnH = bs.h + 6.0f * s;
-    const float w = std::max({ts.w, hs.w, btnW}) + 2 * pad;
-    const float h = pad + ts.h + (hint ? gap + hs.h : 0.0f) + gap * 2 + btnH + pad;
+    const float w = std::min(std::max({ts.w, hs.w, btnW}) + 2 * pad, maxCard);
+    const float fixedH = pad + ts.h + gap * 2 + btnH + pad;
+    if (fixedH > targetH_) return;  // no room for even the title and the button
+    // The hint shows as many lines as the target height allows (clipped).
+    const float hintH = hint ? std::min(hs.h, std::max(0.0f, targetH_ - fixedH - gap)) : 0.0f;
+    const float h = fixedH + (hintH > 0 ? gap + hintH : 0.0f);
     // Below the band strip, 12 DIP right of the cursor; flipped / clamped to stay inside the target.
     const Rect& strip = f.layout.bandStrip;
     float x = f.cx + 12.0f * s, y = strip.bottom() + 4.0f * s;
@@ -397,10 +431,12 @@ void TextLayer::drawHoverCard(const TextFrame& f) {
     float ty = y + pad;
     text(title, x + pad, ty, fg);
     ty += ts.h;
-    if (hint) {
+    if (hintH > 0) {
         ty += gap;
+        dc_->PushAxisAlignedClip(D2D1::RectF(x + pad, ty, x + w - pad, ty + hintH), D2D1_ANTIALIAS_MODE_ALIASED);
         text(hint, x + pad, ty, fg);
-        ty += hs.h;
+        dc_->PopAxisAlignedClip();
+        ty += hintH;
     }
     ty += gap * 2;
     const Rect btn{x + pad, ty, btnW, btnH};

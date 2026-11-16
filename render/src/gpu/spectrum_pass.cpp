@@ -202,6 +202,7 @@ HRESULT SpectrumPass::ensure(ID3D11Device* dev, uint32_t bins, const Rect& spect
         persistResetPending_ = true;
     }
     if (cols == cols_ && rows == rows_ && colBuf_ && persistTex_) return S_OK;
+    colPending_ = false;  // a copy in flight reads the old columns
     cols_ = rows_ = 0;
     columnsValid_ = false;
     columnsDirty_ = true;
@@ -513,6 +514,40 @@ double SpectrumPass::debugPersistenceSum() const {
             sum += v;
         }
     return sum;
+}
+
+}  // namespace zsr::gpu
+
+namespace zsr::gpu {
+
+bool SpectrumPass::requestColumn(ID3D11DeviceContext* ctx, uint32_t col) {
+    if (!ctx || colPending_ || !columnsReady() || !colBuf_ || col >= cols_) return false;
+    if (!colStaging_) {
+        D3D11_BUFFER_DESC d{};
+        d.ByteWidth = sizeof(float) * 4;
+        d.Usage = D3D11_USAGE_STAGING;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(dev_->CreateBuffer(&d, nullptr, &colStaging_))) return false;
+    }
+    const UINT off = col * static_cast<UINT>(sizeof(float) * 4);
+    const D3D11_BOX box{off, 0, 0, off + static_cast<UINT>(sizeof(float) * 4), 1, 1};
+    ctx->CopySubresourceRegion(colStaging_.Get(), 0, 0, 0, 0, colBuf_.Get(), 0, &box);
+    colPending_ = true;
+    colPendingIdx_ = col;
+    colPendingSerial_ = columnsDispatches_;
+    return true;
+}
+
+bool SpectrumPass::pollColumn(ID3D11DeviceContext* ctx, uint32_t& col, uint64_t& serial, std::array<float, 4>& out) {
+    if (!ctx || !colPending_ || !colStaging_) return false;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(ctx->Map(colStaging_.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) return false;
+    std::memcpy(out.data(), m.pData, sizeof(float) * 4);
+    ctx->Unmap(colStaging_.Get(), 0);
+    colPending_ = false;
+    col = colPendingIdx_;
+    serial = colPendingSerial_;
+    return true;
 }
 
 }  // namespace zsr::gpu

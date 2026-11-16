@@ -89,18 +89,20 @@ public:
     };
     // The row `ageRows` older than head (0 = head); false for an invalid row or an age outside the ring.
     bool rowAt(uint32_t ageRows, RowInfo& out) const;
-    // The key of a 1-texel readback: the ring row, the level-0 column and the row's timestamp (a reused ring index
-    // has another timestamp).
+    // The key of a texel readback: the ring row, the pyramid level, the first texel and the count (1..4, a row of
+    // texels of that level), and the row's timestamp (a reused ring index has another timestamp).
+    static constexpr uint32_t kMaxReadTexels = 4;
     struct TexelKey {
-        uint32_t row = 0, column = 0;
+        uint32_t row = 0, level = 0, first = 0, count = 0;
         int64_t timestampNs = kNoRowTimestamp;
         bool operator==(const TexelKey&) const = default;
     };
-    // CopySubresourceRegion of one level-0 texel into a 1 x 1 staging texture (created on first use). At most one copy
-    // is in flight: false while one is, or for a key outside the history.
-    bool requestTexel(ID3D11DeviceContext* ctx, const TexelKey& key);
-    // Maps the in-flight copy with DO_NOT_WAIT (no stall). True once the copy has completed: its key and value (dB).
-    bool pollTexel(ID3D11DeviceContext* ctx, TexelKey& key, float& db);
+    // CopySubresourceRegion of `count` texels of one row of `level` into a 4 x 1 staging texture (created on first
+    // use). At most one copy is in flight: false while one is, or for a key outside the history.
+    bool requestTexels(ID3D11DeviceContext* ctx, const TexelKey& key);
+    // Maps the in-flight copy with DO_NOT_WAIT (no stall). True once the copy has completed: its key and the texel
+    // values (dB; key.count of them).
+    bool pollTexels(ID3D11DeviceContext* ctx, TexelKey& key, float (&db)[kMaxReadTexels]);
     bool texelPending() const { return texelPending_; }
 
 private:
@@ -143,7 +145,7 @@ private:
     bool haveEma_ = false;
     double emaSec_ = kDefaultRowIntervalSec;
 
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> texelStaging_;  // 1 x 1 R16_FLOAT, CPU read
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texelStaging_;  // 4 x 1 R16_FLOAT, CPU read
     bool texelPending_ = false;
     TexelKey texelKey_{};
 };

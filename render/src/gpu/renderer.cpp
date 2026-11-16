@@ -175,8 +175,7 @@ HRESULT Renderer::createViews() {
 
 void Renderer::releaseGpu() {
     text_.release();  // its D2D bitmap references the backbuffer
-    latestCpu_.clear();
-    haveTexel_ = false;
+    wfHave_ = spHave_ = false;  // the readback staging resources go with the device
     rtv_.Reset();
     history_.release();
     historyWidth_ = 0;
@@ -327,7 +326,6 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         history_.clear();
         resetAutoLevels();
         resetSpectrum();
-        latestCpu_.clear();
         dirty = true;
     }
     if (cur_.display.reduction != appliedReduction_) {
@@ -595,10 +593,6 @@ void Renderer::ingestFrame(const FrameView& f) {
     if (FAILED(history_.ensure(gpu_.dev.Get(), f.bins, historyRowsWanted_))) return;
     frameCenterHz_ = f.centerHz;
     frameSpanHz_ = f.spanHz;
-    // The spectrum readout reads the latest frame on the CPU (Task 11).
-    latestCpu_.assign(f.data, f.data + f.bins);
-    latestCpuCenterHz_ = f.centerHz;
-    latestCpuSpanHz_ = f.spanHz;
     // Each row is placed from its own frame values (P7), relative to the display centre (P7a).
     const double center = displayCenterHz();
     if (center != history_.center()) history_.setCenter(center);
@@ -1249,33 +1243,32 @@ PlacedRects Renderer::placedRects() const {
     return placed_;
 }
 
-float Renderer::spectrumDbAt(double absHz) const {
-    const size_t n = latestCpu_.size();
-    if (n == 0 || !(latestCpuSpanHz_ > 0) || !std::isfinite(absHz)) return std::numeric_limits<float>::quiet_NaN();
-    // Bin i covers [low + i * binHz, low + (i + 1) * binHz); its value sits at the bin centre.
-    const double binHz = latestCpuSpanHz_ / static_cast<double>(n);
-    const double u = (absHz - (latestCpuCenterHz_ - latestCpuSpanHz_ / 2)) / binHz - 0.5;
-    if (u < -0.5 || u > static_cast<double>(n) - 0.5) return std::numeric_limits<float>::quiet_NaN();
-    const double uc = std::clamp(u, 0.0, static_cast<double>(n - 1));
-    const size_t i0 = static_cast<size_t>(uc);
-    const size_t i1 = std::min(i0 + 1, n - 1);
-    const double t = uc - static_cast<double>(i0);
-    return static_cast<float>(latestCpu_[i0] + (latestCpu_[i1] - latestCpu_[i0]) * t);
-}
-
 void Renderer::updateReadout(const View& view, double centerHz, int64_t nowNs) {
     ID3D11DeviceContext* ctx = gpu_.ctx.Get();
-    // Collect last frame's texel readback first (1 frame latency, never a stall).
-    History::TexelKey done{};
-    float doneDb = 0;
-    if (history_.pollTexel(ctx, done, doneDb)) {
-        texelKey_ = done;
-        texelDb_ = doneDb;
-        haveTexel_ = true;
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    // Collect last frame's readbacks first (1 frame latency, never a stall).
+    {
+        History::TexelKey k{};
+        float v[History::kMaxReadTexels];
+        if (history_.pollTexels(ctx, k, v)) {
+            wfDone_ = k;
+            std::copy(std::begin(v), std::end(v), std::begin(wfTexels_));
+            wfDoneCombine_ = wfPendingCombine_;
+            wfHave_ = true;
+        }
+        uint32_t col = 0;
+        uint64_t serial = 0;
+        std::array<float, 4> c{};
+        if (spectrum_.pollColumn(ctx, col, serial, c)) {
+            spDoneCol_ = col;
+            spDoneSerial_ = serial;
+            spDone_ = c;
+            spHave_ = true;
+        }
     }
     zsr_cursor_readout ro{};
     ro.struct_size = sizeof ro;
-    ro.db = std::numeric_limits<float>::quiet_NaN();
+    ro.db = kNaN;
     readoutNeedsFrame_ = false;
     const Layout& lay = layout_;
     if (cursorIn_ && view.spanHz > 0 && lay.freqAxis.w >= 1.0f) {
@@ -1284,30 +1277,90 @@ void Renderer::updateReadout(const View& view, double centerHz, int64_t nowNs) {
         else if (lay.waterfall.contains(cursorX_, cursorY_))
             ro.region = 2;
     }
-    if (ro.region != 0) {
-        const double hzPerPx = view.spanHz / lay.freqAxis.w;
-        ro.hz = centerHz + view.offsetHz - view.spanHz / 2 + (cursorX_ - lay.freqAxis.x) * hzPerPx;
-        if (ro.region == 1) {
-            ro.db = spectrumDbAt(ro.hz);
-        } else {
-            // P8: screen row y blends ages floor(y) and floor(y) + 1 with weight p on the older; take the nearer.
-            const double y = std::floor(static_cast<double>(cursorY_ - lay.waterfall.y));
-            const float p = scrollPhase(history_, nowNs);
-            const double age = y + (p <= 0.5f ? 1.0 : 0.0);
-            History::RowInfo ri{};
-            if (age >= 0 && age < static_cast<double>(history_.rows()) &&
-                history_.rowAt(static_cast<uint32_t>(age), ri) && ri.spanHz > 0) {
-                ro.seconds_ago =
-                    static_cast<float>(std::max(0.0, static_cast<double>(nowNs - ri.timestampNs) / 1e9));
-                const double col = (ro.hz - (ri.centerHz - ri.spanHz / 2)) / ri.spanHz * history_.width();
-                if (col >= 0 && col < static_cast<double>(history_.width())) {
-                    const History::TexelKey key{ri.row, static_cast<uint32_t>(col), ri.timestampNs};
-                    if (haveTexel_ && texelKey_ == key) {
-                        ro.db = texelDb_;
-                    } else if (!history_.texelPending()) {
-                        history_.requestTexel(ctx, key);
+    const bool peak = cur_.display.reduction == ZSR_REDUCE_PEAK;
+    if (ro.region == 1) {
+        const double hzPerPx = view.spanHz / lay.spectrum.w;
+        ro.hz = centerHz + view.offsetHz - view.spanHz / 2 + (cursorX_ - lay.spectrum.x) * hzPerPx;
+        // The drawn column under the cursor: max (peak) or mean (average) of the averaged spectrum, as spectrum_ps.
+        if (spectrum_.columnsReady()) {
+            const auto col = static_cast<uint32_t>(std::max(0.0f, std::floor(cursorX_ - lay.spectrum.x)));
+            if (col < spectrum_.cols()) {
+                if (!spectrum_.columnPending() && (!spHave_ || spDoneCol_ != col ||
+                                                   spDoneSerial_ != spectrum_.columnsSerial()))
+                    spectrum_.requestColumn(ctx, col);
+                readoutNeedsFrame_ = spectrum_.columnPending();
+            }
+            if (spHave_) {
+                const float v = peak ? spDone_[0] : spDone_[2];
+                ro.db = v > -299.0f ? v : kNaN;  // a column outside the band is kHistoryMinDb (-300)
+            }
+        }
+    } else if (ro.region == 2) {
+        const Rect& wf = lay.waterfall;
+        const double hzPerPx = view.spanHz / wf.w;
+        const double viewLow = centerHz + view.offsetHz - view.spanHz / 2;
+        ro.hz = viewLow + (cursorX_ - wf.x) * hzPerPx;
+        // P8: screen row y blends ages floor(y) and floor(y) + 1 with weight p on the older; take the nearer.
+        const double y = std::floor(static_cast<double>(cursorY_ - wf.y));
+        const float p = scrollPhase(history_, nowNs);
+        const double age = y + (p <= 0.5f ? 1.0 : 0.0);
+        History::RowInfo ri{};
+        if (age >= 0 && age < static_cast<double>(history_.rows()) &&
+            history_.rowAt(static_cast<uint32_t>(age), ri) && ri.spanHz > 0 && history_.levels() > 0) {
+            ro.seconds_ago = static_cast<float>(std::max(0.0, static_cast<double>(nowNs - ri.timestampNs) / 1e9));
+            // The texels waterfall_ps combines for this pixel (same level choice and bounds as the shader).
+            const double width = history_.width();
+            const double scale = width / ri.spanHz;  // columns per Hz
+            const double px0 = std::floor(cursorX_ - wf.x);
+            const double c0 = (viewLow + px0 * hzPerPx - (ri.centerHz - ri.spanHz / 2)) * scale;
+            const double cpp = hzPerPx * scale;
+            const double c1 = c0 + cpp, cc = c0 + 0.5 * cpp;
+            if (cc >= 0 && cc < width) {
+                History::TexelKey key{};
+                key.row = ri.row;
+                key.timestampNs = ri.timestampNs;
+                WfCombine comb{};
+                comb.reduction = cur_.display.reduction;  // the pyramid levels >= 1 depend on it
+                if (cpp < 1.0) {
+                    const double u = cc - 0.5, fl = std::floor(u);
+                    const int w0 = static_cast<int>(width) - 1;
+                    const int a = std::clamp(static_cast<int>(fl), 0, w0);
+                    const int b = std::clamp(static_cast<int>(fl) + 1, 0, w0);
+                    key.level = 0;
+                    key.first = static_cast<uint32_t>(a);
+                    key.count = static_cast<uint32_t>(b - a + 1);
+                    comb.lerp = true;
+                    comb.t = static_cast<float>(u - fl);
+                } else {
+                    const int levels = history_.levels();
+                    const int level = std::clamp(static_cast<int>(std::floor(std::log2(cpp))), 0, levels - 1);
+                    const double inv = std::ldexp(1.0, -level);
+                    const int wl = static_cast<int>(history_.levelWidth(level));
+                    const int t0 = std::clamp(static_cast<int>(std::floor(std::max(c0, 0.0) * inv)), 0, wl - 1);
+                    const int t1 = std::clamp(static_cast<int>(std::ceil(std::min(c1, width) * inv)) - 1, t0,
+                                              std::min(t0 + 2, wl - 1));
+                    key.level = static_cast<uint32_t>(level);
+                    key.first = static_cast<uint32_t>(t0);
+                    key.count = static_cast<uint32_t>(t1 - t0 + 1);
+                }
+                const bool fresh = wfHave_ && wfDone_ == key && wfDoneCombine_.reduction == comb.reduction;
+                if (!history_.texelPending() && !fresh && history_.requestTexels(ctx, key))
+                    wfPendingCombine_ = comb;
+                readoutNeedsFrame_ = history_.texelPending();
+                if (wfHave_) {
+                    // The last completed readback (this pixel's once it lands): combined with the active reduction.
+                    const uint32_t n = std::min(wfDone_.count, History::kMaxReadTexels);
+                    if (wfDoneCombine_.lerp) {
+                        const float a = wfTexels_[0], b = n > 1 ? wfTexels_[1] : wfTexels_[0];
+                        ro.db = a + (b - a) * wfDoneCombine_.t;
+                    } else {
+                        float mx = wfTexels_[0], sum = 0;
+                        for (uint32_t i = 0; i < n; ++i) {
+                            mx = std::max(mx, wfTexels_[i]);
+                            sum += wfTexels_[i];
+                        }
+                        ro.db = peak ? mx : sum / static_cast<float>(std::max(n, 1u));
                     }
-                    readoutNeedsFrame_ = history_.texelPending();
                 }
             }
         }

@@ -74,6 +74,17 @@ public:
     }
 
     bool hasData() const { return hasData_; }
+
+    // ---- Cursor readout (Task 11) ----
+    // Copies column `col` (float4 max, min, mean, peakMax) of the last columns() into a 16-byte staging buffer, the
+    // value the line is drawn from. At most one copy is in flight: false while one is, without valid columns, or for
+    // col >= cols(). columnsSerial() identifies the columns' contents (it changes with every columns() dispatch).
+    bool requestColumn(ID3D11DeviceContext* ctx, uint32_t col);
+    // Maps the in-flight copy with DO_NOT_WAIT (no stall). True once it has completed: its column, serial and value.
+    bool pollColumn(ID3D11DeviceContext* ctx, uint32_t& col, uint64_t& serial, std::array<float, 4>& out);
+    bool columnPending() const { return colPending_; }
+    bool columnsReady() const { return hasData_ && columnsValid_; }
+    uint64_t columnsSerial() const { return columnsDispatches_; }
     uint32_t bins() const { return bins_; }
 
     // ---- Test seams (read back through a staging copy on the device's immediate context; rendering thread) ----
@@ -129,6 +140,10 @@ private:
     float styleMinDb_ = -110.0f, styleMaxDb_ = -30.0f, styleScale_ = 1.0f;
     int styleReduction_ = 0;
     uint64_t columnsDispatches_ = 0;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> colStaging_;  // 16 bytes, CPU read (cursor readout)
+    bool colPending_ = false;
+    uint32_t colPendingIdx_ = 0;
+    uint64_t colPendingSerial_ = 0;
 };
 
 }  // namespace zsr::gpu
