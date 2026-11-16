@@ -636,3 +636,138 @@ TEST(Interaction, IgnoresNonFiniteInput) {
     EXPECT_EQ(it.view().offsetHz, 0.0);
     EXPECT_EQ(it.view().spanHz, 0.5e6);
 }
+
+// ---- Fix round 1 ---------------------------------------------------------------------------------------------------
+
+// A host that misses the UP (capture or focus lost without CANCEL): the next DOWN of the same pointer cancels the stale
+// press first, so its UP cannot finish the old VFO drag at a new position.
+TEST(Interaction, StalePressIsCancelledByNextDown) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.setHostVfos(f.vfos);
+    it.pointer(ev(ZSR_PTR_DOWN, 500.0f, kWfY, 0.0), c, out);
+    it.pointer(ev(ZSR_PTR_MOVE, 550.0f, kWfY, 0.01), c, out);  // no UP follows
+    it.pointer(ev(ZSR_PTR_DOWN, 800.0f, kWfY, 1.0), c, out);
+    it.pointer(ev(ZSR_PTR_UP, 800.0f, kWfY, 1.05), c, out);
+    settle(it, c, out, 1.1);
+    EXPECT_EQ(countKind(out, ZSR_REQ_VFO_OFFSET), 0u);
+    EXPECT_EQ(it.displayedVfoOffset("Radio"), 0.0) << "the stale preview is dropped";
+}
+
+// Only the left button's UP ends a left press.
+TEST(Interaction, RightButtonDoesNotEndLeftDrag) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.setHostVfos(f.vfos);
+    it.pointer(ev(ZSR_PTR_DOWN, 500.0f, kWfY, 0.0), c, out);
+    it.pointer(ev(ZSR_PTR_MOVE, 550.0f, kWfY, 0.01), c, out);
+    zsr_pointer_event rd = ev(ZSR_PTR_DOWN, 560.0f, kWfY, 0.02), ru = ev(ZSR_PTR_UP, 560.0f, kWfY, 0.03);
+    rd.button = ru.button = 1;
+    it.pointer(rd, c, out);
+    it.pointer(ru, c, out);
+    EXPECT_EQ(countKind(out, ZSR_REQ_VFO_OFFSET), 0u) << "the right UP sent no final request";
+    it.pointer(ev(ZSR_PTR_MOVE, 600.0f, kWfY, 0.04), c, out);
+    EXPECT_NEAR(it.displayedVfoOffset("Radio"), 100 * kBand / kW, 1e-6) << "still dragging";
+    it.pointer(ev(ZSR_PTR_UP, 600.0f, kWfY, 0.05), c, out);
+    const auto offs = ofKind(out, ZSR_REQ_VFO_OFFSET);
+    ASSERT_EQ(offs.size(), 1u);
+    EXPECT_NEAR(offs[0].a, 100 * kBand / kW, 1e-6);
+}
+
+// The echo filter acknowledges in order: once an echo matched, it and every older entry are gone, so a later genuine
+// host view with an already-acknowledged value is applied; so is one arriving after the 1 s window.
+TEST(Interaction, AcknowledgedEchoAllowsGenuineView) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    for (int i = 1; i <= 3; ++i) it.tick(0.01 * i, c, out);
+    const auto views = ofKind(out, ZSR_REQ_VIEW);
+    ASSERT_GE(views.size(), 3u);
+    const View v0{views[0].a, views[0].b}, v1{views[1].a, views[1].b};
+    it.setHostView(v1, false, 0.03);  // the echo of the second request: acknowledged with the first
+    settle(it, c, out, 0.03);
+    ASSERT_NEAR(it.view().spanHz, 1.6384e6, 1.0);
+    it.setHostView(v0, false, 0.5);  // a genuine host view that happens to equal an acknowledged request
+    EXPECT_EQ(it.view().spanHz, v0.spanHz);
+    EXPECT_EQ(it.view().offsetHz, v0.offsetHz);
+    // After the window: a value sent more than 1 s ago is applied too.
+    out.clear();
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 1.0, 120.0f), c, out);
+    it.tick(1.0, c, out);
+    it.tick(1.01, c, out);
+    const auto later = ofKind(out, ZSR_REQ_VIEW);
+    ASSERT_FALSE(later.empty());
+    settle(it, c, out, 1.01);
+    const View old{later[0].a, later[0].b};
+    it.setHostView(old, false, 2.5);
+    EXPECT_EQ(it.view().spanHz, old.spanHz);
+}
+
+// The body preview keeps the reference point inside the band.
+TEST(Interaction, BodyPreviewClampedToBand) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.setHostVfos(f.vfos);
+    drag(it, c, out, 500.0f, 2500.0f, kWfY, 0.0, 10);  // a captured pointer far past the right edge
+    const auto offs = ofKind(out, ZSR_REQ_VFO_OFFSET);
+    ASSERT_FALSE(offs.empty());
+    for (const Request& r : offs) EXPECT_LE(r.a, kBand / 2);
+    EXPECT_EQ(offs.back().a, kBand / 2);
+    EXPECT_LE(it.displayedVfoOffset("Radio"), kBand / 2);
+}
+
+// After UP the preview holds until the host shows the last sent value: an intermediate echo doesn't snap it back.
+TEST(Interaction, PreviewHoldsThroughIntermediateEcho) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.setHostVfos(f.vfos);
+    drag(it, c, out, 500.0f, 600.0f, kWfY, 0.0, 10);
+    const auto offs = ofKind(out, ZSR_REQ_VFO_OFFSET);
+    ASSERT_GE(offs.size(), 2u);
+    const double finalHz = offs.back().a, midHz = offs[offs.size() / 2].a;
+    ASSERT_NE(midHz, finalHz);
+    std::vector<VfoInfo> echo = f.vfos;
+    echo[0].geom.offsetHz = midHz;
+    it.setHostVfos(echo);
+    for (int i = 1; i <= 5; ++i) it.tick(0.1 + 0.01 * i, c, out);
+    EXPECT_EQ(it.displayedVfoOffset("Radio"), finalHz) << "no snap back to the intermediate echo";
+    echo[0].geom.offsetHz = finalHz + 0.5;  // the final echo (within 1 Hz) releases the preview
+    it.setHostVfos(echo);
+    settle(it, c, out, 0.15);
+    EXPECT_NEAR(it.displayedVfoOffset("Radio"), finalHz + 0.5, 1e-6);
+}
+
+// A host that never answers: the preview and the splitter override are released after 1 s of tick time.
+TEST(Interaction, PreviewAndSplitReleasedAfterOneSecond) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.setHostVfos(f.vfos);
+    it.setHostSplit(0.3f);
+    drag(it, c, out, 500.0f, 600.0f, kWfY, 0.0, 10);  // UP at t = 0.1
+    it.pointer(ev(ZSR_PTR_DOWN, 900.0f, 240.0f, 0.2), c, out);  // splitter
+    it.pointer(ev(ZSR_PTR_MOVE, 900.0f, 400.0f, 0.21), c, out);
+    it.pointer(ev(ZSR_PTR_UP, 900.0f, 400.0f, 0.22), c, out);
+    const double finalHz = 100 * kBand / kW;
+    for (int i = 1; i <= 8; ++i) it.tick(0.1 + 0.1 * i, c, out);  // to t = 0.9
+    EXPECT_EQ(it.displayedVfoOffset("Radio"), finalHz);
+    EXPECT_NEAR(it.split(), 0.5f, 1e-6);
+    EXPECT_TRUE(it.animating()) << "the hold needs ticks to time out";
+    for (int i = 1; i <= 100; ++i) it.tick(0.9 + 0.01 * i, c, out);  // to t = 1.9
+    settle(it, c, out, 1.9);
+    EXPECT_EQ(it.displayedVfoOffset("Radio"), 0.0) << "back to the host's value";
+    EXPECT_NEAR(it.split(), 0.3f, 1e-6);
+    EXPECT_FALSE(it.animating());
+}

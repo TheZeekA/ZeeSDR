@@ -401,3 +401,12 @@ TEST(ViewAnimator, ResetWithNonFiniteOffsetKeepsOffset) {
         a.reset({1e5, 1e6});
     }
 }
+
+// Fix round 1: a constant or backwards time_us cannot grow the sample list (the age trim never fires then).
+TEST(Inertia, SamplesAreBounded) {
+    Inertia in;
+    for (int i = 0; i < 10000; ++i) in.addSample(1.0, static_cast<double>(i));  // constant time
+    EXPECT_LE(in.sampleCount(), 256u);
+    for (int i = 0; i < 10000; ++i) in.addSample(1.0 - 1e-4 * i, 0.0);  // backwards time
+    EXPECT_LE(in.sampleCount(), 256u);
+}

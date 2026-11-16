@@ -12,7 +12,8 @@ constexpr double kDragDip = 4.0;        // P14: a drag must move 4 DIP
 constexpr double kPanFraction = 0.1;    // keys, Shift+wheel and HWHEEL: 10 % of the span per step
 constexpr double kKeyZoomIn = 0.8, kKeyZoomOut = 1.25;
 constexpr double kEchoWindowSec = 1.0;  // a host view equal to a VIEW sent this recently is an echo
-constexpr size_t kMaxSentViews = 64;
+constexpr size_t kMaxSentViews = 4096;  // safety bound only: the deque is sized by the 1 s window
+constexpr double kHoldSec = 1.0;         // a drag preview / splitter override waits this long for the host
 constexpr double kMaxTickDt = 0.1;      // a long gap between frames (idle) does not jump animations
 constexpr double kVfoSpringTolHz = 0.05;
 constexpr float kMinSplit = 0.1f, kMaxSplit = 0.8f;  // the range zsr_set_display accepts
@@ -75,11 +76,19 @@ void Interaction::panBySteps(double steps) {
     localMotion();
 }
 
-void Interaction::setHostView(View v, bool animate) {
+void Interaction::setHostView(View v, bool animate, double nowSec) {
     if (!std::isfinite(v.offsetHz) || !std::isfinite(v.spanHz) || !(v.spanHz > 0)) return;
-    // The engine echoing one of our VIEW requests back (late): applying it would pull the motion back.
-    for (const SentView& s : sent_)
-        if (now_ - s.t <= kEchoWindowSec && nearView(v, s.v)) return;
+    // The engine echoing one of our VIEW requests back (late): applying it would pull the motion back. Echoes come in
+    // order, so a match acknowledges that request and every older one (FIFO); a later genuine host view with the same
+    // value is then applied. Entries older than the window are dropped first.
+    const double t = std::isfinite(nowSec) ? nowSec : now_;
+    while (!sent_.empty() && t - sent_.front().t > kEchoWindowSec) sent_.pop_front();
+    for (size_t i = 0; i < sent_.size(); ++i) {
+        if (nearView(v, sent_[i].v)) {
+            sent_.erase(sent_.begin(), sent_.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+            return;
+        }
+    }
     const View shown = band_ > 0 ? clampView(v, band_, minSpan_) : v;
     if (press_.kind == Press::Pan) press_ = PressState{};  // the host takes over from a pan drag
     inertia_.stop();
@@ -117,12 +126,31 @@ void Interaction::setHostVfos(const std::vector<VfoInfo>& vfos) {
             a.spring.reset(v.geom.offsetHz);
         }
         a.spring.setTolerance(kVfoSpringTolHz);
+        a.hostOffset = v.geom.offsetHz;
         next[v.name] = a;
     }
     vfoAnims_.swap(next);
-    // A held preview (after UP) lasts until the host's next VFO list; a live drag's preview wins over it.
-    const bool dragging = press_.kind == Press::VfoBody || press_.kind == Press::VfoEdge;
-    if (previewOn_ && !dragging) previewOn_ = false;
+    // A held preview (after UP) lasts until the host shows the VFO at the last value sent (+-1 Hz), so an intermediate
+    // echo of a coalesced request doesn't snap it back; tick() releases it after kHoldSec. A live drag's preview wins.
+    if (previewHeld_) {
+        auto it = std::find_if(vfos.begin(), vfos.end(), [&](const VfoInfo& v) { return v.name == previewVfo_; });
+        bool done = it == vfos.end() || !vfoSentValid_;
+        if (!done) {
+            const VfoGeom& g = it->geom;
+            done = previewEdge_ ? std::abs(g.bandwidthHz - vfoSentA_) <= 1.0 && std::abs(g.offsetHz - vfoSentB_) <= 1.0
+                                : std::abs(g.offsetHz - vfoSentA_) <= 1.0;
+        }
+        if (done) releasePreview();
+    }
+}
+
+void Interaction::releasePreview() {
+    if (previewOn_) {
+        auto it = vfoAnims_.find(previewVfo_);
+        if (it != vfoAnims_.end()) it->second.spring.setTarget(it->second.hostOffset);  // springs back, no jump
+    }
+    previewOn_ = false;
+    previewHeld_ = false;
 }
 
 double Interaction::displayedVfoOffset(const std::string& name) const {
@@ -289,6 +317,8 @@ void Interaction::dragTo(float x, float y) {
             previewOn_ = true;
             previewVfo_ = press_.vfo;
             previewOffset_ = press_.startGeom.offsetHz + dx * press_.hzPerPx;
+            if (band_ > 0) previewOffset_ = std::clamp(previewOffset_, -band_ / 2, band_ / 2);  // stays in the band
+            previewEdge_ = false;
             previewBw_ = press_.startGeom.bandwidthHz;
             break;
         case Press::VfoEdge: {
@@ -297,6 +327,7 @@ void Interaction::dragTo(float x, float y) {
             const double edgeHz = (press_.edge == Edge::High ? pb.highHz : pb.lowHz) + dx * press_.hzPerPx;
             const EdgeDrag d = dragEdge(press_.startGeom, press_.edge, edgeHz);
             previewOn_ = true;
+            previewEdge_ = true;
             previewVfo_ = press_.vfo;
             previewOffset_ = d.offsetHz;
             previewBw_ = d.bandwidthHz;
@@ -388,7 +419,6 @@ void Interaction::pressDown(float x, float y, double t, uint32_t pointerId, cons
     } else {
         lastClickValid_ = false;
     }
-    if (p.kind == Press::VfoBody || p.kind == Press::VfoEdge) vfoSentValid_ = false;
     press_ = p;
 }
 
@@ -411,6 +441,10 @@ void Interaction::pointer(const zsr_pointer_event& e, const InputContext& c, std
                 if (draggable && !press_.dragging &&
                     std::hypot(x - press_.downX, y - press_.downY) >= kDragDip * dpiScale_) {
                     press_.dragging = true;
+                    if (press_.kind == Press::VfoBody || press_.kind == Press::VfoEdge) {
+                        previewHeld_ = false;  // a new drag takes over the preview (and its sent values)
+                        vfoSentValid_ = false;
+                    }
                     lastClickValid_ = false;  // a drag is not a click
                 }
                 if (press_.dragging) dragTo(x, y);
@@ -422,11 +456,16 @@ void Interaction::pointer(const zsr_pointer_event& e, const InputContext& c, std
             cursorX_ = x;
             cursorY_ = y;
             updateHover(x, y, c);
-            if (e.button == 0 && press_.kind == Press::None) pressDown(x, y, t, e.pointer_id, c, out);
+            if (e.button == 0) {
+                // A DOWN of the pointer that still holds a press: the host missed the UP (capture or focus lost without
+                // CANCEL). The stale press is cancelled first, so its preview and its final request never happen.
+                if (mine) endPress(true, x, y, t, c, out);
+                if (press_.kind == Press::None) pressDown(x, y, t, e.pointer_id, c, out);
+            }
             updateCursor(c, out);
             break;
         case ZSR_PTR_UP:
-            if (mine) {
+            if (mine && e.button == 0) {  // only the left button ends a (left) press
                 cursorX_ = x;
                 cursorY_ = y;
                 updateHover(x, y, c);
@@ -484,11 +523,14 @@ void Interaction::endPress(bool cancelled, float x, float y, double t, const Inp
         case Press::VfoEdge:
             if (!p.dragging) break;
             if (cancelled) {
-                previewOn_ = false;  // the host's value is shown again
+                releasePreview();  // the host's value is shown again
                 break;
             }
             emitVfoPreview(p.kind, out);  // the final value
-            // The preview is held until the host's next VFO list; the spring continues from the final value.
+            // Held until the host shows the last value sent (or kHoldSec of tick time); the spring continues from the
+            // final value, so the release never jumps.
+            previewHeld_ = true;
+            heldSince_ = now_;
             if (auto it = vfoAnims_.find(p.vfo); it != vfoAnims_.end()) it->second.spring.reset(previewOffset_);
             break;
         case Press::Splitter:
@@ -498,6 +540,7 @@ void Interaction::endPress(bool cancelled, float x, float y, double t, const Inp
                 break;
             }
             splitHostAtUp_ = hostSplit_;
+            splitSince_ = now_;
             out.push_back({ZSR_REQ_SPLIT, std::string(), static_cast<double>(splitValue_), 0});
             break;
         case Press::Button:
@@ -570,6 +613,9 @@ View Interaction::tick(double nowSec, const InputContext& c, std::vector<Request
     if (std::isfinite(nowSec)) now_ = nowSec;
     haveTick_ = true;
     while (!sent_.empty() && now_ - sent_.front().t > kEchoWindowSec) sent_.pop_front();
+    // A host that never answers: the held preview and the splitter override end after kHoldSec of tick time.
+    if (previewHeld_ && now_ - heldSince_ >= kHoldSec) releasePreview();
+    if (splitOverride_ && press_.kind != Press::Splitter && now_ - splitSince_ >= kHoldSec) splitOverride_ = false;
 
     const double w = widthPx();
     if (inertia_.active()) {
@@ -607,6 +653,7 @@ View Interaction::tick(double nowSec, const InputContext& c, std::vector<Request
 
 bool Interaction::animating() const {
     if (inertia_.active()) return true;
+    if (previewHeld_ || (splitOverride_ && press_.kind != Press::Splitter)) return true;  // their timeouts need ticks
     // Local motion still owes a VIEW request (the next tick sends it); a pan drag held still owes nothing until the
     // pointer moves again, and the move itself wakes the renderer.
     if (localMotion_ && !(press_.kind == Press::Pan && press_.dragging && sameView(currentView(), hostKnown_)))

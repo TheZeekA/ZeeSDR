@@ -49,10 +49,13 @@ public:
     void manipulation(float scale, float dx, float cx, float cy, const InputContext&, std::vector<Request>& out);
     void key(int vk, bool down, uint32_t mods, const InputContext&, std::vector<Request>& out);
 
-    // The host's view (zsr_set_view). Never echoes a VIEW request. A host view equal to one of the VIEW requests sent in
-    // the last second is the engine echoing it back late and is ignored (it would pull an animation back).
-    void setHostView(View v, bool animate);
-    // The host's VFO list: displayed offsets spring to new values (tune transitions, P14). A drag preview wins over it.
+    // The host's view (zsr_set_view) at frame time nowSec (NaN = the last tick's time). Never echoes a VIEW request. A
+    // host view equal to a VIEW request sent in the last second and not yet acknowledged is the engine echoing it back
+    // late: it is ignored and acknowledges that request and every older one (FIFO), so a later genuine view with the
+    // same value is applied.
+    void setHostView(View v, bool animate, double nowSec = std::numeric_limits<double>::quiet_NaN());
+    // The host's VFO list: displayed offsets spring to new values (tune transitions, P14). A drag preview wins over it;
+    // after UP the preview is held until the list shows the last value sent (+-1 Hz) or 1 s of tick time has passed.
     void setHostVfos(const std::vector<VfoInfo>&);
     // Animations, inertia and the coalesced drag requests. At most one VIEW request per tick, and always one with the
     // final view when local motion settles. Returns view().
@@ -68,8 +71,8 @@ public:
     std::vector<VfoInfo> displayedVfos(const std::vector<VfoInfo>& host) const;
     // True when displayedVfos() can differ from the host list.
     bool overridesVfos() const;
-    // The split to lay out with: the splitter drag's value while dragging (and after UP until the host's split changes),
-    // else the host's.
+    // The split to lay out with: the splitter drag's value while dragging (and after UP until the host's split changes,
+    // at most 1 s of tick time), else the host's.
     float split() const;
     void setHostSplit(float hostSplit);
 
@@ -97,6 +100,7 @@ private:
     };
     struct VfoAnim {
         Spring spring;
+        double hostOffset = 0;  // the host's last value (a released preview springs back to it)
     };
     struct SentView {
         View v;
@@ -123,6 +127,7 @@ private:
     void endPress(bool cancelled, float x, float y, double t, const InputContext&, std::vector<Request>& out);
     // VFO_OFFSET / VFO_BANDWIDTH for the preview when it differs from the last value sent.
     void emitVfoPreview(Press kind, std::vector<Request>& out);
+    void releasePreview();  // the host's VFO is shown again
 
     // Context of the last call.
     Layout layout_{};
@@ -136,7 +141,7 @@ private:
     bool localMotion_ = false;
     View hostKnown_{0, 0};  // the last view the host was told about or told us
     bool haveHostKnown_ = false;
-    std::deque<SentView> sent_;  // VIEW requests of the last second (echo filter)
+    std::deque<SentView> sent_;  // unacknowledged VIEW requests of the last second (echo filter)
     double now_ = 0;             // the last tick's time
     bool haveTick_ = false;
 
@@ -149,6 +154,9 @@ private:
     std::map<std::string, VfoAnim> vfoAnims_;
     // Drag preview (and after UP until the host's next VFO list): offset and bandwidth of one VFO.
     bool previewOn_ = false;
+    bool previewEdge_ = false;  // the preview is an edge drag (VFO_BANDWIDTH)
+    bool previewHeld_ = false;  // after UP: waiting for the host to show the last value sent
+    double heldSince_ = 0;      // tick time of the UP
     std::string previewVfo_;
     double previewOffset_ = 0, previewBw_ = 0;
     // Coalesced drag requests: the last value sent, so a tick sends only a change.
@@ -157,6 +165,7 @@ private:
 
     bool splitOverride_ = false;
     float splitValue_ = 0.3f, splitHostAtUp_ = 0.3f;
+    double splitSince_ = 0;  // tick time of the splitter UP
 
     Hover hover_;
     bool cursorIn_ = false;

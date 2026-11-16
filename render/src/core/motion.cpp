@@ -10,6 +10,7 @@ namespace {
 constexpr double kWindowSec = 0.1;
 constexpr double kTauSec = 0.325;
 constexpr double kStopPxPerSec = 20.0;
+constexpr size_t kMaxInertiaSamples = 256;  // a constant or backwards time_us never trims by age
 }  // namespace
 
 // ---- Spring ----------------------------------------------------------------------------------------------------
@@ -141,6 +142,7 @@ void Inertia::addSample(double tSec, double xPx) {
     v_ = 0.0;
     samples_.push_back({tSec, xPx});
     while (samples_.size() > 2 && tSec - samples_.front().t > 4.0 * kWindowSec) { samples_.pop_front(); }
+    while (samples_.size() > kMaxInertiaSamples) { samples_.pop_front(); }
 }
 
 void Inertia::release(double tSec) {
