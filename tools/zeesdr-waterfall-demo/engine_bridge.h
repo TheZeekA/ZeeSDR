@@ -63,8 +63,8 @@ public:
     // From the renderer callback (render thread): copies the request and posts it to the worker. Never blocks.
     // Handles VIEW (coalesced), TUNE, VFO_OFFSET and VFO_BANDWIDTH; other kinds are the window's business.
     void onRendererRequest(const zsr_request& req);
-    // Stops forwarding renderer requests, joins the worker (bounded), then zse_stop, zse_shutdown and clears the
-    // event callback. Idempotent. Call before zsr_destroy.
+    // Stops forwarding renderer requests; the worker finishes its job, runs zse_stop + zse_shutdown (on the thread that
+    // ran zse_init) and exits (bounded wait), then the event callback is cleared. Idempotent. Call before zsr_destroy.
     void stop();
 
     struct Status {
