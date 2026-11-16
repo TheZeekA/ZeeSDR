@@ -22,7 +22,9 @@ Then update the pinned commit above and resolve conflicts against the table belo
 
 ## Rules
 
-- Never edit `engine/sdrpp/core/src/dsp/`.
+- Never edit `engine/sdrpp/core/src/dsp/`. The one exception is the ZeeSDR patch in `dsp/buffer/ring_buffer.h`
+  (lost-wakeup fix, Phase 1a, lines marked `// ZeeSDR:`; see the Phase 1a table). Re-apply it on every upstream merge
+  until upstream fixes `RingBuffer::stopReader/stopWriter`; any further dsp edit needs the same explicit ruling.
 - Prefer not editing anything under `engine/sdrpp/`; record every unavoidable edit below.
 
 ## Upstream files modified by ZeeSDR
@@ -170,6 +172,7 @@ Phase 1a:
 
 | File | Change | Why |
 |------|--------|-----|
+| `core/src/dsp/buffer/ring_buffer.h` | `stopReader()`/`stopWriter()` set `_stopReader`/`_stopWriter` while holding `_readable_mtx`/`_writable_mtx`, then notify after releasing it (2 lines, `// ZeeSDR: lost-wakeup fix (flag set under mutex)`). The only edit under `core/src/dsp` (explicit exception to the rule above). | Task 12 follow-up: the flag was set and notified without the mutex, so a writer/reader that had just evaluated its wait predicate slept forever and `Reshaper::doStop` joined forever: `IQFrontEnd::setFFTSize`/`setFFTRate` (`zse_set fft.*`) could hang the engine while streaming. Regression test `RingBufferStop.*` (`engine/tests/test_ring_buffer.cpp`). |
 | `core/src/utils/flog.cpp` | `#include <atomic>`, `std::atomic` sink pointer and `flog::zeesdrSetSink()` (declared in `engine/zeesdr/log_sink.h`); `__log__` hands the formatted line to the sink before taking `outMtx` (so a no-console host still forwards). `flog.h` unchanged. | Task 2: warnings/errors become `ZSE_EVT_LOG` events. |
 | `core/src/config.cpp` | (already carries Phase 0 atomic-save edits) `save()` writes the temp file with `CreateFileW`/`WriteFile`/`FlushFileBuffers` before `MoveFileExW`; a file-local failure flag makes `autoSaveWorker` retry a failed save; `setPath` catches `std::filesystem::absolute` exceptions (path stays empty, `save()` then logs and returns). `config.h` unchanged. | Task 3: durable config saves with retry; no throw on over-long paths. |
 | `core/src/config.cpp` | Task 3 fix: failed saves retry with exponential back-off (1..60 s) per manager, only the first failure and the recovery are logged; file-local retry state (header unchanged) and a test seam `zsdrSaveAttemptTimesMs()` (not declared in any header). | Task 3 review: a persistent failure must not flood the log or re-dump JSON every second. |

@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Windows 10 1809 (build 17763)+, x64. Every new source file starts with `// SPDX-License-Identifier: GPL-3.0-or-later` (`<!-- ... -->` in Markdown, `#` in CMake/PowerShell).
-- Never edit `engine/sdrpp/core/src/dsp/`. Every other edit under `engine/sdrpp/` carries a `// ZeeSDR:` comment and a row in `docs/upstream-sync.md` (same task).
+- Never edit `engine/sdrpp/core/src/dsp/` (sole exception, by ruling after Task 12: the `// ZeeSDR: lost-wakeup fix` lines in `dsp/buffer/ring_buffer.h`, recorded in `docs/upstream-sync.md`). Every other edit under `engine/sdrpp/` carries a `// ZeeSDR:` comment and a row in `docs/upstream-sync.md` (same task).
 - **ABI is additive only:** never renumber or reorder `zse_status` / `zse_event_type`, never change an existing function signature, never remove or retype an existing JSON field or payload key (adding keys is fine). New functions are appended at the end of `zeesdr_engine.h`. `ZSE_ABI_VERSION` is `2` after this plan.
 - `zeesdr_engine.h` must still compile as C (`engine/tests/abi_c_compile.c`).
 - Every new `zse_*` function follows the existing conventions in the header: UTF-8 strings (invalid → `ZSE_ERR_INVALID_ARG`), `(buf, cap, needed)` for JSON results, thread-local last error, serialised on the API mutex, `ZSE_ERR_NOT_INITIALIZED` outside init..shutdown.
@@ -22,7 +22,7 @@
 - DLL name stays `zeesdr_core.dll`.
 - Every descriptor has `help.short`; `tier: simple` non-readOnly descriptors also have `detail`, `effect`, `whenToChange` (lint).
 - Automated tests never need hardware: use fake sources registered with `sigpath::sourceManager.registerSource` from the test (as `test_engine_abi.cpp` and `test_engine_init.cpp` do) and synthetic WAVs (`tests/support/iq_wav.h`). Hardware steps are marked **[HW]** and batched for the owner.
-- `scripts/check-no-imgui.ps1` stays clean; `git diff --stat engine/sdrpp/core/src/dsp` stays empty.
+- `scripts/check-no-imgui.ps1` stays clean; `git diff --stat engine/sdrpp/core/src/dsp` stays empty (against the previous commit; allowlist: `dsp/buffer/ring_buffer.h` lost-wakeup patch only).
 - Solo developer: tasks are strictly sequential.
 - Build/test (from a shell where `. scripts/devshell.ps1` was run): `cmake --build build/windows-x64-debug` then `ctest --test-dir build/windows-x64-debug --output-on-failure -R <regex>`.
 
