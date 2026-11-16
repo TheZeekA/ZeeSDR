@@ -70,8 +70,9 @@ zsr_add_shader(zsr_shaders FILE shaders/composite_ps.hlsl ENTRY main PROFILE ps_
 add_library(zsr_core STATIC src/core/view.cpp src/core/motion.cpp src/core/clock.cpp
     src/core/layout.cpp src/core/passband.cpp src/core/format.cpp
     src/core/json_guard.cpp src/core/palette.cpp src/core/auto_levels.cpp
-    src/core/ring_reader.cpp src/core/host_data.cpp)
-target_include_directories(zsr_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    src/core/ring_reader.cpp src/core/host_data.cpp src/core/interaction.cpp)
+# interaction.h uses the C types of the public header (zsr_pointer_event, the request and cursor enums).
+target_include_directories(zsr_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # builtin_palettes.inc (embed_palettes.cmake) is included by palette.cpp only.
 target_include_directories(zsr_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 find_package(nlohmann_json CONFIG REQUIRED)

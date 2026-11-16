@@ -18,6 +18,7 @@
 #include <wrl/client.h>
 
 #include <cstdint>
+#include <limits>
 #include <list>
 #include <string>
 #include <unordered_map>
@@ -66,6 +67,7 @@ struct TextFrame {
     std::vector<std::string> readoutLines;
     bool hoverCard = false;
     std::string cardTitle, cardHint;
+    float cardX = std::numeric_limits<float>::quiet_NaN();  // the x the card is anchored to (Task 12); NaN = cx
 };
 
 class TextLayer {

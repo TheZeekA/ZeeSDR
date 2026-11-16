@@ -683,3 +683,61 @@ TEST(Text, LightThemeLabelAndCardColours) {
     EXPECT_GE(p[1], 210);
     EXPECT_GE(p[2], 210);
 }
+
+// Task 12: the band card stays up while the cursor travels from the strip to "Tune here" (anchored where it was), and
+// a click on the button sends TUNE for the selected VFO with the band's centre, delivered after the frame.
+TEST(Text, HoverCardStaysOnWayToTuneHere) {
+    struct Rec {
+        std::vector<zsr_request> q;
+    } rec;
+    zsr_create_desc d = makeDesc(ZSR_TARGET_OFFSCREEN, nullptr, kW, kH);
+    d.callback = [](const zsr_request* q, void* u) { static_cast<Rec*>(u)->q.push_back(*q); };
+    d.user = &rec;
+    zsr_renderer* r = nullptr;
+    ASSERT_EQ(zsr_create(&d, &r), ZSR_OK) << zsr_last_error();
+    ASSERT_EQ(zsr_set_center_frequency(r, 100e6, 0), ZSR_OK);
+    ASSERT_EQ(zsr_set_sample_rate(r, 2.048e6), ZSR_OK);
+    ASSERT_EQ(zsr_set_vfos_json(r, R"([{"name":"Radio","offsetHz":0,"bandwidthHz":200000,"selected":true}])"),
+              ZSR_OK);
+    ASSERT_EQ(zsr_set_band_plan_json(r, R"({"name":"T","bands":[{"name":"Test band","type":"amateur",
+        "start":99000000,"end":99600000,"hint":"Hams use FM here"}]})"),
+              ZSR_OK);
+    setDisplay(r, [](zsr_display_settings& s) { s.features = ZSR_FEAT_BAND_STRIP; });
+    zsr::gpu::Renderer* impl = zsr::internalRenderer(r);
+    const zsr::Layout lay = impl->currentLayout();
+    const float ax = 100.0f, ay = lay.bandStrip.y + lay.bandStrip.h / 2;  // 99.0-99.6 MHz is x 0..187
+    int64_t now = 1'000'000'000;
+    auto frame = [&] { ASSERT_EQ(zsr_render_frame(r, now += 16'000'000), ZSR_OK) << zsr_last_error(); };
+    ASSERT_EQ(pointer(r, ZSR_PTR_MOVE, ax, ay), ZSR_OK);
+    frame();
+    const zsr::PlacedRects first = impl->placedRects();
+    ASSERT_GT(first.hoverCard.w, 60.0f);
+    ASSERT_GT(first.tuneButton.w, 20.0f);
+    const float bx = first.tuneButton.x + first.tuneButton.w / 2, by = first.tuneButton.y + first.tuneButton.h / 2;
+    ASSERT_GT(by, lay.bandStrip.bottom()) << "the button is below the strip: the cursor must leave the strip";
+    for (float k : {0.2f, 0.4f, 0.6f, 0.8f, 1.0f}) {
+        ASSERT_EQ(pointer(r, ZSR_PTR_MOVE, ax + (bx - ax) * k, ay + (by - ay) * k), ZSR_OK);
+        frame();
+        const zsr::PlacedRects pr = impl->placedRects();
+        EXPECT_GT(pr.hoverCard.w, 60.0f) << "the card disappeared at k = " << k;
+        EXPECT_EQ(pr.hoverCard.x, first.hoverCard.x) << "the card moved at k = " << k;
+    }
+    rec.q.clear();
+    ASSERT_EQ(pointer(r, ZSR_PTR_DOWN, bx, by), ZSR_OK);
+    ASSERT_EQ(pointer(r, ZSR_PTR_UP, bx, by), ZSR_OK);
+    EXPECT_TRUE(rec.q.empty()) << "requests leave only after a frame";
+    frame();
+    int tunes = 0;
+    for (const zsr_request& q : rec.q) {
+        if (q.kind != ZSR_REQ_TUNE) continue;
+        ++tunes;
+        EXPECT_STREQ(q.vfo, "Radio");
+        EXPECT_EQ(q.a, 99.3e6);
+    }
+    EXPECT_EQ(tunes, 1);
+    // Leaving the corridor hides the card.
+    ASSERT_EQ(pointer(r, ZSR_PTR_MOVE, 600.0f, static_cast<float>(kH) - 10.0f), ZSR_OK);
+    frame();
+    EXPECT_EQ(impl->placedRects().hoverCard.w, 0.0f);
+    zsr_destroy(r);
+}

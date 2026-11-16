@@ -310,6 +310,38 @@ zsr_status zsr_pointer(zsr_renderer* r, const zsr_pointer_event* e) {
     });
 }
 
+zsr_status zsr_manipulation(zsr_renderer* r, float scale, float translate_x_px, float center_x_px,
+                            float center_y_px) {
+    return call("zsr_manipulation", r, [&](zsr::gpu::Renderer& x, std::string& err) {
+        if (!std::isfinite(scale) || !std::isfinite(translate_x_px) || !std::isfinite(center_x_px) ||
+            !std::isfinite(center_y_px)) {
+            err = "zsr_manipulation: scale, translate_x_px, center_x_px and center_y_px must be finite";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        if (!(scale > 0.0f)) {
+            err = "zsr_manipulation: scale must be > 0";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        x.manipulation(scale, translate_x_px, center_x_px, center_y_px);
+        return ZSR_OK;
+    });
+}
+
+zsr_status zsr_key(zsr_renderer* r, int32_t virtual_key, int32_t down, uint32_t modifiers) {
+    return call("zsr_key", r, [&](zsr::gpu::Renderer& x, std::string& err) {
+        if (virtual_key < 1 || virtual_key > 254) {
+            err = "zsr_key: virtual_key must be a Windows virtual-key code in [1, 254]";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        if (modifiers & ~(ZSR_MOD_SHIFT | ZSR_MOD_CTRL | ZSR_MOD_ALT)) {
+            err = "zsr_key: unknown modifier bits";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        x.key(virtual_key, down != 0, modifiers);
+        return ZSR_OK;
+    });
+}
+
 zsr_status zsr_get_cursor_readout(zsr_renderer* r, zsr_cursor_readout* out) {
     return call("zsr_get_cursor_readout", r, [&](zsr::gpu::Renderer& x, std::string& e) {
         if (!out || out->struct_size < sizeof(zsr_cursor_readout)) {

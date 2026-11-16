@@ -17,6 +17,7 @@
 
 #include "core/auto_levels.h"
 #include "core/host_data.h"
+#include "core/interaction.h"
 #include "core/layout.h"
 #include "core/ring_reader.h"
 #include "core/view.h"
@@ -79,9 +80,12 @@ public:
     zsr_status setVfoLabel(const char* vfo, const char* label, std::string& err);
     zsr_status setBookmarksJson(const char* json, std::string& err);
     zsr_status setBandPlanJson(const char* json, std::string& err);
-    // Input and the cursor readout (Task 11). `e` is validated by render_abi.cpp; queued (bounded, oldest dropped) and
-    // consumed at the start of the next frame. This task uses MOVE (cursor position) and LEAVE (no cursor).
+    // Input and the cursor readout (Task 11). `e` is validated by render_abi.cpp; queued (bounded, oldest MOVE dropped) and
+    // consumed at the start of the next frame by Interaction (Task 12); MOVE/LEAVE also drive the readout cursor.
     void pointer(const zsr_pointer_event& e);
+    // Task 12: validated by render_abi.cpp; queued with the pointer events (consecutive manipulations are merged).
+    void manipulation(float scale, float dx, float cx, float cy);
+    void key(int32_t vk, bool down, uint32_t mods);
     // The readout of the last rendered frame (v1 fields only; struct_size is left alone).
     void cursorReadout(zsr_cursor_readout& out) const;
 
@@ -135,6 +139,8 @@ private:
         RenderOptions opts;
         View view{0, 0};
         bool viewSet = false;
+        uint64_t viewSeq = 0;      // incremented by every zsr_set_view (Task 12 hands it to Interaction once)
+        bool viewAnimate = false;  // of the last zsr_set_view
         double centerHz = 0;
         bool centerSet = false, centerLocked = false;
         double sampleRate = 0;
@@ -178,8 +184,11 @@ private:
     static int intervalFor(int32_t maxFps, double refreshHz);
     // The overlay geometry of this iteration (VFOs, band strip, bookmarks, time ticks) into compositeIn_.
     void buildCompositeInputs(const View& view, double centerHz, int64_t nowNs);
-    // Task 11: pointer events queued since the last frame -> the cursor state.
-    void consumePointerEvents();
+    // Task 11/12: the input queued since the last frame -> the cursor state and Interaction (host view, VFO and split
+    // changes first, then the events, then tick()); requests go to outbox_ and displayed VFOs into cur_.vfos.
+    bool runInteraction(int64_t nowNs);  // true when anything was consumed or moves
+    // The InputContext for Interaction from cur_, the host VFO list and the latest placed rects.
+    InputContext inputContext() const;
     // The cursor readout of this frame (region, Hz, dB, age) from the no-wait readbacks of what is drawn: the spectrum
     // column and the waterfall texels the shader combines. Published to readout_.
     void updateReadout(const View& view, double centerHz, int64_t nowNs);
@@ -272,7 +281,24 @@ private:
     std::array<float, 4> spDone_{};
     bool spHave_ = false;
     bool readoutNeedsFrame_ = false;  // a readout readback is in flight: render once more to collect it
-    std::deque<zsr_pointer_event> pointerEvents_;  // taken from pointerQueue_ at the start of the iteration
+    // Input queued by zsr_pointer / zsr_manipulation / zsr_key (Task 12).
+    struct InputEvent {
+        enum class Kind : uint8_t { Pointer, Manipulation, Key } kind = Kind::Pointer;
+        zsr_pointer_event p{};
+        float scale = 1, dx = 0, cx = 0, cy = 0;
+        int32_t vk = 0;
+        bool down = false;
+        uint32_t mods = 0;
+    };
+    void pushInput(const InputEvent& e);  // under stateMutex_: bounded, drops the oldest MOVE first
+    std::deque<InputEvent> inputEvents_;  // taken from inputQueue_ at the start of the iteration
+    Interaction interaction_;
+    uint64_t appliedViewSeq_ = 0;
+    std::shared_ptr<const std::vector<VfoInfo>> hostVfos_;  // the host list Interaction last saw
+    bool hostVfosSeen_ = false;
+    std::vector<Request> requests_;  // reused every iteration
+    double doubleClickSec_ = 0.5;    // GetDoubleClickTime
+    double doubleClickPx_ = 4;       // SM_CXDOUBLECLK (scaled by the dpi scale per frame)
     int64_t timeBaseQpcNs_ = 0;   // QPC ns ...
     uint64_t timeBaseFt_ = 0;     // ... and the system time (FILETIME, 100 ns) at creation
     std::vector<uint8_t> lastFrame_;  // offscreen readback of the last frame
@@ -287,7 +313,7 @@ private:
     // Test seams (fix round 1).
     std::atomic<HRESULT> failResize_{S_OK}, failPresent_{S_OK}, failReadback_{S_OK}, failTextDraw_{S_OK};
     std::vector<zsr_request> postedRequests_;  // under stateMutex_
-    std::deque<zsr_pointer_event> pointerQueue_;  // under stateMutex_, bounded (kMaxQueuedPointerEvents)
+    std::deque<InputEvent> inputQueue_;  // under stateMutex_, bounded (kMaxQueuedPointerEvents)
     zsr_cursor_readout readout_{};                // under stateMutex_
     PlacedRects placed_;                          // under stateMutex_
     std::atomic<uint32_t> stopTimeoutMs_{kThreadStopTimeoutMs};

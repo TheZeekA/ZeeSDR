@@ -176,7 +176,8 @@ ZSR_API zsr_status zsr_set_center_frequency(zsr_renderer* r, double hz, int32_t 
 /* The effective sample rate (= the band span), finite and > 0. */
 ZSR_API zsr_status zsr_set_sample_rate(zsr_renderer* r, double effective_hz);
 /* As zse_set_view: offset of the window centre from the centre frequency, and the span. Both finite and span > 0
- * (ZSR_ERR_INVALID_ARG otherwise); the renderer clamps to the band. animate != 0 springs to the new view. */
+ * (ZSR_ERR_INVALID_ARG otherwise); the renderer clamps to the band. animate != 0 springs to the new view (~180 ms),
+ * 0 jumps. Never answered with a VIEW request; see "Input" below for the echo rule. */
 ZSR_API zsr_status zsr_set_view(zsr_renderer* r, double offset_hz, double span_hz, int32_t animate);
 
 /* ---- Host data: VFOs, bookmarks and the band plan ---------------------------------------------------------------
@@ -273,11 +274,45 @@ typedef struct zsr_pointer_event {
     float wheel_delta;    /* WHEEL_DELTA units: 120 = one notch, positive = away from the user; finite */
     int64_t time_us;      /* host clock, monotonic */
 } zsr_pointer_event;
-/* Validates the event (ZSR_ERR_INVALID_ARG for a short struct_size, an unknown kind, device, button or modifier bit,
- * or a non-finite x, y or wheel_delta) and queues it for the next frame. The queue is bounded: when it is full the
- * oldest events are dropped. MOVE sets the cursor position and LEAVE clears it (the crosshair and the readout);
- * interaction arrives with Task 12. */
+/* Input: zsr_pointer, zsr_manipulation and zsr_key only validate and queue; the render thread consumes the queue at
+ * the start of the next frame, computes the interaction locally (view, VFO drag previews, splitter, hover card) and
+ * reports the outcome as requests through the callback after the frame:
+ *   - Wheel zooms x0.8 per notch around the cursor (animated; the frequency under the cursor stays put); Shift+wheel
+ *     (away = lower frequencies) and HWHEEL (right = higher) pan 10 % of the span per notch.
+ *   - A left drag in empty spectrum or waterfall pans, with inertia on release; touch pans the same way. A drag must
+ *     move 4 DIP. A drag on a VFO body sends VFO_OFFSET, on a VFO edge VFO_BANDWIDTH (a = bandwidth, b = offset),
+ *     each at most once per frame plus the final value on UP; the VFO is previewed locally meanwhile. CANCEL ends a
+ *     drag without inertia and without a final request (the view returns to the last one the host knows).
+ *   - A double-click in the spectrum or waterfall (GetDoubleClickTime, SM_CXDOUBLECLK) sends TUNE for the selected
+ *     VFO ("" without one) at the frequency under the cursor. A click on a bookmark chip sends TUNE with the
+ *     bookmark's frequency; the band card's "Tune here" sends TUNE with the band's centre. The card stays up while the
+ *     cursor moves from the band strip to it.
+ *   - Dragging the splitter changes the split locally and sends SPLIT on UP (clamped to [0.1, 0.8]); the local value
+ *     holds until the host's split (zsr_set_display) changes.
+ *   - CURSOR is sent only on a change (SIZE_WE over VFO edges, GRAB while dragging, SIZE_NS over the splitter, HAND
+ *     over chips and the card's button, CROSS elsewhere), and again after LEAVE.
+ *   - VIEW is sent at most once per frame while the view moves locally, and always with the final view when the
+ *     motion settles. A zsr_set_view never causes a VIEW request; a zsr_set_view equal to a VIEW request sent in the
+ *     last second is taken as the engine's echo and ignored, so it cannot pull a running animation back.
+ *   - A VFO whose name was truncated (> 127 bytes) is drawn and hit-tested for the cursor, but sends no request; a
+ *     double-click elsewhere sends nothing either when that VFO is the selected one.
+ * The queue holds 1024 events: when it is full the oldest MOVE (else the oldest event) is dropped, so a flood of MOVEs
+ * never loses a DOWN or an UP; consecutive zsr_manipulation calls between two frames are merged. time_us must be
+ * monotonic (double-click and inertia timing).
+ *
+ * zsr_pointer: ZSR_ERR_INVALID_ARG for a short struct_size, an unknown kind, device, button or modifier bit, or a
+ * non-finite x, y or wheel_delta. MOVE also sets the cursor position and LEAVE clears it (the crosshair, the readout
+ * and the hover card). Only button 0 (left) interacts. */
 ZSR_API zsr_status zsr_pointer(zsr_renderer* r, const zsr_pointer_event* e);
+/* A pinch / two-finger pan delta since the previous call (precision touchpad, touch manipulation): zoom by `scale`
+ * (> 1 spreads the fingers = zoom in) around (center_x_px, center_y_px), and move the content by translate_x_px.
+ * All finite and scale > 0, otherwise ZSR_ERR_INVALID_ARG. */
+ZSR_API zsr_status zsr_manipulation(zsr_renderer* r, float scale, float translate_x_px, float center_x_px,
+                                    float center_y_px);
+/* A key event while the host's panel has focus: virtual_key is a Windows VK code in [1, 254] and modifiers are
+ * ZSR_MOD_* (ZSR_ERR_INVALID_ARG otherwise). On key-down: VK_LEFT / VK_RIGHT pan 10 %, VK_ADD / VK_OEM_PLUS zoom
+ * x0.8 and VK_SUBTRACT / VK_OEM_MINUS x1.25 around the view centre. Other keys are ignored. */
+ZSR_API zsr_status zsr_key(zsr_renderer* r, int32_t virtual_key, int32_t down, uint32_t modifiers);
 
 typedef struct zsr_cursor_readout {
     uint32_t struct_size;

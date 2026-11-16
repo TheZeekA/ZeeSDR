@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The interaction state machine (Task 12, P14, P15): pointer, manipulation and key input -> the local view, VFO drag
+// previews, the splitter, the band hover card and the host requests. Pure C++ (no D3D, no Win32 calls); it lives on the
+// rendering thread only, so it needs no lock. Coordinates are target (physical) pixels; times are seconds.
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <limits>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "core/host_data.h"
+#include "core/layout.h"
+#include "core/motion.h"
+#include "core/passband.h"
+#include "core/view.h"
+#include "zeesdr_render.h"
+
+namespace zsr {
+
+struct Request {
+    int kind;  // zsr_request_kind
+    std::string vfo;
+    double a = 0, b = 0;
+};
+
+// What Interaction needs of the frame being built. The pointers may be null (no VFOs / bookmarks / band strip).
+// layout is computed with Interaction::split(). bookmarks/bands are given only while their feature is on.
+struct InputContext {
+    double centerHz = 0, bandSpanHz = 0;
+    uint32_t bins = 0;
+    Layout layout{};
+    float dpiScale = 1.0f;
+    const std::vector<VfoInfo>* vfos = nullptr;
+    const std::vector<Bookmark>* bookmarks = nullptr;
+    const std::vector<BandSegment>* bands = nullptr;
+    PlacedRects placed{};      // what the text layer placed in the last frame
+    double doubleClickSec = 0.5;
+    double doubleClickPx = 4;  // SM_CXDOUBLECLK * scale: the click must stay within +-doubleClickPx/2
+    float split = 0.3f;        // the host's split (zsr_set_display)
+};
+
+class Interaction {
+public:
+    // Events. Requests are appended to `out`; the renderer delivers them after the frame (P12).
+    void pointer(const zsr_pointer_event&, const InputContext&, std::vector<Request>& out);
+    // A pinch / two-finger pan delta since the previous call: zoom by `scale` around (cx, cy), then translate by dx.
+    void manipulation(float scale, float dx, float cx, float cy, const InputContext&, std::vector<Request>& out);
+    void key(int vk, bool down, uint32_t mods, const InputContext&, std::vector<Request>& out);
+
+    // The host's view (zsr_set_view). Never echoes a VIEW request. A host view equal to one of the VIEW requests sent in
+    // the last second is the engine echoing it back late and is ignored (it would pull an animation back).
+    void setHostView(View v, bool animate);
+    // The host's VFO list: displayed offsets spring to new values (tune transitions, P14). A drag preview wins over it.
+    void setHostVfos(const std::vector<VfoInfo>&);
+    // Animations, inertia and the coalesced drag requests. At most one VIEW request per tick, and always one with the
+    // final view when local motion settles. Returns view().
+    View tick(double nowSec, const InputContext&, std::vector<Request>& out);
+
+    // The displayed view, clamped to the context's band ({0, band} until a view exists; {0, 0} without a band).
+    View view() const;
+    // True while something moves on its own (animation, inertia, VFO spring): the renderer keeps drawing.
+    bool animating() const;
+    // The displayed offset of a VFO: the drag preview, else its spring; NaN for an unknown name.
+    double displayedVfoOffset(const std::string& name) const;
+    // `host` with the displayed offsets and bandwidths (drag previews, tune transitions) applied.
+    std::vector<VfoInfo> displayedVfos(const std::vector<VfoInfo>& host) const;
+    // True when displayedVfos() can differ from the host list.
+    bool overridesVfos() const;
+    // The split to lay out with: the splitter drag's value while dragging (and after UP until the host's split changes),
+    // else the host's.
+    float split() const;
+    void setHostSplit(float hostSplit);
+
+    struct Hover {
+        int region = 0;  // 0 none, 1 a band of the band strip (its hover card is shown)
+        float x = 0, y = 0;  // where the card is anchored (the cursor's last position over the band)
+        int bandIndex = -1;  // into InputContext::bands
+        bool overTuneButton = false;
+    };
+    Hover hover() const { return hover_; }
+
+private:
+    enum class Press { None, Pan, VfoBody, VfoEdge, Splitter, Button, Chip, Inert };
+    struct PressState {
+        Press kind = Press::None;
+        uint32_t pointerId = 0;
+        float downX = 0, downY = 0;
+        bool dragging = false;
+        View startView{0, 0};
+        std::string vfo;
+        VfoGeom startGeom{};
+        Edge edge = Edge::High;
+        double hzPerPx = 0;
+        int chip = -1;
+    };
+    struct VfoAnim {
+        Spring spring;
+    };
+    struct SentView {
+        View v;
+        double t;
+    };
+
+    void syncContext(const InputContext&);
+    View currentView() const;  // clamped to the last context's band
+    void ensureView();         // the animator holds a view (full band until one exists)
+    double widthPx() const { return layout_.freqAxis.w; }
+    void zoomBy(double factor, double anchorPx);
+    void panBySteps(double steps);  // +1 = 10 % of the span towards higher frequencies, animated
+    void localMotion() { localMotion_ = true; }
+    void updateHover(float x, float y, const InputContext&);
+    void updateCursor(const InputContext&, std::vector<Request>& out);
+    int desiredCursor(const InputContext&) const;
+    // The VFO under (x, y) in the spectrum or the waterfall (displayed geometry); -1 for none.
+    int hitVfo(float x, float y, const InputContext&, VfoHit& hit) const;
+    const VfoInfo* selectedVfo(const InputContext&) const;
+    // TUNE for the selected VFO (or "" without one); nothing when its name is truncated (R27).
+    void tune(double absHz, const InputContext&, std::vector<Request>& out);
+    void pressDown(float x, float y, double t, uint32_t pointerId, const InputContext&, std::vector<Request>& out);
+    void dragTo(float x, float y);  // applies a drag (past the threshold) at the pointer position
+    void endPress(bool cancelled, float x, float y, double t, const InputContext&, std::vector<Request>& out);
+    // VFO_OFFSET / VFO_BANDWIDTH for the preview when it differs from the last value sent.
+    void emitVfoPreview(Press kind, std::vector<Request>& out);
+
+    // Context of the last call.
+    Layout layout_{};
+    double band_ = 0, minSpan_ = 0;
+    float dpiScale_ = 1.0f;
+    float hostSplit_ = 0.3f;
+
+    ViewAnimator anim_;
+    bool haveView_ = false;
+    Inertia inertia_;
+    bool localMotion_ = false;
+    View hostKnown_{0, 0};  // the last view the host was told about or told us
+    bool haveHostKnown_ = false;
+    std::deque<SentView> sent_;  // VIEW requests of the last second (echo filter)
+    double now_ = 0;             // the last tick's time
+    bool haveTick_ = false;
+
+    PressState press_;
+    // Double-click: the last click's down position and time (event clock), valid while lastClickValid_.
+    bool lastClickValid_ = false;
+    float lastClickX_ = 0, lastClickY_ = 0;
+    double lastClickT_ = 0;
+
+    std::map<std::string, VfoAnim> vfoAnims_;
+    // Drag preview (and after UP until the host's next VFO list): offset and bandwidth of one VFO.
+    bool previewOn_ = false;
+    std::string previewVfo_;
+    double previewOffset_ = 0, previewBw_ = 0;
+    // Coalesced drag requests: the last value sent, so a tick sends only a change.
+    bool vfoSentValid_ = false;
+    double vfoSentA_ = 0, vfoSentB_ = 0;
+
+    bool splitOverride_ = false;
+    float splitValue_ = 0.3f, splitHostAtUp_ = 0.3f;
+
+    Hover hover_;
+    bool cursorIn_ = false;
+    float cursorX_ = 0, cursorY_ = 0;
+    int lastCursor_ = -1;  // the last CURSOR sent; -1 = none (re-sent after LEAVE)
+};
+
+}  // namespace zsr

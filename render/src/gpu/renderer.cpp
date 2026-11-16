@@ -50,6 +50,9 @@ zsr_status Renderer::create(const zsr_create_desc& desc, std::unique_ptr<Rendere
     r->pending_.h = desc.height_px;
     r->pending_.scale = desc.dpi_scale;
     r->readout_.struct_size = sizeof r->readout_;
+    // Double-click (P14): the system time and rectangle (SM_CXDOUBLECLK, scaled by the dpi scale per frame).
+    r->doubleClickSec_ = static_cast<double>(GetDoubleClickTime()) / 1000.0;
+    if (const int px = GetSystemMetrics(SM_CXDOUBLECLK); px > 0) r->doubleClickPx_ = px;
     r->readout_.db = std::numeric_limits<float>::quiet_NaN();
     // Time labels: QPC ns (the ring timestamps) mapped to the system time once, at creation.
     {
@@ -281,9 +284,9 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         rseq = resizeSeq_;
         for (const zsr_request& q : postedRequests_) outbox_.push_back(q);
         postedRequests_.clear();
-        pointerEvents_.swap(pointerQueue_);
+        inputEvents_.swap(inputQueue_);
     }
-    consumePointerEvents();
+    if (runInteraction(nowNs)) dirty = true;
     if (simLoss) {
         markLost();
         return Step::Lost;
@@ -311,7 +314,7 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     }
     const bool bandStrip = (cur_.display.features & ZSR_FEAT_BAND_STRIP) != 0;
     // P6: one history row per physical pixel row of the waterfall, at least 2048.
-    layout_ = computeLayout(clampTargetDim(cur_.w), clampTargetDim(cur_.h), cur_.scale, cur_.display.split, bandStrip);
+    layout_ = computeLayout(clampTargetDim(cur_.w), clampTargetDim(cur_.h), cur_.scale, interaction_.split(), bandStrip);
     historyRowsWanted_ = historyRowsFor(layout_.waterfall.h);
     const bool persistence = (cur_.display.features & ZSR_FEAT_PERSISTENCE) != 0;
     if (persistence && !persistenceOn_) spectrum_.resetPersistence();
@@ -421,7 +424,8 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     {
         std::lock_guard<std::mutex> g(stateMutex_);
         presentedResizeSeq_ = appliedResizeSeq_;
-        if (scrolling || readoutNeedsFrame_) pendingDirty_ = true;  // readout: the texel readback lands next frame
+        // Readout: the texel readback lands next frame. Interaction: animations, inertia and VFO springs.
+        if (scrolling || readoutNeedsFrame_ || interaction_.animating()) pendingDirty_ = true;
     }
     presentedCv_.notify_all();
     // An occluded present doesn't signal a frame; don't wait on the waitable after it.
@@ -644,7 +648,9 @@ double Renderer::bandSpanHz() const { return cur_.sampleRateSet ? cur_.sampleRat
 View Renderer::displayView() const {
     const double band = bandSpanHz();
     if (!(band > 0)) return View{0, 0};
-    const View v = cur_.viewSet ? cur_.view : View{0, band};
+    // Task 12: the view Interaction animates (host views, wheel, drags, inertia), clamped to the current band.
+    View v = interaction_.view();
+    if (!(v.spanHz > 0)) v = View{0, band};
     return clampView(v, band, minSpanHz(band, history_.bins()));
 }
 
@@ -832,7 +838,6 @@ zsr_status Renderer::setSampleRate(double hz, std::string& err) {
 }
 
 zsr_status Renderer::setView(double offsetHz, double spanHz, bool animate, std::string& err) {
-    static_cast<void>(animate);  // Task 12 springs to the new view
     if (!std::isfinite(offsetHz) || !std::isfinite(spanHz) || spanHz <= 0) {
         err = "zsr_set_view: offset and span must be finite and span > 0";
         return ZSR_ERR_INVALID_ARG;
@@ -840,6 +845,8 @@ zsr_status Renderer::setView(double offsetHz, double spanHz, bool animate, std::
     std::lock_guard<std::mutex> g(stateMutex_);
     pending_.view = View{offsetHz, spanHz};
     pending_.viewSet = true;
+    pending_.viewAnimate = animate;
+    ++pending_.viewSeq;
     markDirty();
     return ZSR_OK;
 }
@@ -1209,25 +1216,134 @@ void Renderer::debugSetRefreshHz(double hz) { refreshOverrideHz_ = hz; }
 
 namespace zsr::gpu {
 
-void Renderer::pointer(const zsr_pointer_event& e) {
-    std::lock_guard<std::mutex> g(stateMutex_);
-    if (pointerQueue_.size() >= kMaxQueuedPointerEvents) pointerQueue_.pop_front();  // keep the newest
-    pointerQueue_.push_back(e);
+void Renderer::pushInput(const InputEvent& e) {
+    if (inputQueue_.size() >= kMaxQueuedPointerEvents) {
+        // Full (a flood between two frames): drop the oldest MOVE, which only the newest positions need; never a DOWN
+        // or an UP while a MOVE can go instead.
+        auto it = std::find_if(inputQueue_.begin(), inputQueue_.end(), [](const InputEvent& q) {
+            return q.kind == InputEvent::Kind::Pointer && q.p.kind == ZSR_PTR_MOVE;
+        });
+        if (it != inputQueue_.end())
+            inputQueue_.erase(it);
+        else
+            inputQueue_.pop_front();
+    }
+    inputQueue_.push_back(e);
     markDirty();
 }
 
-void Renderer::consumePointerEvents() {
-    // Only the cursor position here; Task 12's Interaction consumes the rest.
-    for (const zsr_pointer_event& e : pointerEvents_) {
-        if (e.kind == ZSR_PTR_MOVE) {
-            cursorIn_ = true;
-            cursorX_ = e.x;
-            cursorY_ = e.y;
-        } else if (e.kind == ZSR_PTR_LEAVE) {
-            cursorIn_ = false;
-        }
+void Renderer::pointer(const zsr_pointer_event& e) {
+    InputEvent q;
+    q.kind = InputEvent::Kind::Pointer;
+    q.p = e;
+    std::lock_guard<std::mutex> g(stateMutex_);
+    pushInput(q);
+}
+
+void Renderer::manipulation(float scale, float dx, float cx, float cy) {
+    std::lock_guard<std::mutex> g(stateMutex_);
+    if (!inputQueue_.empty() && inputQueue_.back().kind == InputEvent::Kind::Manipulation) {
+        // Consecutive deltas between two frames merge into one (bounded, so the merge stays finite).
+        InputEvent& m = inputQueue_.back();
+        m.scale = std::clamp(m.scale * scale, 1e-6f, 1e6f);
+        m.dx = std::clamp(m.dx + dx, -1e7f, 1e7f);
+        m.cx = cx;
+        m.cy = cy;
+        markDirty();
+        return;
     }
-    pointerEvents_.clear();
+    InputEvent q;
+    q.kind = InputEvent::Kind::Manipulation;
+    q.scale = scale;
+    q.dx = dx;
+    q.cx = cx;
+    q.cy = cy;
+    pushInput(q);
+}
+
+void Renderer::key(int32_t vk, bool down, uint32_t mods) {
+    InputEvent q;
+    q.kind = InputEvent::Kind::Key;
+    q.vk = vk;
+    q.down = down;
+    q.mods = mods;
+    std::lock_guard<std::mutex> g(stateMutex_);
+    pushInput(q);
+}
+
+InputContext Renderer::inputContext() const {
+    InputContext c;
+    c.centerHz = displayCenterHz();
+    c.bandSpanHz = bandSpanHz();
+    c.bins = history_.bins();
+    const bool bandStrip = (cur_.display.features & ZSR_FEAT_BAND_STRIP) != 0;
+    c.layout = computeLayout(clampTargetDim(cur_.w), clampTargetDim(cur_.h), cur_.scale, interaction_.split(), bandStrip);
+    c.dpiScale = cur_.scale;
+    c.vfos = hostVfos_ ? hostVfos_.get() : nullptr;  // the host's list: requests carry the host's names
+    c.bookmarks = (cur_.display.features & ZSR_FEAT_BOOKMARKS) != 0 && cur_.bookmarks ? cur_.bookmarks.get() : nullptr;
+    c.bands = bandStrip && cur_.bands ? cur_.bands.get() : nullptr;
+    c.placed = placed_;  // written only by this thread (drawTextLayer); others read it under the lock
+    c.doubleClickSec = doubleClickSec_;
+    c.doubleClickPx = doubleClickPx_ * cur_.scale;
+    c.split = cur_.display.split;
+    return c;
+}
+
+bool Renderer::runInteraction(int64_t nowNs) {
+    // Host changes first: zsr_set_view (once per call), a new VFO list (tune transitions), the split.
+    if (cur_.viewSeq != appliedViewSeq_) {
+        appliedViewSeq_ = cur_.viewSeq;
+        interaction_.setHostView(cur_.view, cur_.viewAnimate);
+    }
+    if (!hostVfosSeen_ || cur_.vfos != hostVfos_) {
+        hostVfosSeen_ = true;
+        hostVfos_ = cur_.vfos;
+        interaction_.setHostVfos(hostVfos_ ? *hostVfos_ : std::vector<VfoInfo>{});
+    }
+    interaction_.setHostSplit(cur_.display.split);
+    const bool hadInput = !inputEvents_.empty();
+    requests_.clear();
+    InputContext c = inputContext();
+    for (const InputEvent& e : inputEvents_) {
+        switch (e.kind) {
+            case InputEvent::Kind::Pointer:
+                // The cursor position for the crosshair and the readout (Task 11).
+                if (e.p.kind == ZSR_PTR_MOVE || e.p.kind == ZSR_PTR_DOWN || e.p.kind == ZSR_PTR_UP) {
+                    cursorIn_ = true;
+                    cursorX_ = e.p.x;
+                    cursorY_ = e.p.y;
+                } else if (e.p.kind == ZSR_PTR_LEAVE) {
+                    cursorIn_ = false;
+                }
+                interaction_.pointer(e.p, c, requests_);
+                break;
+            case InputEvent::Kind::Manipulation:
+                interaction_.manipulation(e.scale, e.dx, e.cx, e.cy, c, requests_);
+                break;
+            case InputEvent::Kind::Key: interaction_.key(e.vk, e.down, e.mods, c, requests_); break;
+        }
+        // A splitter drag changes the layout the next event is hit-tested against.
+        c.layout = computeLayout(clampTargetDim(cur_.w), clampTargetDim(cur_.h), cur_.scale, interaction_.split(),
+                                 (cur_.display.features & ZSR_FEAT_BAND_STRIP) != 0);
+    }
+    inputEvents_.clear();
+    interaction_.tick(static_cast<double>(nowNs) * 1e-9, c, requests_);
+    // Requests leave through the outbox after the frame, on this thread, with no lock held (P12).
+    for (const Request& rq : requests_) {
+        zsr_request q{};
+        q.struct_size = sizeof q;
+        q.kind = rq.kind;
+        q.a = rq.a;
+        q.b = rq.b;
+        const size_t n = std::min(rq.vfo.size(), sizeof q.vfo - 1);  // names are <= 127 bytes (R27)
+        std::memcpy(q.vfo, rq.vfo.data(), n);
+        q.vfo[n] = '\0';
+        outbox_.push_back(q);
+    }
+    // VFOs are drawn where Interaction shows them (drag previews, tune transitions).
+    if (hostVfos_ && interaction_.overridesVfos())
+        cur_.vfos = std::make_shared<const std::vector<VfoInfo>>(interaction_.displayedVfos(*hostVfos_));
+    return hadInput || !requests_.empty() || interaction_.animating();
 }
 
 void Renderer::cursorReadout(zsr_cursor_readout& out) const {
@@ -1438,20 +1554,23 @@ void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, flo
     }
     // Band names (drawn only where they fit) and the hover card of the band under the cursor.
     if ((feat & ZSR_FEAT_BAND_STRIP) != 0 && cur_.bands && haveView && lay.bandStrip.h >= 1.0f) {
-        const BandSegment* hovered = nullptr;
-        const bool overStrip = cursorIn_ && lay.bandStrip.contains(cursorX_, cursorY_);
         for (const BandSegment& seg : *cur_.bands) {
             if (seg.endHz <= low || seg.startHz >= low + view.spanHz) continue;
             const float x0 = std::max(xOf(seg.startHz), lay.freqAxis.x);
             const float x1 = std::min(xOf(seg.endHz), lay.freqAxis.right());
             if (!(x1 > x0)) continue;
             f.bandLabels.emplace_back(Rect{x0, lay.bandStrip.y, x1 - x0, lay.bandStrip.h}, seg.name);
-            if (overStrip && cursorX_ >= x0 && cursorX_ < x1) hovered = &seg;  // the last (topmost) one wins
         }
-        if (hovered) {
+        // Task 12: Interaction decides which band is hovered (the last, topmost segment under the cursor) and keeps
+        // the card up while the cursor travels from the strip to its "Tune here" button; the card stays anchored where
+        // the cursor last was over the band.
+        const Interaction::Hover hv = interaction_.hover();
+        if (hv.region == 1 && hv.bandIndex >= 0 && static_cast<size_t>(hv.bandIndex) < cur_.bands->size()) {
+            const BandSegment& seg = (*cur_.bands)[static_cast<size_t>(hv.bandIndex)];
             f.hoverCard = true;
-            f.cardTitle = hovered->name;
-            f.cardHint = hovered->hint;
+            f.cardTitle = seg.name;
+            f.cardHint = seg.hint;
+            f.cardX = hv.x;
         }
     }
     // Crosshair and readout card (the readout itself doesn't depend on the feature).

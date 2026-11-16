@@ -4,14 +4,15 @@
 find_package(GTest CONFIG REQUIRED)
 
 # The C ABI through zeesdr_render.dll only. abi_c_compile.c checks that zeesdr_render.h compiles as C11.
-add_executable(zsr_abi_tests test_abi_basics.cpp test_abi_lifecycle.cpp test_abi_display.cpp test_abi_hostdata.cpp abi_c_compile.c)
+add_executable(zsr_abi_tests test_abi_basics.cpp test_abi_lifecycle.cpp test_abi_display.cpp test_abi_hostdata.cpp test_abi_input.cpp
+    abi_c_compile.c)
 set_target_properties(zsr_abi_tests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_include_directories(zsr_abi_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(zsr_abi_tests PRIVATE zeesdr_render zsr_compile_options dwmapi user32 GTest::gtest GTest::gtest_main)
 zsr_add_gtest(zsr_abi_tests)
 
 # Pure-C++ core (no D3D, no GPU) and the embedded shader bytecode.
-add_executable(zsr_unit_tests test_shaders.cpp test_view.cpp test_motion.cpp test_layout.cpp test_passband.cpp test_format.cpp test_palette.cpp test_auto_levels.cpp test_ring_reader.cpp test_host_data.cpp)
+add_executable(zsr_unit_tests test_shaders.cpp test_view.cpp test_motion.cpp test_layout.cpp test_passband.cpp test_format.cpp test_palette.cpp test_auto_levels.cpp test_ring_reader.cpp test_host_data.cpp test_interaction.cpp)
 target_link_libraries(zsr_unit_tests PRIVATE zsr_core zsr_shaders zsr_compile_options GTest::gtest GTest::gtest_main)
 zsr_add_gtest(zsr_unit_tests LABELS unit)
 
