@@ -70,3 +70,18 @@ TEST(View, WheelFactor) {
     EXPECT_NEAR(wheelZoomFactor(-240.0), 1.5625, 1e-12);
     EXPECT_NEAR(wheelZoomFactor(120.0), 0.8, 1e-12);
 }
+
+TEST(View, ZoomOutClampsOffsetAtBandEdge) {
+    // Cursor at the left edge, zoom out x3: unclamped offset would be 1.1e6; the band allows (2.048e6 - 0.6e6) / 2.
+    const View z = zoomAround({0.9e6, 0.2e6}, 0.0, kW, 3.0, kBand, kMin);
+    EXPECT_NEAR(z.spanHz, 0.6e6, 1e-6);
+    EXPECT_NEAR(z.offsetHz, 0.724e6, 1e-6);
+}
+
+TEST(View, NonFiniteOffsetGivesFullBand) {
+    for (double bad : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        const View v = clampView({bad, 1e6}, kBand, kMin);
+        EXPECT_EQ(v.offsetHz, 0.0);
+        EXPECT_EQ(v.spanHz, kBand);
+    }
+}

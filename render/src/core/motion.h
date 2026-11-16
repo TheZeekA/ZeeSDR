@@ -30,6 +30,8 @@ private:
 
 class ViewAnimator {
 public:
+    // reset/setTarget ignore a view whose span is non-finite or <= 0 (the animator keeps its state); a non-finite
+    // offset in setTarget keeps the current offset. Callers clamp with clampView first.
     void reset(View v);
     // Without an anchor: independent springs on offsetHz and log(spanHz). With anchorFraction a in [0,1] (R33):
     // only log(span) springs and the frequency at screen fraction a stays put:

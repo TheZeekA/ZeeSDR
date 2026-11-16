@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 #include "core/clock.h"
 #include "core/motion.h"
@@ -57,6 +58,107 @@ TEST(Spring, RetargetIsContinuous) {
     EXPECT_EQ(s.value(), before);
     const double after = s.step(1e-6);
     EXPECT_NEAR(after, before, 1e-3);  // value and velocity carry over: no jump
+}
+
+namespace {
+// Independent closed form of the critically damped spring: x(t) = T + (d + (v + w d) t) e^{-w t}.
+struct Analytic {
+    double x, v;
+};
+Analytic analyticStep(double x0, double v0, double target, double dt, double w = 34.0) {
+    const double d = x0 - target;
+    const double c2 = v0 + w * d;
+    const double e = std::exp(-w * dt);
+    return {target + (d + c2 * dt) * e, (c2 - w * (d + c2 * dt)) * e};
+}
+}  // namespace
+
+TEST(Spring, OmegaIs34) {
+    Spring s;
+    s.reset(0.0);
+    s.setTarget(1.0);
+    EXPECT_NEAR(s.step(0.1), 1.0 - (1.0 + 3.4) * std::exp(-3.4), 1e-9);
+    EXPECT_NEAR(s.value(), 0.853, 0.002);
+}
+
+TEST(Spring, RetargetCarriesVelocity) {
+    Spring s;
+    s.reset(0.0);
+    s.setTarget(1.0);
+    for (int i = 0; i < 50; ++i) { s.step(0.001); }
+    const Analytic mid = analyticStep(0.0, 0.0, 1.0, 0.05);
+    ASSERT_NEAR(s.value(), mid.x, 1e-9);
+    s.setTarget(-1.0);
+    EXPECT_EQ(s.value(), s.value());
+    const double after = s.step(0.01);
+    EXPECT_NEAR(after, analyticStep(mid.x, mid.v, -1.0, 0.01).x, 1e-9);
+    // A zeroed velocity would give a visibly different value.
+    EXPECT_GT(std::abs(after - analyticStep(mid.x, 0.0, -1.0, 0.01).x), 1e-3);
+}
+
+TEST(Spring, NonPositiveOrNonFiniteDtIsNoOp) {
+    Spring s;
+    s.reset(0.0);
+    s.setTarget(1.0);
+    s.step(0.02);
+    const double x = s.value();
+    for (double dt : {0.0, -0.01, std::numeric_limits<double>::quiet_NaN(),
+                      std::numeric_limits<double>::infinity()}) {
+        EXPECT_EQ(s.step(dt), x);
+        EXPECT_EQ(s.value(), x);
+    }
+}
+
+TEST(ViewAnimator, RetargetMidFlightCarriesVelocity) {
+    ViewAnimator a;
+    a.reset({0.0, 1e6});
+    a.setTarget({2e5, 1e6});
+    for (int i = 0; i < 50; ++i) { a.step(0.001); }
+    const Analytic mid = analyticStep(0.0, 0.0, 2e5, 0.05);
+    ASSERT_NEAR(a.current().offsetHz, mid.x, 1e-3);
+    a.setTarget({-1e5, 1e6});
+    const View v = a.step(0.01);
+    EXPECT_NEAR(v.offsetHz, analyticStep(mid.x, mid.v, -1e5, 0.01).x, 1e-3);
+}
+
+TEST(ViewAnimator, CompoundingAnchoredZoomHasNoJumpAndKeepsVelocity) {
+    const double w = 1000.0;
+    ViewAnimator a;
+    a.reset({0.0, kBand});
+    View t1 = zoomAround({0.0, kBand}, 750.0, w, 0.8, kBand, 500.0);
+    a.setTarget(t1, 0.75);
+    const double fA = pxToHz(750.0, {0.0, kBand}, w);
+    View cur{};
+    for (int i = 0; i < 40; ++i) { cur = a.step(0.001); }
+    const double logMid = std::log(cur.spanHz);
+    // Compounding zoom started from target() (not current()), as a rapid wheel does.
+    const View t2 = zoomAround(a.target(), 750.0, w, 0.8, kBand, 500.0);
+    a.setTarget(t2, 0.75);
+    const View after = a.current();
+    EXPECT_NEAR(after.spanHz, cur.spanHz, 1e-6);
+    EXPECT_NEAR(pxToHz(750.0, after, w), fA, 1e-3);
+    const View next = a.step(0.01);
+    EXPECT_NEAR(pxToHz(750.0, next, w), fA, 1e-3);
+    // Span velocity carried: log span follows the analytic spring with the first zoom's velocity.
+    const Analytic m = analyticStep(std::log(kBand), 0.0, std::log(t1.spanHz), 0.04);
+    ASSERT_NEAR(logMid, m.x, 1e-9);
+    EXPECT_NEAR(std::log(next.spanHz), analyticStep(m.x, m.v, std::log(t2.spanHz), 0.01).x, 1e-9);
+}
+
+TEST(ViewAnimator, InvalidSpanIsIgnored) {
+    ViewAnimator a;
+    a.reset({0.0, 1e6});
+    for (double bad : {0.0, -5.0, std::numeric_limits<double>::quiet_NaN(),
+                       std::numeric_limits<double>::infinity()}) {
+        a.setTarget({1e5, bad});
+        EXPECT_EQ(a.target().spanHz, 1e6);
+        a.reset({0.0, bad});
+        EXPECT_EQ(a.current().spanHz, 1e6);
+    }
+    a.setTarget({std::numeric_limits<double>::quiet_NaN(), 1e6});
+    EXPECT_EQ(a.target().offsetHz, 0.0);
+    a.step(0.01);
+    EXPECT_TRUE(std::isfinite(a.current().spanHz));
 }
 
 TEST(ViewAnimator, SpanAnimatesInLogSpace) {
@@ -201,4 +303,20 @@ TEST(Clock, NowIsMonotonic) {
         EXPECT_GE(n, prev);
         prev = n;
     }
+}
+
+TEST(Inertia, WindowIsExactly100msWithVariableVelocity) {
+    Inertia in;
+    in.addSample(0.00, 0.0);
+    in.addSample(0.04, 400.0);  // 10000 px/s, older than the window: must be ignored
+    double x = 400.0;
+    for (int i = 0; i <= 10; ++i) {
+        in.addSample(0.05 + 0.01 * i, x);
+        x += 10.0;  // 1000 px/s inside the window
+    }
+    in.release(0.15);
+    ASSERT_TRUE(in.active());
+    double total = 0.0;
+    for (int i = 0; i < 10000 && in.active(); ++i) { total += in.step(0.001); }
+    EXPECT_NEAR(total, (1000.0 - 20.0) * 0.325, 4.0);  // a wider window would give ~3300 px/s
 }

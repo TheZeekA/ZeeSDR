@@ -25,7 +25,7 @@ double Spring::tol() const { return absTol_ > 0.0 ? absTol_ : 1e-4 * std::max(1.
 bool Spring::settled() const { return std::abs(x_ - target_) <= tol() && std::abs(v_) <= 100.0 * tol(); }
 
 double Spring::step(double dt) {
-    if (!(dt > 0.0)) { return x_; }
+    if (!(dt > 0.0) || !std::isfinite(dt)) { return x_; }
     const double d = x_ - target_;
     const double c2 = v_ + omega_ * d;
     const double e = std::exp(-omega_ * dt);
@@ -39,7 +39,12 @@ double Spring::step(double dt) {
 }
 
 // ---- ViewAnimator ----------------------------------------------------------------------------------------------
+namespace {
+bool validSpan(const View& v) { return std::isfinite(v.spanHz) && v.spanHz > 0.0; }
+}  // namespace
+
 void ViewAnimator::reset(View v) {
+    if (!validSpan(v)) { return; }
     target_ = v;
     anchor_.reset();
     offset_.reset(v.offsetHz);
@@ -53,17 +58,23 @@ void ViewAnimator::updateTolerance() {
 }
 
 void ViewAnimator::setTarget(View v, std::optional<double> anchorFraction) {
+    if (!validSpan(v)) { return; }
     const View cur = current();
-    offset_.reset(cur.offsetHz);
-    logSpan_.reset(std::log(cur.spanHz));
-    target_ = v;
+    if (anchor_) {
+        // The offset spring was not driven while anchored: resync it with the derived offset (velocity unknown, 0).
+        offset_.reset(cur.offsetHz);
+    }
+    // Springs keep their value and velocity; only the targets change, so rapid retargets never stutter.
+    if (!std::isfinite(v.offsetHz)) { v.offsetHz = cur.offsetHz; }
     logSpan_.setTarget(std::log(v.spanHz));
     anchor_ = anchorFraction ? std::optional<double>(std::clamp(*anchorFraction, 0.0, 1.0)) : std::nullopt;
     if (anchor_) {
-        anchorHz_ = v.offsetHz - v.spanHz / 2.0 + *anchor_ * v.spanHz;
+        // The anchor frequency is read from the current view, so a zoom compounded from target() mid-flight cannot jump.
+        anchorHz_ = cur.offsetHz - cur.spanHz / 2.0 + *anchor_ * cur.spanHz;
     } else {
         offset_.setTarget(v.offsetHz);
     }
+    target_ = v;
     updateTolerance();
 }
 
