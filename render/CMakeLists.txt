@@ -66,11 +66,23 @@ target_include_directories(zsr_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 find_package(nlohmann_json CONFIG REQUIRED)
 target_link_libraries(zsr_core PUBLIC zsr_compile_options zsr_engine_headers PRIVATE nlohmann_json::nlohmann_json)
 
+# ---- zsr_gpu: D3D11 / D2D / DirectWrite / WIC -- device, targets, renderer, PNG -----------------------------------
+add_library(zsr_gpu STATIC src/gpu/device.cpp src/gpu/target.cpp src/gpu/png_wic.cpp src/gpu/renderer.cpp)
+target_include_directories(zsr_gpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+# Only the allowed Windows SDK libraries (Global Constraints); no d3dcompiler.
+target_link_libraries(zsr_gpu PUBLIC zsr_core zsr_shaders zsr_compile_options
+    d3d11 dxgi d2d1 dwrite windowscodecs ole32 dwmapi user32 avrt)
+
+# ---- zsr_abi_static: render_abi.cpp without dllexport, for zsr_gpu_tests (ABI + internal seams together) ---------
+add_library(zsr_abi_static STATIC src/abi/render_abi.cpp)
+target_compile_definitions(zsr_abi_static PUBLIC ZSR_STATIC)
+target_link_libraries(zsr_abi_static PUBLIC zsr_gpu PRIVATE zsr_engine_headers)
+
 # ---- zeesdr_render.dll -----------------------------------------------------------------------------------------
 add_library(zeesdr_render SHARED src/abi/render_abi.cpp)
 target_include_directories(zeesdr_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_definitions(zeesdr_render PRIVATE ZEESDR_BUILDING_RENDER)
-target_link_libraries(zeesdr_render PRIVATE zsr_compile_options zsr_engine_headers zsr_shaders zsr_core)
+target_link_libraries(zeesdr_render PRIVATE zsr_compile_options zsr_engine_headers zsr_gpu)
 
 if(ZSR_BUILD_DEMO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/zeesdr-waterfall-demo/CMakeLists.txt")
     add_subdirectory(../tools/zeesdr-waterfall-demo ${CMAKE_CURRENT_BINARY_DIR}/tools/zeesdr-waterfall-demo)

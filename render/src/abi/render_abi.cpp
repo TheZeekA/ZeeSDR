@@ -1,15 +1,58 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// zsr_* exports. Later tasks forward these to gpu::Renderer.
+// zsr_* exports: argument checks, last-error bookkeeping and forwarding to gpu::Renderer. Compiled twice: into
+// zeesdr_render.dll (ZEESDR_BUILDING_RENDER) and into zsr_abi_static (ZSR_STATIC) for the GPU tests.
 #include "zeesdr_render.h"
 
+#include <windows.h>
+
+#include <cmath>
+#include <memory>
+#include <new>
 #include <string>
+#include <utility>
 
 // Only the C layout of the engine's FFT ring (zsr_engine_headers: $<COMPILE_ONLY:zeesdr::abi>, ZSE_FFT_RING_NO_CXX).
-// Including it here keeps the compile-only path exercised; nothing from zeesdr_core.dll is referenced.
+// Nothing from zeesdr_core.dll is referenced.
 #include "zeesdr/fft/fft_ring.h"
 
+#include "gpu/renderer.h"
+
+struct zsr_renderer {
+    std::unique_ptr<zsr::gpu::Renderer> impl;
+};
+
+namespace zsr {
+gpu::Renderer* internalRenderer(zsr_renderer* r) { return r ? r->impl.get() : nullptr; }
+}  // namespace zsr
+
 namespace {
+
 thread_local std::string lastError;
+
+zsr_status setResult(zsr_status s, std::string msg = {}) {
+    if (s == ZSR_OK)
+        lastError.clear();
+    else
+        lastError = msg.empty() ? std::string("zeesdr_render: error ") + std::to_string(static_cast<int>(s))
+                                : std::move(msg);
+    return s;
+}
+
+// Runs fn(impl, err) for a non-NULL renderer; maps exceptions to ZSR_ERR_INTERNAL (nothing throws across the ABI).
+template <class Fn>
+zsr_status call(const char* name, zsr_renderer* r, Fn&& fn) {
+    if (!r || !r->impl) return setResult(ZSR_ERR_INVALID_ARG, std::string(name) + ": renderer is NULL");
+    try {
+        std::string err;
+        zsr_status s = fn(*r->impl, err);
+        return setResult(s, std::move(err));
+    } catch (const std::bad_alloc&) {
+        return setResult(ZSR_ERR_INTERNAL, std::string(name) + ": out of memory");
+    } catch (...) {
+        return setResult(ZSR_ERR_INTERNAL, std::string(name) + ": internal error");
+    }
+}
+
 }  // namespace
 
 extern "C" {
@@ -17,5 +60,123 @@ extern "C" {
 uint32_t zsr_abi_version(void) { return ZSR_ABI_VERSION; }
 
 const char* zsr_last_error(void) { return lastError.c_str(); }
+
+zsr_status zsr_create(const zsr_create_desc* desc, zsr_renderer** out) {
+    if (out) *out = nullptr;
+    if (!desc) return setResult(ZSR_ERR_INVALID_ARG, "zsr_create: desc is NULL");
+    if (!out) return setResult(ZSR_ERR_INVALID_ARG, "zsr_create: out is NULL");
+    if (desc->struct_size < sizeof(zsr_create_desc))
+        return setResult(ZSR_ERR_INVALID_ARG, "zsr_create: desc->struct_size is smaller than zsr_create_desc v1");
+    const zsr_create_desc d = *desc;  // the v1 fields; a larger struct_size carries future fields we ignore
+    if (d.target_kind != ZSR_TARGET_HWND && d.target_kind != ZSR_TARGET_SWAPCHAIN_PANEL &&
+        d.target_kind != ZSR_TARGET_OFFSCREEN)
+        return setResult(ZSR_ERR_INVALID_ARG, "zsr_create: unknown target_kind " + std::to_string(d.target_kind));
+    if (!std::isfinite(d.dpi_scale) || d.dpi_scale <= 0.0f)
+        return setResult(ZSR_ERR_INVALID_ARG, "zsr_create: dpi_scale must be finite and > 0");
+    if (d.target_kind == ZSR_TARGET_OFFSCREEN) {
+        if (d.width_px < 1 || d.height_px < 1)
+            return setResult(ZSR_ERR_INVALID_ARG, "zsr_create: an offscreen target needs width_px, height_px >= 1");
+    } else if (d.width_px < 0 || d.height_px < 0) {
+        return setResult(ZSR_ERR_INVALID_ARG, "zsr_create: negative size");
+    }
+    if (d.target_kind == ZSR_TARGET_HWND && !d.target)
+        return setResult(ZSR_ERR_INVALID_ARG, "zsr_create: HWND target: target (the HWND) is NULL");
+    if (d.adapter < ZSR_ADAPTER_WARP)
+        return setResult(ZSR_ERR_INVALID_ARG, "zsr_create: adapter must be ZSR_ADAPTER_DEFAULT, _WARP or >= 0");
+    if (d.flags & ~ZSR_CREATE_DEBUG_LAYER) return setResult(ZSR_ERR_INVALID_ARG, "zsr_create: unknown flags");
+    try {
+        auto wrapper = std::make_unique<zsr_renderer>();
+        std::string err;
+        zsr_status s = zsr::gpu::Renderer::create(d, wrapper->impl, err);
+        if (s != ZSR_OK) return setResult(s, std::move(err));
+        *out = wrapper.release();
+        return setResult(ZSR_OK);
+    } catch (const std::bad_alloc&) {
+        return setResult(ZSR_ERR_INTERNAL, "zsr_create: out of memory");
+    } catch (...) {
+        return setResult(ZSR_ERR_INTERNAL, "zsr_create: internal error");
+    }
+}
+
+void zsr_destroy(zsr_renderer* r) {
+    if (!r) {
+        setResult(ZSR_OK);
+        return;
+    }
+    if (r->impl && r->impl->inCallback()) {
+        OutputDebugStringA("zeesdr_render: zsr_destroy called from the renderer callback; ignored\n");
+        setResult(ZSR_ERR_STATE, "zsr_destroy: not allowed from the renderer callback; ignored");
+        return;
+    }
+    if (r->impl && !r->impl->shutdown()) {
+        // The render thread is stuck (a callback that never returns): leak it rather than free memory it uses.
+        static_cast<void>(r->impl.release());
+        delete r;
+        setResult(ZSR_ERR_INTERNAL, "zsr_destroy: the render thread did not stop; renderer leaked");
+        return;
+    }
+    delete r;
+    setResult(ZSR_OK);
+}
+
+zsr_status zsr_resize(zsr_renderer* r, int32_t width_px, int32_t height_px, float dpi_scale) {
+    return call("zsr_resize", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        return x.resize(width_px, height_px, dpi_scale, e);
+    });
+}
+
+zsr_status zsr_set_visible(zsr_renderer* r, int32_t visible) {
+    return call("zsr_set_visible", r,
+                [&](zsr::gpu::Renderer& x, std::string&) { return x.setVisible(visible != 0); });
+}
+
+zsr_status zsr_recover(zsr_renderer* r) {
+    return call("zsr_recover", r, [&](zsr::gpu::Renderer& x, std::string& e) { return x.recover(e); });
+}
+
+zsr_status zsr_render_frame(zsr_renderer* r, int64_t now_ns) {
+    return call("zsr_render_frame", r,
+                [&](zsr::gpu::Renderer& x, std::string& e) { return x.renderFrame(now_ns, e); });
+}
+
+zsr_status zsr_read_pixels(zsr_renderer* r, uint8_t* bgra, size_t cap, size_t* needed, int32_t* width,
+                           int32_t* height) {
+    return call("zsr_read_pixels", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        return x.readPixels(bgra, cap, needed, width, height, e);
+    });
+}
+
+zsr_status zsr_attach_ring(zsr_renderer* r, const struct zse_fft_ring* ring) {
+    return call("zsr_attach_ring", r,
+                [&](zsr::gpu::Renderer& x, std::string& e) { return x.attachRing(ring, e); });
+}
+
+zsr_status zsr_set_center_frequency(zsr_renderer* r, double hz, int32_t locked) {
+    return call("zsr_set_center_frequency", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        return x.setCenterFrequency(hz, locked != 0, e);
+    });
+}
+
+zsr_status zsr_set_sample_rate(zsr_renderer* r, double effective_hz) {
+    return call("zsr_set_sample_rate", r,
+                [&](zsr::gpu::Renderer& x, std::string& e) { return x.setSampleRate(effective_hz, e); });
+}
+
+zsr_status zsr_set_view(zsr_renderer* r, double offset_hz, double span_hz, int32_t animate) {
+    return call("zsr_set_view", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        return x.setView(offset_hz, span_hz, animate != 0, e);
+    });
+}
+
+zsr_status zsr_get_stats(zsr_renderer* r, zsr_stats* out) {
+    return call("zsr_get_stats", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (!out || out->struct_size < sizeof(zsr_stats)) {
+            e = "zsr_get_stats: out is NULL or out->struct_size is smaller than zsr_stats v1";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        x.getStats(*out);
+        return ZSR_OK;
+    });
+}
 
 }  // extern "C"
