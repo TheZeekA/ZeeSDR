@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <random>
 #include <system_error>
 
 using nlohmann::json;
@@ -38,7 +39,8 @@ std::string narrow(const std::wstring& w) {
 
 namespace {
 
-constexpr auto kStartTimeout = std::chrono::seconds(120);   // zse_init + writing the synth file + zse_start
+constexpr auto kStartTimeout = std::chrono::seconds(120);         // zse_init + writing the synth file + zse_start
+constexpr auto kSelfTestStartTimeout = std::chrono::seconds(40);  // + the 60 s self-test, inside CTest's 120 s
 constexpr auto kWorkerJoinTimeout = std::chrono::seconds(20);
 constexpr size_t kMaxVfoEvents = 1024;
 
@@ -69,17 +71,59 @@ void logErr(const std::string& s) {
     std::fflush(stderr);
 }
 
+// A zse_* call that never returns holds the engine API mutex, so neither zse_stop/zse_shutdown nor the worker's join
+// would come back, and abandoning the worker would leave it using freed objects. Report and terminate instead.
+[[noreturn]] void terminateNow(const std::string& why, UINT code) {
+    std::fprintf(stdout, "%s\n", why.c_str());
+    std::fprintf(stderr, "zeesdr-waterfall-demo: %s; terminating\n", why.c_str());
+    std::fflush(stdout);
+    std::fflush(stderr);
+    TerminateProcess(GetCurrentProcess(), code);
+    std::abort();  // not reached
+}
+
+// The engine's own files in its config directory: config.json, its siblings "config.json.<anything>" (the save's
+// ".tmp", the ".corrupt-<stamp>" backups) and any "<file>.corrupt-<stamp>" backup of a module config. Regular files
+// only, not recursive, never a directory or a link's target: --config may be any directory the user names.
+bool isEngineConfigFile(const std::wstring& name) {
+    return name == L"config.json" || name.rfind(L"config.json.", 0) == 0 ||
+           name.find(L".corrupt-") != std::wstring::npos;
+}
+
+bool deleteEngineConfigFiles(const fs::path& dir, std::string& err) {
+    std::error_code ec;
+    if (!fs::exists(dir, ec)) return true;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code sec;
+        const fs::file_status st = it->symlink_status(sec);
+        if (sec || !fs::is_regular_file(st) || !isEngineConfigFile(it->path().filename().wstring())) continue;
+        if (!fs::remove(it->path(), sec) && sec) {
+            err = "cannot delete " + narrow(it->path().wstring()) + ": " + sec.message();
+            return false;
+        }
+    }
+    if (ec) {
+        err = "cannot list the config directory " + narrow(dir.wstring()) + ": " + ec.message();
+        return false;
+    }
+    return true;
+}
+
 // The demo's synthetic recording: 1,024,000 S/s, 6 s, 16-bit, (FM +200 kHz + FM -100 kHz + AM -300 kHz + USB +350 kHz)
-// x 0.4. file_source takes the centre frequency from the file name ("<centre>Hz").
+// x 0.4, plus a fixed-seed Gaussian noise floor (about -90 dBFS per FFT bin at the engine's default 65536-point FFT).
+// file_source takes the centre frequency from the file name ("<centre>Hz": the first digits followed by "Hz") and
+// loops the file (WavReader::readSamples rewinds at the end). The "_noise1" suffix retires cached noiseless files of
+// the same size; bump it whenever the content changes.
 constexpr uint32_t kSynthRate = 1024000;
 constexpr double kSynthSeconds = 6.0;
+constexpr float kSynthNoiseSigma = 0.013f;  // per I/Q component, full scale = 1
 
 fs::path synthPath() {
     wchar_t buf[MAX_PATH + 1];
     const DWORD n = GetTempPathW(MAX_PATH + 1, buf);
     std::error_code ec;
     fs::path dir = (n > 0 && n <= MAX_PATH) ? fs::path(std::wstring(buf, n)) : fs::temp_directory_path(ec);
-    return dir / L"zeesdr-demo_100000000Hz.wav";
+    return dir / L"zeesdr-demo_100000000Hz_noise1.wav";
 }
 
 bool ensureSynthFile(const fs::path& path, std::string& err) {
@@ -97,7 +141,9 @@ bool ensureSynthFile(const fs::path& path, std::string& err) {
         add(zeesdr::test::makeFmTone(kSynthRate, 1000.0, 75000.0, kSynthSeconds, -100000.0));
         add(zeesdr::test::makeAmTone(kSynthRate, 1000.0, kSynthSeconds, -300000.0));
         add(zeesdr::test::makeUsbTone(kSynthRate, 1000.0, kSynthSeconds, 350000.0));
-        for (auto& s : sum) s *= 0.4f;
+        std::mt19937 rng(0x2E5DA7u);
+        std::normal_distribution<float> noise(0.0f, kSynthNoiseSigma);
+        for (auto& s : sum) s = s * 0.4f + std::complex<float>(noise(rng), noise(rng));
         // Written beside the target under a per-process name and renamed over it, so a concurrent run never reads a
         // half-written file.
         fs::path tmp = path;
@@ -183,19 +229,19 @@ bool EngineBridge::start(const DemoOptions& o, std::string& err) {
         std::string e;
         bool ok = false;
         do {
-            // R12: the self-test starts from a fresh config, so no vfoOffsets saved by an earlier run move the VFO.
-            if (o.selfTest) {
-                std::error_code ec;
-                fs::remove_all(fs::path(widen(o.configDir)), ec);
-                if (ec) { e = "cannot delete the config directory " + o.configDir + ": " + ec.message(); break; }
-            }
+            // R12: the self-test starts from a fresh engine config, so no vfoOffsets saved by an earlier run move the VFO.
+            // Only the engine's own files go; never a directory or anything else (--config may be any directory).
+            stage_ = "deleting the engine config files";
+            if (o.selfTest && !deleteEngineConfigFiles(fs::path(widen(o.configDir)), e)) break;
             {
                 std::error_code ec;
                 fs::create_directories(fs::path(widen(o.configDir)), ec);
             }
+            stage_ = "zse_init";
             if (zse_init(o.configDir.c_str(), o.modulesDir.c_str()) != ZSE_OK) { e = "zse_init: " + zseError(); break; }
             engineInitialised_ = true;
 
+            stage_ = "selecting the source";
             std::string srcJson;
             if (!fetchJson([](char* b, size_t c, size_t* n) { return zse_list_sources(b, c, n); }, srcJson)) {
                 e = "zse_list_sources: " + zseError();
@@ -236,6 +282,7 @@ bool EngineBridge::start(const DemoOptions& o, std::string& err) {
                     if (!j.is_string() || j.get<std::string>().empty()) useSynth = true;  // File with no path
                 }
                 if (useSynth) {
+                    stage_ = "writing the synthetic IQ file";
                     const fs::path p = synthPath();
                     if (!ensureSynthFile(p, e)) break;
                     path = narrow(p.wstring());
@@ -256,7 +303,9 @@ bool EngineBridge::start(const DemoOptions& o, std::string& err) {
                 std::lock_guard<std::mutex> lk(m_);
                 status_.source = source;
             }
+            stage_ = "reading the initial engine state";
             refreshFromEngine();  // the initial FFT ring, VFOs, view, centre and VFO modes
+            stage_ = "zse_start";
             if (zse_start() != ZSE_OK) { e = "zse_start (" + source + "): " + zseError(); break; }
             int running = 0;
             zse_is_running(&running);
@@ -266,16 +315,23 @@ bool EngineBridge::start(const DemoOptions& o, std::string& err) {
             }
             ok = true;
         } while (false);
+        stage_ = "done";
         std::lock_guard<std::mutex> lk(res->m);
         res->done = true;
         res->ok = ok;
         res->err = e;
         res->cv.notify_all();
     });
+    const auto limit = o.selfTest ? kSelfTestStartTimeout : kStartTimeout;
     std::unique_lock<std::mutex> lk(res->m);
-    if (!res->cv.wait_for(lk, kStartTimeout, [&] { return res->done; })) {
-        err = "engine start-up did not finish within 120 s";
-        return false;
+    if (!res->cv.wait_for(lk, limit, [&] { return res->done; })) {
+        // A zse_* call (or the synth file) is stuck on the worker. Nothing past it can be shut down cleanly: the
+        // engine API mutex is held, and the worker must not outlive this object. Report and terminate.
+        const long long secs = std::chrono::duration_cast<std::chrono::seconds>(limit).count();
+        const std::string why = std::string(o.selfTest ? "self-test: FAIL: " : "") +
+                                "engine start-up did not finish within " + std::to_string(secs) +
+                                " s (stuck in: " + stage_.load() + ")";
+        terminateNow(why, o.selfTest ? 3 : 4);
     }
     err = res->err;
     return res->ok;
@@ -397,8 +453,10 @@ void EngineBridge::onEngineEvent(zse_event_type type, const std::string& owner, 
         break;
     }
     case ZSE_EVT_VFO_CHANGED:
-        if (zsr_apply_vfo_event_json(r_, payload.c_str()) != ZSR_OK)
+        if (zsr_apply_vfo_event_json(r_, payload.c_str()) != ZSR_OK) {
+            ++vfoApplyFailures_;
             logErr(std::string("zsr_apply_vfo_event_json: ") + zsr_last_error());
+        }
         noteVfoJson(payload, true);
         break;
     case ZSE_EVT_FREQUENCY_CHANGED: {
@@ -539,14 +597,8 @@ void EngineBridge::stop() {
         // A zse_* call in flight can block for seconds (the engine bounds it); never wait forever.
         joined = qcv_.wait_for(lk, kWorkerJoinTimeout, [&] { return workerDone_; });
     }
-    if (worker_.joinable()) {
-        if (joined) {
-            worker_.join();
-        } else {
-            logErr("the engine worker did not finish within 20 s; leaving it behind");
-            worker_.detach();
-        }
-    }
+    if (!joined) terminateNow("the engine worker did not finish within 20 s (a zse_* call is stuck)", 4);
+    if (worker_.joinable()) worker_.join();
     if (engineInitialised_) {
         zse_stop();
         zse_shutdown();  // delivers the events queued before it (still forwarded to the live renderer)

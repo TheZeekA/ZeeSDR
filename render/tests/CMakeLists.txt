@@ -55,5 +55,10 @@ if(TARGET zeesdr-waterfall-demo)
     add_test(NAME Demo.SelfTest
         COMMAND $<TARGET_FILE:zeesdr-waterfall-demo> --synth --offscreen --adapter warp --self-test 60
             --config ${CMAKE_CURRENT_BINARY_DIR}/demo_cfg --modules ${CMAKE_BINARY_DIR}/bin/modules)
-    set_tests_properties(Demo.SelfTest PROPERTIES FIXTURES_REQUIRED DemoCfg TIMEOUT 120)
+    set_tests_properties(Demo.SelfTest PROPERTIES FIXTURES_REQUIRED DemoCfg TIMEOUT 120 RESOURCE_LOCK DemoSynth)
+    # --self-test deletes only the engine's own config files, never a directory or a foreign file (a cmake -P test).
+    add_test(NAME Demo.SelfTestKeepsForeignFiles
+        COMMAND ${CMAKE_COMMAND} -DDEMO=$<TARGET_FILE:zeesdr-waterfall-demo> -DMODULES=${CMAKE_BINARY_DIR}/bin/modules
+            -DDIR=${CMAKE_CURRENT_BINARY_DIR}/demo_keep_cfg -P ${CMAKE_CURRENT_SOURCE_DIR}/demo_keep_files.cmake)
+    set_tests_properties(Demo.SelfTestKeepsForeignFiles PROPERTIES TIMEOUT 120 RESOURCE_LOCK DemoSynth)
 endif()

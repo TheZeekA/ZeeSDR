@@ -169,13 +169,17 @@ TEST(Snapshot, WritesPngWithMargins) {
     EXPECT_GT(brightIn(img, 56, 20 + kH, img.w, img.h), 50) << "no frequency labels in the bottom margin";
     // The corner is empty Night.
     EXPECT_TRUE(isNight(img, 2, 2));
-    // The crop is the crosshair-free frame at the same now_ns (P18 tolerance).
+    // The crop is the crosshair-free frame at the same now_ns (P18 tolerance), except the in-frame time labels at the
+    // waterfall's left edge, which the snapshot leaves out (Snapshot.NoTimeLabelsInsideFrame).
     const Image inner = crop(img, zsr::Rect{56, 20, kW, kH});
     ASSERT_EQ(inner.w, kW);
     ASSERT_EQ(inner.h, kH);
-    const auto cmp = compareImages(inner, ref, 6);
-    EXPECT_LE(cmp.fractionOver, 0.005) << "crop differs from the reference frame";
-    EXPECT_LE(cmp.maxDelta, 48);
+    const zsr::Rect wf = s.o.layout().waterfall;
+    for (const zsr::Rect& part : {zsr::Rect{80, 0, kW - 80.0f, kH}, zsr::Rect{0, 0, 80, wf.y}}) {
+        const auto cmp = compareImages(crop(inner, part), crop(ref, part), 6);
+        EXPECT_LE(cmp.fractionOver, 0.005) << "crop differs from the reference frame at x " << part.x;
+        EXPECT_LE(cmp.maxDelta, 48);
+    }
     // The snapshot did not disturb the live renderer: the next frame is the live frame again.
     const Image after = s.o.frame(s.now());
     const auto aft = compareImages(after, live, 6);
@@ -453,4 +457,34 @@ TEST(Snapshot, ReadPixelsStillReturnsLiveFrame) {
     // And the next frame is the live frame again (crosshair present).
     const Image next = s.o.frame(s.now());
     EXPECT_LE(compareImages(next, live, 6).fractionOver, 0.005);
+}
+
+// Fix round 1: the snapshot carries the time labels in its left margin only. Inside the frame the tick lines stay
+// but the in-frame time labels are suppressed (they would repeat the margin labels over the waterfall).
+TEST(Snapshot, NoTimeLabelsInsideFrame) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    TempDir tmp;
+    const Image live = s.o.frame(s.now());
+    setText(s.o, false);
+    const Image bare = s.o.frame(s.now());  // the same frame without any text: the labels' background
+    setText(s.o, true);
+    s.o.frame(s.now());  // the options latch at the next frame: the snapshot redraws with text on
+    const zsr::Rect wf = s.o.layout().waterfall;
+    // Precondition: the live frame has time-label pixels near the waterfall's left edge.
+    int liveLabel = 0;
+    for (int y = static_cast<int>(wf.y); y < kH; ++y)
+        for (int x = 0; x < 80; ++x) liveLabel += lum(live, x, y) > 0.6 && lum(bare, x, y) <= 0.6 ? 1 : 0;
+    ASSERT_GT(liveLabel, 20) << "precondition: the live frame draws time labels in the waterfall";
+    const fs::path png = tmp.dir / L"snap.png";
+    ASSERT_EQ(zsr_snapshot_png(s.o.r, utf8(png).c_str()), ZSR_OK) << zsr_last_error();
+    const Image inner = crop(decode(png), zsr::Rect{56, 20, kW, kH});
+    int snapLabel = 0;
+    for (int y = static_cast<int>(wf.y); y < kH; ++y)
+        for (int x = 0; x < 80; ++x) snapLabel += lum(inner, x, y) > 0.6 && lum(bare, x, y) <= 0.6 ? 1 : 0;
+    EXPECT_EQ(snapLabel, 0) << "the snapshot still draws time labels inside the waterfall";
+    // The tick lines are kept: inside the frame the snapshot matches the text-free frame.
+    EXPECT_LE(compareImages(crop(inner, zsr::Rect{0, wf.y, kW, wf.h}), crop(bare, zsr::Rect{0, wf.y, kW, wf.h}), 6)
+                  .fractionOver,
+              0.005);
 }

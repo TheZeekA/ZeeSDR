@@ -758,3 +758,21 @@ TEST(Text, HoverCardStaysOnWayToTuneHere) {
     EXPECT_EQ(impl->placedRects().hoverCard.w, 0.0f);
     zsr_destroy(r);
 }
+
+// Fix round 1: the in-plot dB labels sit on a Night backing plate (alpha ~0.75), so the trace, glow and fill under
+// them are dimmed. Without the plate, text only ever brightens a pixel (light text on the dark theme).
+TEST(Text, DbLabelsOnBackingPlate) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_GLOW | ZSR_FEAT_FILL);
+    const Image on = s.frame();
+    setText(s.o, false);
+    const Image off = s.frame();
+    const zsr::Rect sp = s.o.layout().spectrum;
+    int darker = 0;
+    for (int y = static_cast<int>(sp.y); y < static_cast<int>(sp.bottom()); ++y)
+        for (int x = 0; x < 40; ++x) darker += lum(on, x, y) + 0.05 < lum(off, x, y) ? 1 : 0;
+    EXPECT_GT(darker, 20) << "nothing under the dB labels is dimmed: no backing plate";
+    // Nothing but the labels changes in the spectrum.
+    EXPECT_EQ(diffIn(on, off, 100, static_cast<int>(sp.y), 600, static_cast<int>(sp.bottom())), 0);
+}

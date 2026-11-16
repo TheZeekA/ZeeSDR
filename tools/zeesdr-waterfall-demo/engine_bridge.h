@@ -4,7 +4,8 @@
 //     latch state under a short lock, so they never block the dispatcher).
 //   - Renderer requests (view, tune, VFO offset/bandwidth) are copied and handed to ONE worker thread, because zse_*
 //     calls can block for seconds. VIEW requests are coalesced: only the latest pending one is kept.
-//   - Every zse_* call the demo makes runs on that worker (start-up included), never on the UI thread.
+//   - Every zse_* call the demo makes runs on that worker (start-up included), except that stop() calls zse_stop and
+//     zse_shutdown itself, on the UI thread, once the worker has joined and the message loop has ended.
 #pragma once
 #include <zeesdr/abi/zeesdr_engine.h>
 #include <zeesdr_render.h>
@@ -53,9 +54,11 @@ public:
     EngineBridge(const EngineBridge&) = delete;
     EngineBridge& operator=(const EngineBridge&) = delete;
 
-    // On the worker, waiting at most 120 s: (self-test) delete the config dir, zse_init, pick and select the source,
+    // On the worker: (self-test) delete the engine's own config files, zse_init, pick and select the source,
     // write/point at the synthetic IQ file, --freq, the initial reads (FFT ring, VFOs, view, centre, VFO modes),
-    // zse_start. false with a message on any failure.
+    // zse_start. false with a message on any failure. Waits at most 120 s (40 s with --self-test, so start-up plus
+    // the self-test fit inside the CTest TIMEOUT); on that timeout a zse_* call is stuck, so it prints the step and
+    // terminates the process (exit 3 with --self-test, else 4): nothing can be shut down cleanly past a stuck call.
     bool start(const DemoOptions& o, std::string& err);
     // From the renderer callback (render thread): copies the request and posts it to the worker. Never blocks.
     // Handles VIEW (coalesced), TUNE, VFO_OFFSET and VFO_BANDWIDTH; other kinds are the window's business.
@@ -87,6 +90,8 @@ public:
     uint64_t tuneRequestsPosted() const;
     // Serial of the last VFO_CHANGED received (0 = none yet).
     uint64_t vfoEventSerial() const;
+    // VFO_CHANGED payloads the renderer refused (zsr_apply_vfo_event_json failed); the self-test fails on any.
+    uint64_t vfoApplyFailures() const { return vfoApplyFailures_.load(); }
     // true if a VFO_CHANGED for `name` with serial > afterSerial, received when at least minTunes TUNE requests had
     // been posted, carries an offsetHz within tolHz of targetHz.
     bool sawVfoEvent(const std::string& name, uint64_t afterSerial, uint64_t minTunes, double targetHz,
@@ -115,6 +120,8 @@ private:
     std::atomic<bool> requestsOpen_{true};
     std::atomic<bool> engineInitialised_{false};
     std::atomic<bool> stopped_{false};
+    std::atomic<uint64_t> vfoApplyFailures_{0};
+    std::atomic<const char*> stage_{"queued"};  // the start-up step in progress (reported on a timeout)
 
     // Mirrored engine state.
     mutable std::mutex m_;
