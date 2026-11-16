@@ -1742,7 +1742,8 @@ void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, flo
     f.dbLo = r.lo;
     f.dbHi = r.hi;
     if (lay.spectrum.h >= 1.0f) dbTicks(r.lo, r.hi, lay.spectrum.h, 30.0 * s, f.dbTicks);
-    for (size_t i = 0; i < compositeIn_.tickRowsY.size() && i < tickLabelTs_.size(); ++i) {
+    // The snapshot puts the time labels in its left margin (composeSnapshot) and keeps only the tick lines in the frame.
+    for (size_t i = 0; !snapshotMode_ && i < compositeIn_.tickRowsY.size() && i < tickLabelTs_.size(); ++i) {
         std::string label = localTimeLabel(tickLabelTs_[i]);  // 8 characters: small-string, no heap
         if (!label.empty()) f.timeLabels.emplace_back(compositeIn_.tickRowsY[i], std::move(label));
     }

@@ -23,7 +23,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
-#include <set>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -169,8 +169,8 @@ bool parseArgs(DemoOptions& o, std::string& why) {
     }
     if (o.configExplicit && o.configDir.empty()) { why = "--config needs a directory"; return false; }
     if (o.selfTest && !o.configExplicit) {
-        // remove_all on the user's real config would be a nasty surprise.
-        why = "--self-test deletes the config directory first, so it needs an explicit --config DIR";
+        // It deletes only the engine's own files there, but never in the user's real config by default.
+        why = "--self-test deletes the engine config files in --config first, so it needs an explicit --config DIR";
         return false;
     }
     if (!o.configExplicit) {
@@ -239,7 +239,7 @@ struct App {
     // Input (UI thread).
     bool mousePressOpen = false;
     bool trackingLeave = false;
-    std::set<uint32_t> touchOpen;
+    std::map<uint32_t, int> touchOpen;  // open touch/pen presses: pointer id -> zsr_device
     float lastX = 0, lastY = 0;
 
     // Stats (UI thread).
@@ -278,7 +278,7 @@ struct App {
             mousePressOpen = false;
             pointer(ZSR_PTR_CANCEL, ZSR_DEV_MOUSE, kMousePointerId, lastX, lastY, 0, 0);
         }
-        for (uint32_t id : touchOpen) pointer(ZSR_PTR_CANCEL, ZSR_DEV_TOUCH, id, lastX, lastY, 0, 0);
+        for (const auto& [id, device] : touchOpen) pointer(ZSR_PTR_CANCEL, device, id, lastX, lastY, 0, 0);
         touchOpen.clear();
     }
     void tickStats(int64_t nowNs);
@@ -467,6 +467,11 @@ int SelfTest::step() {
     const bool haveBand = app_.bridge->viewInBand(off, span);
     char buf[256];
 
+    // A VFO_CHANGED payload the renderer refused means the overlay no longer mirrors the engine.
+    if (const uint64_t bad = app_.bridge->vfoApplyFailures(); bad > 0) {
+        out("self-test: FAIL: zsr_apply_vfo_event_json refused " + std::to_string(bad) + " VFO_CHANGED payload(s)");
+        return kExitSelfTestFailed;
+    }
     if (now > deadlineNs_) {
         std::string missing;
         if (s.fft_frames_ingested < 20)
@@ -708,12 +713,15 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         ScreenToClient(hwnd, &pt);
         const float x = static_cast<float>(pt.x), y = static_cast<float>(pt.y);
         if (msg == WM_POINTERDOWN) {
-            a->touchOpen.insert(id);
+            a->touchOpen[id] = device;
             a->pointer(ZSR_PTR_DOWN, device, id, x, y, 0, keyMods());
         } else if (msg == WM_POINTERUPDATE) {
             a->pointer(ZSR_PTR_MOVE, device, id, x, y, 0, keyMods());
         } else if (msg == WM_POINTERUP) {
-            if (a->touchOpen.erase(id)) a->pointer(ZSR_PTR_UP, device, id, x, y, 0, keyMods());
+            // A cancelled contact (palm rejection, a system gesture) ends without a final request.
+            const bool cancelled = IS_POINTER_CANCELED_WPARAM(wParam);
+            if (a->touchOpen.erase(id))
+                a->pointer(cancelled ? ZSR_PTR_CANCEL : ZSR_PTR_UP, device, id, x, y, 0, cancelled ? 0 : keyMods());
         } else if (!a->touchOpen.count(id)) {
             a->pointer(ZSR_PTR_LEAVE, device, id, a->lastX, a->lastY, 0, 0);
         }
@@ -721,7 +729,11 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_POINTERCAPTURECHANGED: {
         const uint32_t id = GET_POINTERID_WPARAM(wParam);
-        if (a->touchOpen.erase(id)) a->pointer(ZSR_PTR_CANCEL, ZSR_DEV_TOUCH, id, a->lastX, a->lastY, 0, 0);
+        if (auto it = a->touchOpen.find(id); it != a->touchOpen.end()) {
+            const int device = it->second;  // the pointer's own device type
+            a->touchOpen.erase(it);
+            a->pointer(ZSR_PTR_CANCEL, device, id, a->lastX, a->lastY, 0, 0);
+        }
         return 0;
     }
 

@@ -18,6 +18,7 @@ constexpr uint32_t kSignalCyan = 0x22D3EEFFu;
 constexpr uint32_t kNight = 0x0B1020FFu;
 constexpr uint32_t kCardLight = 0xFFFFFFFFu;  // card fill in the light theme (P21)
 constexpr float kCardAlpha = 0.85f;           // card and chip fill alpha (bookmark chips: Deep at 0.85)
+constexpr float kDbPlateAlpha = 0.75f;        // the backing plate under the in-plot dB labels
 constexpr float kCrosshairAlpha = 0.35f;
 
 std::wstring widen(std::string_view s) {
@@ -303,6 +304,7 @@ void TextLayer::drawLabel(ID2D1DeviceContext* dc, const std::string& utf8, float
 }
 
 void TextLayer::drawDbLabels(const TextFrame& f, uint32_t colour) {
+    const bool light = f.theme == 1;
     const Rect& sp = f.layout.spectrum;
     const double range = f.dbHi - f.dbLo;
     if (sp.w < 1 || sp.h < 1 || !(range > 0)) return;
@@ -314,6 +316,10 @@ void TextLayer::drawDbLabels(const TextFrame& f, uint32_t colour) {
         const float y = static_cast<float>(sp.y + (f.dbHi - t.value) / range * sp.h);
         const float top = y - sz.h / 2;
         if (top < sp.y || top + sz.h > sp.bottom() || sz.w + 4 * s > sp.w) continue;
+        // A backing plate keeps the label readable over the trace, glow and fill: Night in the dark theme, white in
+        // the light one (whose text is dark, P21).
+        const Rect plate{sp.x + 2.0f * s, top, sz.w + 4.0f * s, sz.h};
+        card(plate, 2.0f * s, light ? kCardLight : kNight, kDbPlateAlpha, 0, 0);
         text(l, sp.x + 4.0f * s, top, colour);
     }
 }
