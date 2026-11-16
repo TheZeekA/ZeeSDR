@@ -4,6 +4,7 @@
 #pragma once
 #include <windows.h>
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/auto_levels.h"
 #include "core/layout.h"
 #include "core/ring_reader.h"
 #include "core/view.h"
@@ -27,8 +29,10 @@ namespace zsr::gpu {
 
 struct RenderOptions {
     bool drawText = true;          // false for goldens (P18)
-    uint32_t defaultFeatures = 0;  // Task 8 sets the default feature set; until then no optional extras are drawn
 };
+
+// The documented defaults of zsr_display_defaults.
+zsr_display_settings defaultDisplaySettings();
 
 class Renderer {
 public:
@@ -56,13 +60,16 @@ public:
     zsr_status setSampleRate(double hz, std::string& err);
     zsr_status setView(double offsetHz, double spanHz, bool animate, std::string& err);
     void getStats(zsr_stats& out) const;  // writes the v1 fields only (struct_size is left alone)
+    zsr_status setDisplay(const zsr_display_settings* s, std::string& err);
+    int32_t paletteCount() const;
+    bool paletteName(int32_t index, std::string& out) const;
+    zsr_status importPalette(const char* json, int32_t& outIndex, std::string& err);
 
     // ---- Test seams ----
     void setOptions(const RenderOptions& o);
     RenderOptions options() const;
     // The next render iteration behaves as if Present/ResizeBuffers returned DXGI_ERROR_DEVICE_REMOVED.
     void debugSimulateDeviceLoss();
-    void setSplit(float split);  // until Task 8's zsr_display_settings
     // Fault injection: the next resize / present / offscreen readback returns hr instead of the real result.
     enum class FailPoint { Resize, Present, Readback };
     void debugFailNext(FailPoint p, HRESULT hr);
@@ -73,11 +80,17 @@ public:
     // The next startThread() throws std::system_error, as std::thread does when no thread can be created.
     void debugFailNextThreadStart();
     Layout currentLayout() const;  // computeLayout for the latched size, split and band strip
-    // The waterfall reduction (kReducePeak / kReduceAverage) until Task 8's zsr_display_settings. A change rebuilds
-    // the pyramid on the next iteration.
+    // Sets only display.reduction (the other display fields keep their values).
     void setReduction(int reduction);
     // The history, for inspection by tests on the rendering thread (offscreen: the zsr_render_frame caller).
     const History& history() const { return history_; }
+    // R15: the latched display settings (the last successful zsr_set_display). Not synchronised: read it while no
+    // other thread calls a setter.
+    const zsr_display_settings& displaySettings() const { return pending_.display; }
+    // R14: Present sync interval for the latched max_fps and the refresh rate (DWM, 60 Hz when unavailable).
+    int presentInterval() const;
+    // Replaces the DWM refresh rate (0 = query DWM again).
+    void debugSetRefreshHz(double hz);
     // Messages of severity ERROR or CORRUPTION stored in the device's ID3D11InfoQueue (debug layer); 0 without it.
     uint64_t debugD3DErrorCount() const;
 
@@ -89,7 +102,6 @@ private:
         int w = 0, h = 0;
         float scale = 1.0f;
         bool visible = true;
-        float split = 0.3f;
         RenderOptions opts;
         View view{0, 0};
         bool viewSet = false;
@@ -97,7 +109,8 @@ private:
         bool centerSet = false, centerLocked = false;
         double sampleRate = 0;
         bool sampleRateSet = false;
-        int reduction = kReducePeak;
+        zsr_display_settings display = defaultDisplaySettings();
+        uint64_t lutRev = 0;  // incremented whenever display.palette changes
     };
     enum class Step { Idle, Presented, Occluded, Lost };
 
@@ -118,6 +131,8 @@ private:
     void draw(int64_t nowNs);
     void markLost();
     void deliverRequests();
+    void updateAutoLevels(const FrameView& f);
+    static int intervalFor(int32_t maxFps, double refreshHz);
 
     // Immutable after create.
     int32_t kind_ = 0;
@@ -133,6 +148,10 @@ private:
     std::condition_variable presentedCv_;
     State pending_;
     bool pendingDirty_ = true;
+    // Palettes (under stateMutex_): 7 built-ins then up to 32 imported ones; entries are append-only.
+    std::vector<std::string> paletteNames_;
+    std::vector<std::array<uint32_t, 256>> paletteLuts_;
+    int32_t importedPalettes_ = 0;
     bool ringChanged_ = false;
     const zse_fft_ring* pendingRing_ = nullptr;
     bool simulateLoss_ = false;
@@ -151,10 +170,18 @@ private:
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv_;
     History history_;
     WaterfallPass waterfallPass_;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> lut_;  // Aurora until Task 8's palette selection
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> lut_;  // the selected palette
     double frameCenterHz_ = 0, frameSpanHz_ = 0;  // of the latest ingested frame (P7a fallback)
     bool generationSeen_ = false;  // the current ring's generation change has already cleared the history
     int appliedReduction_ = kReducePeak;
+    uint64_t appliedLutRev_ = 0;
+    AutoLevels autoLevels_;
+    int64_t autoLastTsNs_ = 0;
+    bool autoHaveTs_ = false;
+    std::atomic<double> refreshOverrideHz_{0.0};
+    mutable std::atomic<double> refreshCacheHz_{0.0};
+    mutable std::atomic<int64_t> refreshCacheNs_{0};
+    double refreshHz() const;
     uint32_t historyRowsWanted_ = 2048;  // P6, from the current layout
     std::vector<uint8_t> lastFrame_;  // offscreen readback of the last frame
     int lastW_ = 0, lastH_ = 0;

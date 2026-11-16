@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <string>
@@ -165,6 +166,62 @@ zsr_status zsr_set_sample_rate(zsr_renderer* r, double effective_hz) {
 zsr_status zsr_set_view(zsr_renderer* r, double offset_hz, double span_hz, int32_t animate) {
     return call("zsr_set_view", r, [&](zsr::gpu::Renderer& x, std::string& e) {
         return x.setView(offset_hz, span_hz, animate != 0, e);
+    });
+}
+
+
+zsr_status zsr_display_defaults(zsr_display_settings* out) {
+    if (!out || out->struct_size < sizeof(zsr_display_settings))
+        return setResult(ZSR_ERR_INVALID_ARG,
+                         "zsr_display_defaults: out is NULL or out->struct_size is smaller than zsr_display_settings v1");
+    const uint32_t size = out->struct_size;
+    *out = zsr::gpu::defaultDisplaySettings();
+    out->struct_size = size;  // a larger caller struct keeps its size (only the v1 fields are written)
+    return setResult(ZSR_OK);
+}
+
+zsr_status zsr_set_display(zsr_renderer* r, const zsr_display_settings* s) {
+    return call("zsr_set_display", r, [&](zsr::gpu::Renderer& x, std::string& e) { return x.setDisplay(s, e); });
+}
+
+zsr_status zsr_palette_count(zsr_renderer* r, int32_t* count) {
+    return call("zsr_palette_count", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (!count) {
+            e = "zsr_palette_count: count is NULL";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        *count = x.paletteCount();
+        return ZSR_OK;
+    });
+}
+
+zsr_status zsr_palette_name(zsr_renderer* r, int32_t index, char* buf, size_t cap, size_t* needed) {
+    return call("zsr_palette_name", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        std::string name;
+        if (!x.paletteName(index, name)) {
+            e = "zsr_palette_name: index " + std::to_string(index) + " is out of range";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        if (needed) *needed = name.size() + 1;
+        if (!buf || cap < name.size() + 1) {
+            e = "zsr_palette_name: buffer too small (see *needed)";
+            return ZSR_ERR_BUFFER_TOO_SMALL;
+        }
+        std::memcpy(buf, name.c_str(), name.size() + 1);
+        return ZSR_OK;
+    });
+}
+
+zsr_status zsr_import_palette_json(zsr_renderer* r, const char* json, int32_t* out_index) {
+    return call("zsr_import_palette_json", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (!json) {
+            e = "zsr_import_palette_json: json is NULL";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        int32_t index = -1;
+        const zsr_status st = x.importPalette(json, index, e);
+        if (st == ZSR_OK && out_index) *out_index = index;
+        return st;
     });
 }
 

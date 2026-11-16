@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <functional>
 
 #include "gpu/renderer.h"
 #include "support/golden.h"
@@ -12,6 +13,26 @@
 #include "zeesdr_render.h"
 
 namespace zsr_test {
+
+// The pixel-test display settings (R2): zsr_display_defaults, then features = 0. auto_levels is also 0, so every pixel
+// test colours with the manual -110 / -30 dB range its level metric assumes; tests that exercise auto-levels turn it
+// on. `split` is the spectrum fraction (0 = waterfall only).
+inline void pixelDisplayDefaults(zsr_renderer* r, float split = 0.3f) {
+    zsr_display_settings d{};
+    d.struct_size = sizeof d;
+    zsr_display_defaults(&d);
+    d.features = 0;
+    d.auto_levels = 0;
+    d.split = split;
+    if (zsr_set_display(r, &d) != ZSR_OK) ADD_FAILURE() << "zsr_set_display: " << zsr_last_error();
+}
+
+// The latched settings with one change applied through zsr_set_display.
+inline void setDisplay(zsr_renderer* r, const std::function<void(zsr_display_settings&)>& edit) {
+    zsr_display_settings d = zsr::internalRenderer(r)->displaySettings();
+    edit(d);
+    if (zsr_set_display(r, &d) != ZSR_OK) ADD_FAILURE() << "zsr_set_display: " << zsr_last_error();
+}
 
 struct Offscreen {
     zsr_renderer* r = nullptr;
@@ -26,8 +47,8 @@ struct Offscreen {
         }
         zsr::gpu::RenderOptions o;
         o.drawText = false;
-        o.defaultFeatures = 0;
         zsr::internalRenderer(r)->setOptions(o);
+        pixelDisplayDefaults(r);
     }
     ~Offscreen() { zsr_destroy(r); }
     Offscreen(const Offscreen&) = delete;

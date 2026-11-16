@@ -163,8 +163,8 @@ zsr_renderer* offscreenWithCallback(CallbackLog& log, int w = 64, int h = 64) {
     d.user = &log;
     zsr_renderer* r = nullptr;
     if (zsr_create(&d, &r) != ZSR_OK) return nullptr;
-    zsr::internalRenderer(r)->setOptions({false, 0});
-    zsr::internalRenderer(r)->setSplit(0.0f);
+    zsr::internalRenderer(r)->setOptions({false});
+    pixelDisplayDefaults(r, 0.0f);
     return r;
 }
 
@@ -201,8 +201,8 @@ TEST(Device, SimulatedLossRecovers) {
     zsr_renderer* r = nullptr;
     ASSERT_EQ(zsr_create(&d, &r), ZSR_OK) << zsr_last_error();
     auto* impl = zsr::internalRenderer(r);
-    impl->setOptions({false, 0});
-    impl->setSplit(0.0f);
+    impl->setOptions({false});
+    pixelDisplayDefaults(r, 0.0f);
     ASSERT_EQ(zsr_render_frame(r, 0), ZSR_OK);
 
     impl->debugSimulateDeviceLoss();
@@ -286,7 +286,7 @@ TEST(Device, IdleLoopWakesWithin50ms) {
 TEST(Target, OffscreenClearsToNight) {
     Offscreen off(64, 64);
     ASSERT_NE(off.r, nullptr);
-    off.impl()->setSplit(0.0f);
+    pixelDisplayDefaults(off.r, 0.0f);
     Image img = off.frame(0);
     ASSERT_EQ(img.w, 64);
     ASSERT_EQ(img.h, 64);

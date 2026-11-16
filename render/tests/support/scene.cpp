@@ -26,7 +26,7 @@ uint32_t sceneBin(double offsetHz, uint32_t bins) {
     return static_cast<uint32_t>(std::clamp(i, 0.0, static_cast<double>(bins - 1)));
 }
 
-void feedSceneA(FakeRing& ring, int rows, uint32_t bins, double centerHz, int firstRow) {
+void feedSceneA(FakeRing& ring, int rows, uint32_t bins, double centerHz, int firstRow, float noiseDb) {
     std::vector<float> data(bins);
     const uint32_t c300 = sceneBin(300e3, bins);
     const uint32_t b500lo = sceneBin(-510e3, bins), b500hi = sceneBin(-490e3, bins);
@@ -35,7 +35,7 @@ void feedSceneA(FakeRing& ring, int rows, uint32_t bins, double centerHz, int fi
     for (int row = firstRow; row < firstRow + rows; ++row) {
         for (uint32_t b = 0; b < bins; ++b) {
             const uint64_t seed = static_cast<uint64_t>(row) * 1315423911ull + b;
-            data[b] = static_cast<float>(-100.0 + 6.0 * (unit(seed) - 0.5));
+            data[b] = static_cast<float>(noiseDb + 6.0 * (unit(seed) - 0.5));
         }
         data[c300] = -45.0f;
         if (c300 + 1 < bins) data[c300 + 1] = -45.0f;
