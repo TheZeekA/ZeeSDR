@@ -91,7 +91,7 @@ must look dramatically better than SDR++'s and feel fluid.
 │  └──────────────────────────────────────────────────┘                                   │
 └──────────────┬──────────────────────────────────────────────────────────────────────────┘
                │ C ABI (P/Invoke, source-generated via LibraryImport)
-┌──────────────▼──────────── zeesdr_engine.dll (C++20, forked SDR++ core) ────────────────┐
+┌──────────────▼──────────── zeesdr_core.dll (C++20, forked SDR++ core) ──────────────────┐
 │ signal path · DSP (dsp/) · VFO manager · module manager · config (JSON)                 │
 │ modules: sources / sinks / radio / decoders / misc  — no ImGui                          │
 │ Setting descriptor registry · event bus · FFT ring buffer                               │
@@ -230,6 +230,14 @@ line-by-line), `video` (ATV), `table` (scanner hits, pager messages,
 frequency lists), `log` (text), `meter`. Modules declare which they use;
 the shell renders them. No module draws its own UI.
 
+Telemetry (Phase 1a) is the generic read-only channel behind `meter` views: modules publish
+live values (signal level, SNR, squelch state, RDS text, overload fraction) as `readOnly`
+setting descriptors, `ZSE_EVT_TELEMETRY` carries every change (throttled) and
+`zse_get_telemetry` returns the current snapshot; a value is `null` (absent from the snapshot)
+when unavailable, for example after the source stops. `signalDbfs` and `snrDb` are reserved
+engine keys of each VFO.
+
+
 ### 6.4 Simple vs Advanced
 - **Simple:** source picker, start/stop, frequency, "What are you listening
   to?" preset, mode, volume, squelch, gain (or auto), bandwidth, bookmarks,
@@ -249,7 +257,8 @@ Preset definitions are JSON in `presets/` so they can be added without code.
 Security note (Phase 0 review): a preset, and any future preset import, must never
 carry `File` settings (e.g. the file source path) or the config keys `modules` /
 `modulesDirectory`, so a shared preset cannot open arbitrary files or load DLLs.
-Whether `File` settings refuse UNC paths is decided in Phase 1.
+Decision (Phase 1a): `File` settings accept UNC paths when the user picks them; presets and imports
+still never carry `File` settings.
 
 ### 6.6 First-run wizard
 1. Detect devices. If an RTL-SDR is present without a WinUSB driver,
@@ -262,7 +271,7 @@ Whether `File` settings refuse UNC paths is decided in Phase 1.
 ## 7. The waterfall (hero feature)
 
 ### 7.1 Rendering model
-- FFT frames (float dB, up to 1,048,576 bins as SDR++ allows) arrive via
+- FFT frames (float dB, up to 524,288 bins, the largest FFT size the engine offers) arrive via
   the shared ring buffer.
 - Waterfall history is stored as **raw dB values** in an `R16_FLOAT`
   ring-buffer texture (height = history rows, default 2048). Colouring

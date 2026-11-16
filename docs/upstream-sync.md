@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Upstream sync (SDR++)
 
 Upstream: https://github.com/AlexandreRouma/SDRPlusPlus (git remote `sdrpp`)
@@ -24,8 +25,7 @@ Then update the pinned commit above and resolve conflicts against the table belo
 
 - Never edit `engine/sdrpp/core/src/dsp/`. The only exceptions are the ZeeSDR lost-wakeup patches in
   `dsp/buffer/ring_buffer.h` and `dsp/buffer/frame_buffer.h` (Phase 1a, lines marked `// ZeeSDR:`; see the Phase 1a
-  table). Check them on every upstream merge (`git diff --stat engine/sdrpp/core/src/dsp` against the previous
-  upstream-synced commit lists only these two files) until upstream fixes them; any further dsp edit needs the same explicit ruling.
+  table). Check them on every upstream merge (`git diff --stat engine/sdrpp/core/src/dsp` against the previous upstream-synced commit lists only these two files) until upstream fixes them; any further dsp edit needs the same explicit ruling.
 - Prefer not editing anything under `engine/sdrpp/`; record every unavoidable edit below.
 
 ## Upstream files modified by ZeeSDR
