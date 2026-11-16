@@ -84,11 +84,12 @@ public:
     void setReduction(int reduction);
     // The history, for inspection by tests on the rendering thread (offscreen: the zsr_render_frame caller).
     const History& history() const { return history_; }
-    // R15: the latched display settings (the last successful zsr_set_display). Not synchronised: read it while no
-    // other thread calls a setter.
-    const zsr_display_settings& displaySettings() const { return pending_.display; }
+    // R15: a copy of the latched display settings (the last successful zsr_set_display).
+    zsr_display_settings displaySettings() const;
     // R14: Present sync interval for the latched max_fps and the refresh rate (DWM, 60 Hz when unavailable).
     int presentInterval() const;
+    // The sync interval step() last passed to present() (0 before the first frame).
+    int debugLastPresentInterval() const { return lastPresentInterval_.load(); }
     // Replaces the DWM refresh rate (0 = query DWM again).
     void debugSetRefreshHz(double hz);
     // Messages of severity ERROR or CORRUPTION stored in the device's ID3D11InfoQueue (debug layer); 0 without it.
@@ -132,6 +133,7 @@ private:
     void markLost();
     void deliverRequests();
     void updateAutoLevels(const FrameView& f);
+    void resetAutoLevels();
     static int intervalFor(int32_t maxFps, double refreshHz);
 
     // Immutable after create.
@@ -175,7 +177,9 @@ private:
     bool generationSeen_ = false;  // the current ring's generation change has already cleared the history
     int appliedReduction_ = kReducePeak;
     uint64_t appliedLutRev_ = 0;
+    std::atomic<int> lastPresentInterval_{0};
     AutoLevels autoLevels_;
+    bool appliedAutoLevels_ = false;
     int64_t autoLastTsNs_ = 0;
     bool autoHaveTs_ = false;
     std::atomic<double> refreshOverrideHz_{0.0};

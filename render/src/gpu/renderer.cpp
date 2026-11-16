@@ -137,7 +137,7 @@ HRESULT Renderer::createGpu(std::string& err) {
         return hr;
     }
     hr = waterfallPass_.init(gpu_.dev.Get());
-    if (SUCCEEDED(hr)) hr = createLutTexture(gpu_.dev.Get(), buildLut(builtinPalettes().front()), lut_);
+    if (SUCCEEDED(hr)) hr = createLutTexture(gpu_.dev.Get(), lutData, lut_);
     if (FAILED(hr)) {
         err = hrText("waterfall pass creation", hr);
         releaseGpu();
@@ -267,8 +267,11 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
         std::string e;
         if (!reader_.attach(ring, e)) reader_.attach(nullptr, e);  // validated by attachRing; belt and braces
         generationSeen_ = false;
+        resetAutoLevels();
         dirty = true;
     }
+    if (cur_.display.auto_levels != 0 && !appliedAutoLevels_) resetAutoLevels();  // stale levels from before
+    appliedAutoLevels_ = cur_.display.auto_levels != 0;
     if (newLut) {
         // The next frame recolours the whole history: the raw dB rows are coloured at draw time.
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> lut;
@@ -294,6 +297,7 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     if (!generationSeen_ && reader_.generationChanged()) {
         generationSeen_ = true;
         history_.clear();
+        resetAutoLevels();
         dirty = true;
     }
     if (cur_.display.reduction != appliedReduction_) {
@@ -352,6 +356,8 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
     // Sub-row scrolling (P8) animates until p reaches 1. A newest row stamped in the future (another clock) doesn't.
     const int64_t newest = history_.rowTimestampNs(0);
     const bool scrolling = newest != kNoRowTimestamp && nowNs >= newest && scrollPhase(history_, nowNs) < 1.0f;
+    const int k = intervalFor(cur_.display.max_fps, refreshHz());  // R14, the same rule as presentInterval()
+    lastPresentInterval_ = k;
     HRESULT hr;
     if (offscreen()) {
         auto* off = static_cast<OffscreenTarget*>(target_.get());
@@ -363,7 +369,7 @@ Renderer::Step Renderer::step(bool force, int64_t nowNs) {
             haveFrame_ = true;
         }
     } else {
-        hr = target_->present(static_cast<UINT>(intervalFor(cur_.display.max_fps, refreshHz())));  // R14
+        hr = target_->present(static_cast<UINT>(k));  // R14
         if (const HRESULT f = failPresent_.exchange(S_OK); f != S_OK) hr = f;
     }
     if (isDeviceLoss(hr)) {
@@ -414,7 +420,10 @@ void Renderer::draw(int64_t nowNs) {
 void Renderer::ingestFrame(const FrameView& f) {
     // A frame whose bin count differs from the history's (the engine shrinks the FFT inside the same ring, or a
     // re-attached ring has another size) starts a new history (Review Focus 1).
-    if (history_.bins() != 0 && f.bins != history_.bins()) history_.clear();
+    if (history_.bins() != 0 && f.bins != history_.bins()) {
+        history_.clear();
+        resetAutoLevels();
+    }
     if (FAILED(history_.ensure(gpu_.dev.Get(), f.bins, historyRowsWanted_))) return;
     frameCenterHz_ = f.centerHz;
     frameSpanHz_ = f.spanHz;
@@ -823,11 +832,19 @@ zsr_status Renderer::importPalette(const char* json, int32_t& outIndex, std::str
         err = "zsr_import_palette_json: at most 32 palettes can be imported per renderer";
         return ZSR_ERR_STATE;
     }
-    ++importedPalettes_;
+    // Both vectors grow together or not at all (bad_alloc): reserve first, then the pushes cannot throw.
+    paletteNames_.reserve(paletteNames_.size() + 1);
+    paletteLuts_.reserve(paletteLuts_.size() + 1);
     paletteNames_.push_back(p.name);
     paletteLuts_.push_back(lut);
+    ++importedPalettes_;
     outIndex = static_cast<int32_t>(paletteLuts_.size()) - 1;
     return ZSR_OK;
+}
+
+void Renderer::resetAutoLevels() {
+    autoLevels_.reset();
+    autoHaveTs_ = false;
 }
 
 void Renderer::updateAutoLevels(const FrameView& f) {
@@ -854,7 +871,7 @@ void Renderer::updateAutoLevels(const FrameView& f) {
 
 int Renderer::intervalFor(int32_t maxFps, double refresh) {
     if (maxFps <= 0) return 1;
-    const double k = std::ceil(refresh / static_cast<double>(maxFps));
+    const double k = std::ceil(refresh / static_cast<double>(maxFps) - 1e-3);
     return static_cast<int>(std::clamp(k, 1.0, 4.0));
 }
 
@@ -876,6 +893,11 @@ int Renderer::presentInterval() const {
         fps = pending_.display.max_fps;
     }
     return intervalFor(fps, refreshHz());
+}
+
+zsr_display_settings Renderer::displaySettings() const {
+    std::lock_guard<std::mutex> g(stateMutex_);
+    return pending_.display;
 }
 
 void Renderer::debugSetRefreshHz(double hz) { refreshOverrideHz_ = hz; }
