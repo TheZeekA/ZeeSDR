@@ -17,6 +17,9 @@
 #endif
 
 #include <algorithm>
+#include <cstring>
+#include <ctime>
+#include <iterator>
 #include <atomic>
 
 // ZeeSDR: retry state of failed saves, per manager (the header is unchanged). A failed save makes autoSaveWorker retry
@@ -46,11 +49,72 @@ std::vector<long long> zsdrSaveAttemptTimesMs() {
 static std::filesystem::path zsdrPath(const std::string& utf8) { return std::filesystem::path(std::u8string(utf8.begin(), utf8.end())); }
 static std::string zsdrUtf8(const std::filesystem::path& p) { std::u8string s = p.u8string(); return std::string(s.begin(), s.end()); }
 
+// ZeeSDR: maximum nesting of '{' / '[' in a config file (root object = level 1). Real configs use about 5.
+static constexpr int kMaxConfigDepth = 64;
+
+// ZeeSDR: iterative scan of the raw text (strings and escapes skipped), so an over-deep file is refused before a
+// json tree exists. Malformed text is left to the parser.
+static bool zsdrNestingTooDeep(const std::string& text) {
+    int depth = 0;
+    bool inString = false, escaped = false;
+    for (char c : text) {
+        if (inString) {
+            if (escaped) { escaped = false; }
+            else if (c == '\\') { escaped = true; }
+            else if (c == '"') { inString = false; }
+            continue;
+        }
+        if (c == '"') { inString = true; }
+        else if (c == '{' || c == '[') {
+            if (++depth > kMaxConfigDepth) { return true; }
+        }
+        else if ((c == '}' || c == ']') && depth > 0) { depth--; }
+    }
+    return false;
+}
+
+// ZeeSDR: renames a corrupt config to "<file>.corrupt-<YYYYMMDD-HHMMSS>" (local time) and deletes all but the newest
+// three such backups. Returns the backup path (UTF-8), or "" when the rename failed. Never throws.
+static std::string zsdrBackupCorrupt(const std::string& utf8Path) {
+    try {
+        const std::filesystem::path file = zsdrPath(utf8Path);
+        const std::time_t now = std::time(nullptr);
+        std::tm tm{};
+#ifdef _WIN32
+        localtime_s(&tm, &now);
+#else
+        localtime_r(&now, &tm);
+#endif
+        char stamp[32];
+        std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
+        const std::u8string prefix = file.filename().u8string() + u8".corrupt-";
+        std::filesystem::path backup = file;
+        backup.replace_filename(std::filesystem::path(prefix + std::u8string(stamp, stamp + std::strlen(stamp))));
+        std::filesystem::rename(file, backup);  // replaces a backup made in the same second
+
+        std::vector<std::filesystem::path> backups;
+        for (const auto& e : std::filesystem::directory_iterator(file.parent_path())) {
+            if (e.path().filename().u8string().rfind(prefix, 0) == 0) { backups.push_back(e.path()); }
+        }
+        std::sort(backups.begin(), backups.end());  // the stamp sorts by time
+        for (size_t i = 0; i + 3 < backups.size(); i++) {
+            std::error_code ec;
+            std::filesystem::remove(backups[i], ec);
+        }
+        return zsdrUtf8(backup);
+    }
+    catch (const std::exception& e) {
+        flog::error("Could not keep a backup of the corrupt config '{}': {}", utf8Path, e.what());
+        return "";
+    }
+}
+
 ConfigManager::ConfigManager() {
 }
 
 ConfigManager::~ConfigManager() {
     disableAutoSave();
+    // ZeeSDR: drop this manager's save-retry state (file-local map keyed by the manager's address)
     std::lock_guard<std::mutex> lk(retryMtx);
     retryState.erase(this);
 }
@@ -84,13 +148,30 @@ void ConfigManager::load(json def, bool lock) {
         return;
     }
 
+    // ZeeSDR: read the whole file and refuse nesting deeper than kMaxConfigDepth before parsing (copying or dumping
+    // a json tree recurses once per level: a hand-edited or hostile config overflowed the stack on every start).
+    // An unparseable or over-deep file is renamed to "<name>.corrupt-<YYYYMMDD-HHMMSS>" (newest 3 kept), then the
+    // defaults are loaded and saved.
+    std::string failure;
     try {
-        std::ifstream file(zsdrPath(path));
-        file >> conf;
+        std::ifstream file(zsdrPath(path), std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        if (file.bad()) { throw std::runtime_error("read error"); }
         file.close();
+        if (zsdrNestingTooDeep(text)) {
+            failure = "nested deeper than " + std::to_string(kMaxConfigDepth) + " levels";
+        }
+        else {
+            conf = json::parse(text);
+        }
     }
     catch (const std::exception& e) {
-        flog::error("Config file '{}' is corrupted, resetting it: {}", path, e.what());
+        failure = e.what();
+    }
+    if (!failure.empty()) {
+        const std::string backup = zsdrBackupCorrupt(path);
+        flog::warn("Config file '{}' is corrupt ({}), resetting it to defaults{}", path, failure,
+                   backup.empty() ? std::string(" (could not keep a backup)") : ("; the bad file was kept as '" + backup + "'"));
         conf = def;
         save(false);
     }
@@ -197,12 +278,15 @@ void ConfigManager::autoSaveWorker() {
     while (autoSaveEnabled) {
         // ZeeSDR: nothing may escape this thread (an exception here would terminate the process)
         try {
+            // ZeeSDR: scoped try-lock (upstream: mtx.try_lock()/unlock())
             std::unique_lock<std::mutex> lk(mtx, std::try_to_lock);
             if (!lk.owns_lock()) {
                 flog::warn("ConfigManager locked, waiting...");
                 std::this_thread::sleep_for(std::chrono::milliseconds(1000));
                 continue;
             }
+            // ZeeSDR: skip the save while a failed save is backing off; a save that fails again keeps `changed` set
+            // so it is retried (upstream: if (changed) { changed = false; save(false); })
             bool backingOff = false;
             {
                 std::lock_guard<std::mutex> rl(retryMtx);
