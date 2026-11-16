@@ -129,11 +129,13 @@ must look dramatically better than SDR++'s and feel fluid.
 - Dependencies (via vcpkg): FFTW3f, VOLK, zstd, RtAudio (WASAPI backend),
   libusb, librtlsdr, libairspy, libairspyhf, libhackrf, LimeSuite, libiio /
   libad9361, libbladeRF, UHD; SDRplay API loaded dynamically.
-- Exposes a C ABI (`include/zeesdr_engine.h`, prefix `zse_`):
-  - lifecycle: `zse_init(configDir)`, `zse_shutdown()`
+- Exposes a C ABI (`engine/zeesdr/abi/zeesdr_engine.h`, prefix `zse_`):
+  - lifecycle: `zse_init(const char* config_dir, const char* modules_dir)`, `zse_shutdown()`
   - modules: list, instantiate, delete, enable/disable an instance (`zse_enable_instance`, `ZSE_EVT_MODULES_CHANGED`)
   - sources: enumerate devices, select, start/stop, tune, centre-frequency and running-state getters
-  - VFOs: create/delete, set offset/bandwidth/mode, snap, tune a VFO to an absolute frequency (`zse_tune_vfo`)
+  - VFOs: VFOs come from module instances (a radio instance creates its own; create/delete an instance to add or
+    remove one); list, set offset/bandwidth, snap, tune a VFO to an absolute frequency (`zse_tune_vfo`). The
+    demodulation mode is a radio setting (`mode`), not a VFO property
   - view: renderer zoom window (`zse_set_view`, `zse_get_view`, `ZSE_EVT_VIEW_CHANGED`)
   - settings: `zse_get_schema(moduleId) -> JSON`, `zse_get_value`,
     `zse_set_value(moduleId, settingId, jsonValue)`, `zse_invoke_action`
@@ -141,7 +143,7 @@ must look dramatically better than SDR++'s and feel fluid.
     (device lost, setting changed, schema changed, overload detected, …)
     Also `ZSE_EVT_VISIBILITY_CHANGED` (`visibleWhen` is evaluated by the engine), log lines and telemetry.
   - telemetry: `zse_get_telemetry(owner)` snapshot plus `ZSE_EVT_TELEMETRY` (§6.3)
-  - the header is `zeesdr_engine.h`; the library it exports from is `zeesdr_core.dll`
+  - the library that exports it is `zeesdr_core.dll`
   - FFT: `zse_fft_attach()` returns a handle to the shared ring buffer
   - custom views: pull frames for constellation/image/video views (§6.3)
 - All callbacks are marshalled to the UI thread by the C# side; the engine
