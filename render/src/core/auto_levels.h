@@ -15,8 +15,9 @@ struct Levels {
 // finite values -> NaN. scratch is caller-provided storage (reused to avoid allocation).
 float percentile(std::span<const float> v, double p, std::vector<float>& scratch);
 
-// p20 / p99.5 over the visible bins (<= 16384 strided samples). The floor is an EMA with tau 1.0 s; the peak rises
-// with tau 0.25 s and falls with tau 2.0 s. min = floor - 1 dB, max = max(peak + 3 dB, min + 25 dB).
+// p50 / p99.5 over the visible bins (<= 16384 strided samples). The floor is an EMA with tau 1.0 s; the peak rises
+// with tau 0.25 s and falls with tau 2.0 s. min = floor - 3 dB, max = max(peak + 3 dB, min + 25 dB): the noise (the
+// median) sits at the dark end of the palette and the 25 dB minimum range grows upward (final review ruling).
 class AutoLevels {
 public:
     void update(std::span<const float> visibleBins, double dtSec);

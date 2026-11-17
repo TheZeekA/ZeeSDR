@@ -18,7 +18,7 @@ TEST(Palette, BuiltinsParse) {
     ASSERT_EQ(p.size(), 7u);
     const char* names[] = {"Aurora", "Ember", "Ocean", "Viridis", "Turbo", "Grayscale", "Cividis"};
     for (size_t i = 0; i < 7; ++i) EXPECT_EQ(p[i].name, names[i]);
-    EXPECT_EQ(p[0].stops.size(), 5u);
+    EXPECT_EQ(p[0].stops.size(), 6u);  // Aurora: Night, Deep (final review item 6), Signal cyan, violet, pink, warm white
     EXPECT_EQ(p[6].stops.size(), 10u);
 }
 
@@ -30,6 +30,10 @@ TEST(Palette, AuroraLutEndpoints) {
     EXPECT_NEAR(ch(lut[89], 8), 0xD3, 2);
     EXPECT_NEAR(ch(lut[89], 16), 0xEE, 2);
     EXPECT_EQ(ch(lut[89], 24), 255);
+    // Deep #141B33 at 0.2 (lut[51]): the noise floor, which auto-levels place at t <= 0.12, stays dark (Night -> Deep), not teal.
+    EXPECT_NEAR(ch(lut[51], 0), 0x14, 2);
+    EXPECT_NEAR(ch(lut[51], 8), 0x1B, 2);
+    EXPECT_NEAR(ch(lut[51], 16), 0x33, 2);
 }
 
 TEST(Palette, SdrppColormapImported) {

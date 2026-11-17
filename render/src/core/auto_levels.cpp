@@ -49,7 +49,7 @@ void AutoLevels::update(std::span<const float> bins, double dtSec) {
         if (std::isfinite(bins[i])) samples_.push_back(bins[i]);
     lastCount_ = samples_.size();
     if (samples_.empty()) return;
-    const double fl = pctReorder(samples_, 0.20);
+    const double fl = pctReorder(samples_, 0.50);
     const double pk = pctReorder(samples_, 0.995);
     if (!valid_) {
         floor_ = fl;
@@ -63,7 +63,7 @@ void AutoLevels::update(std::span<const float> bins, double dtSec) {
 
 Levels AutoLevels::levels() const {
     if (!valid_) return {-120.0f, -20.0f};
-    const float mn = static_cast<float>(floor_ - 1.0);
+    const float mn = static_cast<float>(floor_ - 3.0);  // the noise sits at the dark end (final review item 6)
     return {mn, std::max(static_cast<float>(peak_ + 3.0), mn + 25.0f)};
 }
 
