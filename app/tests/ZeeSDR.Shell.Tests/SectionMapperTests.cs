@@ -95,4 +95,14 @@ public class SectionMapperTests
         Assert.AreEqual(SectionIds.General, SectionMapper.Map(TierFilterTests.Get("core", "tuning.mode"), Ctx("File")));
         Assert.AreEqual("radio,source,audio,display,bookmarks,general", string.Join(",", SectionIds.DefaultOrder));
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NonRadioStreamVolumeIsAudioAndOverloadFollowsSelection()
+    {
+        SettingDescriptor v = TierFilterTests.Get("core", "stream.Radio.volume") with { Id = new SettingId("core", "stream.Other.volume") };
+        Assert.AreEqual(SectionIds.Audio, SectionMapper.Map(v, Ctx("File")));
+        SettingDescriptor o = TierFilterTests.Get("source.RTL-SDR", "overloadFraction");
+        Assert.IsNull(SectionMapper.Map(o, Ctx("File")));
+        Assert.IsNull(SectionMapper.Map(o, Ctx("RTL-SDR")));
+    }
 }
