@@ -295,8 +295,8 @@ still never carry `File` settings.
 - Target: ≤2 ms GPU per frame at 4K on integrated graphics (Intel Xe).
 
 ### 7.2 Visual design
-- **Palettes:** perceptually-uniform defaults — *Aurora* (default; as built a 5-stop ramp: deep navy `#0B1020`
-  → cyan `#22D3EE` → violet `#8B5CF6` → pink `#F472B6` → warm white `#FFF7ED`), *Ember*,
+- **Palettes:** perceptually-uniform defaults — *Aurora* (default; as built a 6-stop ramp: night `#0B1020`
+  → deep `#141B33` (0.2) → cyan `#22D3EE` → violet `#8B5CF6` → pink `#F472B6` → warm white `#FFF7ED`), *Ember*,
   *Ocean*, *Viridis*, *Turbo*, *Grayscale*, and a colour-blind-safe palette.
   Palettes are 1D LUT textures; users can import `.json` palettes and SDR++
   colormaps.
