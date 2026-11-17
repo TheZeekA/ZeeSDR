@@ -10,6 +10,11 @@ public static class ControlKindMapper
     public static ControlKind Map(SettingDescriptor d)
     {
         ArgumentNullException.ThrowIfNull(d);
+        if (d.ReadOnly)
+        {
+            return ControlKind.Readout;
+        }
+
         if (d.Type == SettingType.Action)
         {
             return ControlKind.Action;
@@ -18,11 +23,6 @@ public static class ControlKindMapper
         if (d.Type == SettingType.Unknown)
         {
             return ControlKind.Unsupported;
-        }
-
-        if (d.ReadOnly)
-        {
-            return ControlKind.Readout;
         }
 
         switch (d.Type)
@@ -38,7 +38,7 @@ public static class ControlKindMapper
             case SettingType.Color:
                 return ControlKind.Color;
             case SettingType.Enum:
-                bool segments = d.Options.Count is >= 2 and <= MaxSegments
+                bool segments = d.Options.Count is >= 1 and <= MaxSegments
                     && d.Options.All(o => o.Label.Length <= MaxSegmentLabel);
                 return segments ? ControlKind.Segmented : ControlKind.Choice;
             case SettingType.Float:

@@ -41,4 +41,18 @@ public class ControlKindMapperTests
         Assert.AreEqual(ControlKind.Choice, ControlKindMapper.Map(b with { Type = SettingType.Enum, Options = [] }));
         Assert.AreEqual(ControlKind.Text, ControlKindMapper.Map(b with { Type = SettingType.String }));
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void MapsEdgeShapesPerP10()
+    {
+        SettingDescriptor e = TierFilterTests.Get("source.RTL-SDR", "gainMode");
+        Assert.AreEqual(ControlKind.Choice, ControlKindMapper.Map(e with { Options = [new("a", "A very long label", ""), new("b", "B", "")] }));
+        Assert.AreEqual(ControlKind.Segmented, ControlKindMapper.Map(e with { Options = [new("a", "Only", "")] }));
+        SettingDescriptor f = TierFilterTests.Get("Radio", "volume");
+        Assert.AreEqual(ControlKind.Slider, ControlKindMapper.Map(f with { Unit = "x" }));
+        Assert.AreEqual(ControlKind.Readout, ControlKindMapper.Map(f with { ReadOnly = true }));
+        SettingDescriptor a = TierFilterTests.Get("sink.Radio.Audio", "refresh");
+        Assert.AreEqual(ControlKind.Readout, ControlKindMapper.Map(a with { ReadOnly = true }));
+        Assert.AreEqual(ControlKind.Readout, ControlKindMapper.Map(f with { Type = SettingType.Unknown, ReadOnly = true }));
+    }
 }

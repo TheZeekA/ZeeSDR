@@ -10,6 +10,7 @@ public static class ValueText
 {
     private const string Dash = "—";
     private const char Minus = '−';
+    private const double MaxPlain = 1e15;
 
     public static string Format(SettingDescriptor d, JsonElement v)
     {
@@ -55,9 +56,15 @@ public static class ValueText
             return Hz(x);
         }
 
-        if (ControlKindMapper.Map(d) == ControlKind.Percent)
+        if (d.Type == SettingType.Float && d.Min == 0 && d.Max == 1 && d.Unit.Length == 0)
         {
-            return Number(Math.Round(x * 100), 0) + " %";
+            return Number(Math.Round(x * 100, MidpointRounding.AwayFromZero), 0) + " %";
+        }
+
+        if (Math.Abs(x) >= MaxPlain)
+        {
+            string g = x.ToString("G6", CultureInfo.InvariantCulture).Replace("-", Minus.ToString(), StringComparison.Ordinal);
+            return d.Unit.Length > 0 ? g + " " + d.Unit : g;
         }
 
         int decimals = d.Step > 0 ? (int)Math.Clamp(Math.Ceiling(-Math.Log10(d.Step)), 0, 3) : 1;
@@ -79,14 +86,27 @@ public static class ValueText
     // Stand-in for FrequencyText.Short (Task 9 moves this).
     private static string Hz(double hz)
     {
+        if (Math.Abs(hz) >= MaxPlain)
+        {
+            return hz.ToString("G6", CultureInfo.InvariantCulture).Replace("-", Minus.ToString(), StringComparison.Ordinal) + " Hz";
+        }
+
+        (double Div, string Unit)[] units = [(1.0, "Hz"), (1e3, "kHz"), (1e6, "MHz"), (1e9, "GHz")];
         double a = Math.Abs(hz);
-        (double div, string unit) = a >= 1e9 ? (1e9, "GHz") : a >= 1e6 ? (1e6, "MHz") : a >= 1e3 ? (1e3, "kHz") : (1.0, "Hz");
-        string s = Number(hz / div, 3);
+        int i = a >= 1e9 ? 3 : a >= 1e6 ? 2 : a >= 1e3 ? 1 : 0;
+        double scaled = Math.Round(hz / units[i].Div, 3, MidpointRounding.AwayFromZero);
+        if (Math.Abs(scaled) >= 1000 && i < 3)
+        {
+            i++;
+            scaled = Math.Round(hz / units[i].Div, 3, MidpointRounding.AwayFromZero);
+        }
+
+        string s = Number(scaled, 3);
         if (s.Contains('.', StringComparison.Ordinal))
         {
             s = s.TrimEnd('0').TrimEnd('.');
         }
 
-        return s + " " + unit;
+        return s + " " + units[i].Unit;
     }
 }
