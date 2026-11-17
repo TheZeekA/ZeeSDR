@@ -288,11 +288,15 @@ still never carry `File` settings.
   when zoomed out.
 - Scrolling is a texture-offset uniform, so the waterfall scrolls at display
   refresh with sub-row interpolation, independent of FFT rate.
+- As built (Phase 1b): Direct3D 11 limits a texture to 16384 columns, so history rows are capped at 16384
+  columns. Wider FFTs are reduced at ingest (peak or average), and a horizontal reduction pyramid built per
+  inserted row keeps peak reduction exact at any zoom. After a reduction-mode change, FFTs above 16384 bins are
+  exact only for rows ingested afterwards.
 - Target: ≤2 ms GPU per frame at 4K on integrated graphics (Intel Xe).
 
 ### 7.2 Visual design
-- **Palettes:** perceptually-uniform defaults — *Aurora* (default:
-  deep navy → teal → cyan → violet → magenta → warm white), *Ember*,
+- **Palettes:** perceptually-uniform defaults — *Aurora* (default; as built a 6-stop ramp: night `#0B1020`
+  → deep `#141B33` (0.2) → cyan `#22D3EE` → violet `#8B5CF6` → pink `#F472B6` → warm white `#FFF7ED`), *Ember*,
   *Ocean*, *Viridis*, *Turbo*, *Grayscale*, and a colour-blind-safe palette.
   Palettes are 1D LUT textures; users can import `.json` palettes and SDR++
   colormaps.
