@@ -41,10 +41,9 @@ public sealed class AppOutputTests
         string[] ai =
         [
             .. files.Where(f =>
-                    f.Name.Equals("DirectML.dll", StringComparison.OrdinalIgnoreCase)
-                    || f.Name.Equals("onnxruntime.dll", StringComparison.OrdinalIgnoreCase)
-                    || (f.Name.StartsWith("Microsoft.Windows.AI", StringComparison.OrdinalIgnoreCase)
-                        && f.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)))
+                    f.Name.StartsWith("DirectML", StringComparison.OrdinalIgnoreCase)
+                    || f.Name.StartsWith("onnxruntime", StringComparison.OrdinalIgnoreCase)
+                    || f.Name.StartsWith("Microsoft.Windows.AI", StringComparison.OrdinalIgnoreCase))
                 .Select(f => Path.GetRelativePath(AppDir, f.FullName)),
         ];
         double mb = files.Sum(f => f.Length) / (1024.0 * 1024.0);
@@ -102,6 +101,14 @@ public sealed class AppOutputTests
                     }
                 }
                 catch (InvalidOperationException)
+                {
+                    // Already exited.
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    // Could not be killed (for example, access denied while it is exiting).
+                }
+                catch (NotSupportedException)
                 {
                 }
 

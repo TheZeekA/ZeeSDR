@@ -87,6 +87,14 @@ jobs:
           ZSR_TEST_ADAPTER: warp
         run: scripts/test-app.ps1 -Configuration Release
 
+      - name: Kill leftover ZeeSDR.exe
+        if: always()
+        shell: pwsh
+        run: |
+          taskkill /f /t /im ZeeSDR.exe 2>&1 | Out-Host
+          # Exit code 128 means no such process: nothing to clean up.
+          exit 0
+
       - name: Check no ImGui in engine
         shell: pwsh
         run: scripts/check-no-imgui.ps1 -BuildDir build/all-x64-release
