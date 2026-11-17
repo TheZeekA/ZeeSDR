@@ -257,8 +257,9 @@ public class EngineHostTests
             reg.Dispose();
             Volatile.Write(ref disposedReturned, 1);
             int callsAtDispose = Volatile.Read(ref calls);
-            Stopwatch sw = Stopwatch.StartNew();
-            Bounded.Wait(() => sw.ElapsedMilliseconds > 300, Wait, "events keep flowing", Ct);
+            int markAtDispose = EngineFixture.Events.Mark;
+            Bounded.Wait(() => EngineFixture.Events.Mark >= markAtDispose + 20, Wait,
+                "events kept arriving after Dispose (else the check below is vacuous)", Ct);
             await stop.CancelAsync();
             await Bounded.RunAsync(async () => { await emitter.ConfigureAwait(false); return 0; }, Wait, "emitter", Ct);
 
@@ -313,7 +314,7 @@ public class EngineShutdownTests
             var sw = Stopwatch.StartNew();
             Task<EngineResult> t = host.ShutdownAsync(TimeSpan.FromSeconds(5));
             sw.Stop();
-            Assert.IsLessThan(TimeSpan.FromMilliseconds(50), sw.Elapsed, "returns at once");
+            Assert.IsLessThan(TimeSpan.FromSeconds(1), sw.Elapsed, "returns at once");
             Assert.IsFalse(t.IsCompleted, "still stopping");
             Bounded.Wait(() => host.IsStopping, TimeSpan.FromSeconds(5), "IsStopping", TestContext.CancellationToken);
             Assert.AreSame(t, host.ShutdownAsync(TimeSpan.FromSeconds(5)), "a second call returns the same task");

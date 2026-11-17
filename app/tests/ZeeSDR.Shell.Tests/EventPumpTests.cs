@@ -53,22 +53,34 @@ public class EventPumpTests
         var ui = new QueueDispatcher();
         var batches = new List<int>();
         var got = new List<EngineEvent>();
+        long enqueued = 0, delivered = 0;
         var pump = new EventPump(ui, batch =>
         {
             batches.Add(batch.Count);
             got.AddRange(batch);
+            Interlocked.Add(ref delivered, batch.Count);
         });
 
         using var go = new ManualResetEventSlim(false);
         var producers = new Thread[Threads];
+        CancellationToken ct = TestContext.CancellationToken;
         for (int t = 0; t < Threads; t++)
         {
             string owner = "owner" + t;
             producers[t] = new Thread(() =>
             {
-                go.Wait(TestContext.CancellationToken);
+                go.Wait(ct);
                 for (int i = 0; i < PerThread; i++)
                 {
+                    // Stay well under EventPump.MaxPending (65 536): this test is about batching, not overflow
+                    // (OverflowBecomesOneEventsDropped covers that).
+                    while (Interlocked.Read(ref enqueued) - Interlocked.Read(ref delivered) > 40_000 &&
+                           !ct.IsCancellationRequested)
+                    {
+                        Thread.Yield();
+                    }
+
+                    Interlocked.Increment(ref enqueued);
                     pump.Enqueue(Setting(owner, "gain", i));
                 }
             })
@@ -84,6 +96,7 @@ public class EventPumpTests
         }, TimeSpan.FromSeconds(8), "all 100 000 events delivered", TestContext.CancellationToken);
 
         Assert.IsLessThanOrEqualTo(1, ui.MaxPending, "at most one outstanding post");
+        Assert.IsFalse(got.Exists(e => e.Type == EngineEventType.EventsDropped), "nothing dropped");
         Assert.IsGreaterThanOrEqualTo(196, batches.Count, "batches of at most 512");
         Assert.IsTrue(batches.TrueForAll(n => n is > 0 and <= 512), "every batch holds 1..512 events");
         for (int t = 0; t < Threads; t++)
@@ -153,6 +166,81 @@ public class EventPumpTests
         ui.RunAll();
         Assert.HasCount(1, got);
         Assert.Contains("\"b\"", got[0].PayloadJson);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OverflowBecomesOneEventsDropped()
+    {
+        var ui = new QueueDispatcher();
+        var got = new List<EngineEvent>();
+        var pump = new EventPump(ui, batch => got.AddRange(batch));
+        Assert.AreEqual(65536, EventPump.MaxPending);
+
+        // The UI thread is stalled: fill the queue to the cap, then one more.
+        for (int i = 0; i < EventPump.MaxPending; i++)
+        {
+            pump.Enqueue(Setting("core", "k", i));
+        }
+
+        var last = Setting("core", "after", 1);
+        pump.Enqueue(last);
+        ui.RunAll();
+
+        Assert.HasCount(2, got, "the waiting events are replaced by one EventsDropped");
+        Assert.AreEqual(EngineEventType.EventsDropped, got[0].Type);
+        Assert.AreEqual("core", got[0].Owner);
+        using (var doc = JsonDocument.Parse(got[0].PayloadJson))
+        {
+            Assert.AreEqual(65536, doc.RootElement.GetProperty("dropped").GetInt32());
+        }
+
+        Assert.AreSame(last, got[1], "the event that overflowed is kept, after the marker");
+
+        // A second overflow before the UI drains adds to the waiting marker's count.
+        got.Clear();
+        for (int i = 0; i < EventPump.MaxPending + 1; i++)
+        {
+            pump.Enqueue(Setting("core", "k", i));
+        }
+
+        for (int i = 0; i < EventPump.MaxPending; i++)
+        {
+            pump.Enqueue(Setting("core", "k", i));
+        }
+
+        ui.RunAll();
+        Assert.AreEqual(EngineEventType.EventsDropped, got[0].Type);
+        using (var doc = JsonDocument.Parse(got[0].PayloadJson))
+        {
+            Assert.AreEqual(65536 + 65535, doc.RootElement.GetProperty("dropped").GetInt32(),
+                "every discarded event is counted once");
+        }
+
+        Assert.AreEqual(1, got.Count(e => e.Type == EngineEventType.EventsDropped), "one marker");
+        Assert.HasCount(3, got, "the marker plus the two events queued after the second overflow");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void TelemetryNeverMergesAcrossSourceStateChanges()
+    {
+        foreach (EngineEventType barrier in new[] { EngineEventType.SourceStopped, EngineEventType.SourceStarted,
+                     EngineEventType.DeviceLost, EngineEventType.EventsDropped })
+        {
+            var ui = new QueueDispatcher();
+            var got = new List<EngineEvent>();
+            var pump = new EventPump(ui, batch => got.AddRange(batch));
+            pump.Enqueue(Telemetry("Radio", "snrDb", 1));
+            var stop = new EngineEvent(barrier, "File", "{}");
+            pump.Enqueue(stop);
+            pump.Enqueue(Telemetry("Radio", "snrDb", 2));
+            pump.Enqueue(Telemetry("Radio", "snrDb", 3));
+            ui.RunAll();
+
+            Assert.HasCount(3, got, barrier.ToString());
+            Assert.AreEqual(1, ValueOf(got[0]), $"{barrier}: the value before is not overwritten by a later one");
+            Assert.AreSame(stop, got[1]);
+            Assert.AreEqual(3, ValueOf(got[2]), $"{barrier}: values after merge among themselves, after the barrier");
+        }
     }
 
     private static int ValueOf(EngineEvent e)
