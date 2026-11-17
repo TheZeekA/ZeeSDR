@@ -166,3 +166,14 @@ public static class ZsrConst
     /// <summary>WHEEL_DELTA units for one mouse-wheel notch.</summary>
     public const float WheelDelta = 120f;
 }
+
+/// <summary>Mirror of <c>zsr_cursor</c>: the pointer shape a CURSOR request asks for.</summary>
+public enum ZsrCursor
+{
+    Arrow = 0,
+    Cross,
+    SizeWe,
+    SizeNs,
+    Hand,
+    Grab,
+}
