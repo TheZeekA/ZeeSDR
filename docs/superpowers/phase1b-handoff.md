@@ -2,7 +2,7 @@
 # Phase 1b handoff (D3D11 waterfall renderer)
 
 Completed 2026-11-17 on branch `phase1b` (draft PR #2). Plan: [2026-11-16-phase1b-renderer.md](plans/2026-11-16-phase1b-renderer.md).
-Tests (superbuild, this machine, WARP/default adapter as noted in each task): Debug 602 passed + 3 expected skips of 605; Release 603 passed + 2 expected skips of 605; standalone render (Release, WARP, `-LE bench`) 282 passed + 1 expected skip of 283. `Render.NoForbiddenImports` passes and `check-no-imgui` is clean.
+Tests after the final fix wave (superbuild, this machine, WARP): Debug 618 passed + 3 expected skips of 621; Release 619 passed + 2 expected skips of 621; standalone render (Release, WARP, `-LE bench`) 296 passed + 1 expected skip of 297. `Render.NoForbiddenImports` passes and `check-no-imgui` is clean.
 CI runs on draft PR #2 (`gh run list --branch phase1b`).
 
 ## What shipped
@@ -18,7 +18,7 @@ CI runs on draft PR #2 (`gh run list --branch phase1b`).
   contrast recolour the whole history at once), a horizontal reduction pyramid with peak/average reduction, sub-row
   scrolling at display refresh, per-row centre and span so retunes stay at true frequencies.
 - **Spectrum**: anti-aliased line, gradient fill, peak hold, averaging, phosphor persistence (R32_FLOAT density),
-  grid, light and dark themes. Auto-levels (p20 / p99.5, smoothed). Seven palettes (Aurora, Ember, Ocean, Viridis,
+  grid, light and dark themes. Auto-levels (p50 - 3 dB / p99.5, smoothed; final review ruling). Seven palettes (Aurora, Ember, Ocean, Viridis,
   Turbo, Grayscale, Cividis), JSON palette import.
 - **Overlays and text**: VFO passbands (body and edge handles, locked VFOs), band strip with a clickable "Tune here"
   card, bookmark chips, crosshair readout (frequency, dB, "x s ago"), time ticks, vignette, bloom. Text is
@@ -51,9 +51,9 @@ Any other skip is a failure to investigate.
 - **Above 16384 bins (R29)**: level 0 of the history is reduced at ingest with the mode active at the time. After a
   peak/average change, levels 1 and up are rebuilt, but level 0 stays as ingested, so the new mode is exact only for rows
   ingested afterwards. At 16384 bins or fewer a change is exact for the whole history (`Levels.ReductionChangeRebuildsPyramid`).
-- **Aurora has 5 stops, not the §10 six colours (R35)**: spec §10 describes Aurora as the brand ramp including Deep
-  `#141B33` (6 colours). The renderer ships the controller's 5-stop ramp (`#0B1020`, `#22D3EE`, `#8B5CF6`, `#F472B6`,
-  `#FFF7ED`) and §7.2 now says so. If the owner wants Deep in it, edit `palettes/aurora.json` and regenerate the goldens.
+- **Aurora now has the §10 six colours (R35 superseded by the final review)**: Deep `#141B33` was added at 0.2
+  (`#0B1020`, `#141B33`, `#22D3EE`, `#8B5CF6`, `#F472B6`, `#FFF7ED`), so the auto-levels noise floor stays between Night
+  and Deep. Spec §7.2 still describes the 5-stop ramp of R35 and should be brought in line.
 - Auto-levels do not recompute on zoom until the next frame (parked from Task 8).
 - Waterfall detail is lost when zoomed in more than 32x on FFTs above 16384 bins (P4).
 - Bloom is tuned by numbers, not by eye yet (gain 1.0, knee 0.55-0.80): see the [HW] list.
@@ -63,14 +63,38 @@ Any other skip is a failure to investigate.
   (WinUI 3 IID `63aad0b8-7c24-40ff-85a8-640d944cc325`), so passing the panel's `IUnknown*` is enough.
 - **Sizing**: pass physical pixels. Wire `CompositionScaleChanged` and size changes to `zsr_resize(width_px, height_px, dpi_scale)`.
 - **Threading**: call `zsr_create`, `zsr_destroy` and `zsr_recover` on the UI thread (`SetSwapChain` needs it).
-  `zsr_recover` runs on the thread that created the renderer, after `ZSR_REQ_DEVICE_LOST`.
-- **Callback**: every callback runs on the render thread with no renderer lock held (P12). Copy strings before posting and
-  never call `zsr_destroy`, `zsr_resize`, `zsr_recover` or `zsr_snapshot_png` from inside it (`ZSR_ERR_STATE`).
+  `zsr_recover` runs on the thread that created the renderer, after `ZSR_REQ_DEVICE_LOST`; from another thread it returns
+  `ZSR_ERR_STATE`, and `zsr_destroy` from another thread only logs and returns (nothing is freed).
+- **Getting the panel pointer**: `((IWinRTObject)panel).NativeObject.ThisPtr` (CsWinRT), or
+  `MarshalInterface<SwapChainPanel>.FromManaged(panel)`; pass it as `target` (the renderer QIs it and AddRefs what it keeps).
+- **Blocking calls**: call `zsr_snapshot_png` off the UI thread (it blocks up to 5 s waiting for the render thread);
+  `zsr_resize` waits up to 100 ms for the first present at the new size (fine on the UI thread).
+- **Callback**: every callback runs on the render thread with no state lock held (P12). Declare it
+  `[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]`; it must never throw (an exception cannot cross
+  the native frame) and must never wait synchronously on the UI thread (post with `DispatcherQueue.TryEnqueue` and return).
+  Copy strings before posting and never call `zsr_destroy`, `zsr_resize`, `zsr_recover`, `zsr_render_frame` or
+  `zsr_snapshot_png` from inside it (`ZSR_ERR_STATE`).
+- **Disposal**: dispose the renderer explicitly on the UI thread (page `Unloaded` / window `Closed`), after the request
+  worker has stopped. No finalizer: a finalizer runs on the GC thread, where `zsr_destroy` is refused.
 - **P/Invoke**: LibraryImport `zsr_last_error` returning `nint` and read it with `Marshal.PtrToStringUTF8`, as for `zse_last_error`.
 - **Request worker**: post requests to a worker thread like the demo's (`tools/zeesdr-waterfall-demo/engine_bridge.cpp`).
   Never call `zse_*` on the UI thread (start/stop/select can block for seconds), and never from the render callback.
 - **Touch and precision input**: `ManipulationDelta` goes to `zsr_manipulation`.
-- **Cursor**: the cursor request sets `ProtectedCursor` on the panel.
+- **Cursor**: the cursor request sets `ProtectedCursor`, which is protected: it needs a `SwapChainPanel` subclass that
+  sets it (`InputSystemCursor.Create(...)`). `ZSR_CURSOR_GRAB` maps to `InputSystemCursorShape.SizeAll` (as the demo's
+  `IDC_SIZEALL`).
+- **Struct mirrors**: the C# `[StructLayout(LayoutKind.Sequential)]` mirrors must match these x64 sizes and offsets
+  (pinned in `render/tests/abi_c_compile.c` and `test_abi_layout.cpp`; assert them with `Marshal.SizeOf` /
+  `Marshal.OffsetOf` in a test):
+
+  | struct | size | fields (offset) |
+  |---|---|---|
+  | `zsr_request` | 152 | struct_size 0, kind 4, a 8, b 16, vfo[128] 24 |
+  | `zsr_create_desc` | 56 | struct_size 0, target_kind 4, target 8, width_px 16, height_px 20, dpi_scale 24, adapter 28, flags 32, callback 40, user 48 |
+  | `zsr_display_settings` | 52 | struct_size 0, palette 4, auto_levels 8, min_db 12, max_db 16, contrast 20, reduction 24, split 28, features 32, spectrum_averaging 36, peak_hold_decay_db_s 40, max_fps 44, theme 48 |
+  | `zsr_pointer_event` | 48 | struct_size 0, kind 4, device 8, pointer_id 12, x 16, y 20, button 24, modifiers 28, wheel_delta 32, time_us 40 |
+  | `zsr_cursor_readout` | 24 | struct_size 0, region 4, hz 8, db 16, seconds_ago 20 |
+  | `zsr_stats` | 88 | struct_size 0, adapter_is_warp 4, frames_rendered 8, fft_frames_ingested 16, fft_frames_dropped 24, gpu_ms_last 32, gpu_ms_p50 36, gpu_ms_p95 40, gpu_ms_p99 44, frame_interval_ms_p50 48, frame_interval_ms_p99 52, render_thread_cpu_pct 56, refresh_hz 60, present_count_delta 64, present_refresh_count_delta 72, history_width 80, history_rows 84 |
 - **Events to forward** (the engine has one callback, the shell owns it): `FFT_RING_CHANGED` (attach the ring),
   `VIEW_CHANGED`, `FREQUENCY_CHANGED`, `VFO_CHANGED`, `SAMPLE_RATE_CHANGED`. Set the display centre and band span with
   `zsr_set_center_frequency` and `zsr_set_sample_rate` (P7a, R10).
@@ -113,9 +137,9 @@ Added from the build ledger:
 8. **Bloom gain and knee, by eye:** the gain is 1.0 and the knee is `1 - smoothstep(0.55, 0.80, tSelf)`, chosen from
    pixel measurements on WARP (a gain of 0.4 gave 7-9/255, not visible). Look at strong stations with `B` on and off;
    retune the two constants if the glow is too strong or too faint (Task 10 rulings).
-9. **Aurora noise-floor contrast at auto-levels:** Aurora renders the noise floor as a mid-teal at auto-levels in the
-   demo snapshot. Judge whether the floor is dark enough on real data. If not, the choices are the auto-levels floor
-   offset (P9, `min = floor - 1 dB`) or the first Aurora stop.
+9. **Aurora noise-floor contrast at auto-levels:** after the final review (median - 3 dB floor, Deep stop) the synth
+   noise floor renders dark navy (Night to Deep) in the demo snapshot. Judge it on real RTL-SDR data; the knobs are the
+   floor offset (`min = p50 - 3 dB`, `core/auto_levels.cpp`) and the Deep stop position in `palettes/aurora.json`.
 10. **Render-thread CPU and present deltas on a real HWND:** `render_thread_cpu_pct` and the present counters measured
     on WARP/offscreen are not representative. Record them on the real window (the same `--stats` run as item 2).
 11. **History VRAM on the iGPU:** up to about 256 MiB at 16384 x 4096 (history plus pyramid). Check the usage on the AMD
@@ -148,7 +172,8 @@ Added from the build ledger:
 - **P8 Scrolling:** `head` is the newest written row; `R(y) = head - 1 - y + p`; `rowIntervalEma` (alpha 0.1) rebases on a
   delta more than 2x off. One row interval of display latency, deliberately.
 - **P9 Auto levels:** p20 and p99.5 over the visible bins (at most 16384 strided samples), floor EMA tau 1.0 s, peak
-  tau 0.25 s up and 2.0 s down; `min = floor - 1 dB`, `max = max(peak + 3 dB, min + 25 dB)`.
+  tau 0.25 s up and 2.0 s down; `min = floor - 1 dB`, `max = max(peak + 3 dB, min + 25 dB)`. **Superseded by the final
+  review ruling:** the floor is p50 and `min = floor - 3 dB` (the 25 dB minimum range still grows upward).
 - **P10 Palettes:** JSON in `palettes/`, embedded at configure time, 256-entry RGBA8 LUTs interpolated in sRGB space.
   Order: Aurora, Ember, Ocean, Viridis, Turbo, Grayscale, Cividis.
 - **P11 Frame pacing:** waitable object (`SetMaximumFrameLatency(1)`) plus `Present(k,0)`. The loop waits on the waitable
@@ -232,8 +257,9 @@ From the build ledger (local, not committed):
   behaviour is unchanged and 300-row scenes drain - cost: one constant.
 - Ruling (Task 7): the waterfall pixel shader combines 3 texels per pixel, not 2, because 2 can drop an edge carrier under
   peak (P5) - cost: slight 2-px carrier widening.
-- Ruling (Task 8): offscreen targets default `auto_levels = 0` as well as `features = 0`, keeping goldens and `levelAt`
-  deterministic; auto-levels tests opt in - cost: offscreen hosts must enable it explicitly.
+- Ruling (Task 8): the offscreen *test helper* (`render/tests/support/offscreen.h`) sets `auto_levels = 0` as well as
+  `features = 0`, keeping goldens and `levelAt` deterministic; auto-levels tests opt in. The renderer itself uses
+  `zsr_display_defaults` (auto-levels on) for every target kind - cost: none for hosts.
 - Ruling (Task 9): light-theme peak-hold colour is `#475569` at alpha 0.6 (warm white is invisible on `#F8FAFC`) - cost: one colour constant.
 - Ruling (Task 10): bloom gain 1.0 (0.4 gave 7-9/255, not visible) - cost: retune one constant after the [HW] look.
 - Ruling amended (Task 10): bloom self-mask is `1 - smoothstep(0.55, 0.80, tSelf)` (a 0.8 factor left an 11/255 hue shift) -
@@ -268,29 +294,66 @@ From the build ledger (local, not committed):
 ## Deferred minors and parked items ("can wait", by task)
 - **Task 1**: `check-no-imgui` stale-database hint for root/render edits (R36: README mentions it); `TIMEOUT 0` ignored;
   `dumpbin` cached path.
-- **Task 2 (carried to Task 12; confirm in the final review)**: an anchored zoom-out clamped at the band edge animates
-  through unclamped offsets, then snaps (visible jump); anchored-to-unanchored resync drops offset velocity; the 100 ms
-  inertia window lower bound is unpinned; `reset({NaN, span})` is not guarded; the compounding test should use a different
-  cursor.
+- **Task 2 (carried to Task 12)**: confirmed fixed in Task 12 (`142607b9`): the anchored zoom-out clamp, the
+  anchored-to-unanchored velocity resync, the 100 ms inertia window bound, the `reset({NaN, span})` guard and the
+  compounding test's cursor.
 - **Task 3**: `hitTestVfo` body extension kept as is.
 - **Task 4**: stride aliasing in auto-levels sampling (by design).
-- **Task 5 to Task 11**: band `hint` is capped at 127 B (with type); raise to 512 B when the hover text needs it - cost:
-  beginner hints are truncated.
+- **Task 5 to Task 11**: done. The band `hint` cap is 512 B (cut at a UTF-8 boundary); names and types stay at 127 B.
 - **Task 6**: reworded `zeesdr_render.h` at `zsr_destroy` (done in Task 16): after an abandoned destroy, at most one
   already-dispatched callback may still run or return; no new callback starts.
 - **Task 8**: auto-levels do not recompute on zoom until the next frame.
-- **Task 9**: N1 never-finite bins add -300 to the average mean (exclude unseeded bins from sum and count); N2 no test for
-  the under-one-bin-per-pixel interpolation; M7 averaging smears across a retune.
-- **Task 11**: map U+2028, U+2029 and U+0085 to spaces in `layoutFor`; key the layout cache on the raw string (no per-label
-  allocation).
+- **Task 9**: N1 done in the final fix wave (item 13: unseeded bins are out of the sum, the count and the min); N2 no test
+  for the under-one-bin-per-pixel interpolation; M7 averaging smears across a retune.
+- **Task 11**: done (U+2028, U+2029 and U+0085 map to spaces in `layoutFor`; the layout cache is keyed on the raw string).
 - **Task 12**: an edge drag (`VFO_BANDWIDTH`) is not clamped to the engine's limits (it waits 1 s for the echo); harden the
   `CANCEL` seamless test with 1 ms ticks and a fixture comment.
-- **Task 14**: clear the present samples and intervals on recover (a wrapped `present_count_delta` can persist up to 10 s).
+- **Task 14**: done in the final fix wave (item 10: the present samples and intervals are cleared on recover).
 - **Task 15**: time label was drawn twice in snapshots (fixed in `ae2ff446`); the synth had no noise floor (fixed).
 - Items marked "fix wave" in the ledger go to the final whole-branch review and fix wave, which run after Task 16.
 
 ## Task list
 Tasks 1-16 are complete. The final whole-branch review and the fix wave come after Task 16.
+
+## Final fix wave (whole-branch review items 1-17)
+Every behavioural fix has a test that failed first (`render/tests/test_final_review.cpp` unless noted).
+1. Device loss found while the render thread serves an HWND snapshot now reaches the callback (`deliverRequests()` after
+   `serviceSnapshots()` and in the lost branch).
+2. **Ruling: offscreen lock.** `zsr_render_frame`, `zsr_read_pixels`, offscreen `zsr_snapshot_png` and `zsr_recover` take
+   one recursive per-renderer lock with try-lock and return `ZSR_ERR_STATE` with a message on contention (header
+   "Threading").
+3. The creating thread is recorded: `zsr_recover` elsewhere returns `ZSR_ERR_STATE`; `zsr_destroy` elsewhere logs and
+   returns without freeing. The panel is detached and released on the creating thread.
+4. Struct layouts pinned in C11 (`abi_c_compile.c`) and C++ (`test_abi_layout.cpp`); every size matched the expected value
+   (request 152, create_desc 56 with callback at 40, display 52, pointer 48 with time_us at 40, readout 24, stats 88).
+5. `zsr_display_defaults` already kept a larger `struct_size` and refused a short one; now pinned by
+   `AbiDisplay.DefaultsKeepCallerStructSize`.
+6. **Ruling: auto-levels floor and Deep stop.** min = p50 - 3 dB (25 dB minimum range applied upward); Aurora gained Deep
+   `#141B33` at 0.2. Nine goldens regenerated and inspected; the demo snapshot shows a dark navy noise floor.
+7. `zsr_snapshot_png` sets the render thread's event while still holding the state lock.
+8. **Ruling: ring bounds.** `slot_count <= 65536` and `slot_stride_bytes == round_up(64 + max_bins * 4, 64)` exactly (the
+   engine's `strideFor`); `RingReader.HeaderBoundsMatchEngineLayout`.
+9. Untrusted timestamps: saturating differences (`satSubNs`) everywhere a ring timestamp is subtracted; the time-tick
+   boundary cannot underflow.
+10. `zsr_recover` clears the frame intervals and the DXGI present samples.
+11. Band columns in one pass (newest segment first, each column written once); at most 64 band labels per frame.
+12. Bookmark-chip and "Tune here" clicks act on the frequency/band captured at DOWN; the hover card hides when the index no
+    longer names the hovered band (`Interaction.*CapturedAtPress`).
+13. Spectrum columns leave never-finite bins out of max, min, sum and count (the block level carries a count).
+14. Demo: size-checked `readFile`; console close/logoff/shutdown posts `WM_CLOSE` and waits up to 5 s for the orderly
+    shutdown (atomic `hwnd`); `--self-test` capped at 86400 s (`Demo.SelfTestRejectsHugeTimeout`); seqlock read of the
+    ring's sample rate.
+15-16. This document (corrections above and the 1c notes).
+17. **CI crash after the self-test PASS (no audio device).** The engine was initialised on the bridge worker and shut down
+    on the UI thread after the worker had exited, so the audio sink (RtAudio WASAPI: `CoInitialize` in its constructor,
+    `CoUninitialize` in its destructor) was created and destroyed on different threads and undid a COM initialisation it
+    never made. The worker now runs `zse_stop` + `zse_shutdown` itself; `FFT_RING_CHANGED` no longer calls
+    `zse_fft_attach` outside init/shutdown ("the engine is not running"). `Demo.SelfTestNoAudioDevice` fakes a machine
+    without audio endpoints (`ZEESDR_DEMO_FAKE_NO_AUDIO_DEVICES`: rtaudio's `CoCreateInstance` gets an empty
+    `IMMDeviceEnumerator`; its `CoInitialize`/`CoUninitialize` are tracked per thread) and fails on a cross-thread
+    `CoUninitialize` (red before the fix) or a crash. The access violation itself did not reproduce locally, even with
+    the fake and one CPU core; the demo now prints the faulting module and a symbolised stack on any unhandled exception
+    (minidump in `ZEESDR_DEMO_DUMP_DIR`), so the next CI run shows where it crashes if it still does.
 
 ## Final review
 (Placeholder: the controller fills this in after the whole-branch review and fix wave.)
