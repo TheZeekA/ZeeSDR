@@ -111,6 +111,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> colSrv_;
     uint32_t colCap_ = 0;
     std::vector<uint32_t> cols_;  // CPU staging of the columns buffer, reused every frame
+    std::vector<int> bandNext_;   // composite(): the next column no band has written yet (one-pass band columns)
 
     Level scene_;
     std::array<Level, kBloomLevels> bloom_;

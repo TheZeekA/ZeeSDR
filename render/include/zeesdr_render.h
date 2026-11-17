@@ -10,21 +10,26 @@
  *
  * Threading:
  *   zsr_create, zsr_destroy and zsr_recover run on the creating thread. For panel targets that must be the panel's UI
- *   thread, because ISwapChainPanelNative::SetSwapChain is called there. Every other function may be called from any
- *   thread and only latches state under a short lock, except:
+ *   thread, because ISwapChainPanelNative::SetSwapChain is called there. zsr_recover from another thread returns
+ *   ZSR_ERR_STATE; zsr_destroy from another thread logs (OutputDebugString), sets ZSR_ERR_STATE and returns without
+ *   freeing anything: the renderer stays usable and must be destroyed from its creating thread. Every other function
+ *   may be called from any thread and only latches state under a short lock, except:
  *     - zsr_resize waits up to 100 ms for the first present at the new size;
  *     - zsr_snapshot_png blocks until the file is written (HWND/panel targets: handed to the render thread, waits up
  *       to 5 s; offscreen: rendered synchronously on the calling thread at the now_ns of the last zsr_render_frame);
  *     - zsr_render_frame and zsr_read_pixels are offscreen only.
- *   On an offscreen renderer, zsr_render_frame, zsr_read_pixels and zsr_snapshot_png are called by one thread at a
- *   time.
+ *   On an offscreen renderer, zsr_render_frame, zsr_read_pixels, zsr_snapshot_png and zsr_recover exclude each other
+ *   through one per-renderer lock taken with try-lock: a call made while another of them runs on another thread returns
+ *   ZSR_ERR_STATE (with a message) instead of waiting. The callback runs inside zsr_render_frame and may still call
+ *   zsr_read_pixels.
  *
  * Callback:
- *   Runs on the render thread (offscreen: on the zsr_render_frame caller) with no renderer lock held. It may call any
- *   zsr_* function except zsr_destroy, zsr_resize, zsr_snapshot_png, zsr_recover and zsr_render_frame, which return
- *   ZSR_ERR_STATE there (zsr_destroy logs it and returns). It must not block. It should post zse_* work to a worker,
- *   because those calls can block for seconds. zsr_destroy waits for an in-flight callback, and after it returns the
- *   callback is never called again. The zsr_request passed to it is valid only during the callback: copy it.
+ *   Runs on the render thread (offscreen: on the zsr_render_frame caller, inside the offscreen lock) with no state lock
+ *   held. It may call any zsr_* function except zsr_destroy, zsr_resize, zsr_snapshot_png, zsr_recover and
+ *   zsr_render_frame, which return ZSR_ERR_STATE there (zsr_destroy logs it and returns). It must not block. It should
+ *   post zse_* work to a worker, because those calls can block for seconds. zsr_destroy waits for an in-flight
+ *   callback, and after it returns the callback is never called again. The zsr_request passed to it is valid only
+ *   during the callback: copy it.
  *
  * Ownership:
  *   The renderer never keeps a pointer to caller strings or structs past the call, except the zse_fft_ring* passed
@@ -145,9 +150,10 @@ typedef struct zsr_create_desc {
 
 ZSR_API zsr_status zsr_create(const zsr_create_desc* desc, zsr_renderer** out);
 /* NULL is ok. Stops the render thread, waits for an in-flight callback and releases everything. From inside the
- * callback it only logs and returns. If the render thread does not stop within 10 s (a callback that blocks), the
- * renderer is abandoned: it is leaked rather than freed and zsr_last_error says so. After an abandoned destroy, at
- * most one callback that was already dispatched may still run or return; no new callback starts. */
+ * callback, or from another thread than the creating one, it only logs, sets ZSR_ERR_STATE and returns (nothing is
+ * freed). If the render thread does not stop within 10 s (a callback that blocks), the renderer is abandoned: it is
+ * leaked rather than freed and zsr_last_error says so. After an abandoned destroy, at most one callback that was
+ * already dispatched may still run or return; no new callback starts. */
 ZSR_API void zsr_destroy(zsr_renderer* r);
 /* Physical pixels. 0 x 0 (minimised) pauses rendering; sizes are clamped to 16384. Waits up to 100 ms for the
  * first present at the new size (HWND/panel). ZSR_ERR_STATE from inside the callback. */
@@ -155,7 +161,9 @@ ZSR_API zsr_status zsr_resize(zsr_renderer* r, int32_t width_px, int32_t height_
 /* visible 0 pauses rendering until visible is non-zero again. */
 ZSR_API zsr_status zsr_set_visible(zsr_renderer* r, int32_t visible);
 /* After ZSR_REQ_DEVICE_LOST: recreates the device, the target and every GPU resource on the calling thread, then
- * resumes rendering. ZSR_OK and no effect when the device isn't lost. ZSR_ERR_STATE from inside the callback. */
+ * resumes rendering. ZSR_OK and no effect when the device isn't lost. ZSR_ERR_STATE from inside the callback, from
+ * another thread than the creating one, or (offscreen) while zsr_render_frame, zsr_read_pixels or zsr_snapshot_png
+ * runs on another thread. */
 ZSR_API zsr_status zsr_recover(zsr_renderer* r);
 /* Offscreen only (ZSR_ERR_STATE otherwise): renders one frame at now_ns (the QPC-based ns clock of the FFT ring
  * timestamps). ZSR_ERR_DEVICE_LOST after a device loss until zsr_recover. */

@@ -11,6 +11,7 @@ namespace zsr {
 
 namespace {
 constexpr uint32_t kMaxBinsLimit = 524288;
+constexpr uint32_t kMaxSlotCount = 65536;
 
 // Loads only: the ring is written by the engine, never by us. The const_cast just gives atomic_ref a mutable
 // reference to the (const volatile) field.
@@ -44,17 +45,20 @@ bool RingReader::attach(const zse_fft_ring* ring, std::string& err) {
         err = "FFT ring: unsupported version";
         return false;
     }
-    if (ring->slot_count == 0) {
-        err = "FFT ring: slot_count is 0";
+    if (ring->slot_count == 0 || ring->slot_count > kMaxSlotCount) {
+        err = "FFT ring: slot_count is 0 or above 65536";
         return false;
     }
     if (ring->max_bins == 0 || ring->max_bins > kMaxBinsLimit) {
         err = "FFT ring: max_bins out of range";
         return false;
     }
-    if (static_cast<uint64_t>(ring->slot_stride_bytes) <
-        ZSE_FFT_SLOT_DATA_OFFSET + static_cast<uint64_t>(ring->max_bins) * 4u) {
-        err = "FFT ring: slot stride too small";
+    // Exactly the engine's layout (fft_ring.h): slot_stride_bytes = round_up(64 + max_bins * 4, 64). Anything else
+    // would make the reader index outside the allocation (final review item 8).
+    const uint64_t dataBytes = ZSE_FFT_SLOT_DATA_OFFSET + static_cast<uint64_t>(ring->max_bins) * 4u;
+    const uint64_t wantStride = (dataBytes + 63u) / 64u * 64u;
+    if (static_cast<uint64_t>(ring->slot_stride_bytes) != wantStride) {
+        err = "FFT ring: slot stride is not round_up(64 + max_bins * 4, 64)";
         return false;
     }
     maxBins_ = ring->max_bins;

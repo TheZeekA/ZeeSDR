@@ -175,7 +175,7 @@ HRESULT SpectrumPass::ensure(ID3D11Device* dev, uint32_t bins, const Rect& spect
         const uint32_t blocks = (bins + kBlock - 1) / kBlock;
         HRESULT hr = makeStructured(dev, bins, sizeof(float), true, avgBuf_, avgSrv_, &avgUav_);
         if (SUCCEEDED(hr)) hr = makeStructured(dev, bins, sizeof(float), true, peakBuf_, peakSrv_, &peakUav_);
-        if (SUCCEEDED(hr)) hr = makeStructured(dev, blocks, sizeof(float) * 4, true, blockBuf_, blockSrv_, &blockUav_);
+        if (SUCCEEDED(hr)) hr = makeStructured(dev, blocks, sizeof(float) * 8, true, blockBuf_, blockSrv_, &blockUav_);
         if (FAILED(hr)) {
             releaseAccum();
             return hr;
