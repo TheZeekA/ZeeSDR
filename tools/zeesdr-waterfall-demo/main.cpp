@@ -83,6 +83,12 @@ fs::path u8path(const std::string& s) { return fs::path(widen(s)); }
 std::string pathUtf8(const fs::path& p) { return narrow(p.wstring()); }
 
 bool readFile(const std::string& path, std::string& text, std::string& why) {
+    constexpr uintmax_t kMaxBytes = 8u * 1024 * 1024;
+    // The size first (final review item 14a): a huge file is refused without reading it into memory.
+    std::error_code ec;
+    const uintmax_t size = fs::file_size(u8path(path), ec);
+    if (ec) { why = "cannot open " + path; return false; }
+    if (size > kMaxBytes) { why = path + " is larger than 8 MiB"; return false; }
     std::ifstream f(u8path(path), std::ios::binary);
     if (!f) { why = "cannot open " + path; return false; }
     std::ostringstream ss;
@@ -164,7 +170,11 @@ bool parseArgs(DemoOptions& o, std::string& why) {
         else if (a == "--offscreen") { o.offscreen = true; }
         else if (a == "--self-test") {
             if (!number(o.selfTestSec)) return false;
-            if (o.selfTestSec <= 0) { why = "--self-test needs a positive number of seconds"; return false; }
+            // number() already refuses NaN and infinities; at most a day (final review item 14c).
+            if (!(o.selfTestSec > 0 && o.selfTestSec <= 86400)) {
+                why = "--self-test needs a number of seconds in (0, 86400]";
+                return false;
+            }
             o.selfTest = true;
         }
         else if (a == "--help" || a == "-h" || a == "/?") { why.clear(); return false; }
@@ -223,7 +233,7 @@ private:
 
 struct App {
     DemoOptions o;
-    HWND hwnd = nullptr;
+    std::atomic<HWND> hwnd{nullptr};  // read by the console control handler on its own thread (final review item 14b)
     zsr_renderer* r = nullptr;
     std::unique_ptr<EngineBridge> bridge;
     std::atomic<bool> callbacksOpen{false};
@@ -289,7 +299,11 @@ struct App {
     void snapshot();
 };
 
-App* g_app = nullptr;
+// The app for wndProc and the console control handler. g_appMtx is held by the handler while it uses the app and by main
+// when it clears g_app, so the handler never touches an App that main is about to destroy.
+std::atomic<App*> g_app{nullptr};
+std::mutex g_appMtx;
+HANDLE g_shutdownDone = nullptr;  // manual-reset; set by main after run() has shut everything down in order (leaked)
 
 // Renderer callback: the render thread (offscreen: the UI thread), no renderer lock held. Never blocks; no
 // zsr_snapshot_png/zsr_resize/zsr_recover/zsr_destroy here (ZSR_ERR_STATE).
@@ -762,12 +776,18 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-BOOL WINAPI onConsoleCtrl(DWORD) {
-    App* a = g_app;
-    if (a) {
-        a->quit = true;
-        if (HWND h = a->hwnd) PostMessageW(h, WM_CLOSE, 0, 0);
+BOOL WINAPI onConsoleCtrl(DWORD type) {
+    {
+        std::lock_guard<std::mutex> lk(g_appMtx);
+        if (App* a = g_app.load()) {
+            a->quit = true;
+            if (HWND h = a->hwnd.load()) PostMessageW(h, WM_CLOSE, 0, 0);
+        }
     }
+    // Console close, logoff and shutdown end the process as soon as this handler returns (final review item 14b): wait,
+    // at most 5 s, for the orderly shutdown (engine, renderer) to finish. Ctrl+C / Ctrl+Break return at once.
+    if ((type == CTRL_CLOSE_EVENT || type == CTRL_LOGOFF_EVENT || type == CTRL_SHUTDOWN_EVENT) && g_shutdownDone)
+        WaitForSingleObject(g_shutdownDone, 5000);
     return TRUE;  // handled: the main loop shuts down in order
 }
 
@@ -864,7 +884,7 @@ int run(App& a) {
     zsr_create_desc d{};
     d.struct_size = sizeof d;
     d.target_kind = a.o.offscreen ? ZSR_TARGET_OFFSCREEN : ZSR_TARGET_HWND;
-    d.target = a.o.offscreen ? nullptr : a.hwnd;
+    d.target = a.o.offscreen ? nullptr : static_cast<void*>(a.hwnd.load());
     d.width_px = a.widthPx;
     d.height_px = a.heightPx;
     d.dpi_scale = a.dpiScale;
@@ -941,11 +961,16 @@ int main() {
         }
         out("test seam: the audio sink sees no audio devices");
     }
+    g_shutdownDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_app = &app;
     SetConsoleCtrlHandler(&onConsoleCtrl, TRUE);
     int rc = run(app);
+    {
+        std::lock_guard<std::mutex> lk(g_appMtx);
+        g_app = nullptr;
+    }
+    if (g_shutdownDone) SetEvent(g_shutdownDone);  // releases a console close/logoff/shutdown handler that waits
     SetConsoleCtrlHandler(&onConsoleCtrl, FALSE);
-    g_app = nullptr;
     if (!envVar(L"ZEESDR_DEMO_FAKE_NO_AUDIO_DEVICES").empty() && noAudioSeamComImbalances() > 0) {
         out("test seam: FAIL: the audio sink's COM initialisation was undone on another thread");
         if (rc == kExitOk) rc = kExitSelfTestFailed;

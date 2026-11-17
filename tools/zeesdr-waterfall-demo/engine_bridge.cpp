@@ -360,12 +360,23 @@ void EngineBridge::attachRing() {
     const zse_fft_ring* ring = nullptr;
     if (zse_fft_attach(&ring) == ZSE_OK && ring) {
         if (zsr_attach_ring(r_, ring) != ZSR_OK) logErr(std::string("zsr_attach_ring: ") + zsr_last_error());
-        // The band before the first SAMPLE_RATE_CHANGED: the newest frame's span.
-        const int64_t seq = ring->write_seq;
+        // The band before the first SAMPLE_RATE_CHANGED: the newest frame's span, read with the ring's seqlock protocol
+        // (fft_ring.h: atomic write_seq, then seq even and unchanged around the field; final review item 14d).
+        auto load64 = [](const volatile int64_t& v, std::memory_order o) {
+            return std::atomic_ref<int64_t>(const_cast<int64_t&>(v)).load(o);  // loads only: the engine writes the ring
+        };
+        const int64_t seq = load64(ring->write_seq, std::memory_order_acquire);
         if (seq >= 0) {
-            const double sr = zse_fft_slot(ring, seq)->sample_rate;
-            std::lock_guard<std::mutex> lk(m_);
-            if (bandHz_ <= 0 && std::isfinite(sr) && sr > 0) bandHz_ = sr;
+            const zse_fft_slot_header* slot = zse_fft_slot(ring, seq);
+            const int64_t s1 = load64(slot->seq, std::memory_order_acquire);
+            const double sr =
+                std::atomic_ref<double>(const_cast<double&>(slot->sample_rate)).load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            const int64_t s2 = load64(slot->seq, std::memory_order_relaxed);
+            if (s1 == 2 * seq + 2 && s2 == s1) {
+                std::lock_guard<std::mutex> lk(m_);
+                if (bandHz_ <= 0 && std::isfinite(sr) && sr > 0) bandHz_ = sr;
+            }
         }
     } else if (!stopped_) {
         logErr("zse_fft_attach: " + zseError());
