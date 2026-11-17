@@ -42,21 +42,21 @@ internal static unsafe partial class ZsrApi
     [LibraryImport(Lib)]
     public static partial ZsrStatus zsr_create(in ZsrCreateDesc desc, out nint renderer);
 
-    /// <summary>Quick.</summary>
+    /// <summary>Quick. <c>ref</c>, not <c>out</c>: the caller sets StructSize first (out would zero it).</summary>
     [LibraryImport(Lib)]
-    public static partial ZsrStatus zsr_display_defaults(out ZsrDisplaySettings settings);
+    public static partial ZsrStatus zsr_display_defaults(ref ZsrDisplaySettings settings);
 
     /// <summary>Waits for an in-flight callback (up to 10 s if the callback blocks): UI thread.</summary>
     [LibraryImport(Lib)]
     public static partial void zsr_destroy(nint r);
 
-    /// <summary>Quick.</summary>
+    /// <summary>Quick. <c>ref</c>, not <c>out</c>: the caller sets StructSize first (out would zero it).</summary>
     [LibraryImport(Lib)]
-    public static partial ZsrStatus zsr_get_cursor_readout(nint r, out ZsrCursorReadout readout);
+    public static partial ZsrStatus zsr_get_cursor_readout(nint r, ref ZsrCursorReadout readout);
 
-    /// <summary>Quick.</summary>
+    /// <summary>Quick. <c>ref</c>, not <c>out</c>: the caller sets StructSize first (out would zero it).</summary>
     [LibraryImport(Lib)]
-    public static partial ZsrStatus zsr_get_stats(nint r, out ZsrStats stats);
+    public static partial ZsrStatus zsr_get_stats(nint r, ref ZsrStats stats);
 
     /// <summary>Quick.</summary>
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
