@@ -48,7 +48,7 @@ public class SettingsSyncTests
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public async Task SchemaChangedRefetchesOnlyThatOwner()
     {
-        (FakeEngine engine, SettingsCatalog catalog, SettingsSync sync) = await LoadedAsync();
+        (FakeEngine engine, _, SettingsSync sync) = await LoadedAsync();
         using (sync)
         {
             engine.Emit(Evt(EngineEventType.SchemaChanged, "source.RTL-SDR"));
@@ -56,7 +56,6 @@ public class SettingsSyncTests
             Assert.AreEqual(1, engine.CountCalls("GetSchemaJsonAsync"));
             Assert.AreEqual(1, engine.CountCalls("GetSchemaJsonAsync(source.RTL-SDR)"));
             Assert.AreEqual(0, engine.CountCalls("ListOwnersAsync"));
-            Assert.Contains("Radio", catalog.Owners);
         }
     }
 
@@ -66,9 +65,12 @@ public class SettingsSyncTests
         (FakeEngine engine, SettingsCatalog catalog, SettingsSync sync) = await LoadedAsync();
         using (sync)
         {
+            int removed = 0;
+            catalog.Changed += c => { if (c.Kind == SettingsChangeKind.OwnerRemoved) { Interlocked.Increment(ref removed); } };
             engine.Owners.Remove("sink.Radio.Audio");
             engine.Emit(Evt(EngineEventType.SchemaChanged, "sink.Radio.Audio"));
-            Bounded.Wait(() => !catalog.Owners.Contains("sink.Radio.Audio"), Wait, "owner removed", TestContext.CancellationToken);
+            Bounded.Wait(() => Volatile.Read(ref removed) == 1, Wait, "owner removed", TestContext.CancellationToken);
+            Assert.DoesNotContain("sink.Radio.Audio", catalog.Owners);
         }
     }
 
@@ -78,15 +80,20 @@ public class SettingsSyncTests
         (FakeEngine engine, SettingsCatalog catalog, SettingsSync sync) = await LoadedAsync();
         using (sync)
         {
+            int resynced = 0;
+            sync.Resynced += () => Interlocked.Increment(ref resynced);
+
             // Sink switched to "None": the Audio owner is gone.
             engine.Owners.Remove("sink.Radio.Audio");
             engine.Emit(Evt(EngineEventType.ModulesChanged, "core"));
-            Bounded.Wait(() => !catalog.Owners.Contains("sink.Radio.Audio"), Wait, "owner gone", TestContext.CancellationToken);
+            Bounded.Wait(() => Volatile.Read(ref resynced) == 1, Wait, "owner gone", TestContext.CancellationToken);
+            Assert.DoesNotContain("sink.Radio.Audio", catalog.Owners);
 
             // ...and back to "Audio".
             engine.Owners.Add("sink.Radio.Audio");
             engine.Emit(Evt(EngineEventType.ModulesChanged, "core"));
-            Bounded.Wait(() => catalog.Owners.Contains("sink.Radio.Audio"), Wait, "owner back", TestContext.CancellationToken);
+            Bounded.Wait(() => Volatile.Read(ref resynced) == 2, Wait, "owner back", TestContext.CancellationToken);
+            Assert.Contains("sink.Radio.Audio", catalog.Owners);
             Assert.IsNotEmpty(catalog.SettingsOf("sink.Radio.Audio"));
         }
     }
@@ -190,6 +197,92 @@ public class SettingsSyncTests
             await Bounded.RunAsync(async () => { await sync.LoadAllAsync().ConfigureAwait(false); return 0; }, Wait, "reload", TestContext.CancellationToken);
             Assert.HasCount(5, catalog.Owners);
         }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public async Task SchemaChangedIsDeduplicatedPerBatch()
+    {
+        (FakeEngine engine, _, SettingsSync sync) = await LoadedAsync();
+        using (sync)
+        {
+            engine.Emit(
+            [
+                Evt(EngineEventType.SchemaChanged, "source.RTL-SDR"),
+                Evt(EngineEventType.SchemaChanged, "Radio"),
+                Evt(EngineEventType.SchemaChanged, "source.RTL-SDR"),
+                Evt(EngineEventType.SchemaChanged, "source.RTL-SDR"),
+            ]);
+            Bounded.Wait(() => engine.CountCalls("GetSchemaJsonAsync") >= 2, Wait, "refetches", TestContext.CancellationToken);
+            Assert.AreEqual(2, engine.CountCalls("GetSchemaJsonAsync"));
+            Assert.AreEqual(1, engine.CountCalls("GetSchemaJsonAsync(source.RTL-SDR)"));
+            Assert.AreEqual(1, engine.CountCalls("GetSchemaJsonAsync(Radio)"));
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public async Task UnchangedResyncDoesNotRebuildOrBlink()
+    {
+        var engine = new FakeEngine();
+        engine.SetTelemetry("Radio", "signalDbfs", "-61.5");
+        var catalog = new SettingsCatalog();
+        using var sync = new SettingsSync(engine, catalog);
+        await Bounded.RunAsync(async () => { await sync.LoadAllAsync().ConfigureAwait(false); return 0; }, Wait, "load", TestContext.CancellationToken);
+        var changes = new List<SettingsCatalogChange>();
+        catalog.Changed += c => { lock (changes) { changes.Add(c); } };
+        int resynced = 0;
+        sync.Resynced += () => Interlocked.Increment(ref resynced);
+
+        engine.Emit(Evt(EngineEventType.EventsDropped, "core"));
+        Bounded.Wait(() => Volatile.Read(ref resynced) == 1, Wait, "resynced", TestContext.CancellationToken);
+        lock (changes)
+        {
+            Assert.IsEmpty(changes, string.Join(", ", changes.Select(c => c.Kind + ":" + c.Owner)));
+        }
+
+        Assert.AreEqual(-61.5, catalog.TelemetryOf(new SettingId("Radio", "signalDbfs")).GetDouble());
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public async Task ChangedSchemaRebuildsButKeepsReadouts()
+    {
+        var engine = new FakeEngine();
+        engine.SetTelemetry("Radio", "signalDbfs", "-61.5");
+        var catalog = new SettingsCatalog();
+        using var sync = new SettingsSync(engine, catalog);
+        await Bounded.RunAsync(async () => { await sync.LoadAllAsync().ConfigureAwait(false); return 0; }, Wait, "load", TestContext.CancellationToken);
+        var kinds = new List<SettingsChangeKind>();
+        catalog.Changed += c => { lock (kinds) { kinds.Add(c.Kind); } };
+        int resynced = 0;
+        sync.Resynced += () => Interlocked.Increment(ref resynced);
+
+        // A different mode label: the owner really changed.
+        string schema = SchemaParserTests.LoadFixture().Schemas["Radio"].Replace("\"label\": \"Mode\"", "\"label\": \"Radio mode\"", StringComparison.Ordinal);
+        Assert.AreNotEqual(SchemaParserTests.LoadFixture().Schemas["Radio"], schema, "the fixture still has that label");
+        engine.SetSchema("Radio", schema);
+        engine.Emit(Evt(EngineEventType.ModulesChanged, "core"));
+        Bounded.Wait(() => Volatile.Read(ref resynced) == 1, Wait, "resynced", TestContext.CancellationToken);
+        lock (kinds)
+        {
+            Assert.Contains(SettingsChangeKind.OwnerReplaced, kinds);
+            Assert.DoesNotContain(SettingsChangeKind.Telemetry, kinds, "unchanged readouts are not re-announced");
+        }
+
+        Assert.AreEqual("Radio mode", catalog.SettingsOf("Radio").Single(d => d.Id.Key == "mode").Label);
+        Assert.AreEqual(-61.5, catalog.TelemetryOf(new SettingId("Radio", "signalDbfs")).GetDouble());
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public async Task ThrowingSubscriberDoesNotAbortResync()
+    {
+        var engine = new FakeEngine();
+        var catalog = new SettingsCatalog();
+        var logs = new List<string>();
+        catalog.Log = logs.Add;
+        catalog.Changed += _ => throw new InvalidOperationException("boom");
+        using var sync = new SettingsSync(engine, catalog);
+        await Bounded.RunAsync(async () => { await sync.LoadAllAsync().ConfigureAwait(false); return 0; }, Wait, "load", TestContext.CancellationToken);
+        Assert.HasCount(5, catalog.Owners);
+        Assert.IsNotEmpty(logs);
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
