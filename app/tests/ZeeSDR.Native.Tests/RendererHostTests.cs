@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -23,6 +24,7 @@ public class RendererHostTests
     private const int Width = 640;
     private const int Height = 360;
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+    private static readonly Stopwatch PointerClock = Stopwatch.StartNew();
     private static readonly string[] BuiltInPalettes = ["Aurora", "Ember", "Ocean", "Viridis", "Turbo", "Grayscale", "Cividis"];
 
     public TestContext TestContext { get; set; } = null!;
@@ -144,7 +146,8 @@ public class RendererHostTests
         Assert.AreEqual(before, Host.TapCountForTest, "Dispose removed every tap");
 
         // Events that the taps would have routed (VFO_CHANGED, VIEW_CHANGED) reach nothing freed.
-        Await(EngineFixture.ResetVfoAsync(Ct), TimeSpan.FromSeconds(20), "ResetVfoAsync");
+        // Bounded waits total 10 + 5 + 5 + 10 + 8 + 4 = 42 s, well under the 60 s test timeout.
+        Await(EngineFixture.ResetVfoAsync(Ct), TimeSpan.FromSeconds(10), "ResetVfoAsync");
         int mark = EngineFixture.Events.Mark;
         EngineResult tune = Await(Host.TuneVfoAsync("Radio", 100_300_000), Wait, "tune Radio");
         Assert.IsTrue(tune.Ok, tune.Message);
@@ -154,8 +157,8 @@ public class RendererHostTests
         RendererHost again = Create();
         try
         {
-            Await(again.SyncFromEngineAsync(), TimeSpan.FromSeconds(15), "SyncFromEngineAsync");
-            RenderUntilIngested(again);
+            Await(again.SyncFromEngineAsync(), TimeSpan.FromSeconds(10), "SyncFromEngineAsync");
+            RenderUntilIngested(again, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(4));
         }
         finally
         {
@@ -212,10 +215,18 @@ public class RendererHostTests
             Assert.AreEqual((uint)Marshal.SizeOf<ZsrStats>(), r.Stats().StructSize, "stats still readable");
 
             DisplaySettings valid = defaults with { Palette = 5 };
-            int logged = log.Count;
+            int logged;
+            lock (log)
+            {
+                logged = log.Count;
+            }
+
             r.ApplyDisplay(valid);
             Assert.AreEqual(valid, r.AppliedDisplayForTest, "a valid display is accepted");
-            Assert.HasCount(logged, log, "nothing logged for a valid display");
+            lock (log)
+            {
+                Assert.HasCount(logged, log, "nothing logged for a valid display");
+            }
         }
         finally
         {
@@ -242,42 +253,42 @@ public class RendererHostTests
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]
     public void CallbackExceptionsAreContained()
     {
-        RendererHost r = Create();
+        // PumpDispatcher has no catch of its own: a handler exception that escaped the host would fail RunAll.
+        var ui = new PumpDispatcher();
+        RendererHost r = RendererHost.CreateOffscreen(Host, ui, Width, Height, ZsrConst.AdapterWarp);
+        var log = new List<string>();
+        r.Log = s =>
+        {
+            lock (log)
+            {
+                log.Add(s);
+            }
+        };
+        var thrown = new List<ZsrCursor>();
         var cursors = new List<ZsrCursor>();
         var splits = new List<float>();
         r.CursorRequested += c =>
         {
-            lock (cursors)
-            {
-                cursors.Add(c);
-            }
-
+            thrown.Add(c);
             throw new InvalidOperationException("a handler that throws");
         };
-        r.SplitRequested += s =>
-        {
-            lock (splits)
-            {
-                splits.Add(s);
-            }
-        };
+        r.CursorRequested += cursors.Add; // a later handler of the same event still runs
+        r.SplitRequested += splits.Add;
         try
         {
             r.InjectRequestForTest(Request(ZsrConst.ReqCursor, ZsrConst.CursorHand, 0, ""));
             r.InjectRequestForTest(Request(ZsrConst.ReqCursor, ZsrConst.CursorSizeWe, 0, ""));
             r.InjectRequestForTest(Request(ZsrConst.ReqSplit, 0.4, 0, ""));
-            Bounded.Wait(() =>
-            {
-                lock (cursors)
-                {
-                    lock (splits)
-                    {
-                        return cursors.Count == 2 && splits.Count == 1;
-                    }
-                }
-            }, Wait, "every request delivered", Ct);
+            Assert.AreEqual(3, ui.RunAll(), "three posts, run on the test thread");
+            CollectionAssert.AreEqual(new[] { ZsrCursor.Hand, ZsrCursor.SizeWe }, thrown);
             CollectionAssert.AreEqual(new[] { ZsrCursor.Hand, ZsrCursor.SizeWe }, cursors);
+            Assert.HasCount(1, splits);
             Assert.AreEqual(0.4f, splits[0], 1e-6f);
+            lock (log)
+            {
+                Assert.AreEqual(2, log.Count(s => s.Contains("a renderer event handler threw", StringComparison.Ordinal)),
+                    string.Join(" | ", log));
+            }
         }
         finally
         {
@@ -371,12 +382,271 @@ public class RendererHostTests
         }
     }
 
+    [TestMethod, Timeout(60000, CooperativeCancellation = true)]
+    public void DisposeDuringSnapshotDefersDestroy()
+    {
+        var ui = new PumpDispatcher();
+        int before = Host.TapCountForTest;
+        RendererHost r = RendererHost.CreateOffscreen(Host, ui, Width, Height, ZsrConst.AdapterWarp);
+        using var gate = new ManualResetEventSlim(false);
+        int held = 0;
+        bool disposed = false;
+        try
+        {
+            Assert.AreEqual(ZsrStatus.Ok, r.RenderFrameOffscreen(RendererHost.MonotonicNowNs()));
+            r.SnapshotHoldForTest = () =>
+            {
+                Volatile.Write(ref held, 1);
+                gate.Wait(TimeSpan.FromSeconds(10));
+            };
+            string path = Path.Combine(TestPaths.NewTempDir("snap-held"), "held.png");
+            Task<EngineResult> snap = r.SnapshotAsync(path);
+            Bounded.Wait(() => Volatile.Read(ref held) == 1, Wait, "the snapshot is in flight", Ct);
+
+            var sw = Stopwatch.StartNew();
+            r.Dispose();
+            disposed = true;
+            Assert.IsLessThan(1000L, sw.ElapsedMilliseconds, "Dispose never waits on a snapshot");
+            Assert.AreEqual(before, Host.TapCountForTest, "the tap is detached at once");
+            Assert.IsFalse(r.IsDestroyedForTest, "destroy waits for the snapshot");
+
+            gate.Set();
+            EngineResult result = Await(snap, TimeSpan.FromSeconds(15), "the held snapshot");
+            Assert.IsTrue(result.Ok, $"{result.Status} {result.Message}");
+
+            // The snapshot posted the destroy to the UI thread (here: the test thread, the owner).
+            Bounded.Wait(() =>
+            {
+                ui.RunAll();
+                return r.IsDestroyedForTest;
+            }, Wait, "the deferred destroy ran", Ct);
+            Assert.IsTrue(File.Exists(path));
+        }
+        finally
+        {
+            gate.Set();
+            if (!disposed)
+            {
+                r.Dispose();
+            }
+        }
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void PointerMoveProducesCursorRequest()
+    {
+        RendererHost r = Create();
+        var cursors = new List<ZsrCursor>();
+        r.CursorRequested += cursors.Add; // ImmediateDispatcher: runs inside RenderFrameOffscreen, on this thread
+        try
+        {
+            WaitForCallback(r, () => cursors.Count > 0);
+            Assert.IsNotEmpty(cursors);
+        }
+        finally
+        {
+            r.Dispose();
+        }
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void DisposeFromRendererCallbackThrows()
+    {
+        RendererHost r = Create();
+        var errors = new List<Exception>();
+        r.CursorRequested += _ =>
+        {
+            try
+            {
+                r.Dispose();
+            }
+#pragma warning disable CA1031 // Recorded for the assertion.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                errors.Add(ex);
+            }
+        };
+        try
+        {
+            WaitForCallback(r, () => errors.Count > 0);
+            Assert.IsInstanceOfType<InvalidOperationException>(errors[0]);
+            Assert.AreEqual("cannot dispose from a renderer callback", errors[0].Message);
+            Assert.IsFalse(r.IsDestroyedForTest);
+            Assert.AreEqual((uint)Marshal.SizeOf<ZsrStats>(), r.Stats().StructSize, "still usable");
+        }
+        finally
+        {
+            r.Dispose();
+        }
+
+        Assert.IsTrue(r.IsDestroyedForTest, "a later Dispose on the owner thread destroys it");
+    }
+
+    [TestMethod, Timeout(60000, CooperativeCancellation = true)]
+    public void VfoEdgeDragSetsEngineBandwidth()
+    {
+        RendererHost r = Create();
+        double bw = 0;
+        try
+        {
+            Await(EngineFixture.ResetVfoAsync(Ct), TimeSpan.FromSeconds(10), "ResetVfoAsync");
+            Host.Worker.PostView(0, 1e9); // the whole band
+            EngineResult<string> vfos = Await(Host.ListVfosJsonAsync(), Wait, "zse_list_vfos");
+            Assert.IsTrue(vfos.Ok, vfos.Message);
+            (bw, bool locked) = RadioBandwidth(vfos.Value!);
+            if (locked)
+            {
+                Assert.Inconclusive("the Radio VFO's bandwidth is locked by its decoder");
+            }
+
+            Await(r.SyncFromEngineAsync(), TimeSpan.FromSeconds(10), "SyncFromEngineAsync");
+            RenderUntilIngested(r, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(3));
+            var cursors = new List<ZsrCursor>();
+            r.CursorRequested += cursors.Add;
+
+            // Hover rightwards from the middle of the spectrum until the renderer asks for SIZE_WE: the VFO's edge.
+            const float y = 40f;
+            float? edge = null;
+            var sw = Stopwatch.StartNew();
+            for (float x = (Width / 2f) + 1; x < Width - 2 && edge is null; x += 1f)
+            {
+                Assert.IsLessThan(10_000L, sw.ElapsedMilliseconds, "edge search took too long");
+                Ptr(r, ZsrConst.PtrMove, x, y);
+                r.RenderFrameOffscreen(RendererHost.MonotonicNowNs());
+                if (cursors.Count > 0 && cursors[^1] == ZsrCursor.SizeWe)
+                {
+                    edge = x;
+                }
+            }
+
+            Assert.IsNotNull(edge, "no VFO edge found in the spectrum");
+            int mark = EngineFixture.Events.Mark;
+            float x0 = edge.Value;
+            Ptr(r, ZsrConst.PtrDown, x0, y);
+            r.RenderFrameOffscreen(RendererHost.MonotonicNowNs());
+            Ptr(r, ZsrConst.PtrMove, x0 - 10, y);
+            r.RenderFrameOffscreen(RendererHost.MonotonicNowNs());
+            Ptr(r, ZsrConst.PtrMove, x0 - 30, y);
+            r.RenderFrameOffscreen(RendererHost.MonotonicNowNs());
+            Ptr(r, ZsrConst.PtrUp, x0 - 30, y);
+            for (int i = 0; i < 5; i++)
+            {
+                r.RenderFrameOffscreen(RendererHost.MonotonicNowNs());
+            }
+
+            double original = bw;
+            EngineFixture.Events.WaitFor(e => e.Type == EngineEventType.VfoChanged && e.Owner == "Radio"
+                && Bandwidth(e.PayloadJson) is double b && Math.Abs(b - original) > 1000, Wait, mark, Ct);
+        }
+        finally
+        {
+            r.Dispose();
+            if (bw > 0)
+            {
+                double restore = bw;
+                Await(Host.Worker.Invoke(() => ZseApi.zse_vfo_set_bandwidth("Radio", restore)), Wait, "restore bandwidth");
+            }
+        }
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void VfoOffsetRequestReachesEngine()
+    {
+        RendererHost r = Create();
+        try
+        {
+            Await(EngineFixture.ResetVfoAsync(Ct), TimeSpan.FromSeconds(10), "ResetVfoAsync");
+            int mark = EngineFixture.Events.Mark;
+            r.InjectRequestForTest(Request(ZsrConst.ReqVfoOffset, 150_000, 0, "Radio"));
+            EngineFixture.Events.WaitFor(e => e.Type == EngineEventType.VfoChanged && e.Owner == "Radio"
+                && Offset(e.PayloadJson) is double off && Math.Abs(off - 150_000) <= 1, Wait, mark, Ct);
+        }
+        finally
+        {
+            r.Dispose();
+        }
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void DeviceLostRequestRaisesEvent()
+    {
+        // The renderer's device-loss fault injection is internal to its C++ code (not in the ABI), so the routing is
+        // checked through the request seam.
+        var ui = new PumpDispatcher();
+        RendererHost r = RendererHost.CreateOffscreen(Host, ui, Width, Height, ZsrConst.AdapterWarp);
+        int lost = 0;
+        r.DeviceLost += () => lost++;
+        try
+        {
+            r.InjectRequestForTest(Request(ZsrConst.ReqDeviceLost, 0, 0, ""));
+            Assert.AreEqual(0, lost, "raised through the dispatcher, not inline");
+            Assert.AreEqual(1, ui.RunAll());
+            Assert.AreEqual(1, lost);
+            Assert.IsTrue(r.TryRecover(), "nothing was lost, so recovery is a no-op success");
+        }
+        finally
+        {
+            r.Dispose();
+        }
+    }
+
+    // Moves the pointer in and out of the waterfall, rendering after each step, until a renderer callback (through
+    // the real UnmanagedCallersOnly thunk) satisfies 'done'. Bounded 5 s.
+    private void WaitForCallback(RendererHost r, Func<bool> done)
+    {
+        int step = 0;
+        Bounded.Wait(() =>
+        {
+            // CURSOR is sent on a change, and again after LEAVE: alternate move and leave.
+            Ptr(r, step++ % 2 == 0 ? ZsrConst.PtrMove : ZsrConst.PtrLeave, 20 + (step % 7), Height - 40);
+            r.RenderFrameOffscreen(RendererHost.MonotonicNowNs());
+            return done();
+        }, Wait, "a renderer callback", Ct);
+    }
+
+    private static void Ptr(RendererHost r, int kind, float x, float y) =>
+        r.Pointer(new ZsrPointerEvent
+        {
+            Kind = kind,
+            Device = ZsrConst.DevMouse,
+            PointerId = 1,
+            X = x,
+            Y = y,
+            Button = 0,
+            TimeUs = PointerClock.Elapsed.Ticks / 10,
+        });
+
+    private static (double Bandwidth, bool Locked) RadioBandwidth(string vfosJson)
+    {
+        using var doc = JsonDocument.Parse(vfosJson);
+        foreach (JsonElement v in doc.RootElement.EnumerateArray())
+        {
+            if (v.GetProperty("name").GetString() == "Radio")
+            {
+                bool locked = v.TryGetProperty("bandwidthLocked", out JsonElement l) && l.ValueKind == JsonValueKind.True;
+                return (v.GetProperty("bandwidthHz").GetDouble(), locked);
+            }
+        }
+
+        Assert.Fail("no Radio VFO: " + vfosJson);
+        return default;
+    }
+
+    private static double? Bandwidth(string payload)
+    {
+        using var doc = JsonDocument.Parse(payload);
+        return doc.RootElement.TryGetProperty("bandwidthHz", out JsonElement b) && b.ValueKind == JsonValueKind.Number
+            ? b.GetDouble()
+            : null;
+    }
+
     private static RendererHost Create() =>
         RendererHost.CreateOffscreen(Host, new ImmediateDispatcher(), Width, Height, ZsrConst.AdapterWarp);
 
     // Renders a frame every 20 ms until the renderer has ingested FFT frames (bounded 10 s), then a few more so the
     // spectrum and some waterfall rows are drawn.
-    private void RenderUntilIngested(RendererHost r)
+    private void RenderUntilIngested(RendererHost r, TimeSpan? ingest = null, TimeSpan? more = null)
     {
         var sw = Stopwatch.StartNew();
         TimeSpan next = TimeSpan.Zero;
@@ -390,7 +660,7 @@ public class RendererHostTests
             }
 
             return r.Stats().FftFramesIngested > 0;
-        }, TimeSpan.FromSeconds(10), "FFT frames ingested", Ct);
+        }, ingest ?? TimeSpan.FromSeconds(10), "FFT frames ingested", Ct);
 
         int frames = 0;
         next = sw.Elapsed;
@@ -404,7 +674,7 @@ public class RendererHostTests
             }
 
             return frames >= 15;
-        }, TimeSpan.FromSeconds(10), "more frames rendered", Ct);
+        }, more ?? TimeSpan.FromSeconds(10), "more frames rendered", Ct);
     }
 
     // Waits for a task on the test thread (bounded), so the test never leaves its thread.
@@ -439,5 +709,34 @@ public class RendererHostTests
         return doc.RootElement.TryGetProperty("offsetHz", out JsonElement o) && o.ValueKind == JsonValueKind.Number
             ? o.GetDouble()
             : null;
+    }
+}
+
+/// <summary>Queues posts and runs them on <see cref="RunAll"/>, with no catch of its own (a leaked exception fails it).</summary>
+internal sealed class PumpDispatcher : IUiDispatcher
+{
+    private readonly ConcurrentQueue<Action> queue = new();
+    private readonly int thread = Environment.CurrentManagedThreadId;
+
+    public bool HasThreadAccess => Environment.CurrentManagedThreadId == thread;
+
+    public bool Post(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        queue.Enqueue(action);
+        return true;
+    }
+
+    /// <summary>Runs every queued post on the calling thread; returns how many ran.</summary>
+    public int RunAll()
+    {
+        int n = 0;
+        while (queue.TryDequeue(out Action? a))
+        {
+            a();
+            n++;
+        }
+
+        return n;
     }
 }
