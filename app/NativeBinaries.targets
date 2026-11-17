@@ -1,0 +1,29 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  Copies the native superbuild output (build/all-x64-<config>/bin) next to the importing project's output:
+  the root DLLs (not gtest*), modules\*.dll into modules\, and SDR++'s band plans into bandplans\.
+  Imported by ZeeSDR.App, ZeeSDR.Native.Tests and ZeeSDR.App.Tests.
+  Override the source folder with the ZeeSdrNativeBin property or the ZEESDR_NATIVE_BIN environment variable.
+-->
+<Project>
+  <PropertyGroup>
+    <ZeeSdrNativeBin Condition="'$(ZeeSdrNativeBin)' == '' and '$(ZEESDR_NATIVE_BIN)' != ''">$(ZEESDR_NATIVE_BIN)</ZeeSdrNativeBin>
+    <ZeeSdrNativeBin Condition="'$(ZeeSdrNativeBin)' == ''">$(MSBuildThisFileDirectory)..\build\all-x64-$(Configuration.ToLowerInvariant())\bin\</ZeeSdrNativeBin>
+    <ZeeSdrNativeBin>$([MSBuild]::EnsureTrailingSlash('$(ZeeSdrNativeBin)'))</ZeeSdrNativeBin>
+    <ZeeSdrBandPlans>$(MSBuildThisFileDirectory)..\engine\sdrpp\root\res\bandplans\</ZeeSdrBandPlans>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(ZeeSdrNativeBin)*.dll" Exclude="$(ZeeSdrNativeBin)gtest*.dll"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(ZeeSdrNativeBin)modules\*.dll"
+          Link="modules\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(ZeeSdrBandPlans)*.json"
+          Link="bandplans\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="ZeeSdrCheckNativeBinaries" BeforeTargets="PrepareForBuild">
+    <Error Code="ZSDR001" Condition="!Exists('$(ZeeSdrNativeBin)zeesdr_core.dll')"
+           Text="native binaries not found in $(ZeeSdrNativeBin); run cmake --build build/all-x64-$(Configuration.ToLowerInvariant()) first" />
+  </Target>
+</Project>

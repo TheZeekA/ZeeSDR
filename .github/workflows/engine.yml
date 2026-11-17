@@ -25,7 +25,7 @@ jobs:
   # engine package (the contract test for later consumers).
   build-test:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -64,6 +64,28 @@ jobs:
           ZSR_TEST_ADAPTER: warp
           ZSR_BENCH_FRAMES: 60
         run: ctest --test-dir build/all-x64-release --output-on-failure
+
+      # Phase 1c: the C# WinUI 3 shell (app/), built against the superbuild's bin\ above (plan P19).
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: app/global.json
+
+      - name: NuGet cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('app/Directory.Packages.props','app/**/*.csproj') }}
+
+      - name: Build app
+        shell: pwsh
+        run: scripts/build-app.ps1 -Configuration Release -NoNative
+
+      - name: Test app
+        shell: pwsh
+        timeout-minutes: 45
+        env:
+          ZSR_TEST_ADAPTER: warp
+        run: scripts/test-app.ps1 -Configuration Release
 
       - name: Check no ImGui in engine
         shell: pwsh
