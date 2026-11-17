@@ -296,6 +296,132 @@ public class AppSettingsStoreTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void LockedFileAtLoadIsNeverOverwritten()
+    {
+        var r = new Rig();
+        const string original = "{\"sidePanelWidth\":400,\"tipsSeen\":[\"a\"]}";
+        r.Seed(original);
+        int failures = 0;
+        r.Store.SaveFailed += _ => failures++;
+        using (new FileStream(r.Paths.ShellJson, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            r.Store.Load();
+            r.Store.Update(a => a.TipsSeen.Add("b"));
+            r.Store.Flush();
+            Assert.AreEqual(1, failures, "Flush could not recover the load, so it reports and does not write");
+        }
+
+        Assert.AreEqual(original, File.ReadAllText(r.Paths.ShellJson));
+        Assert.AreEqual(0, r.Backups().Length);
+        r.Store.Update(a => a.TipsSeen.Add("c"));
+        r.Store.Flush();
+        Assert.AreEqual(400, r.Store.Current.SidePanelWidth);
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(r.Paths.ShellJson));
+        Assert.AreEqual(400, doc.RootElement.GetProperty("sidePanelWidth").GetDouble());
+        Assert.AreEqual(3, doc.RootElement.GetProperty("tipsSeen").GetArrayLength());
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void FlushRetriesEvenIfFailureReportHasNotRunYet()
+    {
+        var r = new Rig();
+        Directory.CreateDirectory(r.Paths.Root);
+        File.WriteAllText(r.Paths.ShellJson, "{}");
+        r.Store.Load();
+        using (new FileStream(r.Paths.ShellJson, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            r.Store.Update(a => a.SidePanelWidth = 455);
+            r.Time.Advance(TimeSpan.FromMilliseconds(600));
+            r.Ui.RunAll(); // runs the timer post, which queues the write
+            Bounded.Wait(() => r.Store.IdleTask.IsCompleted, TimeSpan.FromSeconds(5), "failed write", TestContext.CancellationToken);
+            Assert.AreEqual(1, r.Ui.PendingCount, "the failure report is queued but has not run");
+        }
+
+        r.Store.Flush();
+        StringAssert.Contains(File.ReadAllText(r.Paths.ShellJson), "455");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void PendingCapKeepsTheNewestChanges()
+    {
+        var r = new Rig();
+        r.Seed("{\"tipsSeen\":[\"a\"]}");
+        using (new FileStream(r.Paths.ShellJson, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            r.Store.Load();
+            for (int i = 0; i < 1100; i++)
+            {
+                int x = i;
+                r.Store.Update(a => a.Window = new WindowPlacementData(x, 0, 800, 600, false));
+            }
+        }
+
+        r.Store.Flush();
+        Assert.AreEqual(1099, r.Store.Current.Window!.X);
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(r.Paths.ShellJson));
+        Assert.AreEqual(1099, doc.RootElement.GetProperty("window").GetProperty("x").GetDouble());
+        Assert.AreEqual(1, doc.RootElement.GetProperty("tipsSeen").GetArrayLength());
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void UpdateBeforeLoadNeverWrites()
+    {
+        var r = new Rig();
+        r.Store.Update(a => a.FirstRunCompleted = true);
+        r.Time.Advance(TimeSpan.FromMilliseconds(600));
+        r.Settle(TestContext.CancellationToken);
+        r.Store.Flush();
+        Assert.IsFalse(File.Exists(r.Paths.ShellJson));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void FailedWriteIsRetriedByFinalFlush()
+    {
+        var r = new Rig();
+        Directory.CreateDirectory(r.Paths.Root);
+        File.WriteAllText(r.Paths.ShellJson, "{}");
+        r.Store.Load();
+        using (new FileStream(r.Paths.ShellJson, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            r.Store.Update(a => a.SidePanelWidth = 444);
+            r.Time.Advance(TimeSpan.FromMilliseconds(600));
+            r.Settle(TestContext.CancellationToken);
+        }
+
+        r.Store.Flush();
+        StringAssert.Contains(File.ReadAllText(r.Paths.ShellJson), "444");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void StaleTempFilesAreSweptAtLoad()
+    {
+        var r = new Rig();
+        Directory.CreateDirectory(r.Paths.Root);
+        string stale = r.Paths.ShellJson + ".tmp-123";
+        File.WriteAllText(stale, "x");
+        File.SetLastWriteTimeUtc(stale, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        r.Store.Load();
+        Assert.IsFalse(File.Exists(stale));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void LossyLoadKeepsOneBackupCopyBeforeFirstSave()
+    {
+        var r = new Rig();
+        const string original = "{\"sidePanelWidth\":\"wide\",\"sidePanelOpen\":false}";
+        r.Seed(original);
+        r.Store.Load();
+        Assert.AreEqual(0, r.Backups().Length);
+        r.Store.Update(a => a.FirstRunCompleted = true);
+        r.Store.Flush();
+        r.Store.Update(a => a.FirstRunCompleted = false);
+        r.Store.Flush();
+        Assert.AreEqual(1, r.Backups().Length);
+        Assert.AreEqual(original, File.ReadAllText(r.Backups()[0]));
+        Assert.IsTrue(File.Exists(r.Paths.ShellJson));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void AppPathsLayout()
     {
         var p = new AppPaths(@"C:\x\ZeeSDR");

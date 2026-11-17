@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 using System.Text.Json;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Waterfall;
@@ -11,8 +12,11 @@ namespace ZeeSDR.Shell.Storage;
 public sealed record BookmarkList(string Name, bool Shown, IReadOnlyList<Bookmark> Bookmarks);
 
 /// <summary>
-/// The user's bookmarks (<c>bookmarks.json</c>). Every change is saved at once with an atomic write. A damaged file is set
-/// aside and the store starts empty. The file is untrusted: at most 4096 bookmarks are shown and 16384 are kept.
+/// The user's bookmarks (<c>bookmarks.json</c>). A change is applied in memory at once and written atomically on the
+/// thread pool, in order. A damaged file is set aside and the store starts empty. A file that cannot be read at all
+/// (locked, access denied) is never overwritten: saving is paused, and the next save or <see cref="Flush"/> retries the
+/// read first and then applies the changes made meanwhile on top of the file's contents. The file is untrusted: at most
+/// 4096 bookmarks are shown and 16384 are kept.
 /// </summary>
 public sealed class BookmarkStore
 {
@@ -22,22 +26,40 @@ public sealed class BookmarkStore
     private const int MaxTotal = 16384;
     private const int MaxLists = 256;
     private const int MaxNameLength = 200;
+    private const int MaxPending = 1000;
     private const string DefaultList = "General";
 
     private readonly object gate = new();
     private readonly AppPaths paths;
     private readonly Action<string> log;
+    private readonly TimeProvider time = TimeProvider.System;
     private readonly List<MutableList> lists = [];
+    private readonly List<Func<bool>> pending = [];
+    private bool loadFailed;
+    private bool dirty;
+    private int backupPending;
+    private int failing;
+    private Task writeChain = Task.CompletedTask;
 
     public BookmarkStore(AppPaths paths, Action<string> log)
     {
         this.paths = paths ?? throw new ArgumentNullException(nameof(paths));
         this.log = log ?? throw new ArgumentNullException(nameof(log));
-        Load();
+        CorruptFile.SweepTemps(paths.BookmarksJson, time);
+        lock (gate)
+        {
+            loadFailed = !ReloadLocked();
+        }
     }
 
-    /// <summary>Raised (on the calling thread) after a successful change.</summary>
+    /// <summary>
+    /// Raised on the calling thread, after the change is applied in memory (even if saving it failed), with no lock held.
+    /// A subscriber that throws is ignored.
+    /// </summary>
     public event Action? Changed;
+
+    /// <summary>Raised once per failure streak, with a plain message, on a thread-pool or the calling thread.</summary>
+    public event Action<string>? SaveFailed;
 
     public IReadOnlyList<BookmarkList> Lists
     {
@@ -66,39 +88,26 @@ public sealed class BookmarkStore
     public void Add(Bookmark b)
     {
         ArgumentNullException.ThrowIfNull(b);
-        bool changed;
-        lock (gate)
-        {
-            changed = AddLocked(b.List, b) && Save();
-        }
-
-        if (changed)
-        {
-            Changed?.Invoke();
-        }
+        Mutate(() => AddLocked(b.List, b));
     }
 
     /// <summary>Removes the bookmark in <paramref name="b"/>'s list with the same name and frequency (within 1 Hz).</summary>
     public void Remove(Bookmark b)
     {
         ArgumentNullException.ThrowIfNull(b);
-        bool changed = false;
-        lock (gate)
+        Mutate(() =>
         {
             string listName = ListName(b.List);
             MutableList? l = lists.Find(x => SameName(x.Name, listName));
             int i = l?.Items.FindIndex(x => Same(x, b)) ?? -1;
-            if (l is not null && i >= 0)
+            if (l is null || i < 0)
             {
-                l.Items.RemoveAt(i);
-                changed = Save();
+                return false;
             }
-        }
 
-        if (changed)
-        {
-            Changed?.Invoke();
-        }
+            l.Items.RemoveAt(i);
+            return true;
+        });
     }
 
     /// <summary>
@@ -108,10 +117,11 @@ public sealed class BookmarkStore
     public void MergeImported(IEnumerable<BookmarkList> imported)
     {
         ArgumentNullException.ThrowIfNull(imported);
-        bool changed = false;
-        lock (gate)
+        BookmarkList[] snapshot = imported.ToArray();
+        Mutate(() =>
         {
-            foreach (BookmarkList il in imported)
+            bool changed = false;
+            foreach (BookmarkList il in snapshot)
             {
                 if (il is null)
                 {
@@ -134,25 +144,99 @@ public sealed class BookmarkStore
                 }
             }
 
-            if (changed)
+            return changed;
+        });
+    }
+
+    /// <summary>Waits for queued writes, then writes any change that is not yet on disk. Call on shutdown.</summary>
+    public void Flush()
+    {
+        bool idle = true;
+        try
+        {
+            idle = writeChain.Wait(TimeSpan.FromSeconds(10));
+        }
+        catch (Exception e) when (e is AggregateException or ObjectDisposedException)
+        {
+            // Earlier failures were already reported by the write itself.
+        }
+
+        string? json;
+        bool refused = false;
+        lock (gate)
+        {
+            if (!dirty)
             {
-                changed = Save();
+                return;
+            }
+
+            json = PrepareWriteLocked(out refused);
+            if (json is not null && !idle)
+            {
+                // An earlier write is still running: queue behind it so it cannot land after this one.
+                EnqueueLocked(json);
+                return;
             }
         }
 
-        if (changed)
+        if (refused || json is null)
         {
-            Changed?.Invoke();
+            ReportFailed();
+            return;
+        }
+
+        if (Write(json))
+        {
+            Interlocked.Exchange(ref failing, 0);
+        }
+        else
+        {
+            lock (gate)
+            {
+                dirty = true;
+            }
+
+            ReportFailed();
         }
     }
 
     private static string ListName(string? name)
     {
-        string n = (name ?? "").Trim();
-        return n.Length == 0 ? DefaultList : Clip(n);
+        string n = Clip(Clean(name ?? "").Trim());
+        return n.Length == 0 ? DefaultList : n;
     }
 
-    private static string Clip(string s) => s.Length > MaxNameLength ? s[..MaxNameLength] : s;
+    /// <summary>Replaces unpaired surrogates (which cannot be written as UTF-8) with U+FFFD.</summary>
+    private static string Clean(string s)
+    {
+        StringBuilder? sb = null;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            bool bad = char.IsHighSurrogate(c) ? !(i + 1 < s.Length && char.IsLowSurrogate(s[i + 1])) : char.IsLowSurrogate(c) && !(i > 0 && char.IsHighSurrogate(s[i - 1]));
+            if (bad && sb is null)
+            {
+                sb = new StringBuilder(s, 0, i, s.Length);
+            }
+
+            if (sb is not null)
+            {
+                sb.Append(bad ? '�' : c);
+            }
+        }
+
+        return sb?.ToString() ?? s;
+    }
+
+    private static string Clip(string s)
+    {
+        if (s.Length <= MaxNameLength)
+        {
+            return s;
+        }
+
+        return char.IsHighSurrogate(s[MaxNameLength - 1]) ? s[..(MaxNameLength - 1)] : s[..MaxNameLength];
+    }
 
     private static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
@@ -160,6 +244,146 @@ public sealed class BookmarkStore
         SameName(a.Name, b.Name) && Math.Abs(a.FrequencyHz - b.FrequencyHz) <= 1;
 
     private static bool Valid(double v) => double.IsFinite(v) && v > 0;
+
+    /// <summary>Applies <paramref name="op"/> under the lock, then saves and raises <see cref="Changed"/> when it changed something.</summary>
+    private void Mutate(Func<bool> op)
+    {
+        bool changed;
+        string? json = null;
+        bool refused = false;
+        lock (gate)
+        {
+            changed = op();
+            if (changed)
+            {
+                if (loadFailed)
+                {
+                    if (pending.Count >= MaxPending)
+                    {
+                        pending.RemoveAt(0); // keep the newest changes
+                    }
+
+                    pending.Add(op);
+                }
+
+                dirty = true;
+                json = PrepareWriteLocked(out refused);
+                if (json is not null)
+                {
+                    EnqueueLocked(json);
+                }
+            }
+        }
+
+        if (refused || (changed && json is null))
+        {
+            ReportFailed();
+        }
+
+        if (changed)
+        {
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>
+    /// Serialises the current lists for a write (after retrying a failed load). Null when nothing may be written:
+    /// <paramref name="refused"/> is true when the file still cannot be read.
+    /// </summary>
+    private string? PrepareWriteLocked(out bool refused)
+    {
+        refused = false;
+        if (loadFailed && !RecoverLocked())
+        {
+            refused = true;
+            return null;
+        }
+
+        string? json = SerializeLocked();
+        if (json is not null)
+        {
+            dirty = false;
+        }
+
+        return json;
+    }
+
+    private void EnqueueLocked(string json) =>
+        writeChain = writeChain.ContinueWith(
+            _ =>
+            {
+                if (Write(json))
+                {
+                    Interlocked.Exchange(ref failing, 0);
+                    return;
+                }
+
+                lock (gate)
+                {
+                    dirty = true;
+                }
+
+                ReportFailed();
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.None,
+            TaskScheduler.Default);
+
+    private void ReportFailed()
+    {
+        if (Interlocked.Exchange(ref failing, 1) == 0)
+        {
+            try
+            {
+                SaveFailed?.Invoke("ZeeSDR could not save your bookmarks. It will try again after your next change.");
+            }
+            catch (Exception e)
+            {
+                log($"SaveFailed handler threw: {e.Message}");
+            }
+        }
+    }
+
+    private void RaiseChanged()
+    {
+        Delegate[] handlers = Changed?.GetInvocationList() ?? [];
+        foreach (Delegate h in handlers)
+        {
+            try
+            {
+                ((Action)h)();
+            }
+            catch (Exception e)
+            {
+                log($"A bookmarks Changed handler threw: {e.Message}");
+            }
+        }
+    }
+
+    /// <summary>Retries a failed load, then re-applies the changes made since. False when the file is still unreadable.</summary>
+    private bool RecoverLocked()
+    {
+        if (!ReloadLocked())
+        {
+            return false;
+        }
+
+        foreach (Func<bool> op in pending)
+        {
+            try
+            {
+                op();
+            }
+            catch (Exception e)
+            {
+                log($"A pending bookmark change failed to apply: {e.Message}");
+            }
+        }
+
+        pending.Clear();
+        loadFailed = false;
+        return true;
+    }
 
     /// <summary>Adds to the named list (creating it); false when invalid, a duplicate or over the cap.</summary>
     private bool AddLocked(string? listName, Bookmark b)
@@ -182,8 +406,8 @@ public sealed class BookmarkStore
             lists.Add(l);
         }
 
-        Bookmark clean = new(Clip(b.Name ?? ""), b.FrequencyHz, b.BandwidthHz is { } bw && Valid(bw) ? bw : null,
-            string.IsNullOrWhiteSpace(b.Mode) ? null : Clip(b.Mode), l.Name);
+        Bookmark clean = new(Clip(Clean(b.Name ?? "")), b.FrequencyHz, b.BandwidthHz is { } bw && Valid(bw) ? bw : null,
+            string.IsNullOrWhiteSpace(b.Mode) ? null : Clip(Clean(b.Mode)), l.Name);
         if (l.Items.Any(x => Same(x, clean)))
         {
             return false;
@@ -193,32 +417,71 @@ public sealed class BookmarkStore
         return true;
     }
 
-    private void Load()
+    /// <summary>
+    /// Replaces the lists with the file's contents. False means the file could not be read (or set aside): leave it alone.
+    /// A damaged file is renamed aside and the lists are empty.
+    /// </summary>
+    private bool ReloadLocked()
     {
+        MutableList[] saved = lists.ToArray();
+        if (ReloadCore())
+        {
+            return true;
+        }
+
+        lists.Clear(); // a failed reload leaves the lists as they were
+        lists.AddRange(saved);
+        return false;
+    }
+
+    private bool ReloadCore()
+    {
+        string? text;
         try
         {
-            string? text = AtomicFile.ReadAllTextBounded(paths.BookmarksJson);
-            if (text is null)
-            {
-                return;
-            }
-
-            ParseInto(text);
+            text = AtomicFile.ReadAllTextBounded(paths.BookmarksJson);
         }
-        catch (Exception e) when (e is InvalidDataException or JsonException)
+        catch (InvalidDataException e)
         {
-            log($"bookmarks.json is damaged ({e.Message}); starting with no bookmarks.");
-            lists.Clear();
-            CorruptFile.MoveAside(paths.BookmarksJson, TimeProvider.System, log);
+            return Corrupt(e);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            log($"bookmarks.json could not be read ({e.Message}); starting with no bookmarks.");
+            log($"bookmarks.json could not be read ({e.Message}); the file is left alone.");
             lists.Clear();
+            return false;
+        }
+
+        lists.Clear();
+        if (text is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            if (ParseInto(text))
+            {
+                Volatile.Write(ref backupPending, 1);
+            }
+
+            return true;
+        }
+        catch (Exception e)
+        {
+            return Corrupt(e);
         }
     }
 
-    private void ParseInto(string text)
+    private bool Corrupt(Exception e)
+    {
+        log($"bookmarks.json is damaged ({e.Message}); starting with no bookmarks.");
+        lists.Clear();
+        return CorruptFile.MoveAside(paths.BookmarksJson, time, log) is not null;
+    }
+
+    /// <summary>Parses the file into <see cref="lists"/>. True when some entries were unusable (a backup copy is kept before the first save).</summary>
+    private bool ParseInto(string text)
     {
         using JsonDocument doc = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = SchemaParser.MaxDepth });
         if (doc.RootElement.ValueKind != JsonValueKind.Object)
@@ -228,7 +491,7 @@ public sealed class BookmarkStore
 
         if (!doc.RootElement.TryGetProperty("lists", out JsonElement arr) || arr.ValueKind != JsonValueKind.Array)
         {
-            return;
+            return false;
         }
 
         int skipped = 0;
@@ -240,25 +503,32 @@ public sealed class BookmarkStore
                 continue;
             }
 
-            string name = ListName(le.TryGetProperty("name", out JsonElement n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null);
-            bool shown = !(le.TryGetProperty("shown", out JsonElement s) && s.ValueKind == JsonValueKind.False);
-            MutableList l = lists.Find(x => SameName(x.Name, name)) ?? new MutableList(name, shown);
-            if (!lists.Contains(l))
+            try
             {
-                lists.Add(l);
-            }
-
-            if (!le.TryGetProperty("bookmarks", out JsonElement items) || items.ValueKind != JsonValueKind.Array)
-            {
-                continue;
-            }
-
-            foreach (JsonElement be in items.EnumerateArray())
-            {
-                if (!TryReadBookmark(be, l.Name, out Bookmark? b) || !AddLocked(l.Name, b))
+                string name = ListName(le.TryGetProperty("name", out JsonElement n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null);
+                bool shown = !(le.TryGetProperty("shown", out JsonElement s) && s.ValueKind == JsonValueKind.False);
+                MutableList l = lists.Find(x => SameName(x.Name, name)) ?? new MutableList(name, shown);
+                if (!lists.Contains(l))
                 {
-                    skipped++;
+                    lists.Add(l);
                 }
+
+                if (!le.TryGetProperty("bookmarks", out JsonElement items) || items.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (JsonElement be in items.EnumerateArray())
+                {
+                    if (!TryReadBookmark(be, l.Name, out Bookmark? b) || !AddLocked(l.Name, b))
+                    {
+                        skipped++;
+                    }
+                }
+            }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException or FormatException)
+            {
+                skipped++;
             }
         }
 
@@ -266,27 +536,36 @@ public sealed class BookmarkStore
         {
             log($"bookmarks.json: skipped {skipped} unusable entries.");
         }
+
+        return skipped > 0;
     }
 
     private static bool TryReadBookmark(JsonElement e, string list, [NotNullWhen(true)] out Bookmark? b)
     {
         b = null;
-        if (e.ValueKind != JsonValueKind.Object
-            || !e.TryGetProperty("name", out JsonElement n) || n.ValueKind != JsonValueKind.String
-            || !e.TryGetProperty("frequency", out JsonElement f) || f.ValueKind != JsonValueKind.Number
-            || !f.TryGetDouble(out double freq) || !Valid(freq))
+        try
         {
-            return false;
-        }
+            if (e.ValueKind != JsonValueKind.Object
+                || !e.TryGetProperty("name", out JsonElement n) || n.ValueKind != JsonValueKind.String
+                || !e.TryGetProperty("frequency", out JsonElement f) || f.ValueKind != JsonValueKind.Number
+                || !f.TryGetDouble(out double freq) || !Valid(freq))
+            {
+                return false;
+            }
 
-        double? bw = e.TryGetProperty("bandwidth", out JsonElement w) && w.ValueKind == JsonValueKind.Number && w.TryGetDouble(out double bwv) && Valid(bwv) ? bwv : null;
-        string? mode = e.TryGetProperty("mode", out JsonElement m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
-        b = new Bookmark(n.GetString() ?? "", freq, bw, mode, list);
-        return true;
+            double? bw = e.TryGetProperty("bandwidth", out JsonElement w) && w.ValueKind == JsonValueKind.Number && w.TryGetDouble(out double bwv) && Valid(bwv) ? bwv : null;
+            string? mode = e.TryGetProperty("mode", out JsonElement m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+            b = new Bookmark(n.GetString() ?? "", freq, bw, mode, list);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or FormatException)
+        {
+            return false; // for example a name with an unpaired surrogate escape
+        }
     }
 
-    /// <summary>Writes the file. Called with the lock held. False (and logged) on failure.</summary>
-    private bool Save()
+    /// <summary>Serialises the lists. Called with the lock held. Null (and logged) on failure.</summary>
+    private string? SerializeLocked()
     {
         try
         {
@@ -328,10 +607,34 @@ public sealed class BookmarkStore
                 w.WriteEndObject();
             }
 
-            AtomicFile.WriteAllText(paths.BookmarksJson, System.Text.Encoding.UTF8.GetString(buf.WrittenSpan));
+            return Encoding.UTF8.GetString(buf.WrittenSpan);
+        }
+        catch (Exception e)
+        {
+            log($"bookmarks.json could not be serialised: {e.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Writes the file (keeping one backup copy first when the load dropped entries). Never throws; false on failure.</summary>
+    private bool Write(string json)
+    {
+        try
+        {
+            if (Volatile.Read(ref backupPending) == 1 && File.Exists(paths.BookmarksJson))
+            {
+                if (CorruptFile.CopyAside(paths.BookmarksJson, time, log) is null)
+                {
+                    return false;
+                }
+
+                Volatile.Write(ref backupPending, 0);
+            }
+
+            AtomicFile.WriteAllText(paths.BookmarksJson, json);
             return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e)
         {
             log($"bookmarks.json could not be saved: {e.Message}");
             return false;
