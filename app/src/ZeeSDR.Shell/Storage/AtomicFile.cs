@@ -117,7 +117,45 @@ internal static class CorruptFile
     private const int StampLength = 15;
 
     /// <summary>Renames <paramref name="path"/>. Returns the backup's path, or null if it could not be moved (then logged).</summary>
-    public static string? MoveAside(string path, TimeProvider time, Action<string> log)
+    public static string? MoveAside(string path, TimeProvider time, Action<string> log) => Aside(path, time, log, copy: false);
+
+    /// <summary>Copies <paramref name="path"/> to a backup name (the original stays). Returns the copy's path, or null (then logged).</summary>
+    public static string? CopyAside(string path, TimeProvider time, Action<string> log) => Aside(path, time, log, copy: true);
+
+    /// <summary>Deletes <c>path.tmp-*</c> files older than a minute (left by a crash mid-save).</summary>
+    public static void SweepTemps(string path, TimeProvider time)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(path);
+            if (dir is null || !Directory.Exists(dir))
+            {
+                return;
+            }
+
+            DateTime cutoff = time.GetUtcNow().UtcDateTime - TimeSpan.FromMinutes(1);
+            foreach (string f in Directory.GetFiles(dir, Path.GetFileName(path) + ".tmp-*"))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(f) < cutoff)
+                    {
+                        File.Delete(f);
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Leave it; a later start retries.
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Sweeping is housekeeping only.
+        }
+    }
+
+    private static string? Aside(string path, TimeProvider time, Action<string> log, bool copy)
     {
         try
         {
@@ -129,13 +167,21 @@ internal static class CorruptFile
                 target = baseName + "-" + n.ToString(CultureInfo.InvariantCulture);
             }
 
-            File.Move(path, target);
+            if (copy)
+            {
+                File.Copy(path, target);
+            }
+            else
+            {
+                File.Move(path, target);
+            }
+
             Prune(path);
             return target;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            log($"Could not set aside the damaged file {Path.GetFileName(path)}: {e.Message}");
+            log($"Could not set aside {Path.GetFileName(path)}: {e.Message}");
             return null;
         }
     }

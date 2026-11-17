@@ -22,6 +22,7 @@ public sealed class AppSettingsStore : IDisposable
     /// <summary>How long after the last change the file is written.</summary>
     public static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(500);
 
+    private const int MaxPending = 1000;
     private const string SaveFailedMessage = "ZeeSDR could not save your settings. It will try again after your next change.";
 
     private readonly AppPaths paths;
@@ -29,8 +30,12 @@ public sealed class AppSettingsStore : IDisposable
     private readonly TimeProvider time;
     private readonly Action<string> log;
     private ITimer? timer;
-    private bool dirty;
+    private volatile bool dirty;
     private bool failing;
+    private readonly List<Action<AppSettings>> pending = [];
+    private bool isLoaded;
+    private bool loadFailed;
+    private int backupPending;
     private bool disposed;
     private int writeAttempts;
     private Task writeChain = Task.CompletedTask;
@@ -56,33 +61,28 @@ public sealed class AppSettingsStore : IDisposable
     /// <summary>How many times a file write was attempted. For tests.</summary>
     internal int WriteAttempts => Volatile.Read(ref writeAttempts);
 
-    /// <summary>Reads <c>shell.json</c>. A missing file gives defaults. A damaged one is renamed aside and defaults are used.</summary>
+    /// <summary>
+    /// Reads <c>shell.json</c>. A missing file gives defaults. A damaged one is renamed aside and defaults are used. A file
+    /// that cannot be read at all (locked, access denied) is never overwritten: saving is paused and <see cref="Flush"/> and
+    /// the save timer retry the read first, then apply the pending changes on top of what the file holds.
+    /// </summary>
     public void Load()
     {
-        AppSettings loaded = new();
-        try
-        {
-            string? text = AtomicFile.ReadAllTextBounded(paths.ShellJson);
-            if (text is not null)
-            {
-                loaded = Parse(text);
-            }
-        }
-        catch (Exception e) when (e is InvalidDataException or JsonException)
-        {
-            log($"shell.json is damaged ({e.Message}); starting with default settings.");
-            CorruptFile.MoveAside(paths.ShellJson, time, log);
-            loaded = new AppSettings();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            log($"shell.json could not be read ({e.Message}); starting with default settings.");
-            loaded = new AppSettings();
-        }
-
-        loaded.Sanitize();
-        Current = loaded;
+        pending.Clear();
+        isLoaded = true;
         dirty = false;
+        CorruptFile.SweepTemps(paths.ShellJson, time);
+        if (TryRead(out AppSettings loaded, out bool lossy))
+        {
+            Current = loaded;
+            loadFailed = false;
+            Volatile.Write(ref backupPending, lossy ? 1 : 0);
+        }
+        else
+        {
+            Current = new AppSettings();
+            loadFailed = true;
+        }
     }
 
     /// <summary>Applies <paramref name="change"/> to <see cref="Current"/> and schedules a save 500 ms after the last change.</summary>
@@ -91,8 +91,18 @@ public sealed class AppSettingsStore : IDisposable
         ArgumentNullException.ThrowIfNull(change);
         change(Current);
         Current.Sanitize();
+        if (loadFailed)
+        {
+            if (pending.Count >= MaxPending)
+            {
+                pending.RemoveAt(0); // keep the newest changes
+            }
+
+            pending.Add(change);
+        }
+
         dirty = true;
-        if (disposed)
+        if (disposed || !isLoaded)
         {
             return;
         }
@@ -107,13 +117,19 @@ public sealed class AppSettingsStore : IDisposable
         }
     }
 
-    /// <summary>Writes any pending change now and waits for it. Call on shutdown.</summary>
+    /// <summary>Writes any pending change now and waits for it. Call on shutdown (<see cref="Dispose"/> does not flush).</summary>
     public void Flush()
     {
+        if (!isLoaded)
+        {
+            return;
+        }
+
         timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        bool idle = true;
         try
         {
-            writeChain.Wait(TimeSpan.FromSeconds(10));
+            idle = writeChain.Wait(TimeSpan.FromSeconds(10));
         }
         catch (Exception e) when (e is AggregateException or ObjectDisposedException)
         {
@@ -125,19 +141,33 @@ public sealed class AppSettingsStore : IDisposable
             return;
         }
 
-        dirty = false;
+        if (loadFailed && !TryRecover())
+        {
+            Report(false);
+            return;
+        }
+
         string? json = Serialize();
         if (json is null)
         {
             return;
         }
 
-        bool ok = Write(json);
-        Report(ok);
+        dirty = false;
+        if (!idle)
+        {
+            // An earlier write is still running: queue behind it so it cannot land after this one.
+            Enqueue(json);
+            return;
+        }
+
+        Report(Write(json));
     }
 
+    /// <summary>True when <paramref name="id"/> is pinned. Whether a setting may be pinned (<c>TierFilter.CanPin</c>) is the caller's check; the store does not enforce it.</summary>
     public bool IsPinned(SettingId id) => Current.Pins.Contains(new PinnedSetting(id.Owner, id.Key));
 
+    /// <summary>Pins or unpins <paramref name="id"/>. The caller checks <c>TierFilter.CanPin</c> first; the store stays neutral.</summary>
     public void SetPinned(SettingId id, bool pinned)
     {
         var pin = new PinnedSetting(id.Owner, id.Key);
@@ -150,7 +180,10 @@ public sealed class AppSettingsStore : IDisposable
         {
             if (pinned)
             {
-                a.Pins.Add(pin);
+                if (!a.Pins.Contains(pin))
+                {
+                    a.Pins.Add(pin);
+                }
             }
             else
             {
@@ -159,6 +192,7 @@ public sealed class AppSettingsStore : IDisposable
         });
     }
 
+    /// <summary>Stops the save timer. It does not save: call <see cref="Flush"/> first on shutdown.</summary>
     public void Dispose()
     {
         disposed = true;
@@ -166,7 +200,84 @@ public sealed class AppSettingsStore : IDisposable
         timer = null;
     }
 
-    private static AppSettings Parse(string text)
+    /// <summary>Reads and parses the file. False means it could not be read (or set aside), so it must not be overwritten.</summary>
+    private bool TryRead(out AppSettings settings, out bool lossy)
+    {
+        settings = new AppSettings();
+        lossy = false;
+        try
+        {
+            string? text = AtomicFile.ReadAllTextBounded(paths.ShellJson);
+            if (text is not null)
+            {
+                settings = Parse(text, out lossy);
+            }
+
+            lossy |= Finish(settings);
+            return true;
+        }
+        catch (Exception e) when (e is InvalidDataException or JsonException)
+        {
+            log($"shell.json is damaged ({e.Message}); starting with default settings.");
+            settings = new AppSettings();
+            settings.Sanitize();
+            lossy = false;
+            return CorruptFile.MoveAside(paths.ShellJson, time, log) is not null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log($"shell.json could not be read ({e.Message}); settings are kept in memory and the file is left alone.");
+            return false;
+        }
+    }
+
+    /// <summary>Sanitises <paramref name="s"/>; true when that changed anything that would be written back.</summary>
+    private static bool Finish(AppSettings s)
+    {
+        string? before = null;
+        try
+        {
+            before = JsonSerializer.Serialize(s, StorageJsonContext.Default.AppSettings);
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
+        {
+            // Unserialisable raw values: Sanitize repairs them, and that counts as lossy.
+        }
+
+        s.Sanitize();
+        return before is null || before != JsonSerializer.Serialize(s, StorageJsonContext.Default.AppSettings);
+    }
+
+    /// <summary>Retries a failed load. On success the changes made meanwhile are applied on top of the loaded values.</summary>
+    private bool TryRecover()
+    {
+        if (!TryRead(out AppSettings loaded, out bool lossy))
+        {
+            return false;
+        }
+
+        foreach (Action<AppSettings> change in pending)
+        {
+            try
+            {
+                change(loaded);
+            }
+            catch (Exception e)
+            {
+                log($"A pending settings change failed to apply: {e.Message}");
+            }
+        }
+
+        loaded.Sanitize();
+        pending.Clear();
+        Current = loaded;
+        loadFailed = false;
+        dirty = true;
+        Volatile.Write(ref backupPending, lossy ? 1 : 0);
+        return true;
+    }
+
+    private static AppSettings Parse(string text, out bool fieldByField)
     {
         using JsonDocument doc = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = SchemaParser.MaxDepth });
         JsonElement root = doc.RootElement;
@@ -177,10 +288,12 @@ public sealed class AppSettingsStore : IDisposable
 
         try
         {
+            fieldByField = false;
             return root.Deserialize(StorageJsonContext.Default.AppSettings) ?? new AppSettings();
         }
         catch (JsonException)
         {
+            fieldByField = true;
             return ParseFieldByField(root);
         }
     }
@@ -238,28 +351,42 @@ public sealed class AppSettingsStore : IDisposable
 
     private void OnTimer()
     {
-        if (disposed || !dirty)
+        if (disposed || !isLoaded || !dirty)
         {
             return;
         }
 
-        dirty = false;
+        if (loadFailed && !TryRecover())
+        {
+            Report(false);
+            return;
+        }
+
         string? json = Serialize();
         if (json is null)
         {
             return;
         }
 
+        dirty = false;
+        Enqueue(json);
+    }
+
+    private void Enqueue(string json) =>
         writeChain = writeChain.ContinueWith(
             _ =>
             {
                 bool ok = Write(json);
+                if (!ok)
+                {
+                    dirty = true; // visible to a Flush that runs before the posted report
+                }
+
                 ui.Post(() => Report(ok));
             },
             CancellationToken.None,
             TaskContinuationOptions.None,
             TaskScheduler.Default);
-    }
 
     private string? Serialize()
     {
@@ -278,6 +405,16 @@ public sealed class AppSettingsStore : IDisposable
     private bool Write(string json)
     {
         Interlocked.Increment(ref writeAttempts);
+        if (Volatile.Read(ref backupPending) == 1 && File.Exists(paths.ShellJson))
+        {
+            if (CorruptFile.CopyAside(paths.ShellJson, time, log) is null)
+            {
+                return false;
+            }
+
+            Volatile.Write(ref backupPending, 0);
+        }
+
         try
         {
             AtomicFile.WriteAllText(paths.ShellJson, json);
@@ -298,6 +435,7 @@ public sealed class AppSettingsStore : IDisposable
             return;
         }
 
+        dirty = true; // the final Flush retries
         if (failing)
         {
             return;
