@@ -26,8 +26,15 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "cmake --build build/all-x64-$cfg failed ($LASTEXITCODE)" }
     }
 
-    dotnet build app/ZeeSDR.sln -c $Configuration -p:Platform=x64
-    if ($LASTEXITCODE -ne 0) { throw "dotnet build app/ZeeSDR.sln -c $Configuration failed ($LASTEXITCODE)" }
+    # dotnet resolves global.json from the current directory, so run it from app/ for the SDK pin to apply.
+    Push-Location (Join-Path $repo 'app')
+    try {
+        dotnet build ZeeSDR.sln -c $Configuration -p:Platform=x64
+        if ($LASTEXITCODE -ne 0) { throw "dotnet build app/ZeeSDR.sln -c $Configuration failed ($LASTEXITCODE)" }
+    }
+    finally {
+        Pop-Location
+    }
 }
 finally {
     Pop-Location

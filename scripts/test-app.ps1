@@ -12,14 +12,15 @@ param(
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path -Parent $PSScriptRoot
 
-Push-Location $repo
+# dotnet resolves global.json from the current directory, so run it from app/ for the SDK pin to apply.
+Push-Location (Join-Path $repo 'app')
 try {
     $testArgs = @(
-        'test', 'app/ZeeSDR.sln',
+        'test', 'ZeeSDR.sln',
         '-c', $Configuration,
         '-p:Platform=x64',
         '--no-build',
-        '--settings', 'app/tests/zeesdr.runsettings',
+        '--settings', 'tests/zeesdr.runsettings',
         '--blame-hang-timeout', '5m',
         '--blame-hang-dump-type', 'mini',
         '--logger', 'console;verbosity=normal'
