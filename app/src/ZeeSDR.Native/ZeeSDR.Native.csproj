@@ -1,0 +1,18 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Interop with the engine (zse_*) and renderer (zsr_*) DLLs. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>ZeeSDR.Native</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute">
+      <_Parameter1>windows</_Parameter1>
+    </AssemblyAttribute>
+    <InternalsVisibleTo Include="ZeeSDR.Native.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ZeeSDR.Shell\ZeeSDR.Shell.csproj" />
+  </ItemGroup>
+</Project>

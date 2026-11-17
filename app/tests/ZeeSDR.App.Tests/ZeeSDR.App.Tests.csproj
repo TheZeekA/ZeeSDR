@@ -1,0 +1,18 @@
+﻿<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Tests against the built ZeeSDR.exe (payload checks, launch, self-test, FlaUI). It does not reference the app
+     project; it finds the exe through TestPaths.AppExe. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <RootNamespace>ZeeSDR.App.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MSTest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+    <AssemblyAttribute Include="Microsoft.VisualStudio.TestTools.UnitTesting.DoNotParallelizeAttribute" />
+    <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
+  </ItemGroup>
+  <Import Project="..\..\NativeBinaries.targets" />
+</Project>
