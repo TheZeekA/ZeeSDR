@@ -295,3 +295,33 @@ TEST(FinalReview, UnseededBinsLeftOutOfColumnMean) {
     EXPECT_FLOAT_EQ(cols[9][2], -300.0f);
     EXPECT_NEAR(cols[4][2], -100.0f, 1e-3f);
 }
+
+// Re-review N1: zsr_destroy on the creating thread while another thread's zsr_render_frame is finishing (its callback
+// just returned, its offscreen lock not yet released) waits for that frame instead of freeing the lock under it. The
+// window is narrow, so the race is repeated; a regression shows up as a crash or a hang (bounded by the CTest timeout).
+TEST(FinalReview, DestroyWaitsForInFlightOffscreenFrame) {
+    for (int i = 0; i < 50; ++i) {
+        struct Ctx {
+            HANDLE entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        } ctx;
+        zsr_create_desc d = makeDesc(ZSR_TARGET_OFFSCREEN, nullptr, 32, 32);
+        d.callback = [](const zsr_request*, void* u) {
+            SetEvent(static_cast<Ctx*>(u)->entered);
+            std::this_thread::sleep_for(2ms);
+        };
+        d.user = &ctx;
+        zsr_renderer* r = nullptr;
+        ASSERT_EQ(zsr_create(&d, &r), ZSR_OK) << zsr_last_error();
+        zsr::internalRenderer(r)->setOptions({false});
+        zsr_request q{};
+        q.struct_size = sizeof q;
+        q.kind = ZSR_REQ_CURSOR;
+        zsr::internalRenderer(r)->debugPostRequest(q, 1);
+        std::thread t([r] { zsr_render_frame(r, 1'000'000'000); });
+        ASSERT_EQ(WaitForSingleObject(ctx.entered, 5000), WAIT_OBJECT_0) << "iteration " << i;
+        zsr_destroy(r);  // the creating thread, while the frame thread leaves zsr_render_frame
+        EXPECT_EQ(std::string(zsr_last_error()), "") << "iteration " << i;
+        t.join();
+        CloseHandle(ctx.entered);
+    }
+}

@@ -265,8 +265,16 @@ bool Renderer::shutdown() {
         }
         thread_.join();
     }
-    std::lock_guard<std::mutex> g(cbMutex_);  // waits for an offscreen callback in flight on another thread
-    cb_ = nullptr;
+    {
+        std::lock_guard<std::mutex> g(cbMutex_);  // waits for an offscreen callback in flight on another thread
+        cb_ = nullptr;
+    }
+    if (offscreen()) {
+        // The zsr_render_frame (or zsr_read_pixels / zsr_snapshot_png) caller may still be releasing offscreenMutex_ after
+        // its callback returned: wait for it, so the renderer is never freed under that unlock. zsr_destroy is refused
+        // inside the callback (inCallback), so this thread never holds the lock here.
+        std::lock_guard<std::recursive_mutex> g(offscreenMutex_);
+    }
     return true;
 }
 
