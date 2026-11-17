@@ -15,15 +15,17 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Must match engine/vcpkg.json "builtin-baseline".
+  # Must match engine/vcpkg.json and render/vcpkg.json "builtin-baseline".
   VCPKG_COMMIT: 4702e381dbbd9b54d3f7e1eb565cd8981c1814cd
   VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite
   VCPKG_DEFAULT_TRIPLET: x64-windows
 
 jobs:
+  # The repo-root superbuild (engine + render, Phase 1b plan P1/P20), then render/ standalone against the installed
+  # engine package (the contract test for later consumers).
   build-test:
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -43,35 +45,80 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .vcpkg-bincache
-          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**', 'engine/CMakePresets.json') }}
+          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**', 'engine/CMakePresets.json', 'CMakePresets.json', 'render/vcpkg.json', 'render/vcpkg-configuration.json') }}
           restore-keys: |
-            vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**', 'engine/CMakePresets.json') }}-
+            vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**', 'engine/CMakePresets.json', 'CMakePresets.json', 'render/vcpkg.json', 'render/vcpkg-configuration.json') }}-
             vcpkg-bin-${{ runner.os }}-
 
       - name: Configure
         shell: pwsh
-        run: cmake --preset windows-x64-release -S engine
+        run: cmake --preset all-x64-release
 
       - name: Build
         shell: pwsh
-        run: cmake --build build/windows-x64-release
+        run: cmake --build build/all-x64-release
 
       - name: Test
         shell: pwsh
-        run: ctest --test-dir build/windows-x64-release --output-on-failure
+        env:
+          ZSR_TEST_ADAPTER: warp
+          ZSR_BENCH_FRAMES: 60
+        run: ctest --test-dir build/all-x64-release --output-on-failure
 
       - name: Check no ImGui in engine
         shell: pwsh
-        run: scripts/check-no-imgui.ps1 -BuildDir build/windows-x64-release
+        run: scripts/check-no-imgui.ps1 -BuildDir build/all-x64-release
+
+      # The engine's own presets (the README's main build command) must keep working without the superbuild.
+      - name: Configure engine (standalone presets)
+        shell: pwsh
+        run: cmake --preset windows-x64-release -S engine
+
+      - name: Install engine package
+        shell: pwsh
+        run: cmake --install build/all-x64-release --prefix build/stage-engine --component engine
+
+      - name: Configure render (standalone)
+        shell: pwsh
+        run: |
+          $stage = (Resolve-Path build/stage-engine).Path
+          cmake --preset render-x64-release -S render "-DCMAKE_PREFIX_PATH=$stage"
+
+      - name: Build render (standalone)
+        shell: pwsh
+        run: cmake --build build/render-x64-release
+
+      - name: Test render (standalone)
+        shell: pwsh
+        env:
+          ZSR_TEST_ADAPTER: warp
+          ZSR_BENCH_FRAMES: 60
+        # The 4K benchmark already runs (report-only) in the superbuild Test step; on WARP it takes ~3 min.
+        run: ctest --test-dir build/render-x64-release --output-on-failure -LE bench
+
+      - name: Upload golden image diffs
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zeesdr-golden-out-${{ github.sha }}
+          path: |
+            build/all-x64-release/golden_out/**
+            build/render-x64-release/golden_out/**
+          retention-days: 3
+          if-no-files-found: ignore
 
       - name: Stage artifact
         shell: pwsh
         run: |
-          $bin = 'build/windows-x64-release/bin'
+          $bin = 'build/all-x64-release/bin'
           $out = 'stage'
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item "$bin/zeesdr-cli.exe" $out
           Get-ChildItem "$bin/*.dll" | Where-Object { $_.Name -notmatch '^gtest' } | Copy-Item -Destination $out
+          foreach ($n in 'zeesdr_render.dll', 'zeesdr-waterfall-demo.exe') {
+            if (Test-Path "$bin/$n") { Copy-Item "$bin/$n" $out -Force }
+          }
           Copy-Item "$bin/modules" "$out/modules" -Recurse
           $crt = Get-ChildItem "$env:VCToolsRedistDir/x64/Microsoft.VC14*.CRT" -Directory | Select-Object -First 1
           if (-not $crt) { throw "VC++ CRT redist dir not found under $env:VCToolsRedistDir" }
@@ -102,4 +149,4 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .vcpkg-bincache
-          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**', 'engine/CMakePresets.json') }}
+          key: vcpkg-bin-${{ runner.os }}-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/vcpkg-ports/**', 'engine/CMakePresets.json', 'CMakePresets.json', 'render/vcpkg.json', 'render/vcpkg-configuration.json') }}

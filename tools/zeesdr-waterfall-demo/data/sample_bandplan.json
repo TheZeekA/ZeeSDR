@@ -1,0 +1,18 @@
+{
+  "name": "ZeeSDR demo band plan (VHF/UHF sample)",
+  "country_name": "International",
+  "country_code": "--",
+  "author_name": "ZeeSDR",
+  "author_url": "",
+  "bands": [
+    {"name": "FM broadcast", "type": "broadcast", "start": 87500000, "end": 108000000, "hint": "Music and talk radio; try WFM 200 kHz"},
+    {"name": "Aviation navigation", "type": "aviation", "start": 108000000, "end": 118000000, "hint": "VOR and ILS beacons"},
+    {"name": "Aviation voice", "type": "aviation", "start": 118000000, "end": 137000000, "hint": "Air traffic control; try AM 8.33 kHz"},
+    {"name": "Weather satellites", "type": "other", "start": 137000000, "end": 138000000, "hint": "NOAA and Meteor downlinks"},
+    {"name": "2 m weak signal", "type": "amateur", "start": 144000000, "end": 144400000, "hint": "CW and SSB; try USB"},
+    {"name": "2 m", "type": "amateur", "start": 144400000, "end": 146000000, "hint": "hams use FM here, try NFM 12.5 kHz"},
+    {"name": "2 m FM", "type": "amateur", "start": 146000000, "end": 148000000, "hint": "Repeaters and simplex; try NFM 12.5 kHz"},
+    {"name": "Marine VHF", "type": "marine", "start": 156000000, "end": 162000000, "hint": "Ship-to-ship and coast stations; try NFM"},
+    {"name": "70 cm", "type": "amateur", "start": 430000000, "end": 440000000, "hint": "hams use FM here, try NFM 12.5 kHz"}
+  ]
+}
