@@ -109,6 +109,22 @@ public class SchemaParserTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void WellFormedNestingPast64IsRejected()
+    {
+        static string Nested(int arrays) =>
+            "{\"owner\":\"x\",\"settings\":[{\"key\":\"a\",\"default\":" + new string('[', arrays) + new string(']', arrays) + "}]}";
+
+        // Object (1) + settings array (2) + setting object (3) + N arrays: 61 is depth 64, 62 is depth 65.
+        ParsedSchema ok = SchemaParser.Parse(Nested(61));
+        Assert.IsEmpty(ok.Problems);
+        Assert.HasCount(1, ok.Settings);
+
+        ParsedSchema tooDeep = SchemaParser.Parse(Nested(62));
+        Assert.IsNotEmpty(tooDeep.Problems);
+        Assert.IsEmpty(tooDeep.Settings);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void AppliesDocumentedDefaults()
     {
         ParsedSchema s = SchemaParser.Parse("{\"owner\":\"x\",\"settings\":[{\"key\":\"a\"}]}");

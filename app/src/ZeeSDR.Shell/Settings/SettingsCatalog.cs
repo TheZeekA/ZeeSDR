@@ -67,7 +67,10 @@ public sealed class SettingsCatalog
         ReplaceOwner(s.Owner, s.Settings, s.Values);
     }
 
-    /// <summary>Adds or replaces an owner. Its telemetry is cleared; the caller reloads it if it has readouts.</summary>
+    /// <summary>
+    /// Adds or replaces an owner. If its descriptors and values are deep-equal to the current ones, nothing happens and
+    /// nothing is raised. Otherwise readouts of keys that still exist carry over until new ones arrive.
+    /// </summary>
     public void ReplaceOwner(string owner, IReadOnlyList<SettingDescriptor> d, IReadOnlyDictionary<string, JsonElement> values)
     {
         ArgumentNullException.ThrowIfNull(owner);
@@ -83,15 +86,32 @@ public sealed class SettingsCatalog
             }
         }
 
+        if (owners.TryGetValue(owner, out OwnerState? old))
+        {
+            if (SameContent(old, state))
+            {
+                return; // nothing a view could show differs: no rebuild, and readouts stay as they are
+            }
+
+            // Readouts carry over until the new ones arrive, so a rebuild does not blink them.
+            foreach (KeyValuePair<string, JsonElement> kv in old.Telemetry)
+            {
+                if (state.ByKey.ContainsKey(kv.Key))
+                {
+                    state.Telemetry[kv.Key] = kv.Value;
+                }
+            }
+        }
+
         owners[owner] = state;
-        Changed?.Invoke(new SettingsCatalogChange(SettingsChangeKind.OwnerReplaced, owner, state.Ordered.Select(x => x.Id.Key).ToArray()));
+        Raise(new SettingsCatalogChange(SettingsChangeKind.OwnerReplaced, owner, state.Ordered.Select(x => x.Id.Key).ToArray()));
     }
 
     public void RemoveOwner(string owner)
     {
         if (owners.Remove(owner))
         {
-            Changed?.Invoke(new SettingsCatalogChange(SettingsChangeKind.OwnerRemoved, owner, []));
+            Raise(new SettingsCatalogChange(SettingsChangeKind.OwnerRemoved, owner, []));
         }
     }
 
@@ -104,7 +124,7 @@ public sealed class SettingsCatalog
         }
 
         o.Values[id.Key] = v.Clone();
-        Changed?.Invoke(new SettingsCatalogChange(SettingsChangeKind.Values, id.Owner, [id.Key]));
+        Raise(new SettingsCatalogChange(SettingsChangeKind.Values, id.Owner, [id.Key]));
         return true;
     }
 
@@ -117,7 +137,7 @@ public sealed class SettingsCatalog
         }
 
         o.Telemetry[id.Key] = v.ValueKind == JsonValueKind.Undefined ? NullValue : v.Clone();
-        Changed?.Invoke(new SettingsCatalogChange(SettingsChangeKind.Telemetry, id.Owner, [id.Key]));
+        Raise(new SettingsCatalogChange(SettingsChangeKind.Telemetry, id.Owner, [id.Key]));
         return true;
     }
 
@@ -151,7 +171,7 @@ public sealed class SettingsCatalog
 
         if (keys.Count > 0)
         {
-            Changed?.Invoke(new SettingsCatalogChange(SettingsChangeKind.Visibility, owner, keys));
+            Raise(new SettingsCatalogChange(SettingsChangeKind.Visibility, owner, keys));
         }
     }
 
@@ -204,6 +224,65 @@ public sealed class SettingsCatalog
                 EngineEventType.Telemetry => ApplyValue(e, root, telemetry: true),
                 _ => ApplyVisibility(e, root),
             };
+        }
+    }
+
+    private static bool SameContent(OwnerState a, OwnerState b)
+    {
+        if (a.Ordered.Length != b.Ordered.Length || a.Values.Count != b.Values.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < a.Ordered.Length; i++)
+        {
+            if (!SameDescriptor(a.Ordered[i], b.Ordered[i]))
+            {
+                return false;
+            }
+        }
+
+        foreach (KeyValuePair<string, JsonElement> kv in a.Values)
+        {
+            if (!b.Values.TryGetValue(kv.Key, out JsonElement other) || !SameJson(kv.Value, other))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SameDescriptor(SettingDescriptor x, SettingDescriptor y) =>
+        x.Id == y.Id && x.Group == y.Group && x.Label == y.Label && x.Unit == y.Unit && x.Type == y.Type &&
+        x.RawType == y.RawType && x.Min.Equals(y.Min) && x.Max.Equals(y.Max) && x.Step.Equals(y.Step) &&
+        x.Tier == y.Tier && x.VisibleWhen == y.VisibleWhen && x.Visible == y.Visible && x.ReadOnly == y.ReadOnly &&
+        x.Help == y.Help && SameJson(x.Default, y.Default) && x.Related.SequenceEqual(y.Related) &&
+        x.FileExtensions.SequenceEqual(y.FileExtensions) && x.Options.SequenceEqual(y.Options);
+
+    private static bool SameJson(JsonElement a, JsonElement b) =>
+        a.ValueKind == b.ValueKind && (a.ValueKind == JsonValueKind.Undefined || JsonElement.DeepEquals(a, b));
+
+    private void Raise(SettingsCatalogChange change)
+    {
+        Action<SettingsCatalogChange>? handlers = Changed;
+        if (handlers is null)
+        {
+            return;
+        }
+
+        foreach (Delegate d in handlers.GetInvocationList())
+        {
+            try
+            {
+                ((Action<SettingsCatalogChange>)d)(change);
+            }
+#pragma warning disable CA1031 // One faulty subscriber must not break the others or abort a resync.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                Log?.Invoke($"settings: a change handler threw ({change.Kind} {change.Owner}): {ex.Message}");
+            }
         }
     }
 

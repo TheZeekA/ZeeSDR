@@ -183,46 +183,59 @@ public sealed class SettingsSync : IDisposable
             Log?.Invoke($"settings: schema of '{owner}': {problem}");
         }
 
+        // Readouts are fetched before the owner is replaced: the catalog carries the old ones over a rebuild, then
+        // they are updated in place, so a resync never blinks them.
+        Dictionary<string, JsonElement>? readouts = null;
+        if (parsed.Settings.Any(s => s.ReadOnly))
+        {
+            EngineResult<string> tel = await engine.GetTelemetryJsonAsync(owner).ConfigureAwait(true);
+            if (tel.Ok && tel.Value is not null)
+            {
+                readouts = ReadTelemetry(owner, tel.Value);
+            }
+        }
+
         // The requested name wins over whatever the JSON claims, so a bad schema can't create or overwrite another owner.
         catalog.ReplaceOwner(owner, parsed.Settings, parsed.Values);
 
-        if (!parsed.Settings.Any(s => s.ReadOnly))
+        if (readouts is null)
         {
             return;
         }
 
-        EngineResult<string> tel = await engine.GetTelemetryJsonAsync(owner).ConfigureAwait(true);
-        if (!tel.Ok || tel.Value is null)
+        foreach (SettingDescriptor d in parsed.Settings)
         {
-            return;
-        }
+            if (!d.ReadOnly)
+            {
+                continue;
+            }
 
-        ReadTelemetry(owner, tel.Value);
+            // A readout the engine does not list is unavailable.
+            JsonElement now = readouts.TryGetValue(d.Id.Key, out JsonElement v) ? v : JsonSerializer.Deserialize("null", ShellJsonContext.Bounded.JsonElement);
+            JsonElement before = catalog.TelemetryOf(d.Id);
+            if (before.ValueKind != now.ValueKind || (now.ValueKind != JsonValueKind.Null && !JsonElement.DeepEquals(before, now)))
+            {
+                catalog.SetTelemetry(d.Id, now);
+            }
+        }
     }
 
-    private void ReadTelemetry(string owner, string json)
+    private Dictionary<string, JsonElement>? ReadTelemetry(string owner, string json)
     {
         if (json.Length > SchemaParser.MaxBytes)
         {
-            return;
+            return null;
         }
 
         try
         {
             Dictionary<string, JsonElement>? map = JsonSerializer.Deserialize(json, ShellJsonContext.Bounded.DictionaryStringJsonElement);
-            if (map is null)
-            {
-                return;
-            }
-
-            foreach (KeyValuePair<string, JsonElement> kv in map)
-            {
-                catalog.SetTelemetry(new SettingId(owner, kv.Key), kv.Value);
-            }
+            return map;
         }
         catch (JsonException ex)
         {
             Log?.Invoke($"settings: telemetry of '{owner}' is not valid: {ex.Message}");
+            return null;
         }
     }
 
@@ -297,6 +310,7 @@ public sealed class SettingsSync : IDisposable
         }
 
         // A resync refetches every schema, so it makes the per-owner refetches of the same batch redundant.
+        var refetched = new HashSet<string>(StringComparer.Ordinal);
         foreach (EngineEvent e in batch)
         {
             switch (e.Type)
@@ -305,7 +319,7 @@ public sealed class SettingsSync : IDisposable
                 case EngineEventType.EventsDropped:
                     break;
                 case EngineEventType.SchemaChanged:
-                    if (!resync && !e.Owner.StartsWith(AppOwnerPrefix, StringComparison.Ordinal))
+                    if (!resync && !e.Owner.StartsWith(AppOwnerPrefix, StringComparison.Ordinal) && refetched.Add(e.Owner))
                     {
                         Observe(FetchOwnerAsync(e.Owner, removeIfMissing: true));
                     }

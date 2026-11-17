@@ -116,6 +116,48 @@ public class SettingsCatalogTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ThrowingSubscriberIsIsolatedAndLogged()
+    {
+        SettingsCatalog cat = Loaded(out List<SettingsCatalogChange> changes);
+        var logs = new List<string>();
+        cat.Log = logs.Add;
+        cat.Changed += _ => throw new InvalidOperationException("boom");
+        var late = new List<SettingsCatalogChange>();
+        cat.Changed += late.Add;
+
+        Assert.IsTrue(cat.Apply(new EngineEvent(EngineEventType.SettingChanged, "Radio", "{\"key\":\"mode\",\"value\":\"AM\"}")));
+        Assert.AreEqual("AM", cat.ValueOf(new SettingId("Radio", "mode")).GetString());
+        Assert.HasCount(1, late, "subscribers after the throwing one still run");
+        Assert.HasCount(1, changes);
+        Assert.IsNotEmpty(logs);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void IdenticalReplaceIsSilentAndKeepsReadouts()
+    {
+        SettingsCatalog cat = Loaded(out List<SettingsCatalogChange> changes);
+        var sig = new SettingId("Radio", "signalDbfs");
+        cat.SetTelemetry(sig, J("-50"));
+        changes.Clear();
+
+        cat.ReplaceOwner(SchemaParser.Parse(SchemaParserTests.LoadFixture().Schemas["Radio"]));
+        Assert.IsEmpty(changes);
+
+        string edited = SchemaParserTests.LoadFixture().Schemas["Radio"].Replace("\"label\": \"Mode\"", "\"label\": \"Other\"", StringComparison.Ordinal);
+        cat.ReplaceOwner(SchemaParser.Parse(edited));
+        Assert.HasCount(1, changes);
+        Assert.AreEqual(SettingsChangeKind.OwnerReplaced, changes[0].Kind);
+        Assert.AreEqual(-50, cat.TelemetryOf(sig).GetDouble(), "readouts carry over a rebuild");
+
+        // A changed value alone also counts as a change.
+        changes.Clear();
+        cat.SetValue(new SettingId("Radio", "mode"), J("\"AM\""));
+        changes.Clear();
+        cat.ReplaceOwner(SchemaParser.Parse(edited));
+        Assert.HasCount(1, changes);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void ReplaceOwnerResetsValues()
     {
         SettingsCatalog cat = Loaded(out _);

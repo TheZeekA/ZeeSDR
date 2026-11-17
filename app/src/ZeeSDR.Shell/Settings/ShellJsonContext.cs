@@ -31,6 +31,7 @@ internal sealed class InstanceInfoDto
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = false, NumberHandling = JsonNumberHandling.Strict)]
 [JsonSerializable(typeof(List<ModuleDto>))]
 [JsonSerializable(typeof(Dictionary<string, JsonElement>))]
+[JsonSerializable(typeof(JsonElement))]
 internal sealed partial class ShellJsonContext : JsonSerializerContext
 {
     /// <summary>A context whose reader depth is capped at 64 (engine JSON is untrusted).</summary>
