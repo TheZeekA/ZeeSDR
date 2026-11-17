@@ -12,10 +12,18 @@ namespace ZeeSDR.Shell.Engine;
 ///
 /// Telemetry is coalesced while it waits: a <see cref="EngineEventType.Telemetry"/> event whose <c>(Owner, key)</c>
 /// matches one not yet delivered replaces that one's payload, keeping its position (position of the first, value of
-/// the last). Every other event is delivered unchanged, in order.
+/// the last). SourceStopped, SourceStarted, DeviceLost and EventsDropped are barriers: telemetry is never merged
+/// across them. Every other event is delivered unchanged, in order.
+///
+/// At most <see cref="MaxPending"/> events wait. When the UI thread falls that far behind, everything waiting is
+/// replaced by one <see cref="EngineEventType.EventsDropped"/> (owner "core", <c>{"dropped": N}</c>), which makes the
+/// shell re-read the engine state, exactly as for the engine's own EventsDropped.
 /// </summary>
 public sealed class EventPump
 {
+    /// <summary>The most events that wait for the UI thread; beyond it they are replaced by one EventsDropped.</summary>
+    public const int MaxPending = 65536;
+
     private readonly IUiDispatcher ui;
     private readonly Action<IReadOnlyList<EngineEvent>> deliver;
     private readonly int maxBatch;
@@ -49,11 +57,23 @@ public sealed class EventPump
                 return;
             }
 
+            if (pending.Count >= MaxPending)
+            {
+                Overflow();
+            }
+
             var added = new Slot(e, key);
             pending.AddLast(added);
             if (key is not null)
             {
                 telemetry[(e.Owner, key)] = added;
+            }
+            else if (e.Type is EngineEventType.SourceStopped or EngineEventType.SourceStarted
+                     or EngineEventType.DeviceLost or EngineEventType.EventsDropped)
+            {
+                // A barrier: telemetry from before it (e.g. a reading of the stopped source) is never overwritten by
+                // a value from after it, so the UI sees the stop between the two.
+                telemetry.Clear();
             }
 
             if (posted)
@@ -65,6 +85,24 @@ public sealed class EventPump
         }
 
         PostDrain();
+    }
+
+    // Under gate. The UI thread has fallen MaxPending events behind: replace everything waiting by one EventsDropped
+    // (owner "core", {"dropped": N}, as the engine's own), so the settings sync re-reads the engine state.
+    // A marker still waiting from an earlier overflow is folded in, so each discarded event is counted once.
+    private void Overflow()
+    {
+        long dropped = 0;
+        foreach (Slot s in pending)
+        {
+            dropped += s.Dropped > 0 ? s.Dropped : 1;
+        }
+
+        pending.Clear();
+        telemetry.Clear();
+        var marker = new EngineEvent(EngineEventType.EventsDropped, "core",
+            "{\"dropped\":" + dropped.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}");
+        pending.AddLast(new Slot(marker, null) { Dropped = dropped });
     }
 
     private void PostDrain()
@@ -171,5 +209,8 @@ public sealed class EventPump
         public EngineEvent Event { get; set; } = e;
 
         public string? Key { get; } = key;
+
+        /// <summary>For the pump's own EventsDropped marker: how many events it stands for (0 otherwise).</summary>
+        public long Dropped { get; init; }
     }
 }

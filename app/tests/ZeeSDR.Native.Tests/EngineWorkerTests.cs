@@ -98,6 +98,59 @@ public class EngineWorkerTests
     }
 
     [TestMethod, Timeout(20000, CooperativeCancellation = true)]
+    public async Task ViewsDoNotStarveJobs()
+    {
+        var w = new EngineWorker("test worker");
+        using var stop = new CancellationTokenSource();
+        Thread? poster = null;
+        try
+        {
+            var kinds = new ConcurrentQueue<string>();
+            w.JobRanForTest = kinds.Enqueue;
+            w.ViewJob = (_, _) => Thread.Sleep(1);
+            using var started = new ManualResetEventSlim(false);
+            using var release = new ManualResetEventSlim(false);
+            Task<int> block = w.Invoke(() =>
+            {
+                started.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+                return 0;
+            });
+            Bounded.Wait(() => started.IsSet, Wait, "the blocking job started", Ct);
+            Task<int> queued = w.Invoke(() => 42);
+
+            // Views arrive continuously (a drag-zoom), so a view is almost always pending.
+            int posted = 0;
+            CancellationToken stopToken = stop.Token;
+            poster = new Thread(() =>
+            {
+                double i = 0;
+                while (!stopToken.IsCancellationRequested)
+                {
+                    w.PostView(i++, 1000);
+                    Interlocked.Increment(ref posted);
+                    Thread.SpinWait(50);
+                }
+            })
+            { IsBackground = true };
+            poster.Start();
+            Bounded.Wait(() => Volatile.Read(ref posted) > 0, Wait, "views are arriving", Ct);
+            release.Set();
+
+            Assert.AreEqual(42, await Bounded.RunAsync(() => queued, TimeSpan.FromSeconds(3),
+                "a queued job runs while views keep arriving", Ct));
+            Assert.IsGreaterThanOrEqualTo(1, kinds.Count(k => k == "view"), "views ran too");
+            await block;
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            poster?.Join(TimeSpan.FromSeconds(2));
+            StopQuietly(w);
+        }
+    }
+
+    [TestMethod, Timeout(20000, CooperativeCancellation = true)]
     public async Task SetValueCoalescedPerKey()
     {
         var w = new EngineWorker("test worker");
@@ -159,6 +212,7 @@ public class EngineWorkerTests
             var busy = new ConcurrentQueue<bool>();
             w.Busy += busy.Enqueue;
             await Bounded.RunAsync(() => w.Invoke(() => 0), Wait, "a short job", Ct);
+            Bounded.Wait(() => w.IsIdleForTest, Wait, "the worker is idle (the short job has fully ended)", Ct);
             time.Advance(TimeSpan.FromSeconds(20));
             Assert.IsEmpty(busy, "a short job never raises Busy");
 

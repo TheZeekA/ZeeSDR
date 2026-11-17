@@ -7,7 +7,8 @@ namespace ZeeSDR.Native.Engine;
 /// <summary>
 /// The one thread every <c>zse_*</c> call runs on (MTA, background). Jobs run in FIFO order, with two kinds coalesced:
 /// <list type="bullet">
-/// <item>the view window (<see cref="PostView"/>): only the latest pending one runs, ahead of queued jobs;</item>
+/// <item>the view window (<see cref="PostView"/>): only the latest pending one runs, ahead of queued jobs but never
+/// two views in a row while a job waits;</item>
 /// <item>setting values (<see cref="PostSetValue"/>): only the latest pending value per <c>(owner, key)</c> runs. A newer
 /// value moves the setting to the back of the queue, and the replaced value's <c>done</c> still runs, with status 0 and
 /// message <c>"superseded"</c>.</item>
@@ -81,6 +82,21 @@ public sealed class EngineWorker
     }
 
     internal bool IsWorkerThread => Thread.CurrentThread == thread;
+
+    /// <summary>Test-only: no job is running (its end, including the Busy bookkeeping, has completed) and none waits.</summary>
+    internal bool IsIdleForTest
+    {
+        get
+        {
+            lock (gate)
+            {
+                lock (busyGate)
+                {
+                    return !jobRunning && queue.Count == 0 && pendingView is null;
+                }
+            }
+        }
+    }
 
     /// <summary>
     /// Queues <paramref name="job"/>. The task completes with its result or exception, never on the worker thread
@@ -182,6 +198,7 @@ public sealed class EngineWorker
 
     private void Loop()
     {
+        bool lastWasView = false;
         while (true)
         {
             Item? item = null;
@@ -198,15 +215,19 @@ public sealed class EngineWorker
                     break;
                 }
 
-                if (pendingView is not null)
+                // A pending view goes ahead of queued jobs, but at most one view runs between two jobs, so a stream of
+                // views (a drag-zoom) cannot starve the queue.
+                if (pendingView is not null && (queue.Count == 0 || !lastWasView))
                 {
                     view = pendingView;
                     pendingView = null;
+                    lastWasView = true;
                 }
                 else
                 {
                     item = queue.First!.Value;
                     queue.RemoveFirst();
+                    lastWasView = false;
                     if (item is SetItem set)
                     {
                         pendingSets.Remove((set.Owner, set.Key));
