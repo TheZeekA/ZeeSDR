@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/clock.h"
 #include "gpu/waterfall_pass.h"
 
 #include <algorithm>
@@ -34,7 +35,7 @@ float scrollPhase(const History& h, int64_t nowNs) {
     if (last == kNoRowTimestamp) return 1.0f;
     const double interval = h.rowIntervalSec();
     if (!(interval > 0)) return 1.0f;
-    const double p = static_cast<double>(nowNs - last) / (interval * 1e9);
+    const double p = static_cast<double>(satSubNs(nowNs, last)) / (interval * 1e9);
     return static_cast<float>(std::clamp(p, 0.0, 1.0));
 }
 

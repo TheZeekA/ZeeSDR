@@ -297,12 +297,30 @@ void PostPass::composite(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* backb
     // Columns: band colour, bookmark colour, tick flag per row (0 = none).
     cols_.assign(static_cast<size_t>(2 * W + H), 0u);
     int a = 0, b = 0;
-    for (const Band& band : in.bandSegments) {
+    // Band columns: the last segment wins per column. One pass (final review item 11): the segments are visited newest
+    // first and every column is written at most once; bandNext_[x] leads to the next column not yet written (path
+    // halving), so 2048 overlapping full-width segments cost O(segments + width), not O(segments x width).
+    bandNext_.resize(static_cast<size_t>(W) + 1);
+    for (int x = 0; x <= W; ++x) bandNext_[static_cast<size_t>(x)] = x;
+    auto nextFree = [this](int x) {
+        while (bandNext_[static_cast<size_t>(x)] != x) {
+            const int up = bandNext_[static_cast<size_t>(bandNext_[static_cast<size_t>(x)])];
+            bandNext_[static_cast<size_t>(x)] = up;
+            x = up;
+        }
+        return x;
+    };
+    for (size_t i = in.bandSegments.size(); i-- > 0;) {
+        const Band& band = in.bandSegments[i];
         if ((band.rgba & 0xFFu) == 0 || !columnRange(band.x0, band.x1, W, a, b)) continue;
-        // The segment's first DIP is a divider (left as the strip background), so adjacent segments of one type stay
-        // distinguishable; a segment starting off-screen has no visible divider.
+        // The segment's first DIP is a divider (it shows what lies below: the strip background or an older segment), so
+        // adjacent segments of one type stay distinguishable; a segment starting off-screen has no visible divider.
         if (band.x0 >= -0.5f) a += static_cast<int>(lw);
-        for (int x = a; x <= b; ++x) cols_[static_cast<size_t>(x)] = band.rgba;
+        if (a > b) continue;
+        for (int x = nextFree(a); x <= b; x = nextFree(x + 1)) {
+            cols_[static_cast<size_t>(x)] = band.rgba;
+            bandNext_[static_cast<size_t>(x)] = x + 1;
+        }
     }
     const size_t nb = std::min(in.bookmarkX.size(), in.bookmarkRgba.size());
     for (size_t i = 0; i < nb; ++i) {

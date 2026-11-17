@@ -5,9 +5,10 @@
    still decays toward it); a bin that has never been finite holds kUnseeded and is shown as kHistoryMinDb. Values are
    clamped to the history range. avg and peak are RWStructuredBuffer<float> (read-modify-write on structured buffers is
    legal on FL 11_0, R13).
-   Each thread group covers one 64-bin block and also writes the block level gBlocks[block] = float4(max avg, min avg,
-   sum avg, max peak) over the block's bins (display values, so unseeded bins count as kHistoryMinDb). spectrum_columns_cs
-   combines whole blocks and reads raw bins only at a column's two partial ends (fix round 1, I1). */
+   Each thread group covers one 64-bin block and also writes the block level gBlocks[block] (SpectrumBlock: max avg, min
+   avg, sum avg and max peak over the block's seeded bins, and their count; unseeded bins are left out, final review
+   item 13). spectrum_columns_cs combines whole blocks and reads raw bins only at a column's two partial ends (fix round
+   1, I1). */
 #include "common.hlsli"
 
 cbuffer AccumCB : register(b0) {
@@ -20,14 +21,16 @@ cbuffer AccumCB : register(b0) {
 StructuredBuffer<float> gFrame : register(t0);
 RWStructuredBuffer<float> gAvg : register(u0);
 RWStructuredBuffer<float> gPeak : register(u1);
-RWStructuredBuffer<float4> gBlocks : register(u2);
+RWStructuredBuffer<SpectrumBlock> gBlocks : register(u2);
 
 groupshared float4 sBlock[kSpectrumBlock];
+groupshared float sCount[kSpectrumBlock];
 
 [numthreads(kSpectrumBlock, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint gi : SV_GroupIndex) {
     uint b = id.x;
-    float4 mine = float4(kHistoryMinDb, kHistoryMaxDb, 0.0, kHistoryMinDb); /* neutral for bins past the end */
+    float4 mine = float4(kHistoryMinDb, kHistoryMaxDb, 0.0, kHistoryMinDb); /* neutral: past the end or unseeded */
+    float count = 0.0;
     if (b < gBins) {
         float v = gFrame[b];
         bool finite = zsrFiniteBits(v);
@@ -45,18 +48,28 @@ void main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint gi : SV_G
         if (a > kUnseeded) p = max(p - gDecayDb, a);
         gAvg[b] = a;
         gPeak[b] = p;
-        float ad = zsrDisplayDb(a), pd = zsrDisplayDb(p);
-        mine = float4(ad, ad, ad, pd);
+        if (a > kUnseeded) {
+            float ad = zsrDisplayDb(a);
+            mine = float4(ad, ad, ad, zsrDisplayDb(p));
+            count = 1.0;
+        }
     }
     sBlock[gi] = mine;
+    sCount[gi] = count;
     GroupMemoryBarrierWithGroupSync();
     [unroll] for (uint s = kSpectrumBlock / 2; s > 0; s >>= 1) {
         if (gi < s) {
             float4 o = sBlock[gi + s];
             float4 m = sBlock[gi];
             sBlock[gi] = float4(max(m.x, o.x), min(m.y, o.y), m.z + o.z, max(m.w, o.w));
+            sCount[gi] += sCount[gi + s];
         }
         GroupMemoryBarrierWithGroupSync();
     }
-    if (gi == 0) gBlocks[gid.x] = sBlock[0];
+    if (gi == 0) {
+        SpectrumBlock blk;
+        blk.v = sBlock[0];
+        blk.n = float4(sCount[0], 0.0, 0.0, 0.0);
+        gBlocks[gid.x] = blk;
+    }
 }

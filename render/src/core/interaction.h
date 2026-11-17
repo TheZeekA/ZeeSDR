@@ -80,6 +80,10 @@ public:
         int region = 0;  // 0 none, 1 a band of the band strip (its hover card is shown)
         float x = 0, y = 0;  // where the card is anchored (the cursor's last position over the band)
         int bandIndex = -1;  // into InputContext::bands
+        // The hovered band as it was when hovered (final review item 12): the host may replace the list meanwhile, so the
+        // index alone can point at another band.
+        double bandStartHz = 0, bandEndHz = 0;
+        std::string bandName;
         bool overTuneButton = false;
     };
     Hover hover() const { return hover_; }
@@ -97,6 +101,9 @@ private:
         Edge edge = Edge::High;
         double hzPerPx = 0;
         int chip = -1;
+        // Captured at DOWN (final review item 12): UP acts on these, not on an index into a list the host may have replaced.
+        double chipHz = 0;
+        double bandStartHz = 0, bandEndHz = 0;
     };
     struct VfoAnim {
         Spring spring;

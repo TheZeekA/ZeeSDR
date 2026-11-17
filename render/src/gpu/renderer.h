@@ -59,6 +59,8 @@ public:
     // True while this renderer's callback runs on the calling thread.
     bool inCallback() const;
     bool offscreen() const { return kind_ == ZSR_TARGET_OFFSCREEN; }
+    // True on the thread that called zsr_create (zsr_recover and zsr_destroy run there only).
+    bool onCreatorThread() const { return GetCurrentThreadId() == creatorThread_; }
 
     zsr_status resize(int32_t w, int32_t h, float scale, std::string& err);
     zsr_status setVisible(bool visible);
@@ -226,6 +228,11 @@ private:
 
     // Immutable after create.
     int32_t kind_ = 0;
+    DWORD creatorThread_ = 0;  // the zsr_create caller (final review item 3)
+    // Offscreen: zsr_render_frame, zsr_read_pixels, zsr_snapshot_png and zsr_recover take it with try_lock and return
+    // ZSR_ERR_STATE on contention (final review item 2). Recursive: the callback runs inside zsr_render_frame on the
+    // same thread and may call zsr_read_pixels.
+    std::recursive_mutex offscreenMutex_;
     HWND hwnd_ = nullptr;
     Microsoft::WRL::ComPtr<IUnknown> panel_;
     int32_t adapter_ = 0;

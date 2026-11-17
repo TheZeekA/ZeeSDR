@@ -257,8 +257,12 @@ void Interaction::updateHover(float x, float y, const InputContext& c) {
         }
     }
     if (band >= 0) {
+        const BandSegment& s = (*c.bands)[static_cast<size_t>(band)];
         hover_.region = 1;
         hover_.bandIndex = band;
+        hover_.bandStartHz = s.startHz;
+        hover_.bandEndHz = s.endHz;
+        hover_.bandName = s.name;
         hover_.x = x;
         hover_.y = y;
     } else if (hover_.region == 1) {
@@ -379,11 +383,17 @@ void Interaction::pressDown(float x, float y, double t, uint32_t pointerId, cons
     // Priority: the hover card's button, the card, bookmark chips, the VFO chip, the splitter, VFOs, empty space.
     if (hover_.overTuneButton) {
         p.kind = Press::Button;
+        p.bandStartHz = hover_.bandStartHz;  // the band whose card is shown
+        p.bandEndHz = hover_.bandEndHz;
     } else if (hover_.region == 1 && nonEmpty(c.placed.hoverCard) && c.placed.hoverCard.contains(x, y)) {
         p.kind = Press::Inert;
     } else if (const int chip = chipAt(); chip >= 0) {
         p.kind = Press::Chip;
         p.chip = chip;
+        if (c.bookmarks && static_cast<size_t>(chip) < c.bookmarks->size())
+            p.chipHz = (*c.bookmarks)[static_cast<size_t>(chip)].hz;
+        else
+            p.kind = Press::Inert;  // a placed chip without a bookmark (stale rects): nothing to tune to
     } else if (nonEmpty(c.placed.vfoChip) && c.placed.vfoChip.contains(x, y)) {
         p.kind = Press::Inert;
     } else if (nonEmpty(layout_.splitterHit) && layout_.splitterHit.contains(x, y)) {
@@ -557,17 +567,15 @@ void Interaction::endPress(bool cancelled, float x, float y, double t, const Inp
             out.push_back({ZSR_REQ_SPLIT, std::string(), static_cast<double>(splitValue_), 0});
             break;
         case Press::Button:
-            if (!cancelled && hover_.overTuneButton && c.bands && hover_.bandIndex >= 0 &&
-                static_cast<size_t>(hover_.bandIndex) < c.bands->size()) {
-                const BandSegment& s = (*c.bands)[static_cast<size_t>(hover_.bandIndex)];
-                tune((s.startHz + s.endHz) / 2, c, out);
-            }
+            // The band captured at DOWN, while the button is still under the cursor.
+            if (!cancelled && hover_.overTuneButton && hover_.region == 1)
+                tune((p.bandStartHz + p.bandEndHz) / 2, c, out);
             break;
         case Press::Chip:
-            if (!cancelled && c.bookmarks && p.chip >= 0 && static_cast<size_t>(p.chip) < c.bookmarks->size() &&
-                static_cast<size_t>(p.chip) < c.placed.bookmarkChips.size() &&
+            // Released over the chip it was pressed on: the frequency captured at DOWN.
+            if (!cancelled && p.chip >= 0 && static_cast<size_t>(p.chip) < c.placed.bookmarkChips.size() &&
                 c.placed.bookmarkChips[static_cast<size_t>(p.chip)].contains(x, y))
-                tune((*c.bookmarks)[static_cast<size_t>(p.chip)].hz, c, out);
+                tune(p.chipHz, c, out);
             break;
         default: break;
     }

@@ -109,6 +109,13 @@ void zsr_destroy(zsr_renderer* r) {
         setResult(ZSR_ERR_STATE, "zsr_destroy: not allowed from the renderer callback; ignored");
         return;
     }
+    if (r->impl && !r->impl->onCreatorThread()) {
+        // Releasing a panel's COM pointer or joining the render thread off the creating (UI) thread is unsafe: the
+        // renderer is left alive (usable, and destroyable from its own thread) rather than freed here.
+        OutputDebugStringA("zeesdr_render: zsr_destroy called from another thread than zsr_create; ignored\n");
+        setResult(ZSR_ERR_STATE, "zsr_destroy: must be called on the thread that created the renderer; ignored");
+        return;
+    }
     if (r->impl && !r->impl->shutdown()) {
         // The render thread is stuck (a callback that never returns): leak it rather than free memory it uses.
         static_cast<void>(r->impl.release());

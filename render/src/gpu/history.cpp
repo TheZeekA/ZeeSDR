@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/clock.h"
 #include "gpu/history.h"
 
 #include <algorithm>
@@ -255,7 +256,7 @@ void History::ingest(ID3D11DeviceContext* ctx, const FrameView& f, int reduction
 
     // The row-interval EMA (P8, spike pitfall 10): a delta more than 2x the EMA or below half of it rebases it.
     if (haveLastTs_ && f.timestampNs > lastTs_) {
-        const double d = static_cast<double>(f.timestampNs - lastTs_) / kNsPerSec;
+        const double d = static_cast<double>(satSubNs(f.timestampNs, lastTs_)) / kNsPerSec;
         if (!haveEma_ || d > 2.0 * emaSec_ || d < 0.5 * emaSec_)
             emaSec_ = d;
         else

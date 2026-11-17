@@ -30,6 +30,12 @@ float zsrSegmentDistance(float2 p, float2 a, float2 b) {
 /* Spectrum accumulators: the block size of the block level, and the marker of a bin that has never been finite. */
 #define kSpectrumBlock 64
 static const float kUnseeded = -1.0e30;
+/* One block-level entry (spectrum_accum_cs writes, spectrum_columns_cs reads): v = (max avg, min avg, sum avg, max peak)
+   over the block's seeded bins (unseeded: neutral elements), n.x = how many bins are seeded (final review item 13). */
+struct SpectrumBlock {
+    float4 v;
+    float4 n;
+};
 /* The value a spectrum accumulator is shown as (an unseeded bin is kHistoryMinDb). */
 float zsrDisplayDb(float v) {
     return max(v, kHistoryMinDb);

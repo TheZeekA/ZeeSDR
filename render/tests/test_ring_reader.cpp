@@ -269,3 +269,38 @@ TEST(RingReader, HugeWriteSeqDeliversNothing) {
     EXPECT_TRUE(pollSeqs(rd).empty());
     EXPECT_EQ(rd.dropped(), 0u);
 }
+
+// Final review item 8: the header must describe the engine's layout exactly (fft_ring.h): slot_count <= 65536 and
+// slot_stride_bytes == round_up(64 + max_bins * 4, 64). A larger stride or slot count would make the reader walk past
+// the allocation.
+TEST(RingReader, HeaderBoundsMatchEngineLayout) {
+    std::string err;
+    {
+        FakeRing r(256, 2);
+        r.header()->slot_count = 65537;
+        RingReader rd;
+        EXPECT_FALSE(rd.attach(r.header(), err));
+        EXPECT_NE(err.find("slot_count"), std::string::npos) << err;
+    }
+    {
+        FakeRing r(256, 2);
+        r.header()->slot_count = 65536;  // the largest allowed (attach only validates; nothing is polled)
+        RingReader rd;
+        EXPECT_TRUE(rd.attach(r.header(), err)) << err;
+    }
+    {
+        FakeRing r(256, 2);
+        r.header()->slot_stride_bytes = 64 + 256 * 4 + 64;  // one cache line more than the rule
+        RingReader rd;
+        EXPECT_FALSE(rd.attach(r.header(), err));
+        EXPECT_NE(err.find("stride"), std::string::npos) << err;
+    }
+    {
+        FakeRing r(250, 2);  // 64 + 1000 = 1064 -> 1088
+        EXPECT_EQ(r.header()->slot_stride_bytes, 1088u);
+        RingReader rd;
+        EXPECT_TRUE(rd.attach(r.header(), err)) << err;
+        r.header()->slot_stride_bytes = 1064;  // unaligned, although large enough
+        EXPECT_FALSE(rd.attach(r.header(), err));
+    }
+}

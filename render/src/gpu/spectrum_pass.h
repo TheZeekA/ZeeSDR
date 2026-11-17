@@ -111,7 +111,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> avgBuf_, peakBuf_;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> avgUav_, peakUav_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> avgSrv_, peakSrv_;
-    // Block level: float4(max avg, min avg, sum avg, max peak) per 64 bins, written by spectrum_accum_cs (I1).
+    // Block level: SpectrumBlock (common.hlsli: float4(max, min, sum avg, max peak) of the seeded bins and their count)
+    // per 64 bins, written by spectrum_accum_cs (I1, final review item 13).
     Microsoft::WRL::ComPtr<ID3D11Buffer> blockBuf_;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> blockUav_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> blockSrv_;

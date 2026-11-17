@@ -855,3 +855,49 @@ TEST(Interaction, EdgeClampedDragReleasesOnEcho) {
     EXPECT_FALSE(it.overridesVfos()) << "released without waiting 1 s";
     EXPECT_EQ(it.displayedVfoOffset("Radio"), kBand / 2 - 100e3);
 }
+
+// Final review item 12: a host list replaced between DOWN and UP does not redirect the click. The bookmark chip tunes
+// to the frequency captured at DOWN; the band card's button to the band captured at DOWN.
+TEST(Interaction, ChipClickUsesBookmarkCapturedAtPress) {
+    Fixture f;
+    f.bookmarks = {{"A", 99.5e6, 0x22D3EEFFu}, {"B", 100.3e6, 0x22D3EEFFu}};
+    InputContext c = f.ctx();
+    const float y = c.layout.waterfall.y + 2;
+    c.placed.bookmarkChips = {{100.0f, y, 60.0f, 16.0f}, {300.0f, y, 60.0f, 16.0f}};
+    Interaction it;
+    std::vector<Request> out;
+    it.pointer(ev(ZSR_PTR_DOWN, 330.0f, y + 8, 0.0), c, out);
+    // The host replaces the bookmarks: index 1 is now another frequency.
+    f.bookmarks = {{"X", 101.0e6, 0x22D3EEFFu}, {"Y", 101.5e6, 0x22D3EEFFu}};
+    const InputContext c2 = [&] {
+        InputContext k = f.ctx();
+        k.placed = c.placed;
+        return k;
+    }();
+    it.pointer(ev(ZSR_PTR_UP, 330.0f, y + 8, 0.05), c2, out);
+    const auto tunes = ofKind(out, ZSR_REQ_TUNE);
+    ASSERT_EQ(tunes.size(), 1u);
+    EXPECT_EQ(tunes[0].a, 100.3e6) << "the TUNE must use the bookmark under the cursor at DOWN";
+}
+
+TEST(Interaction, TuneHereUsesBandCapturedAtPress) {
+    Fixture f;
+    f.bands.push_back({"2 m", "amateur", "Hams use FM here", 99.9e6, 100.1e6});
+    InputContext c = f.ctx();
+    const float sy = c.layout.bandStrip.y + c.layout.bandStrip.h / 2;
+    c.placed.hoverCard = {512.0f, c.layout.bandStrip.bottom() + 4.0f, 200.0f, 80.0f};
+    c.placed.tuneButton = {520.0f, c.placed.hoverCard.y + 50.0f, 80.0f, 24.0f};
+    Interaction it;
+    std::vector<Request> out;
+    it.pointer(ev(ZSR_PTR_MOVE, 500.0f, sy, 0.0), c, out);
+    const zsr::Rect& b = c.placed.tuneButton;
+    for (float k : {0.25f, 0.5f, 0.75f, 1.0f})
+        it.pointer(ev(ZSR_PTR_MOVE, 500.0f + (b.x + 10 - 500.0f) * k, sy + (b.y + 10 - sy) * k, 0.0), c, out);
+    ASSERT_TRUE(it.hover().overTuneButton);
+    it.pointer(ev(ZSR_PTR_DOWN, b.x + 12, b.y + 12, 0.2), c, out);
+    f.bands[0] = {"70 cm", "amateur", "", 100.5e6, 100.7e6};  // replaced while the button is held
+    it.pointer(ev(ZSR_PTR_UP, b.x + 12, b.y + 12, 0.25), c, out);
+    const auto tunes = ofKind(out, ZSR_REQ_TUNE);
+    ASSERT_EQ(tunes.size(), 1u);
+    EXPECT_EQ(tunes[0].a, (99.9e6 + 100.1e6) / 2) << "the TUNE must use the band whose card was clicked";
+}

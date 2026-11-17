@@ -39,6 +39,9 @@ std::string hrText(const char* what, HRESULT hr) {
     return buf;
 }
 
+constexpr const char* kOffscreenBusy =
+    ": another zsr_render_frame, zsr_read_pixels, zsr_snapshot_png or zsr_recover is running on this renderer";
+
 }  // namespace
 
 // ---- Creation and teardown --------------------------------------------------------------------------------------
@@ -46,6 +49,7 @@ std::string hrText(const char* what, HRESULT hr) {
 zsr_status Renderer::create(const zsr_create_desc& desc, std::unique_ptr<Renderer>& out, std::string& err) {
     std::unique_ptr<Renderer> r(new Renderer());
     r->kind_ = desc.target_kind;
+    r->creatorThread_ = GetCurrentThreadId();
     r->adapter_ = desc.adapter;
     r->debugLayer_ = (desc.flags & ZSR_CREATE_DEBUG_LAYER) != 0;
     r->cb_ = desc.callback;
@@ -103,7 +107,10 @@ zsr_status Renderer::create(const zsr_create_desc& desc, std::unique_ptr<Rendere
 
 Renderer::~Renderer() {
     shutdown();
+    // zsr_destroy runs on the creating thread only (the panel's UI thread, final review item 3): releaseGpu destroys the
+    // panel target there, whose destructor calls SetSwapChain(nullptr), and then the panel reference is released there.
     releaseGpu();
+    panel_.Reset();
     if (wakeEvent_) CloseHandle(wakeEvent_);
     if (stopEvent_) CloseHandle(stopEvent_);
     if (snapEvent_) CloseHandle(snapEvent_);
@@ -179,6 +186,12 @@ HRESULT Renderer::createGpu(std::string& err) {
         gpuLast_ = -1.0f;
         passCount_ = 0;
         lastPresentQpcNs_ = 0;  // no frame interval across the recovery
+        // The frame intervals and the DXGI present statistics belong to the old swap chain too (final review item 10).
+        intervalCount_ = intervalNext_ = 0;
+        intervals_.fill(0.0f);
+        presentSampleCount_ = presentSampleNext_ = 0;
+        presentStatsFailed_ = false;
+        lastPresentSampleNs_ = 0;
     }
     adapterName_.clear();
     {
@@ -294,9 +307,13 @@ void Renderer::threadMain() {
         }
         const DWORD r = WaitForMultipleObjects(n, hs, FALSE, timeoutMs);
         if (r == WAIT_OBJECT_0) break;
-        if (snapQueued_.load()) serviceSnapshots();
+        if (snapQueued_.load()) {
+            serviceSnapshots();
+            deliverRequests();  // a device loss found by the snapshot (markLost) queued ZSR_REQ_DEVICE_LOST
+        }
         if (r == WAIT_OBJECT_0 + n - 1) continue;  // a snapshot request only: no frame this time
         if (deviceLost_) {
+            deliverRequests();  // anything still queued by the loss (normally already delivered)
             presented = false;
             continue;
         }
@@ -627,7 +644,7 @@ void Renderer::buildCompositeInputs(const View& view, double centerHz, int64_t n
     // screen row y shows history age y + 1 - p).
     if ((in.features & ZSR_FEAT_TIME_TICKS) != 0 && history_.head() >= 0 && lay.waterfall.h >= 1.0f) {
         const double intervalSec = timeTickIntervalSec(history_.rowIntervalSec(), cur_.scale);
-        const int64_t intervalNs = static_cast<int64_t>(std::llround(intervalSec * 1e9));
+        const int64_t intervalNs = std::max<int64_t>(1, static_cast<int64_t>(std::llround(intervalSec * 1e9)));
         auto period = [intervalNs](int64_t ts) {
             const int64_t q = ts / intervalNs;
             return (ts % intervalNs != 0 && ts < 0) ? q - 1 : q;  // floor division
@@ -641,7 +658,9 @@ void Renderer::buildCompositeInputs(const View& view, double centerHz, int64_t n
             const double y = std::floor(static_cast<double>(k) - 1.0 + p);
             if (y >= 0 && y < lay.waterfall.h) {
                 in.tickRowsY.push_back(static_cast<float>(lay.waterfall.y + y));
-                tickLabelTs_.push_back(period(newer) * intervalNs);  // the interval boundary the row crossed
+                // The interval boundary the row crossed; floor(ts / i) * i underflows only near INT64_MIN (item 9).
+                const int64_t q = period(newer);
+                tickLabelTs_.push_back(q < INT64_MIN / intervalNs ? INT64_MIN : q * intervalNs);
             }
         }
     }
@@ -697,7 +716,8 @@ void Renderer::spectrumIngest(const FrameView& f) {
     if (!history_.latestFrame() || history_.latestBins() != f.bins) return;
     if (FAILED(spectrum_.ensure(gpu_.dev.Get(), f.bins, layout_.spectrum))) return;
     double dt = 0.0;
-    if (spectrumHaveTs_) dt = std::clamp(static_cast<double>(f.timestampNs - spectrumLastTsNs_) * 1e-9, 0.0, 5.0);
+    if (spectrumHaveTs_)
+        dt = std::clamp(static_cast<double>(satSubNs(f.timestampNs, spectrumLastTsNs_)) * 1e-9, 0.0, 5.0);
     spectrumHaveTs_ = true;
     spectrumLastTsNs_ = f.timestampNs;
     spectrum_.accumulate(ctx, history_.latestFrame(), f.bins, cur_.display.spectrum_averaging,
@@ -815,6 +835,15 @@ zsr_status Renderer::recover(std::string& err) {
         err = "zsr_recover: not allowed from the renderer callback";
         return ZSR_ERR_STATE;
     }
+    if (!onCreatorThread()) {
+        err = "zsr_recover: must be called on the thread that created the renderer";
+        return ZSR_ERR_STATE;
+    }
+    std::unique_lock<std::recursive_mutex> busy(offscreenMutex_, std::try_to_lock);
+    if (!busy.owns_lock()) {
+        err = std::string("zsr_recover") + kOffscreenBusy;
+        return ZSR_ERR_STATE;
+    }
     if (!deviceLost_) return ZSR_OK;
     if (thread_.joinable()) {
         SetEvent(stopEvent_);
@@ -856,6 +885,11 @@ zsr_status Renderer::renderFrame(int64_t nowNs, std::string& err) {
         err = "zsr_render_frame: offscreen renderers only";
         return ZSR_ERR_STATE;
     }
+    std::unique_lock<std::recursive_mutex> busy(offscreenMutex_, std::try_to_lock);
+    if (!busy.owns_lock()) {
+        err = std::string("zsr_render_frame") + kOffscreenBusy;
+        return ZSR_ERR_STATE;
+    }
     if (!deviceLost_ && step(true, nowNs) != Step::Lost) {
         deliverRequests();
         return ZSR_OK;
@@ -869,6 +903,11 @@ zsr_status Renderer::readPixels(uint8_t* bgra, size_t cap, size_t* needed, int32
                                 std::string& err) {
     if (!offscreen()) {
         err = "zsr_read_pixels: offscreen renderers only";
+        return ZSR_ERR_STATE;
+    }
+    std::unique_lock<std::recursive_mutex> busy(offscreenMutex_, std::try_to_lock);
+    if (!busy.owns_lock()) {
+        err = std::string("zsr_read_pixels") + kOffscreenBusy;
         return ZSR_ERR_STATE;
     }
     if (!haveFrame_) {
@@ -1277,7 +1316,7 @@ void Renderer::resetAutoLevels() {
 
 void Renderer::updateAutoLevels(const FrameView& f) {
     double dt = 0.0;
-    if (autoHaveTs_) dt = std::clamp(static_cast<double>(f.timestampNs - autoLastTsNs_) * 1e-9, 0.0, 5.0);
+    if (autoHaveTs_) dt = std::clamp(static_cast<double>(satSubNs(f.timestampNs, autoLastTsNs_)) * 1e-9, 0.0, 5.0);
     autoHaveTs_ = true;
     autoLastTsNs_ = f.timestampNs;
     size_t i0 = 0, i1 = f.bins;
@@ -1639,7 +1678,8 @@ void Renderer::updateReadout(const View& view, double centerHz, int64_t nowNs) {
         History::RowInfo ri{};
         if (age >= 0 && age < static_cast<double>(history_.rows()) &&
             history_.rowAt(static_cast<uint32_t>(age), ri) && ri.spanHz > 0 && history_.levels() > 0) {
-            ro.seconds_ago = static_cast<float>(std::max(0.0, static_cast<double>(nowNs - ri.timestampNs) / 1e9));
+            const double ageSec = static_cast<double>(satSubNs(nowNs, ri.timestampNs)) / 1e9;
+            ro.seconds_ago = static_cast<float>(std::max(0.0, ageSec));
             // The texels waterfall_ps combines for this pixel (same level choice and bounds as the shader).
             const double width = history_.width();
             const double scale = width / ri.spanHz;  // columns per Hz
@@ -1702,7 +1742,11 @@ void Renderer::updateReadout(const View& view, double centerHz, int64_t nowNs) {
 }
 
 std::string Renderer::localTimeLabel(int64_t tsNs) const {
-    const int64_t ft = static_cast<int64_t>(timeBaseFt_) + (tsNs - timeBaseQpcNs_) / 100;
+    // Saturating: tsNs is an untrusted ring timestamp (final review item 9).
+    const int64_t d = satSubNs(tsNs, timeBaseQpcNs_) / 100;
+    const auto base = static_cast<int64_t>(timeBaseFt_);
+    if (d > 0 && base > INT64_MAX - d) return {};
+    const int64_t ft = base + d;
     if (ft < 0) return {};
     FILETIME f{};
     f.dwLowDateTime = static_cast<DWORD>(static_cast<uint64_t>(ft) & 0xFFFFFFFFu);
@@ -1775,19 +1819,28 @@ void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, flo
     }
     // Band names (drawn only where they fit) and the hover card of the band under the cursor.
     if ((feat & ZSR_FEAT_BAND_STRIP) != 0 && cur_.bands && haveView && lay.bandStrip.h >= 1.0f) {
-        for (const BandSegment& seg : *cur_.bands) {
+        // At most kMaxBandLabels visible labels per frame, the topmost (last) ones, so a 2048-band plan cannot thrash the
+        // layout cache (final review item 11). Collected newest first, then drawn oldest first (the topmost last).
+        constexpr size_t kMaxBandLabels = 64;
+        for (size_t i = cur_.bands->size(); i-- > 0 && f.bandLabels.size() < kMaxBandLabels;) {
+            const BandSegment& seg = (*cur_.bands)[i];
             if (seg.endHz <= low || seg.startHz >= low + view.spanHz) continue;
             const float x0 = std::max(xOf(seg.startHz), lay.freqAxis.x);
             const float x1 = std::min(xOf(seg.endHz), lay.freqAxis.right());
             if (!(x1 > x0)) continue;
             f.bandLabels.emplace_back(Rect{x0, lay.bandStrip.y, x1 - x0, lay.bandStrip.h}, seg.name);
         }
+        std::reverse(f.bandLabels.begin(), f.bandLabels.end());
         // Task 12: Interaction decides which band is hovered (the last, topmost segment under the cursor) and keeps
         // the card up while the cursor travels from the strip to its "Tune here" button; the card stays anchored where
         // the cursor last was over the band.
         const Interaction::Hover hv = interaction_.hover();
-        if (hv.region == 1 && hv.bandIndex >= 0 && static_cast<size_t>(hv.bandIndex) < cur_.bands->size()) {
-            const BandSegment& seg = (*cur_.bands)[static_cast<size_t>(hv.bandIndex)];
+        // Only while the index still names the band that was hovered (the host may have replaced the list, item 12).
+        const BandSegment* hs = hv.region == 1 && hv.bandIndex >= 0 && static_cast<size_t>(hv.bandIndex) < cur_.bands->size()
+                                    ? &(*cur_.bands)[static_cast<size_t>(hv.bandIndex)]
+                                    : nullptr;
+        if (hs && hs->startHz == hv.bandStartHz && hs->endHz == hv.bandEndHz && hs->name == hv.bandName) {
+            const BandSegment& seg = *hs;
             f.hoverCard = true;
             f.cardTitle = seg.name;
             f.cardHint = seg.hint;
@@ -1994,7 +2047,12 @@ zsr_status Renderer::snapshotPng(const char* pathUtf8, std::string& err) {
     if (const zsr_status s = snapshotPathToWide(pathUtf8, path, err); s != ZSR_OK) return s;
     if (offscreen()) {
         // No render thread: synchronously on the caller, at the last frame's now_ns. (One thread at a time, as for
-        // zsr_render_frame and zsr_read_pixels.)
+        // zsr_render_frame and zsr_read_pixels: the offscreen lock refuses a concurrent call.)
+        std::unique_lock<std::recursive_mutex> busy(offscreenMutex_, std::try_to_lock);
+        if (!busy.owns_lock()) {
+            err = std::string("zsr_snapshot_png") + kOffscreenBusy;
+            return ZSR_ERR_STATE;
+        }
         if (deviceLost_) {
             err = "zsr_snapshot_png: the device was lost; call zsr_recover";
             return ZSR_ERR_DEVICE_LOST;
@@ -2019,8 +2077,10 @@ zsr_status Renderer::snapshotPng(const char* pathUtf8, std::string& err) {
         }
         snapJobs_.push_back(job);
         snapQueued_ = true;
+        // Under the lock: a concurrent zsr_destroy (shutdown takes stateMutex_ in failQueuedSnapshots before the handle
+        // is closed) cannot close snapEvent_ between the push and this call.
+        SetEvent(snapEvent_);
     }
-    SetEvent(snapEvent_);
     // From here on only `job` and the caller's own storage are touched: the renderer may be destroyed while we wait
     // (the destroy completes the job with an error).
     std::unique_lock<std::mutex> lk(job->m);
