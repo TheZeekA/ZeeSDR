@@ -11,6 +11,7 @@
   <ItemGroup>
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
     <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
+    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" LinkBase="Fixtures" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\ZeeSDR.Shell\ZeeSDR.Shell.csproj" />
