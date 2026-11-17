@@ -356,4 +356,26 @@ Every behavioural fix has a test that failed first (`render/tests/test_final_rev
     (minidump in `ZEESDR_DEMO_DUMP_DIR`), so the next CI run shows where it crashes if it still does.
 
 ## Final review
-(Placeholder: the controller fills this in after the whole-branch review and fix wave.)
+Two opus seats reviewed the whole branch (dd899e4f..59d48608): one for spec/plan alignment and 1c readiness, one for bugs and security. Neither found anything Critical, and both said "ready to merge with fixes". A single fix wave (`d9009c00..15d170e1`, plus `98ad22e1`) addressed all 17 items. Item 17 is the CI demo crash that appeared on the no-audio-device runner.
+
+- **Must-fix items, all done:**
+  - device loss during an HWND snapshot is now delivered to the host
+  - offscreen `zsr_render_frame`/`read_pixels`/`snapshot`/`recover` are serialised (contention returns `ZSR_ERR_STATE`)
+  - `zsr_destroy`/`zsr_recover` are thread-affine (wrong thread: recover returns `STATE`, destroy leaks safely)
+  - ABI struct size/offset pins
+  - `zsr_display_defaults` keeps the caller's `struct_size`
+  - the auto-levels floor moved to p50 − 3 dB and Aurora gained the Deep `#141B33` stop at 0.2, so the noise floor now renders dark navy (§7.2)
+  - snapshot `SetEvent` moved under the lock
+  - ring header bounds: `slot_count ≤ 65536`, stride equals the engine's `strideFor`
+  - saturating timestamp arithmetic
+  - present stats reset on recover
+- **Should-fix items, all done:**
+  - one-pass band painting and a 64-label cap
+  - press-time capture of bookmark and band targets
+  - never-finite bins left out of the spectrum mean
+  - demo hardening: bounded file reads, orderly console close, `--self-test` cap, seqlock ring read
+- **Item 17:** `zse_init`/`zse_stop`/`zse_shutdown` now all run on the demo's worker, and `FFT_RING_CHANGED` is ignored outside the init/shutdown window. CI run on `15d170e1` passed `Demo.SelfTest`, `Demo.SelfTestNoAudioDevice` and `Demo.SelfTestKeepsForeignFiles` on the no-audio runner. The re-reviewer doubted that the cross-thread COM imbalance alone could cause an access violation. The demo now prints the faulting module and stack, and writes a minidump when `ZEESDR_DEMO_DUMP_DIR` is set, so any recurrence can be diagnosed.
+- **Residual found by the re-review and fixed:** `98ad22e1`. Offscreen `zsr_destroy` now waits for an in-flight `zsr_render_frame` to release its lock.
+- **Declined, with reasons:**
+  - Pinning the ring's `slot_count == 32`: the tests use larger rings, and the engine is in-process. The cost if wrong is that a corrupted header claiming 33–65536 slots could over-read.
+- **Spec §7.2:** updated to the 6-stop Aurora ramp as built.
