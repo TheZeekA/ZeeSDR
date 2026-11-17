@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using ZeeSDR.Shell.Settings;
+
+namespace ZeeSDR.Shell.Tests;
+
+[TestClass]
+public class SectionMapperTests
+{
+    private static SectionContext Ctx(string? src) => new(src, new HashSet<string> { "Radio" });
+
+    // Section id -> the shown settings ("key", or "owner/key" for core).
+    private static Dictionary<string, HashSet<string>> Sections(IEnumerable<SettingDescriptor> all, SectionContext ctx, Tier tier)
+    {
+        var res = new Dictionary<string, HashSet<string>>();
+        foreach (SettingDescriptor d in all)
+        {
+            string? s = SectionMapper.Map(d, ctx);
+            if (s is null || !TierFilter.IsShown(d, tier, pinned: false))
+            {
+                continue;
+            }
+
+            if (!res.TryGetValue(s, out HashSet<string>? set))
+            {
+                res[s] = set = [];
+            }
+
+            set.Add(d.Id.Owner == "core" ? "core/" + d.Id.Key : d.Id.Key);
+        }
+
+        return res;
+    }
+
+    private static void AssertSet(Dictionary<string, HashSet<string>> s, string section, params string[] keys)
+    {
+        HashSet<string> actual = s.TryGetValue(section, out HashSet<string>? v) ? v : [];
+        CollectionAssert.AreEquivalent(keys, actual.ToArray(), section);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void RealSchemaInSimpleWithFileSelected()
+    {
+        var all = TierFilterTests.Fixture().ToList();
+        SectionContext ctx = Ctx("File");
+        Dictionary<string, HashSet<string>> s = Sections(all, ctx, Tier.Simple);
+        AssertSet(s, SectionIds.Radio, "bandwidth", "squelchEnabled", "volume");
+        AssertSet(s, SectionIds.Source, "path");
+        AssertSet(s, SectionIds.Audio, "core/stream.Radio.muted", "core/stream.Radio.sink", "device", "refresh");
+        AssertSet(s, SectionIds.General);
+        AssertSet(s, SectionIds.Display);
+        Assert.IsFalse(s.Keys.Any(k => k.StartsWith(SectionIds.OwnerPrefix, StringComparison.Ordinal)));
+
+        (IReadOnlyList<SettingDescriptor> settings, _) = AppDisplaySchema.Build(["Aurora", "Ember"], ["General"], DisplayPrefs.Default);
+        all.AddRange(settings);
+        s = Sections(all, ctx, Tier.Simple);
+        AssertSet(s, SectionIds.Display, "palette", "autoLevels");
+        AssertSet(s, SectionIds.General);
+
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("core", "ui.tier"), ctx));
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("Radio", "mode"), ctx));
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("core", "stream.Radio.volume"), ctx));
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("Radio", "signalDbfs"), ctx));
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("Radio", "snrDb"), ctx));
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("source.RTL-SDR", "gainMode"), ctx));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void UnknownOwnerGetsOwnSection()
+    {
+        SettingDescriptor d = TierFilterTests.Get("Radio", "volume") with { Id = new SettingId("Recorder", "x") };
+        string? id = SectionMapper.Map(d, Ctx("File"));
+        Assert.AreEqual("owner:Recorder", id);
+        Assert.AreEqual("Recorder", SectionMapper.TitleOf(id!));
+        Assert.AreEqual("Radio", SectionMapper.TitleOf(SectionIds.Radio));
+        Assert.AreEqual("General", SectionMapper.TitleOf(SectionIds.General));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SelectedSourceOnly()
+    {
+        SettingDescriptor gm = TierFilterTests.Get("source.RTL-SDR", "gainMode");
+        SettingDescriptor path = TierFilterTests.Get("source.File", "path");
+        Assert.AreEqual(SectionIds.Source, SectionMapper.Map(path, Ctx("File")));
+        Assert.IsNull(SectionMapper.Map(gm, Ctx("File")));
+        Assert.AreEqual(SectionIds.Source, SectionMapper.Map(gm, Ctx("RTL-SDR")));
+        Assert.IsNull(SectionMapper.Map(path, Ctx("RTL-SDR")));
+        Assert.IsNull(SectionMapper.Map(gm, Ctx(null)));
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("source.RTL-SDR", "overloadFraction"), Ctx("RTL-SDR")));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CoreGroupsAndDefaultOrder()
+    {
+        Assert.AreEqual(SectionIds.Display, SectionMapper.Map(TierFilterTests.Get("core", "fft.size"), Ctx("File")));
+        Assert.AreEqual(SectionIds.General, SectionMapper.Map(TierFilterTests.Get("core", "tuning.mode"), Ctx("File")));
+        Assert.AreEqual("radio,source,audio,display,bookmarks,general", string.Join(",", SectionIds.DefaultOrder));
+    }
+}
