@@ -57,7 +57,9 @@ public sealed class RendererException : Exception
 /// <c>zsr_*</c> calls only latch state. <c>zse_fft_attach</c> (no API lock) is also called there.</item>
 /// <item>Every <c>zsr_*</c> call made off the owner thread holds a read lock on the renderer's lifetime;
 /// <see cref="Dispose"/> takes the write lock before <c>zsr_destroy</c>, so nothing is mid-call on a freed
-/// renderer.</item>
+/// renderer. Lock order: the lifetime lock, then the state lock. A snapshot (which can block for seconds) is counted
+/// instead: <see cref="Dispose"/> never waits on it, it detaches the tap and leaves the destroy to the last snapshot
+/// to finish, which posts it to the UI (owner) thread.</item>
 /// </list>
 /// </summary>
 public sealed unsafe class RendererHost : IWaterfall, IDisposable
@@ -85,6 +87,10 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
     private DisplaySettings applied;
     private Action<string>? log;
     private int lastSnapshotThreadId;
+    private bool destroyed;
+    private readonly object snapshotGate = new();
+    private int snapshotsInFlight;
+    private nint pendingDestroy;
 
     private RendererHost(EngineHost engine, IUiDispatcher ui, bool offscreen)
     {
@@ -149,6 +155,12 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
 
     /// <summary>Test-only: the managed thread id of the last <see cref="SnapshotAsync"/> call into the renderer.</summary>
     internal int LastSnapshotThreadIdForTest => Volatile.Read(ref lastSnapshotThreadId);
+
+    /// <summary>Test seam: runs on the snapshot thread just before <c>zsr_snapshot_png</c> (to hold a snapshot in flight).</summary>
+    internal Action? SnapshotHoldForTest { get; set; }
+
+    /// <summary>Test-only: <c>zsr_destroy</c> has run.</summary>
+    internal bool IsDestroyedForTest => Volatile.Read(ref destroyed);
 
     /// <summary>
     /// An offscreen renderer (tests, diagnostics) drawn by <see cref="RenderFrameOffscreen"/>. The calling thread
@@ -410,9 +422,18 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             Volatile.Write(ref lastSnapshotThreadId, Environment.CurrentManagedThreadId);
             try
             {
-                if (!TryEnterLive(out nint r))
+                // Counted, not under the lifetime lock: a snapshot can block for seconds and Dispose must never wait on
+                // it. Dispose then leaves the destroy to the last snapshot to finish (FinishSnapshot).
+                nint r;
+                lock (snapshotGate)
                 {
-                    return new EngineResult(EngineStatus.Unavailable, "the waterfall is closed");
+                    r = renderer;
+                    if (r == 0)
+                    {
+                        return new EngineResult(EngineStatus.Unavailable, "the waterfall is closed");
+                    }
+
+                    snapshotsInFlight++;
                 }
 
                 try
@@ -426,12 +447,13 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
                         }
                     }
 
+                    SnapshotHoldForTest?.Invoke();
                     ZsrStatus st = ZsrApi.zsr_snapshot_png(r, pngPath);
                     return st == ZsrStatus.Ok ? EngineResult.Success : ToResult(st, NativeJson.LastZsrError());
                 }
                 finally
                 {
-                    life.ExitReadLock();
+                    FinishSnapshot();
                 }
             }
 #pragma warning disable CA1031 // Reported through the result.
@@ -479,6 +501,13 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             return;
         }
 
+        // On the owner thread the lifetime read lock is held only during an owner-side zsr_* call, i.e. here from a
+        // renderer callback raised inline inside RenderFrameOffscreen: the write lock below could never be granted.
+        if (life.IsReadLockHeld)
+        {
+            throw new InvalidOperationException("cannot dispose from a renderer callback");
+        }
+
         disposed = true;
         requestsOpen = false;
         foreach (IDisposable tap in taps)
@@ -489,21 +518,86 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
         taps = [];
 
         nint r;
+        bool deferred;
         life.EnterWriteLock();
         try
         {
-            r = renderer;
-            renderer = 0;
+            lock (snapshotGate)
+            {
+                r = renderer;
+                renderer = 0;
+                deferred = snapshotsInFlight > 0;
+                if (deferred)
+                {
+                    pendingDestroy = r;
+                }
+            }
         }
         finally
         {
             life.ExitWriteLock();
         }
 
-        // Waits for an in-flight callback; after it returns the callback never runs again, so the handle can go. If
-        // the renderer was abandoned (a callback blocked for 10 s) a dispatched callback may still run: the handle is
-        // then leaked rather than freed under it.
+        if (!deferred)
+        {
+            FinishDestroy(r);
+        }
+
+        GC.SuppressFinalize(this);
+    }
+
+    // The last snapshot to end posts the destroy Dispose deferred to the UI (owner) thread. If the dispatcher has gone
+    // away the renderer is leaked (logged), never destroyed off its owner thread.
+    private void FinishSnapshot()
+    {
+        nint r = 0;
+        lock (snapshotGate)
+        {
+            snapshotsInFlight--;
+            if (snapshotsInFlight == 0 && pendingDestroy != 0)
+            {
+                r = pendingDestroy;
+                pendingDestroy = 0;
+            }
+        }
+
+        if (r == 0)
+        {
+            return;
+        }
+
+        bool posted;
+        try
+        {
+            posted = ui.Post(() => FinishDestroy(r));
+        }
+#pragma warning disable CA1031 // A dispatcher that has gone away: the renderer is leaked (logged below).
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            SafeLog("posting the renderer destroy failed: " + ex.Message);
+            posted = false;
+        }
+
+        if (!posted)
+        {
+            SafeLog("the renderer was leaked: its destroy could not be posted to the UI thread");
+        }
+    }
+
+    // Owner thread. zsr_destroy waits for an in-flight callback; after it returns the callback never runs again, so the
+    // handle can go. If the renderer was abandoned (a callback blocked for 10 s) a dispatched callback may still run:
+    // the handle is then leaked rather than freed under it.
+    private void FinishDestroy(nint r)
+    {
+        if (Thread.CurrentThread != owner)
+        {
+            SafeLog("the renderer was leaked: its destroy ran on a thread that did not create it");
+            return;
+        }
+
         ZsrApi.zsr_destroy(r);
+        Volatile.Write(ref destroyed, true);
         string err = NativeJson.LastZsrError();
         if (err.Length == 0)
         {
@@ -513,8 +607,6 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
         {
             SafeLog("zsr_destroy: " + err);
         }
-
-        GC.SuppressFinalize(this);
     }
 
     /// <summary>Test seam: routes <paramref name="req"/> exactly as the renderer callback does.</summary>
@@ -674,12 +766,16 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             case EngineEventType.SampleRateChanged:
                 if (TryNumbers(e.PayloadJson, "effectiveSampleRate", "effectiveSampleRate", out double eff, out _) && eff > 0)
                 {
-                    lock (stateLock)
+                    // The band and the renderer's rate change together under stateLock, so the ring latch at sync
+                    // (AttachRing) can never apply an older rate after this one. Lock order: lifetime, then stateLock.
+                    Quick(r =>
                     {
-                        bandHz = eff;
-                    }
-
-                    Quick(r => ZsrApi.zsr_set_sample_rate(r, eff), "zsr_set_sample_rate");
+                        lock (stateLock)
+                        {
+                            bandHz = eff;
+                            return ZsrApi.zsr_set_sample_rate(r, eff);
+                        }
+                    }, "zsr_set_sample_rate");
                 }
 
                 break;
@@ -702,7 +798,9 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
         }
     }
 
-    // The engine worker. The engine state is read first (zse_*), then applied under the lifetime lock (zsr_*).
+    // The engine worker, in the demo's refreshFromEngine order. Each piece of engine state is applied as soon as it
+    // is read, under a short lifetime read lock, so the window in which an event (a VFO_CHANGED) can arrive between
+    // the read and the apply, and then be overwritten by the older list, stays as short as the demo's.
     private void SyncOnWorker()
     {
         Debug.Assert(engine.Worker.IsWorkerThread, "zse_* called off the engine worker thread");
@@ -711,43 +809,18 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             return;
         }
 
-        string? vfosJson = null;
-        if (NativeJson.Fetch((byte* b, nuint c, out nuint n) => (int)ZseApi.zse_list_vfos(b, c, out n), out string v) == 0)
-        {
-            vfosJson = v;
-        }
-        else
+        Quick(AttachRing, "attaching the FFT ring");
+
+        if (NativeJson.Fetch((byte* b, nuint c, out nuint n) => (int)ZseApi.zse_list_vfos(b, c, out n), out string vfosJson) != 0)
         {
             SafeLog("zse_list_vfos: " + NativeJson.LastZseError());
         }
-
-        List<(string Name, double Offset)> vfos = vfosJson is null ? [] : ParseVfos(vfosJson);
-        var labels = new List<(string Name, string Label)>();
-        foreach ((string name, _) in vfos)
+        else
         {
-            if (NativeJson.Fetch((byte* b, nuint c, out nuint n) => (int)ZseApi.zse_get_value(name, "mode", b, c, out n),
-                    out string mode) == 0 && TryString(mode, out string? label))
+            List<(string Name, double Offset)> vfos = ParseVfos(vfosJson);
+            Quick(r =>
             {
-                labels.Add((name, label!));
-            }
-        }
-
-        bool haveView = ZseApi.zse_get_view(out double off, out double span) == ZseStatus.Ok
-            && double.IsFinite(off) && double.IsFinite(span) && span > 0;
-        bool haveCentre = ZseApi.zse_get_center_frequency(out double hz, out int locked) == ZseStatus.Ok
-            && double.IsFinite(hz);
-
-        if (!TryEnterLive(out nint r))
-        {
-            return;
-        }
-
-        try
-        {
-            AttachRing(r);
-            if (vfosJson is not null)
-            {
-                Check(ZsrApi.zsr_set_vfos_json(r, vfosJson), "zsr_set_vfos_json");
+                ZsrStatus st = ZsrApi.zsr_set_vfos_json(r, vfosJson);
                 lock (stateLock)
                 {
                     vfoOffsets.Clear();
@@ -757,25 +830,28 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
                     }
                 }
 
-                foreach ((string name, string label) in labels)
+                return st;
+            }, "zsr_set_vfos_json");
+
+            foreach ((string name, _) in vfos)
+            {
+                if (NativeJson.Fetch((byte* b, nuint c, out nuint n) => (int)ZseApi.zse_get_value(name, "mode", b, c, out n),
+                        out string mode) == 0 && TryString(mode, out string? label))
                 {
-                    SetLabel(r, name, label);
+                    SetLabel(name, label!);
                 }
             }
-
-            if (haveView)
-            {
-                Check(ZsrApi.zsr_set_view(r, off, span, 0), "zsr_set_view");
-            }
-
-            if (haveCentre)
-            {
-                Check(ZsrApi.zsr_set_center_frequency(r, hz, locked), "zsr_set_center_frequency");
-            }
         }
-        finally
+
+        if (ZseApi.zse_get_view(out double off, out double span) == ZseStatus.Ok
+            && double.IsFinite(off) && double.IsFinite(span) && span > 0)
         {
-            life.ExitReadLock();
+            Quick(r => ZsrApi.zsr_set_view(r, off, span, 0), "zsr_set_view");
+        }
+
+        if (ZseApi.zse_get_center_frequency(out double hz, out int locked) == ZseStatus.Ok && double.IsFinite(hz))
+        {
+            Quick(r => ZsrApi.zsr_set_center_frequency(r, hz, locked), "zsr_set_center_frequency");
         }
     }
 
@@ -800,20 +876,16 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
         }
 
         // The band before the first SAMPLE_RATE_CHANGED this host sees: the newest frame's rate.
+        // Latched and applied under stateLock (the caller already holds the lifetime lock: lifetime, then stateLock),
+        // so a SAMPLE_RATE_CHANGED handled meanwhile is never overwritten by this older value.
         double sr = RingSampleRate(ring);
-        bool set = false;
         lock (stateLock)
         {
             if (!(bandHz > 0) && sr > 0)
             {
                 bandHz = sr;
-                set = true;
+                Check(ZsrApi.zsr_set_sample_rate(r, sr), "zsr_set_sample_rate");
             }
-        }
-
-        if (set)
-        {
-            Check(ZsrApi.zsr_set_sample_rate(r, sr), "zsr_set_sample_rate");
         }
 
         return ZsrStatus.Ok;
