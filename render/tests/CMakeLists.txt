@@ -65,6 +65,12 @@ if(TARGET zeesdr-waterfall-demo)
             --config ${CMAKE_CURRENT_BINARY_DIR}/demo_noaudio_cfg --modules ${CMAKE_BINARY_DIR}/bin/modules)
     set_tests_properties(Demo.SelfTestNoAudioDevice PROPERTIES TIMEOUT 120 RESOURCE_LOCK DemoSynth
         FAIL_REGULAR_EXPRESSION "CRASH|test seam: FAIL")
+    # --self-test is capped at one day (final review item 14c): a huge value is refused before anything starts.
+    add_test(NAME Demo.SelfTestRejectsHugeTimeout
+        COMMAND $<TARGET_FILE:zeesdr-waterfall-demo> --synth --offscreen --adapter warp --self-test 1e9
+            --config ${CMAKE_CURRENT_BINARY_DIR}/demo_huge_cfg --modules ${CMAKE_BINARY_DIR}/bin/modules)
+    set_tests_properties(Demo.SelfTestRejectsHugeTimeout PROPERTIES TIMEOUT 60 RESOURCE_LOCK DemoSynth
+        PASS_REGULAR_EXPRESSION "--self-test needs a number of seconds in .0, 86400.")
     # --self-test deletes only the engine's own config files, never a directory or a foreign file (a cmake -P test).
     add_test(NAME Demo.SelfTestKeepsForeignFiles
         COMMAND ${CMAKE_COMMAND} -DDEMO=$<TARGET_FILE:zeesdr-waterfall-demo> -DMODULES=${CMAKE_BINARY_DIR}/bin/modules
