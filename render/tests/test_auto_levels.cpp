@@ -47,7 +47,7 @@ TEST(AutoLevels, FirstUpdateInitialises) {
     a.update(v, 0.02);
     ASSERT_TRUE(a.valid());
     auto l = a.levels();
-    EXPECT_NEAR(l.minDb, -104.0, 0.5);
+    EXPECT_NEAR(l.minDb, -103.0, 0.5);  // p50 (-100) - 3 dB
     EXPECT_GE(l.maxDb, l.minDb + 25.0f);
     a.reset();
     EXPECT_FALSE(a.valid());
@@ -172,4 +172,18 @@ TEST(AutoLevels, SampleCountCapped) {
     std::vector<float> edge(16385, -90.0f);
     a.update(edge, 0.02);
     EXPECT_LE(a.lastSampleCount(), 16384u);
+}
+
+// Final review item 6: the floor is the median minus 3 dB, so the noise itself sits at the dark end of the palette; the
+// 25 dB minimum range is applied upward (max moves, min stays).
+TEST(AutoLevels, FloorIsMedianMinus3) {
+    std::vector<float> v(1000);
+    for (size_t i = 0; i < v.size(); ++i) v[i] = -110.0f + 20.0f * static_cast<float>(i) / 999.0f;  // median -100
+    AutoLevels a;
+    a.update(v, 0.02);
+    const Levels l = a.levels();
+    EXPECT_NEAR(l.minDb, -103.0f, 0.05f);
+    EXPECT_NEAR(l.maxDb, l.minDb + 25.0f, 0.05f) << "p99.5 + 3 is below min + 25: the range grows upward";
+    // Noise at the median maps to t = 3 / 25 = 0.12 of the palette.
+    EXPECT_NEAR((-100.0f - l.minDb) / (l.maxDb - l.minDb), 0.12f, 0.01f);
 }
