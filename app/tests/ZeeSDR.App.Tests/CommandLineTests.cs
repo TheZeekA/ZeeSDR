@@ -108,4 +108,20 @@ public sealed class CommandLineTests
         Assert.HasCount(1, CommandLine.Parse(["--self-test-import"]).Errors, "it needs a folder");
         Assert.HasCount(1, CommandLine.Parse(["--self-test-import", "--mute"]).Errors, "a flag is not a folder");
     }
+
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = true)]
+    public void ParsesScreenshot()
+    {
+        CommandLine cl = CommandLine.Parse(["--self-test", "60", "--screenshot", @"C:\Temp\Zoë shot.png"]);
+        Assert.IsEmpty(cl.Errors, string.Join("; ", cl.Errors));
+        Assert.AreEqual(@"C:\Temp\Zoë shot.png", cl.Screenshot);
+        Assert.AreEqual(60, cl.SelfTestSeconds);
+
+        Assert.AreEqual(@"D:\main.png", CommandLine.Parse([@"--screenshot=D:\main.png"]).Screenshot);
+        Assert.IsNull(CommandLine.Parse([]).Screenshot);
+        Assert.HasCount(1, CommandLine.Parse(["--screenshot"]).Errors, "it needs a file");
+        Assert.HasCount(1, CommandLine.Parse(["--screenshot", "--mute"]).Errors, "a flag is not a file");
+        Assert.HasCount(1, CommandLine.Parse(["--screenshot="]).Errors, "an empty file name");
+    }
 }
