@@ -43,11 +43,11 @@ public class SettingViewModelTests
 
         public FakePicker Picker { get; } = new();
 
-        public SettingViewModel Make(string owner, string key)
+        public SettingViewModel Make(string owner, string key, ISettingBackend? backend = null)
         {
             var id = new SettingId(owner, key);
             Assert.IsTrue(Catalog.TryGet(id, out SettingDescriptor d), $"{id} is in the fixture");
-            return new SettingViewModel(d, Catalog.ValueOf(id), Backend, Picker, Ui, Time);
+            return new SettingViewModel(d, Catalog.ValueOf(id), backend ?? Backend, Picker, Ui, Time);
         }
 
         public void Dispose() => Sync.Dispose();
@@ -57,15 +57,45 @@ public class SettingViewModelTests
     {
         public string? NextFile { get; set; }
 
+        /// <summary>When set, <see cref="PickFileAsync"/> fails with it (a WinUI picker without a window, for example).</summary>
+        public Exception? Throw { get; set; }
+
         public List<IReadOnlyList<string>> FileRequests { get; } = [];
 
         public Task<string?> PickFileAsync(IReadOnlyList<string> extensions)
         {
             FileRequests.Add(extensions);
-            return Task.FromResult(NextFile);
+            return Throw is { } e ? Task.FromException<string?>(e) : Task.FromResult(NextFile);
         }
 
         public Task<string?> PickFolderAsync() => Task.FromResult<string?>(null);
+    }
+
+    /// <summary>
+    /// A backend whose <c>done</c> runs only when the test releases it, as in production where the worker posts it to
+    /// the UI later. <see cref="Release"/> completes the oldest pending set.
+    /// </summary>
+    internal sealed class DeferredBackend : ISettingBackend
+    {
+        private readonly Queue<Action<EngineResult>> pending = new();
+
+        public List<string> Sent { get; } = [];
+
+        public int Pending => pending.Count;
+
+        /// <summary>When set, <see cref="InvokeAsync"/> throws it synchronously.</summary>
+        public Exception? InvokeThrows { get; set; }
+
+        public void Set(SettingId id, string json, Action<EngineResult> done)
+        {
+            Sent.Add(json);
+            pending.Enqueue(done);
+        }
+
+        public void Release(EngineResult r) => pending.Dequeue()(r);
+
+        public Task<EngineResult> InvokeAsync(SettingId id) =>
+            InvokeThrows is { } e ? throw e : Task.FromResult(EngineResult.Success);
     }
 
     private static JsonElement Json(string text)
@@ -294,5 +324,132 @@ public class SettingViewModelTests
         Assert.HasCount(1, raised);
         Assert.AreSame(stereo, raised[0].Item1);
         Assert.IsTrue(raised[0].Item2);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void EchoWhileSetInFlightWaitsForDone()
+    {
+        using var rig = new Rig(TestContext);
+        var backend = new DeferredBackend();
+        using SettingViewModel vm = rig.Make("source.RTL-SDR", "gain", backend);
+
+        vm.NumberValue = 20;
+        rig.Time.Advance(TimeSpan.FromMilliseconds(400));
+        rig.Ui.RunAll();
+        Assert.AreEqual(1, backend.Pending, "the set is still in flight after the edit window");
+        vm.OnEngineValue(Json("25"));
+        Assert.AreEqual(20, vm.NumberValue, "an owner value is not shown while a set is in flight");
+
+        backend.Release(EngineResult.Success);
+        Assert.AreEqual(25, vm.NumberValue, "the done shows the value that arrived meanwhile");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SlowSetDoneBeforeEchoNeverShowsPreEditValue()
+    {
+        using var rig = new Rig(TestContext);
+        var backend = new DeferredBackend();
+        using SettingViewModel vm = rig.Make("source.RTL-SDR", "gain", backend);
+        Assert.AreEqual(29.7, vm.NumberValue);
+        var shown = new List<double>();
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SettingViewModel.NumberValue)) { shown.Add(vm.NumberValue); } };
+
+        vm.NumberValue = 20;
+        rig.Time.Advance(TimeSpan.FromSeconds(3)); // a slow engine (an RTL-SDR start ahead in the queue)
+        rig.Ui.RunAll();
+        backend.Release(EngineResult.Success); // done reaches the UI before the SETTING_CHANGED echo
+        Assert.AreEqual(20, vm.NumberValue);
+
+        vm.OnEngineValue(Json("19.9")); // the echo (the engine snapped the value)
+        Assert.AreEqual(19.9, vm.NumberValue);
+        CollectionAssert.DoesNotContain(shown, 29.7, "the control never jumps back to the pre-edit value");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void WindowEndWithoutEchoKeepsLocalValue()
+    {
+        using var rig = new Rig(TestContext);
+        var backend = new DeferredBackend();
+        using SettingViewModel vm = rig.Make("source.RTL-SDR", "gain", backend);
+
+        vm.NumberValue = 20;
+        rig.Time.Advance(TimeSpan.FromMilliseconds(100));
+        backend.Release(EngineResult.Success);
+        rig.Time.Advance(TimeSpan.FromMilliseconds(300));
+        rig.Ui.RunAll();
+        Assert.AreEqual(20, vm.NumberValue, "no echo yet: the stale pre-edit value is not shown");
+
+        vm.OnEngineValue(Json("20.1"));
+        Assert.AreEqual(20.1, vm.NumberValue, "the late echo shows at once");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SupersededDonesReturnToIdle()
+    {
+        // Pins existing behaviour: the worker's "superseded" dones count down like any other.
+        using var rig = new Rig(TestContext);
+        var backend = new DeferredBackend();
+        using SettingViewModel vm = rig.Make("source.RTL-SDR", "gain", backend);
+        vm.NumberValue = 10;
+        vm.NumberValue = 11;
+        vm.NumberValue = 12;
+        var superseded = new EngineResult(EngineStatus.Ok, "superseded");
+        backend.Release(superseded);
+        backend.Release(superseded);
+        rig.Time.Advance(TimeSpan.FromMilliseconds(400));
+        rig.Ui.RunAll();
+        vm.OnEngineValue(Json("5"));
+        Assert.AreEqual(12, vm.NumberValue, "the last set is still in flight");
+
+        backend.Release(EngineResult.Success);
+        vm.OnEngineValue(Json("12"));
+        Assert.AreEqual(12, vm.NumberValue);
+        vm.OnEngineValue(Json("13"));
+        Assert.AreEqual(13, vm.NumberValue, "nothing is in flight any more: owner values show at once");
+        Assert.IsNull(vm.Error);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ClearedNumberBoxReshowsEngineValue()
+    {
+        using var rig = new Rig(TestContext);
+        using SettingViewModel gain = rig.Make("source.RTL-SDR", "gain");
+        gain.NumberValue = double.NaN; // a NumberBox the user emptied
+        Assert.AreEqual(29.7, gain.NumberValue);
+
+        using SettingViewModel bw = rig.Make("Radio", "bandwidth");
+        Assert.AreEqual(ControlKind.Frequency, bw.Kind);
+        bw.FrequencyHz = double.NaN;
+        Assert.AreEqual(150000, bw.FrequencyHz);
+        bw.NumberValue = double.NaN;
+        Assert.AreEqual(150000, bw.NumberValue);
+        Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"), "nothing is sent");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public async Task ThrowingPickerSetsErrorAndSendsNothing()
+    {
+        using var rig = new Rig(TestContext);
+        using SettingViewModel vm = rig.Make("source.File", "path");
+        rig.Picker.Throw = new InvalidOperationException("no window handle");
+
+        await Bounded.RunAsync(async () => { await vm.BrowseCommand.ExecuteAsync(null).ConfigureAwait(false); return 0; }, Wait, "browse", TestContext.CancellationToken);
+
+        Assert.IsFalse(string.IsNullOrEmpty(vm.Error));
+        Assert.IsFalse(vm.IsBusy);
+        Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public async Task ThrowingInvokeSetsError()
+    {
+        using var rig = new Rig(TestContext);
+        var backend = new DeferredBackend { InvokeThrows = new InvalidOperationException("boom") };
+        using SettingViewModel vm = rig.Make("source.RTL-SDR", "refresh", backend);
+
+        await Bounded.RunAsync(async () => { await vm.InvokeCommand.ExecuteAsync(null).ConfigureAwait(false); return 0; }, Wait, "invoke", TestContext.CancellationToken);
+
+        Assert.IsFalse(string.IsNullOrEmpty(vm.Error));
+        Assert.IsFalse(vm.IsBusy);
     }
 }

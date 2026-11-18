@@ -41,15 +41,15 @@ public sealed class SectionViewModel : ObservableObject
         set => SetProperty(ref isExpanded, value);
     }
 
-    /// <summary>The glyph of a section id: radio <c></c>, source <c></c>, audio <c></c>, display <c></c>, bookmarks <c></c>, general <c></c>, owner sections <c></c>.</summary>
+    /// <summary>The glyph of a section id: radio <c>U+E704</c>, source <c>U+E88E</c>, audio <c>U+E767</c>, display <c>U+E7F4</c>, bookmarks <c>U+E8A4</c>, general <c>U+E713</c>, owner sections <c>U+E74C</c>.</summary>
     public static string GlyphOf(string sectionId) => sectionId switch
     {
-        SectionIds.Radio => "",
-        SectionIds.Source => "",
-        SectionIds.Audio => "",
-        SectionIds.Display => "",
-        SectionIds.Bookmarks => "",
-        SectionIds.General => "",
-        _ => "",
+        SectionIds.Radio => "\uE704",
+        SectionIds.Source => "\uE88E",
+        SectionIds.Audio => "\uE767",
+        SectionIds.Display => "\uE7F4",
+        SectionIds.Bookmarks => "\uE8A4",
+        SectionIds.General => "\uE713",
+        _ => "\uE74C",
     };
 }

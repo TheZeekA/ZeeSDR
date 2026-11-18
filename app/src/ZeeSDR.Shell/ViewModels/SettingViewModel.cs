@@ -22,7 +22,9 @@ namespace ZeeSDR.Shell.ViewModels;
 /// at <c>editingUntil</c> posts to the UI dispatcher, which then snaps the display to the engine value; the timer thread
 /// never touches this object's state. A failed set shows the engine's message, reverts the display and ends the edit
 /// window; the next successful change clears the message. Nothing shown from the owner (an echo, a catalog update) is
-/// ever sent back.
+/// ever sent back. After a local edit the display snaps to the owner value only once the owner has reported a value
+/// since that edit: a successful <c>done</c> usually reaches the UI before the <c>SETTING_CHANGED</c> echo, and
+/// <see cref="EngineValue"/> then still holds the pre-edit value, which must not flash back.
 /// </remarks>
 public sealed class SettingViewModel : ObservableObject, IDisposable
 {
@@ -32,6 +34,8 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     private const string Refresh = "refresh";
     private const string NothingFound = "Nothing found — press Refresh";
     private const string NothingAvailable = "Nothing available";
+    private const string PickerFailed = "ZeeSDR couldn't open the file chooser. Please try again.";
+    private const string ActionFailed = "That didn't work. Please try again.";
 
     private static readonly JsonElement NullValue = Parse("null");
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -44,6 +48,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     private ITimer? editTimer;
     private DateTimeOffset editingUntil = DateTimeOffset.MinValue;
     private int inFlight;
+    private bool echoSinceEdit = true;
     private bool applying;
     private bool disposed;
     private bool ownerHasRefresh;
@@ -185,6 +190,13 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         get => numberValue;
         set
         {
+            if (!applying && !double.IsFinite(value))
+            {
+                SetProperty(ref numberValue, value);
+                Show(EngineValue); // a cleared NumberBox (NaN) shows the owner value again
+                return;
+            }
+
             if (SetProperty(ref numberValue, value) && !applying && double.IsFinite(value))
             {
                 switch (Kind)
@@ -232,6 +244,13 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         get => frequencyHz;
         set
         {
+            if (!applying && !double.IsFinite(value))
+            {
+                SetProperty(ref frequencyHz, value);
+                Show(EngineValue);
+                return;
+            }
+
             if (SetProperty(ref frequencyHz, value) && !applying && double.IsFinite(value) && Kind == ControlKind.Frequency)
             {
                 Edit(WriteNumber(value));
@@ -249,6 +268,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     public void OnEngineValue(JsonElement v)
     {
         EngineValue = Copy(v);
+        echoSinceEdit = true;
         if (Kind != ControlKind.Readout && !Editing)
         {
             Show(EngineValue);
@@ -372,6 +392,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         JsonElement local = Parse(json);
         Show(local);
         editingUntil = time.GetUtcNow() + EditWindow;
+        echoSinceEdit = false;
         ArmTimer();
         inFlight++;
         backend.Set(descriptor.Id, json, OnDone);
@@ -398,7 +419,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         }
 
         Error = null;
-        if (!Editing)
+        if (!Editing && echoSinceEdit)
         {
             Show(EngineValue);
         }
@@ -424,9 +445,11 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     /// <summary>UI thread (posted by the timer).</summary>
     private void OnEditWindowEnded()
     {
-        if (disposed || Kind == ControlKind.Readout || Editing)
+        if (disposed || Kind == ControlKind.Readout || Editing || !echoSinceEdit)
         {
-            return; // a newer edit re-armed the timer, or a set is in flight (its done snaps the display)
+            // A newer edit re-armed the timer, a set is in flight (its done snaps the display), or the owner has not
+            // reported since the edit (its echo shows directly when it arrives).
+            return;
         }
 
         Show(EngineValue);
@@ -444,6 +467,12 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         {
             EngineResult r = await backend.InvokeAsync(descriptor.Id).ConfigureAwait(true);
             Error = r.Ok ? null : r.Message;
+        }
+#pragma warning disable CA1031 // A failing backend must not crash the app from a command: report it on the row.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            Error = ActionFailed;
         }
         finally
         {
@@ -474,6 +503,13 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         try
         {
             path = await picker.PickFileAsync(descriptor.FileExtensions).ConfigureAwait(true);
+        }
+#pragma warning disable CA1031 // A picker can throw (for example COMException without a window): report it, send nothing.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            Error = PickerFailed;
+            return;
         }
         finally
         {
