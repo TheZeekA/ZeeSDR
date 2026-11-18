@@ -102,6 +102,9 @@ public static class EngineFixture
     /// <summary>The settings owners right after zse_init, while the stream's sink was still the default "Audio".</summary>
     internal static IReadOnlyList<string> OwnersAfterInit { get; private set; } = [];
 
+    /// <summary>The audio sinks' schemas (owners <c>sink.*</c>) right after zse_init, before the sink was set to "None" and they went away.</summary>
+    internal static IReadOnlyDictionary<string, string> SinkSchemasAfterInit { get; private set; } = new Dictionary<string, string>();
+
     [AssemblyInitialize]
     public static async Task InitAsync(TestContext context)
     {
@@ -127,6 +130,15 @@ public static class EngineFixture
         EngineResult<IReadOnlyList<string>> owners = await Step(() => Host.ListOwnersAsync(), "owners after init", ct);
         Expect(new EngineResult(owners.Status, owners.Message), "owners after init");
         OwnersAfterInit = owners.Value!;
+        var sinkSchemas = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string owner in OwnersAfterInit.Where(o => o.StartsWith("sink.", StringComparison.Ordinal)))
+        {
+            EngineResult<string> schema = await Step(() => Host.GetSchemaJsonAsync(owner), "schema " + owner, ct);
+            Expect(new EngineResult(schema.Status, schema.Message), "schema " + owner);
+            sinkSchemas[owner] = schema.Value!;
+        }
+
+        SinkSchemasAfterInit = sinkSchemas;
         Expect(await Step(() => Host.SetValueAsync("core", "stream.Radio.sink", "\"None\""), "sink None", ct), "sink None");
         Expect(await Step(() => Host.SelectSourceAsync("File"), "select File", ct), "select File");
         Expect(await Step(() => Host.SetValueAsync("source.File", "float32", "false"), "float32", ct), "float32");

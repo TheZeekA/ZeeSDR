@@ -68,13 +68,29 @@ public sealed class BandPlanCatalog
     /// <summary>Reads both folders again (after an import) and raises <see cref="Changed"/>.</summary>
     public void Reload() => Reload(raise: true);
 
-    private static string[] ListJson(string dir)
+    /// <summary>
+    /// The folder's <c>*.json</c> files in load order (a later plan replaces an earlier one of the same name). Shipped plans
+    /// load by name. Imported ones load oldest first, so a re-import (saved as <c>Name (2).json</c>, never over the old
+    /// file) wins; when there are too many, the newest are kept.
+    /// </summary>
+    private static string[] ListJson(string dir, bool newestLast)
     {
         try
         {
-            return Directory.Exists(dir)
-                ? Directory.EnumerateFiles(dir, "*.json").Take(MaxFilesPerDir * 4).Order(StringComparer.OrdinalIgnoreCase).Take(MaxFilesPerDir).ToArray()
-                : [];
+            if (!Directory.Exists(dir))
+            {
+                return [];
+            }
+
+            IEnumerable<string> found = Directory.EnumerateFiles(dir, "*.json").Take(MaxFilesPerDir * 4);
+            if (!newestLast)
+            {
+                return found.Order(StringComparer.OrdinalIgnoreCase).Take(MaxFilesPerDir).ToArray();
+            }
+
+            return found.Select(f => (Path: f, Time: File.GetLastWriteTimeUtc(f)))
+                .OrderByDescending(f => f.Time).ThenByDescending(f => f.Path, StringComparer.OrdinalIgnoreCase)
+                .Take(MaxFilesPerDir).Reverse().Select(f => f.Path).ToArray();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -145,7 +161,7 @@ public sealed class BandPlanCatalog
         bool exhausted = false;
         foreach (string dir in new[] { shippedDir, importedDir })
         {
-            foreach (string path in ListJson(dir))
+            foreach (string path in ListJson(dir, newestLast: dir == importedDir))
             {
                 Entry? e = LoadFile(path, ref total, ref exhausted);
                 if (exhausted)
@@ -205,21 +221,43 @@ public sealed class BandPlanCatalog
                 return null;
             }
 
+            return TryNormalize(raw, file, m => log("bandplans: " + m), out BandPlan? plan, out string? json) ? new Entry(plan!, json!) : null;
+        }
+        catch (Exception e)
+        {
+            log($"bandplans: skipped {file}: {e.GetType().Name}: {Clip(e.Message, 200)}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Checks and normalises one band-plan file's text (the same rules for the shipped, imported and SDR++ plans): the name
+    /// (or the file name), at most 2048 usable bands, and JSON the renderer accepts. False (with a line to
+    /// <paramref name="log"/>) when nothing usable is left. Never throws.
+    /// </summary>
+    internal static bool TryNormalize(string raw, string file, Action<string> log, out BandPlan? plan, out string? json)
+    {
+        ArgumentNullException.ThrowIfNull(raw);
+        ArgumentNullException.ThrowIfNull(log);
+        plan = null;
+        json = null;
+        try
+        {
             using JsonDocument doc = JsonDocument.Parse(raw, ParseOptions);
             JsonElement root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("bands", out JsonElement bands) || bands.ValueKind != JsonValueKind.Array)
             {
-                log($"bandplans: skipped {file} (not a band plan)");
-                return null;
+                log($"skipped {file} (not a band plan)");
+                return false;
             }
 
             string name = root.TryGetProperty("name", out JsonElement n) && n.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(Str(n))
                 ? Clip(Str(n)!.Trim(), MaxNameLength)
-                : Clip(Path.GetFileNameWithoutExtension(path), MaxNameLength);
+                : Clip(Path.GetFileNameWithoutExtension(file), MaxNameLength);
             if (name.Equals(NoneName, StringComparison.OrdinalIgnoreCase))
             {
-                log($"bandplans: skipped {file} (a plan can't be called {NoneName})");
-                return null;
+                log($"skipped {file} (a plan can't be called {NoneName})");
+                return false;
             }
 
             var list = new List<Band>();
@@ -229,7 +267,7 @@ public sealed class BandPlanCatalog
             {
                 if (list.Count >= MaxBands)
                 {
-                    log($"bandplans: {file} has more than {MaxBands} bands; the rest are ignored");
+                    log($"{file} has more than {MaxBands} bands; the rest are ignored");
                     break;
                 }
 
@@ -245,28 +283,30 @@ public sealed class BandPlanCatalog
 
             if (skipped > 0)
             {
-                log($"bandplans: {file}: skipped {skipped} unusable band(s)");
+                log($"{file}: skipped {skipped} unusable band(s)");
             }
 
             if (list.Count == 0)
             {
-                log($"bandplans: skipped {file} (no usable bands)");
-                return null;
+                log($"skipped {file} (no usable bands)");
+                return false;
             }
 
-            string? json = Serialize(name, list, hints, withHints: true) ?? Serialize(name, list, hints, withHints: false);
+            json = Serialize(name, list, hints, withHints: true) ?? Serialize(name, list, hints, withHints: false);
             if (json is null)
             {
-                log($"bandplans: skipped {file} (too large for the display)");
-                return null;
+                log($"skipped {file} (too large for the display)");
+                return false;
             }
 
-            return new Entry(new BandPlan(name, list), json);
+            plan = new BandPlan(name, list);
+            return true;
         }
         catch (Exception e)
         {
-            log($"bandplans: skipped {file}: {e.GetType().Name}: {Clip(e.Message, 200)}");
-            return null;
+            log($"skipped {file}: {e.GetType().Name}: {Clip(e.Message, 200)}");
+            json = null;
+            return false;
         }
     }
 #pragma warning restore CA1031
