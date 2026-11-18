@@ -32,6 +32,12 @@ public sealed class DeferredWaterfall : IWaterfall
 
     public bool IsAttached => real is not null;
 
+    /// <summary>
+    /// Raised by <see cref="Attach"/> once per remembered palette the renderer refused (its JSON), after it was forgotten.
+    /// The app marks the palette's file bad so it is not loaded again. A handler that throws is ignored.
+    /// </summary>
+    public event Action<string>? PaletteRefused;
+
     public IReadOnlyList<string> PaletteNames =>
         real?.PaletteNames ?? [.. BuiltInPalettes, .. palettes.Select(p => p.Name)];
 
@@ -43,7 +49,17 @@ public sealed class DeferredWaterfall : IWaterfall
 
         // A palette the renderer refuses (bad stops, a damaged file in the palettes folder) is forgotten, so the
         // names listed afterwards are the renderer's own and later palettes' indices shift down with it.
-        palettes.RemoveAll(p => target.ImportPalette(p.Json) < 0);
+        var refused = new List<string>();
+        palettes.RemoveAll(p =>
+        {
+            if (target.ImportPalette(p.Json) >= 0)
+            {
+                return false;
+            }
+
+            refused.Add(p.Json);
+            return true;
+        });
 
         if (display is not null)
         {
@@ -69,6 +85,22 @@ public sealed class DeferredWaterfall : IWaterfall
         }
 
         real = target;
+
+        foreach (string json in refused)
+        {
+            foreach (Action<string> h in PaletteRefused?.GetInvocationList().Cast<Action<string>>() ?? [])
+            {
+                try
+                {
+                    h(json);
+                }
+#pragma warning disable CA1031 // A failing handler must not break the attach (the renderer is already in use).
+                catch (Exception)
+#pragma warning restore CA1031
+                {
+                }
+            }
+        }
     }
 
     /// <summary>Stops forwarding (call before the real renderer is disposed). The remembered state is kept for the next attach.</summary>

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Text;
+using Microsoft.UI.Windowing;
+using Windows.Graphics;
 using ZeeSDR.App.Composition;
 using ZeeSDR.App.Views;
 using ZeeSDR.Native.Interop;
+using ZeeSDR.Native.Render;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.ViewModels;
@@ -63,10 +66,15 @@ public sealed class SelfTestRunner
         if (r.Ok)
         {
             await Step("startup", TimeSpan.FromSeconds(1), () => Task.FromResult<string?>(null)).ConfigureAwait(true);
+            await Step("waterfall-attached", TimeSpan.FromSeconds(11), AttachedAsync).ConfigureAwait(true);
             await Step("sources", TimeSpan.FromSeconds(5), SourcesAsync).ConfigureAwait(true);
             await Step("start", TimeSpan.FromSeconds(10), StartAsync).ConfigureAwait(true);
             await Step("tune", TimeSpan.FromSeconds(5), TuneAsync).ConfigureAwait(true);
             await Step("tier", TimeSpan.FromSeconds(10), TierAsync).ConfigureAwait(true);
+            await Step("waterfall-frames", TimeSpan.FromSeconds(11), FramesAsync).ConfigureAwait(true);
+            await Step("waterfall-resize", TimeSpan.FromSeconds(20), ResizeAsync).ConfigureAwait(true);
+            await Step("waterfall-minimise", TimeSpan.FromSeconds(15), MinimiseAsync).ConfigureAwait(true);
+            await Step("waterfall-snapshot", TimeSpan.FromSeconds(15), SnapshotAsync).ConfigureAwait(true);
         }
         else
         {
@@ -195,6 +203,102 @@ public sealed class SelfTestRunner
             ? null
             : $"back in Simple the tier is {Main.Tier} with {ShownRows()} settings (was {simple})";
     }
+
+    /// <summary>The renderer's statistics, or null while there is no live renderer.</summary>
+    private ZsrStats? Stats()
+    {
+        try
+        {
+            return c.Renderer?.Stats();
+        }
+        catch (Exception e) when (e is RendererException or ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    private static string Describe(ZsrStats? s) =>
+        s is { } v ? $"frames {v.FramesRendered}, ingested {v.FftFramesIngested}, history {v.HistoryWidth} x {v.HistoryRows}" : "no renderer";
+
+    private async Task<string?> AttachedAsync() =>
+        await WaitFor(() => c.Waterfall.IsAttached, TimeSpan.FromSeconds(10)).ConfigureAwait(true)
+            ? null
+            : $"the waterfall is not attached ({(c.Renderer is null ? "no renderer" : "renderer created")})";
+
+    private async Task<string?> FramesAsync() =>
+        await WaitFor(() => Stats() is { FftFramesIngested: > 0, FramesRendered: > 0 }, TimeSpan.FromSeconds(10)).ConfigureAwait(true)
+            ? null
+            : Describe(Stats());
+
+    /// <summary>Frames keep coming: the count rises above <paramref name="from"/> within <paramref name="timeout"/>.</summary>
+    private Task<bool> FramesRiseAsync(ulong from, TimeSpan timeout) =>
+        WaitFor(() => Stats() is { } s && s.FramesRendered > from, timeout);
+
+    private async Task<string?> ResizeAsync()
+    {
+        c.Window.AppWindow.ResizeClient(new SizeInt32(900, 600));
+        ulong from = Stats()?.FramesRendered ?? 0;
+        if (!await WaitFor(() => Stats() is { HistoryWidth: > 0 }, TimeSpan.FromSeconds(8)).ConfigureAwait(true))
+        {
+            return "no waterfall history after the resize: " + Describe(Stats());
+        }
+
+        return await FramesRiseAsync(from, TimeSpan.FromSeconds(10)).ConfigureAwait(true)
+            ? null
+            : "no new frames after the resize: " + Describe(Stats());
+    }
+
+    private async Task<string?> MinimiseAsync()
+    {
+        if (c.Window.AppWindow.Presenter is not OverlappedPresenter p)
+        {
+            return "the window has no overlapped presenter";
+        }
+
+        p.Minimize();
+
+        // Minimised, the waterfall pauses: the frame count stops (two samples 300 ms apart agree).
+        bool paused = false;
+        DateTime end = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+        while (!paused && DateTime.UtcNow < end)
+        {
+            ulong a = Stats()?.FramesRendered ?? 0;
+            await Task.Delay(TimeSpan.FromMilliseconds(300)).ConfigureAwait(true);
+            paused = (Stats()?.FramesRendered ?? 0) == a;
+        }
+
+        p.Restore();
+        if (!paused)
+        {
+            return "the waterfall kept drawing while minimised: " + Describe(Stats());
+        }
+
+        ulong from = Stats()?.FramesRendered ?? 0;
+        return await FramesRiseAsync(from, TimeSpan.FromSeconds(3)).ConfigureAwait(true)
+            ? null
+            : "no frames within 3 s of restoring the window: " + Describe(Stats());
+    }
+
+    private async Task<string?> SnapshotAsync()
+    {
+        string path = Path.Combine(c.Paths.Root, "snap ζ.png");
+        EngineResult r = await c.Waterfall.SnapshotAsync(path).ConfigureAwait(true);
+        if (!r.Ok)
+        {
+            return $"snapshot failed: {r.Status} {r.Message}";
+        }
+
+        byte[] head = new byte[8];
+        int read;
+        using (FileStream f = File.OpenRead(path))
+        {
+            read = f.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+        }
+
+        return read == 8 && head.AsSpan().SequenceEqual(PngSignature) ? null : $"{path} is not a PNG";
+    }
+
+    private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     private async Task<string?> ErrorPageAsync() =>
         await WaitFor(() => c.Window.Content is StartupErrorPage, TimeSpan.FromSeconds(8)).ConfigureAwait(true)

@@ -53,4 +53,30 @@ public class PersistedPalettesTests
         Assert.HasCount(1, read);
         StringAssert.Contains(read[0], "\"A\"");
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void MarkBadRenamesOnlyTheRefusedPalette()
+    {
+        string dir = TestPaths.NewTempDir("pal-bad-ζ");
+        string bad = Palette("Bröken");
+        File.WriteAllText(Path.Combine(dir, "bröken.json"), bad);
+        File.WriteAllText(Path.Combine(dir, "good.json"), Palette("Good"));
+        var log = new List<string>();
+
+        int marked = PersistedPalettes.MarkBad(dir, bad, log.Add);
+
+        Assert.AreEqual(1, marked);
+        Assert.IsFalse(File.Exists(Path.Combine(dir, "bröken.json")));
+        Assert.IsTrue(File.Exists(Path.Combine(dir, "bröken.json.bad")), "kept for the user, but no longer loaded");
+        Assert.IsTrue(File.Exists(Path.Combine(dir, "good.json")));
+        Assert.IsTrue(log.Any(l => l.Contains("bröken.json", StringComparison.Ordinal)), string.Join(" | ", log));
+        IReadOnlyList<string> read = PersistedPalettes.Read(dir, _ => { });
+        Assert.HasCount(1, read);
+        StringAssert.Contains(read[0], "\"Good\"");
+
+        // Again (an older .bad is replaced), and a missing folder is not an error.
+        File.WriteAllText(Path.Combine(dir, "bröken.json"), bad);
+        Assert.AreEqual(1, PersistedPalettes.MarkBad(dir, bad, _ => { }));
+        Assert.AreEqual(0, PersistedPalettes.MarkBad(Path.Combine(dir, "missing"), bad, _ => { }));
+    }
 }

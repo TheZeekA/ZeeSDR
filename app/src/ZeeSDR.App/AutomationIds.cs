@@ -22,6 +22,9 @@ public static class AutomationIds
     // Body and status bar.
     public const string SidePanel = "SidePanel";
     public const string WaterfallView = "WaterfallView";
+
+    /// <summary>A hidden 1×1 text in the waterfall whose name is <c>frames=&lt;n&gt; ingested=&lt;n&gt;</c> (renderer stats, refreshed every second; for the UI tests).</summary>
+    public const string Stats = "ZeeSDR.Stats";
     public const string StatusBar = "StatusBar";
     public const string StatusSignal = "StatusSignal";
     public const string StatusMessage = "StatusMessage";

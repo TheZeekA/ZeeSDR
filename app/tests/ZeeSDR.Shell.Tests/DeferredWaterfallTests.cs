@@ -141,4 +141,30 @@ public class DeferredWaterfallTests
         d.Attach(next);
         Assert.AreEqual(3, next.Displays.Single().Palette);
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AttachReportsEachRefusedPalette()
+    {
+        var d = new DeferredWaterfall();
+        var refused = new List<string>();
+        d.PaletteRefused += refused.Add;
+        d.AddPersistedPalette(P1);
+        d.ImportPalette(P2);
+        var real = new FakeWaterfall();
+        real.Refuse.Add("Mine");
+
+        d.Attach(real);
+
+        CollectionAssert.AreEqual(A(P1), refused, "the refused palette's JSON, once");
+        Assert.IsTrue(d.IsAttached);
+
+        // A handler that throws does not stop the attach.
+        var d2 = new DeferredWaterfall();
+        d2.PaletteRefused += _ => throw new InvalidOperationException("boom");
+        d2.AddPersistedPalette(P1);
+        var real2 = new FakeWaterfall();
+        real2.Refuse.Add("Mine");
+        d2.Attach(real2);
+        Assert.IsTrue(d2.IsAttached);
+    }
 }

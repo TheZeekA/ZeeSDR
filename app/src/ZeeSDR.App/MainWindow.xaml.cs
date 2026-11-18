@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window
         Composition.CapturePlacement = placement.Capture;
 
         StatusBarView.ViewModel = Main.Status;
+        Waterfall.Composition = Composition; // before it loads: it creates the renderer once startup has finished
         Main.PropertyChanged += OnMainChanged;
         Main.Sources.CollectionChanged += OnSourcesChanged;
         Main.Notifications.Visible.CollectionChanged += OnNotificationsChanged;
