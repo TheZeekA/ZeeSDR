@@ -7,6 +7,8 @@ Tests after Task 16 (this machine, WARP for the GPU and app tests):
 - **Native (CTest, superbuild):** Debug 619 passed + 3 expected skips of 622; Release 620 passed + 2 expected skips of 622. These are the 1b expected skips only. The engine and renderer are unchanged.
 - **App (`scripts/test-app.ps1`):** Debug Native 64/64, Shell 316 passed + 1 expected skip of 317, App 43/43; Release the same (Native 64/64, Shell 316 + 1 skip of 317, App 43/43), 0 build warnings.
 - **After the fix for the Task 16 open issues:** Debug and Release each Native 64/64, Shell 331 passed + 1 expected skip of 332, App 44/44, 0 build warnings.
+- **After the final-review fix wave:** Debug and Release each Native 64/64, Shell 342 passed + 1 expected skip of 343,
+  App 44/44, 0 build warnings. No native code changed, so CTest was not rerun.
 
 CI runs on draft PR #3 (`gh run list --branch phase1c`).
 
@@ -16,7 +18,8 @@ Screenshots, taken by `--self-test` with `--screenshot` at 150 % scale on this m
 
 > **Fixed after Task 16:** opening Advanced no longer sets the FFT rate to 1 fps (see
 > [Open issues found in Task 16](#open-issues-found-in-task-16)). The screenshots were retaken after the fix, so the
-> waterfall has a full history.
+> waterfall has a full history. They predate the final fix wave, which removed the empty 16 DIP gap the empty
+> `PresetSlot` left between the mode picker and Simple|Advanced; nothing else in a full-width window changed.
 
 ## What shipped
 - **`app/ZeeSDR.sln`** (P2). It holds three projects:
@@ -61,7 +64,9 @@ Screenshots, taken by `--self-test` with `--screenshot` at 150 % scale on this m
     `.corrupt-<stamp>` (3 kept). Values are clamped on load (P26).
   - `bookmarks.json` holds lists and bookmarks.
   - Pins live in `shell.json` and survive the owner being absent.
-  - Logs go to `%LOCALAPPDATA%\ZeeSDR\logs\zeesdr-YYYYMMDD.log` (7 kept).
+  - Logs go to `%LOCALAPPDATA%\ZeeSDR\logs\zeesdr-YYYYMMDD.log` (7 kept, each stops at 16 MiB with one closing line).
+  - A save that fails (full disk, locked or read-only file) shows a `settings-save-failed` or `bookmarks-save-failed`
+    notification once per failure streak.
 - **View-models:**
   - `SettingViewModel` handles the P21 echo window and coalesced sends.
   - `SettingsPanelViewModel` handles sections, order, expansion, pins and reveal.
@@ -80,15 +85,19 @@ Screenshots, taken by `--self-test` with `--screenshot` at 150 % scale on this m
   - The dialog has a preview, per-category checkboxes, a report, and an `import-result` notification.
 - **Window (Tasks 12–15):**
   - A title-bar toolbar: menu, wordmark, Start/Stop, source picker, the frequency box (live preview, digit stepping,
-    inline errors), mode, `PresetSlot`, Simple/Advanced, palette button.
+    inline errors), mode, `PresetSlot`, Simple/Advanced, palette button. Below about 1220 DIP it gets more compact in
+    steps (`MainWindow.FitToolbar`): the wordmark goes, then Simple|Advanced and then search move into a "More" (⋯)
+    menu with narrower pickers, then Start shows only its icon. An 800 DIP window (the minimum) uses the last step, and
+    nothing reaches the caption buttons.
   - The side panel: reorderable, collapsible sections; a `SettingRow` per setting with every control kind; pins;
     inline errors; and the "Import from SDR++…" link.
   - The waterfall host, the status bar, notifications, the startup error page and the About dialog.
-  - Single instance per config root (P17). The orderly shutdown hides the window first and shows "Saving…".
+  - Single instance per config root (P17). The orderly shutdown hides the window first (there is no "Saving…" text),
+    so a slow settings flush never looks like a hung window.
 - **Self-test (P18):** `ZeeSDR.exe --self-test <s> --self-test-out <file>` runs these steps: startup,
   waterfall-attached, sources, settings-untouched, start, tune, mode-picker, palette, palette-search, tier,
   waterfall-frames, waterfall-resize, waterfall-minimise, waterfall-snapshot, settings-render, settings-controls,
-  settings-reorder, frequency-box, bookmark, [import, palette-persist], [screenshot], shutdown. FlaUI UIA tests click the real controls by `AutomationId`.
+  settings-reorder, frequency-box, bookmark, toolbar-narrow, [import, palette-persist], [screenshot], shutdown. FlaUI UIA tests click the real controls by `AutomationId`.
 - **Task 16:** the debug flag `--screenshot <file>` (see below), these docs, a README "Shell" section, and the roadmap.
 
 ### `--screenshot` (debug)
@@ -128,7 +137,8 @@ Any other skip is a failure to investigate.
   the renderer has no replace operation (Task 11).
 - **Imports:** for duplicate band plans and palettes, the newest by modification time wins. An SDR++ RTL-SDR device
   name never matches a ZeeSDR device option, so the device choice is not imported (by design).
-- **The title-bar drag region** is the default one (Task 15 M2, for 1d).
+- **A click on the title-bar row doesn't close the Ctrl+K palette** (Task 15 M2, for 1d); Esc and a click elsewhere do.
+  The window drags by the empty `DragRegion` column right of the toolbar (`SetTitleBar(DragRegion)`).
 
 ## Open issues found in Task 16
 1. **Fixed: opening Advanced set `core/fft.rate` to 1 fps** (was Critical for the owner trial).
@@ -146,11 +156,12 @@ Any other skip is a failure to investigate.
      on and every section open, none may have been sent and `fft.rate` is unchanged), App test
      `SelfTestTests.StartInAdvancedSendsNothingUntouched` (a fresh root with `uiTier: "advanced"` keeps `fftRate: 20`),
      and Shell tests `ControlWritesDuringDescriptorUpdateAreNotSent` and `ObservedBackendReportsThenForwards`.
-2. **A partial `display` object in `shell.json` zeroes the missing display keys** (Minor). A hand-written
-   `{"display":{"theme":"dark"}}` was treated as lossy (it produced a `.corrupt-*` copy), and the saved result had
-   `spectrumHeight 0`, `autoLevels false`, `contrast 0.25`, `glow false`, and so on, instead of the `DisplayPrefs`
-   defaults. The app always writes every key, so this only bites hand edits or a future version that adds a display key.
-   1e/Phase 5 should make missing keys take their defaults.
+2. **Fixed in the final fix wave: a partial `display` object in `shell.json` zeroed the missing display keys.** A
+   hand-written `{"display":{"theme":"dark"}}` was treated as lossy (it produced a `.corrupt-*` copy) and loaded
+   `spectrumHeight 0`, `autoLevels false`, `contrast 0.25`, `glow false`, and so on. The cause: the JSON source
+   generator sets every `init` property in its object initialiser. `DisplayPrefs` now has plain setters (still treated as
+   immutable), so a key a later version adds loads with its default. Tests: `PartialDisplayKeepsDefaultsAndIsNotLossy`,
+   `PartialDisplayKeepsDefaultsInFieldByFieldLoad`.
 3. **Visual nits seen in the screenshots** (Minor):
    - Fixed: "Squelch" appeared twice (group title and toggle label). A group named like its first setting shows no
      header (`SettingGroupViewModel.Header`; `Title` still names the group).
@@ -198,7 +209,7 @@ Where the hooks live:
   list) are persisted in `shell.json`.
 - **Notifications:** `NotificationCenter.Show(ShellNotification)` takes actions (`NotificationAction`), so the driver
   wizard can be offered from `start-failed`. The keyed ids in use are:
-  - `device-lost`, `start-failed` and `audio-output` (`MainViewModel`);
+  - `device-lost`, `start-failed`, `audio-output`, `settings-save-failed` and `bookmarks-save-failed` (`MainViewModel`);
   - `render-device` (`WaterfallView`);
   - `import-result` (`MainWindow`).
 
@@ -206,7 +217,9 @@ Where the hooks live:
 - **`AutomationId`s** (`app/src/ZeeSDR.App/AutomationIds.cs`) for TeachingTip targets:
   - Main window `ZeeSDR.Main`.
   - Toolbar: `StartButton`, `SourcePicker`, `FrequencyBox` (hint popup `FrequencyHint`), `ModePicker`, `PresetSlot`,
-    `TierToggle`, `PaletteButton`, `SidePanelToggle`.
+    `TierToggle`, `PaletteButton`, `SidePanelToggle`, and in a narrow window `ToolbarOverflow` (the "More" button) with
+    `OverflowSimple`, `OverflowAdvanced` and `OverflowSearch`. A TeachingTip on `TierToggle` or `PaletteButton` must
+    target the "More" button when those are collapsed.
   - Side panel and rows: `SidePanel`, `WaterfallView`, and each row as `Setting:<owner>/<key>` (for example the gain
     row is `Setting:source.RTL-SDR/gain`), with its `SettingControl`, `SettingPin` and `SettingError`.
   - Status bar: `StatusBar`, `StatusSignal`, `StatusMessage`, `NotificationArea`, `ZeeSDR.Stats`.
@@ -214,7 +227,11 @@ Where the hooks live:
     `ImportFolderBox`, `ImportPreviewButton`, `ImportApplyButton`, `ImportCloseButton`, `ImportLink`.
   - Also `AdvancedRevealBar`, `BookmarkList` and `BookmarkAdd`.
 - **Owner list for help texts:** [HW] item 2 below.
-- **Title-bar drag region** (Task 15 M2) and the 1d presets belong together in the toolbar layout.
+- **Toolbar width:** the preset picker must join `MainWindow.FitToolbar`'s steps (and `ToolbarParts`), with its own
+  8 DIP right margin, and the self-test step `toolbar-narrow` must still pass at 800 DIP. Task 15 M2 (a title-bar click
+  doesn't close the palette) belongs to the same layout work.
+- **Test timeouts:** the plan's "Shell tests at most 10 000 ms" was superseded by the Task 13 ruling (`Bounded.Io`
+  25 s, test timeouts of at least 45 s for real I/O). Write that into the 1d plan's global constraints.
 
 ## Notes for 1e
 - **Output layout** (`app\src\ZeeSDR.App\bin\x64\Release\net10.0-windows10.0.26100.0\win-x64\`):
@@ -250,8 +267,7 @@ station.
 5. **Audio output:** the sound plays (this checks the MTA worker / RtAudio COM ruling). Switch the audio output in the
    Audio section, and pick "none" and back.
 6. **Advanced:** switch to Advanced and change FFT size to 262144 and back to 65536 while streaming. There must be no
-   freeze or crash. (Until open issue 1 is fixed, Advanced also drops the waterfall to 1 row per second; set "Spectrum
-   update rate" back to 20.)
+   freeze or crash, and the waterfall keeps its speed.
 7. **Pin:** pin an advanced setting (for example Stereo), go back to Simple, restart the app, and check it is still
    there.
 8. **Palette:** press Ctrl+K and try `gain`, `airband`, `98.5` and `wfm`. Each top result should do what you expect.
@@ -285,6 +301,24 @@ Added from the build ledger:
     subtitle" (Task 15).
 22. **Section drag:** drag a side-panel section header to a new place; the order survives a restart. Also try the
     header menu's "Move up"/"Move down" (Task 14).
+
+Added by the final review:
+
+23. **Narrow window:** drag the window to its narrowest (800 DIP), and if you have a laptop at 125 %, try it there
+    too. No toolbar control may sit under the minimise/maximise/close buttons, the window must still drag by the empty
+    title-bar strip, and Simple/Advanced and Search must work from the "⋯" (More) menu. Widen it again: the toolbar
+    comes back in full.
+24. **Battery:** on a laptop, turn on bloom in the Display settings (Advanced), then unplug the charger. Bloom turns
+    off while on battery and comes back on mains power (P22).
+25. **Audio device unplugged:** while playing through headphones or a USB audio device, unplug it. A "Can't play sound
+    on this output" notification appears, and nothing says the radio was disconnected (the RTL-SDR keeps running).
+26. **No crash on close:** after several of the items above, close ZeeSDR. No "ZeeSDR stopped working" dialog may
+    appear, and Event Viewer → Windows Logs → Application must have no ZeeSDR error with code 0xc000027b.
+27. **Slow source switch:** while the RTL-SDR is busy (just plugged in, or streaming), switch the source to RTL-SDR or
+    from File to RTL-SDR. The window stays responsive, the status bar says "Switching to RTL-SDR…", and clicks on
+    Start meanwhile are not lost or doubled.
+28. **Two monitors (only if you have them):** with monitors at different scales, move the window to the second one,
+    close, and reopen. It comes back on that monitor at the same size, fully visible (Task 12 M1).
 
 ## Planner's calls P1–P27 (decisions in the plan; cost if wrong in brackets)
 - **P1 Packaging:** unpackaged + self-contained Windows App SDK through the component package; no bootstrapper. Task 1
@@ -402,6 +436,13 @@ From the build ledger (local, not committed):
 - Task 15 (accepted deviation): the Bookmarks section lists every bookmark list (`BookmarksViewModel.All`), including
   hidden ones.
 - Exit-crash fix `41a3711c` (see "Notes for later phases").
+- Task 16 init-send fix (`30da6f05`): no separate review seat; the final whole-branch review read it in full instead.
+  Cost: one more fix wave if wrong.
+- Final fix wave: the narrow-window toolbar uses measured compact steps and a "More" menu rather than a fixed
+  breakpoint, so it holds at any DPI and source name. Cost: the preset picker must join the steps (Notes for 1d).
+- Final fix wave: when an SDR++ import can't read the current radio mode, it skips the per-demodulator settings
+  rather than risk leaving the radio in one of them. Cost: those settings are not imported in that rare case (the
+  report lists each).
 - Locked-save CI fix `9fce702a`: test-only (the product fails fast, about 370 ms); accepted without a review seat,
   mutation-checked.
 - GPG agent cache raised to 8 h (owner-approved).
@@ -443,7 +484,7 @@ Items marked "final wave" go to the whole-branch review after Task 16.
   the sort, so it picks an arbitrary 512 files.
 - **Import (Task 11):** "skipped a link" is also said for vanished or locked files.
 - **Window (Task 12):**
-  - Mixed-DPI placement (M1).
+  - Mixed-DPI placement (M1): now [HW] item 28.
   - A redirect landing just after "exited" can be lost (a window of milliseconds).
   - No crash log if the `MainWindow` constructor throws (no Window yet).
   - A queued Stop compares state, not generation, so it could stop a restarted radio.
@@ -458,13 +499,72 @@ Items marked "final wave" go to the whole-branch review after Task 16.
 - **Palette overlay and bookmarks (Task 15):**
   - Removals share one notification id, so only the latest is undoable.
   - A formatting slip in `UiBookmarksTests`.
-  - M2 title-bar drag region (1d).
-- **Exit-crash fix (final wave):** the guard is convention-only (async-void and `SynchronizationContext` continuations
-  are unguarded); the self-test trigger covers only `FrequencyBox`; the test doesn't assert the pending-edits log line.
-- **Task 16:** open issues 2 and 3 above.
+  - M2: a click on the title-bar row doesn't close the palette (1d, with the toolbar layout).
+- **Exit-crash fix:** the guard is convention-only (async-void and `SynchronizationContext` continuations are
+  unguarded), and the self-test trigger covers only `FrequencyBox`. Seat 2 found no live 0xC000027B path (M7); a
+  `UiLifetime.Guard(Action)` helper plus a repo rule is the suggested hardening. [HW] item 26 watches for it. (The test
+  now asserts the pending-edits log line.)
+- **Task 16:** open issue 3 above (renderer-drawn nits, 1d).
+- **Left by the final fix wave** (each judged OK to defer; the reason is in brackets):
+  - Seat 1 m4: no test renders the RTL-SDR rows (the self-test and UI tests use the File source). [The mapping is
+    covered by `MapsTheRealSchema`; rendering them needs the source selected in a test, and [HW] items 2–3 check them.]
+  - Seat 1 m5: no app-level restart test for section expansion, bookmarks or a tier changed in the UI. [The store
+    round-trip tests cover each; another 180 s App test per item is the cost.]
+  - Seat 1 m7: `FakeEngine.TuneVfoAsync` takes an offset (see "Notes for later phases"). [Aligning it changes what many
+    view-model tests expect; do it when 1d adds tuning view-models.]
+  - Seat 2 M9: a second launch that arrives during shutdown restarts with the first launch's arguments. [Carrying
+    them needs the redirected `AppActivationArguments` command line parsed and checked on real launches; the window is
+    the 1–2 s of a shutdown, and the user can launch again.]
+  - Seat 2 M10: an engine shutdown that fails with a status other than Timeout exits normally. [Whether any
+    `zse_shutdown` failure leaves engine threads alive is an engine (1a) question; terminating on every failure would
+    also change the startup-failure exit path. Revisit with the 1a owner before 1e.]
+  - Seat 2 M11, part: repeated log lines are not rate-limited. [The 16 MiB daily cap bounds the disk and stops file
+    I/O once reached.]
+  - Seat 1 m8: the untracked `RESUME-HERE.md` in the worktree root is the controller's restart note; the controller
+    deletes it at merge.
+  - Seat 1 m9: CI on the head commit must be green before the PR is marked ready (the controller checks it).
+  - Seat 2 declined items for the product owner: the test-only flags (`--test-*-delay`, `--simulate-engine-failure`,
+    `--screenshot`) ship in Release builds (they affect only the local user's own process).
 
 ## Task list
-Tasks 1–16 are complete. The final whole-branch review and the fix wave come after Task 16.
+Tasks 1–16 are complete, and so are the final whole-branch review and its fix wave (see below).
 
 ## Final review
-To be written after the whole-branch review and its fix wave.
+Two read-only seats reviewed the whole branch (`8001ec44..053b0a0e`). Both said **Ready after fixes**, with no Critical
+finding. One fix wave followed (`91056e64..95b1ea6b`, then this docs commit).
+
+**Seat 1 (alignment and completeness): 3 Important, 9 Minor.** It confirmed the composition root, every Task 9–15
+wiring note, all 168 planned test names, a `[Timeout]` on every test, the untouched engine and renderer, the product
+rules and every 1d hook. Its Important findings, all fixed:
+- **I1:** the toolbar needed about 1200 DIP and slid under the caption buttons in a narrower window (a 1366×768 laptop
+  at 125 % opened clipped). Fixed with measured compact steps and a "More" menu (`7c93c18f`); self-test step
+  `toolbar-narrow` at 800 DIP; [HW] item 23.
+- **I2:** display keys missing from `shell.json` loaded as zero or false and left a spurious `.corrupt` copy. Fixed
+  (`91056e64`), Shell tests `PartialDisplayKeeps…`.
+- **I3:** this handoff had a stale [HW] item 6, a false "Saving…" claim, a mislabelled drag-region line and missing
+  [HW] checks. Fixed in this document; [HW] items 23–28 added.
+
+Its minors: m1 (no source-switch progress) fixed with a status message (`e54de589`, `SlowSourceSwitchShowsProgress`);
+m2 (nine Native tests without cooperative timeouts) fixed (`95b1ea6b`); m3 (the 10 000 ms Shell timeout rule) and m6
+(the Task 16 ruling) recorded above; m4, m5, m7, m8 and m9 deferred (see "Left by the final fix wave").
+
+**Seat 2 (bugs, concurrency, robustness, security): 2 Important, 13 Minor.** It found no use-after-free in the
+renderer host, correct worker cancellation and FIFO shutdown ordering, interop matching both headers, and bounded,
+contained handling of untrusted input. Its Important findings, both fixed:
+- **I1:** save failures never reached the user; a full or locked config folder lost a whole session silently. Fixed
+  (`b4c6dbfc`): `settings-save-failed`/`bookmarks-save-failed` notifications, marshalled to the UI thread, once per
+  failure streak; Shell test `SaveFailuresReachTheUserOncePerEpisode`.
+- **I2:** an SDR++ import without a usable `selectedDemodId` left the radio in RAW or LSB. Fixed (`b8c28d6c`): the
+  import ends in SDR++'s mode or the user's own; Shell tests `MissingSelectedDemodRestoresTheUsersMode`,
+  `RefusedSelectedModeRestoresTheUsersMode`, `UnreadableModeSkipsDemodulatorSettings`.
+
+Its minors fixed in the wave: M1 Hz number box read-back (`6cf4140a`), M2 colour picker (`6cf4140a`), M3 close during
+an import (`6cf4140a`), M4 import preview timeout (`e54de589`, `PreviewThatNeverAnswersGivesUp`), M5 unique temp names
+(`97543b9b`, `ConcurrentWritersDoNotShareATempFile`), M6 a bookmarks file without `lists` (`97543b9b`,
+`FileWithoutListsIsBackedUpBeforeTheFirstSave`), M8 the exit-crash test assertion (`95b1ea6b`), M11 the daily log cap
+(`97543b9b`, `DailyFileStopsAtItsLimit`) and M12 the ordering comment (`97543b9b`). M1–M3 have no automated test: no
+setting uses a colour today, and the other two need focus changes or a close during a live import, which the self-test
+can't drive reliably. M7, M9, M10 and the M11 rate limit are deferred (see "Left by the final fix wave"); M13 was a
+confirmation that the earlier deferred minors stay minor.
+
+Seat 1 judged every earlier deferred minor OK to defer except Task 16 open issue 2 (fixed above).
