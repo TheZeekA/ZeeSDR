@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  A frequency text box (the toolbar's and a Frequency setting's). While typing it previews what the text means
+  ("→ 7.074 GHz"); Enter commits, Escape reverts; Up/Down and the mouse wheel step. In the toolbar the preview and
+  messages float below the box (a popup over the panel); in a setting row they sit inline below it.
+-->
+<UserControl x:Class="ZeeSDR.App.Controls.FrequencyBox"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             IsTabStop="False">
+    <Grid x:Name="RootGrid" RowSpacing="2">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBox x:Name="Box" FontFamily="{StaticResource ZsMonoFont}" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" />
+
+        <!-- A setting row: the preview or message below the box. -->
+        <TextBlock x:Name="InlineHint" Grid.Row="1" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
+                   AutomationProperties.LiveSetting="Polite" />
+
+        <!-- The toolbar: the same, floating below the box. -->
+        <Popup x:Name="HintPopup" Grid.Row="0" ShouldConstrainToRootBounds="True" IsLightDismissEnabled="False">
+            <Border x:Name="HintBorder" Padding="10,6" CornerRadius="4" BorderThickness="1"
+                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}">
+                <TextBlock x:Name="PopupHint" FontSize="12" TextWrapping="Wrap" MaxWidth="320"
+                           AutomationProperties.AutomationId="FrequencyHint"
+                           AutomationProperties.LiveSetting="Polite" />
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

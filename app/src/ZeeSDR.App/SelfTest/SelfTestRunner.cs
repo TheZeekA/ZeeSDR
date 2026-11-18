@@ -2,7 +2,10 @@
 using System.Text;
 using Microsoft.UI.Windowing;
 using Windows.Graphics;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using ZeeSDR.App.Composition;
+using ZeeSDR.App.Controls;
 using ZeeSDR.App.Views;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
@@ -75,6 +78,8 @@ public sealed class SelfTestRunner
             await Step("waterfall-resize", TimeSpan.FromSeconds(12), ResizeAsync).ConfigureAwait(true);
             await Step("waterfall-minimise", TimeSpan.FromSeconds(10), MinimiseAsync).ConfigureAwait(true);
             await Step("waterfall-snapshot", TimeSpan.FromSeconds(10), SnapshotAsync).ConfigureAwait(true);
+            await Step("settings-render", TimeSpan.FromSeconds(12), SettingsRenderAsync).ConfigureAwait(true);
+            await Step("settings-controls", TimeSpan.FromSeconds(8), SettingsControlsAsync).ConfigureAwait(true);
         }
         else
         {
@@ -312,6 +317,146 @@ public sealed class SelfTestRunner
     }
 
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+    private IEnumerable<SettingViewModel> AllSettings() => c.Panel.Sections.SelectMany(s => s.Groups).SelectMany(g => g.Settings);
+
+    private IEnumerable<SettingViewModel> ShownSettings() =>
+        c.Panel.Sections.Where(s => s.IsShown).SelectMany(s => s.Groups).Where(g => g.IsShown).SelectMany(g => g.Settings).Where(v => v.IsShown);
+
+    /// <summary>
+    /// In Advanced with every section open, each shown setting has a realised row showing its kind's template (the
+    /// template root's tag, and the selector counted that kind), and no setting of the real schema lacks a control.
+    /// </summary>
+    private async Task<string?> SettingsRenderAsync()
+    {
+        if (c.Window is not MainWindow { SidePanelView: { } view })
+        {
+            return "the window has no side panel";
+        }
+
+        string[] unsupported = [.. AllSettings().Where(v => v.Kind == ControlKind.Unsupported).Select(v => v.Id.ToString())];
+        if (unsupported.Length > 0)
+        {
+            return $"{unsupported.Length} setting(s) have no control: {string.Join(", ", unsupported)}";
+        }
+
+        await Main.SetTierAsync(Tier.Advanced).ConfigureAwait(true);
+        foreach (SectionViewModel s in c.Panel.Sections.Where(s => s.IsShown))
+        {
+            s.IsExpanded = true;
+        }
+
+        string? problem = "not checked";
+        return await WaitFor(() => (problem = CheckRows(view)) is null, TimeSpan.FromSeconds(10)).ConfigureAwait(true) ? null : problem;
+    }
+
+    private string? CheckRows(SidePanel view)
+    {
+        if (Main.Tier != Tier.Advanced)
+        {
+            return $"the tier is {Main.Tier}";
+        }
+
+        var rows = new Dictionary<SettingViewModel, SettingRow>();
+        foreach (SettingRow r in view.RealisedRows())
+        {
+            rows.TryAdd(r.Setting!, r);
+        }
+
+        int checkedRows = 0;
+        foreach (SettingViewModel v in ShownSettings())
+        {
+            if (!rows.TryGetValue(v, out SettingRow? row))
+            {
+                return $"{v.Id} ({v.Kind}) has no realised row ({rows.Count} rows realised)";
+            }
+
+            if (row.Visibility != Visibility.Visible || row.TemplateKind != v.Kind || row.RealisedKind != v.Kind.ToString())
+            {
+                return $"{v.Id}: a {v.Kind} row shows {row.RealisedKind ?? "no template"} (visible: {row.Visibility == Visibility.Visible})";
+            }
+
+            if (SettingTemplateSelector.LastSelections.GetValueOrDefault(v.Kind) == 0)
+            {
+                return $"{v.Id}: the selector never chose the {v.Kind} template";
+            }
+
+            checkedRows++;
+        }
+
+        return checkedRows > 0 ? null : "no setting is shown";
+    }
+
+    /// <summary>
+    /// The real controls follow the view-model: a row re-templates when its kind changes (a list becomes segments and
+    /// back), and a value the view-model changes back within the same change (int rounding) is what the box shows.
+    /// </summary>
+    private async Task<string?> SettingsControlsAsync()
+    {
+        if (c.Window is not MainWindow { SidePanelView: { } view })
+        {
+            return "the window has no side panel";
+        }
+
+        // 1. Kind change: an enum's options change between many (a list) and a few short ones (segments).
+        SettingViewModel? list = c.Panel.Find(new SettingId(AppDisplaySchema.Owner, "palette")) is { Kind: ControlKind.Choice or ControlKind.Segmented } p
+            ? p
+            : ShownSettings().FirstOrDefault(v => v.Kind is ControlKind.Choice or ControlKind.Segmented);
+        if (list is null)
+        {
+            return "no list setting is shown";
+        }
+
+        SettingDescriptor original = list.Descriptor;
+        ControlKind before = list.Kind;
+        SettingOption[] options = before == ControlKind.Choice
+            ? [new("a", "A", ""), new("b", "B", "")]
+            : [.. Enumerable.Range(1, 6).Select(i => new SettingOption("o" + i, "Option " + i, ""))];
+        try
+        {
+            list.UpdateDescriptor(original with { Options = options });
+            string want = list.Kind.ToString();
+            if (list.Kind == before)
+            {
+                return $"{list.Id}: the new options did not change its kind ({before})";
+            }
+
+            if (!await WaitFor(() => view.RowOf(list)?.RealisedKind == want, TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+            {
+                return $"{list.Id}: changed to {want}, but its row shows {view.RowOf(list)?.RealisedKind ?? "nothing"}";
+            }
+        }
+        finally
+        {
+            list.UpdateDescriptor(original);
+        }
+
+        if (!await WaitFor(() => view.RowOf(list)?.RealisedKind == before.ToString(), TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+        {
+            return $"{list.Id}: back to {before}, but its row shows {view.RowOf(list)?.RealisedKind ?? "nothing"}";
+        }
+
+        // 2. Same-tick snap-back: a whole-number setting given a fraction rounds it at once; the box must show that.
+        SettingViewModel? snap = c.Panel.Find(new SettingId("Radio", "snapInterval"));
+        if (snap is not { Kind: ControlKind.Number } || snap.Descriptor.Type != SettingType.Int)
+        {
+            return "Radio/snapInterval is not a whole-number box";
+        }
+
+        if (view.RowOf(snap) is not { } row || SettingRow.FindControl<NumberBox>(row) is not { } box)
+        {
+            return "Radio/snapInterval has no number box";
+        }
+
+        double start = snap.NumberValue;
+        double typed = start + 0.6;
+        double expect = Math.Round(typed, MidpointRounding.AwayFromZero);
+        box.Value = typed; // as if typed and committed
+        bool shown = await WaitFor(() => box.Value == expect && snap.NumberValue == expect, TimeSpan.FromSeconds(2)).ConfigureAwait(true);
+        string seen = $"the box shows {box.Value} and the setting {snap.NumberValue} after {typed}";
+        box.Value = start;
+        return shown ? null : seen + $" (expected {expect})";
+    }
 
     private async Task<string?> ErrorPageAsync() =>
         await WaitFor(() => c.Window.Content is StartupErrorPage, TimeSpan.FromSeconds(8)).ConfigureAwait(true)

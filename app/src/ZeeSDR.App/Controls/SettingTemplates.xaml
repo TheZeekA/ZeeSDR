@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  One control template per ControlKind (the SettingsRenderer). Each template's root carries its kind in Tag (the
+  self-test checks it), and its control is AutomationId "SettingControl", named by the setting's label with its short
+  help as HelpText. Values flow from the view-model through one-way bindings; the user's changes go back through the
+  handlers in SettingTemplates.xaml.cs, and SettingRow re-syncs the control after every change (a setter that snaps its
+  own value back in the same tick, such as int rounding, is shown too).
+-->
+<ResourceDictionary x:Class="ZeeSDR.App.Controls.SettingTemplates"
+                    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:controls="using:ZeeSDR.App.Controls"
+                    xmlns:vm="using:ZeeSDR.Shell.ViewModels">
+
+    <DataTemplate x:Key="ToggleTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Toggle">
+            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" Margin="0,0,-12,0"
+                          IsOn="{x:Bind BoolValue, Mode=OneWay}"
+                          Toggled="OnToggled"
+                          AutomationProperties.AutomationId="SettingControl"
+                          AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                          AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="NumberTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Number">
+            <NumberBox MinWidth="128"
+                       SpinButtonPlacementMode="Compact"
+                       ValidationMode="Disabled"
+                       SmallChange="{x:Bind Step, Mode=OneWay}"
+                       PlaceholderText="{x:Bind controls:SettingTemplates.RangeText(Minimum, Maximum), Mode=OneWay}"
+                       Value="{x:Bind NumberValue, Mode=OneWay}"
+                       ValueChanged="OnNumberChanged"
+                       AutomationProperties.AutomationId="SettingControl"
+                       AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                       AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="SliderTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Slider" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" MinWidth="64" />
+            </Grid.ColumnDefinitions>
+            <Slider Minimum="{x:Bind Minimum, Mode=OneWay}"
+                    Maximum="{x:Bind Maximum, Mode=OneWay}"
+                    StepFrequency="{x:Bind Step, Mode=OneWay}"
+                    SmallChange="{x:Bind Step, Mode=OneWay}"
+                    Value="{x:Bind NumberValue, Mode=OneWay}"
+                    ValueChanged="OnSliderChanged"
+                    IsThumbToolTipEnabled="False"
+                    AutomationProperties.AutomationId="SettingControl"
+                    AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                    AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
+            <TextBlock Grid.Column="1" VerticalAlignment="Center" TextAlignment="Right"
+                       FontFamily="{StaticResource ZsMonoFont}"
+                       Text="{x:Bind ValueText, Mode=OneWay}"
+                       AutomationProperties.AccessibilityView="Raw" />
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="PercentTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Percent" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" MinWidth="64" />
+            </Grid.ColumnDefinitions>
+            <Slider Minimum="0" Maximum="100" StepFrequency="1" SmallChange="1"
+                    Value="{x:Bind NumberValue, Mode=OneWay}"
+                    ValueChanged="OnSliderChanged"
+                    IsThumbToolTipEnabled="False"
+                    AutomationProperties.AutomationId="SettingControl"
+                    AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                    AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
+            <TextBlock Grid.Column="1" VerticalAlignment="Center" TextAlignment="Right"
+                       FontFamily="{StaticResource ZsMonoFont}"
+                       Text="{x:Bind ValueText, Mode=OneWay}"
+                       AutomationProperties.AccessibilityView="Raw" />
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="ChoiceTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Choice">
+            <ComboBox HorizontalAlignment="Stretch"
+                      ItemsSource="{x:Bind Options, Mode=OneWay}"
+                      SelectedItem="{x:Bind SelectedOption, Mode=OneWay}"
+                      DisplayMemberPath="Label"
+                      SelectionChanged="OnChoiceChanged"
+                      Visibility="{x:Bind controls:SettingTemplates.WhenEmpty(EmptyStateText, x:False), Mode=OneWay}"
+                      AutomationProperties.AutomationId="SettingControl"
+                      AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                      AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
+            <TextBlock TextWrapping="Wrap"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Text="{x:Bind EmptyStateText, Mode=OneWay}"
+                       Visibility="{x:Bind controls:SettingTemplates.WhenEmpty(EmptyStateText, x:True), Mode=OneWay}" />
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="SegmentedTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Segmented">
+            <RadioButtons ItemsSource="{x:Bind Options, Mode=OneWay}"
+                          MaxColumns="{x:Bind controls:SettingTemplates.Columns(Options), Mode=OneWay}"
+                          SelectedItem="{x:Bind SelectedOption, Mode=OneWay}"
+                          SelectionChanged="OnSegmentChanged"
+                          AutomationProperties.AutomationId="SettingControl"
+                          AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                          AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}">
+                <RadioButtons.Resources>
+                    <!-- Segments as wide as their labels (the default 120 px minimum crowds out the row's label). -->
+                    <Style TargetType="RadioButton" BasedOn="{StaticResource DefaultRadioButtonStyle}">
+                        <Setter Property="MinWidth" Value="0" />
+                        <Setter Property="Margin" Value="0,0,12,0" />
+                    </Style>
+                </RadioButtons.Resources>
+                <RadioButtons.ItemTemplate>
+                    <DataTemplate x:DataType="vm:OptionViewModel">
+                        <TextBlock Text="{x:Bind Label}" />
+                    </DataTemplate>
+                </RadioButtons.ItemTemplate>
+            </RadioButtons>
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="FrequencyTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Frequency">
+            <controls:FrequencyBox Value="{x:Bind FrequencyHz, Mode=OneWay}"
+                                   Minimum="{x:Bind Minimum, Mode=OneWay}"
+                                   Maximum="{x:Bind Maximum, Mode=OneWay}"
+                                   Step="{x:Bind controls:SettingTemplates.FrequencyStep(Descriptor), Mode=OneWay}"
+                                   Committed="OnFrequencyCommitted"
+                                   BoxAutomationId="SettingControl"
+                                   BoxName="{x:Bind Label, Mode=OneWay}"
+                                   BoxHelpText="{x:Bind Help.Short, Mode=OneWay}" />
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="TextTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Text">
+            <TextBox Text="{x:Bind TextValue, Mode=OneTime}"
+                     IsSpellCheckEnabled="False"
+                     KeyDown="OnTextKeyDown"
+                     LostFocus="OnTextLostFocus"
+                     AutomationProperties.AutomationId="SettingControl"
+                     AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                     AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="FileTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="File" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <!-- The path, middle-trimmed while not editing. It also takes a typed path (the picker can't open when elevated). -->
+            <TextBox Text="{x:Bind controls:SettingTemplates.TrimMiddle(TextValue), Mode=OneTime}"
+                     IsSpellCheckEnabled="False"
+                     PlaceholderText="Type a path or choose Browse…"
+                     ToolTipService.ToolTip="{x:Bind controls:SettingTemplates.NullIfEmpty(TextValue), Mode=OneWay}"
+                     GotFocus="OnFileGotFocus"
+                     KeyDown="OnTextKeyDown"
+                     LostFocus="OnTextLostFocus"
+                     AutomationProperties.AutomationId="SettingControl"
+                     AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                     AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
+            <Button Grid.Column="1" Content="Browse…"
+                    Command="{x:Bind BrowseCommand}"
+                    AutomationProperties.Name="{x:Bind controls:SettingTemplates.BrowseName(Label), Mode=OneWay}" />
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="ActionTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Action">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <ProgressRing Width="16" Height="16"
+                              IsActive="{x:Bind IsBusy, Mode=OneWay}"
+                              Visibility="{x:Bind IsBusy, Mode=OneWay}" />
+                <Button Content="{x:Bind Label, Mode=OneWay}"
+                        Command="{x:Bind InvokeCommand}"
+                        AutomationProperties.AutomationId="SettingControl"
+                        AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                        AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
+            </StackPanel>
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="ColorTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Color">
+            <Button Padding="8,4"
+                    AutomationProperties.AutomationId="SettingControl"
+                    AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                    AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Border Width="16" Height="16" CornerRadius="3" BorderThickness="1"
+                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                            Background="{x:Bind controls:SettingTemplates.Swatch(TextValue), Mode=OneWay}" />
+                    <TextBlock FontFamily="{StaticResource ZsMonoFont}" Text="{x:Bind TextValue, Mode=OneWay}" />
+                </StackPanel>
+                <Button.Flyout>
+                    <Flyout Opening="OnColorOpening" Closed="OnColorClosed">
+                        <ColorPicker IsMoreButtonVisible="False" IsColorChannelTextInputVisible="True" IsHexInputVisible="True" />
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="ReadoutTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Readout">
+            <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center"
+                       FontFamily="{StaticResource ZsMonoFont}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Text="{x:Bind ValueText, Mode=OneWay}"
+                       AutomationProperties.AutomationId="SettingControl"
+                       AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
+        </Grid>
+    </DataTemplate>
+
+    <!-- A setting type this build does not know: the row shows its label only. -->
+    <DataTemplate x:Key="UnsupportedTemplate">
+        <Grid Tag="Unsupported" />
+    </DataTemplate>
+
+    <controls:SettingTemplateSelector x:Key="SettingTemplateSelector"
+                                      Toggle="{StaticResource ToggleTemplate}"
+                                      Number="{StaticResource NumberTemplate}"
+                                      Slider="{StaticResource SliderTemplate}"
+                                      Percent="{StaticResource PercentTemplate}"
+                                      Choice="{StaticResource ChoiceTemplate}"
+                                      Segmented="{StaticResource SegmentedTemplate}"
+                                      Frequency="{StaticResource FrequencyTemplate}"
+                                      Text="{StaticResource TextTemplate}"
+                                      File="{StaticResource FileTemplate}"
+                                      Action="{StaticResource ActionTemplate}"
+                                      Color="{StaticResource ColorTemplate}"
+                                      Readout="{StaticResource ReadoutTemplate}"
+                                      Unsupported="{StaticResource UnsupportedTemplate}" />
+</ResourceDictionary>

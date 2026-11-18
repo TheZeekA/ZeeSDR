@@ -19,9 +19,17 @@ public static class AutomationIds
     public const string PaletteButton = "PaletteButton";
     public const string SidePanelToggle = "SidePanelToggle";
 
+    /// <summary>The frequency box's live preview (<c>→ 7.074 GHz</c>) or its message (<c>Type a frequency like …</c>).</summary>
+    public const string FrequencyHint = "FrequencyHint";
+
     // Body and status bar.
     public const string SidePanel = "SidePanel";
     public const string WaterfallView = "WaterfallView";
+
+    // Inside a setting row (each row is <see cref="Setting"/>): its control, its pin button and its error text.
+    public const string SettingControl = "SettingControl";
+    public const string SettingPin = "SettingPin";
+    public const string SettingError = "SettingError";
 
     /// <summary>A hidden 1×1 text in the waterfall whose name is <c>frames=&lt;n&gt; ingested=&lt;n&gt;</c> (renderer stats, refreshed every second; for the UI tests).</summary>
     public const string Stats = "ZeeSDR.Stats";

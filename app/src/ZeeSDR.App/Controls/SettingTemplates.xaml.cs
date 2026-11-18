@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Globalization;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.System;
+using Windows.UI;
+using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.ViewModels;
+
+namespace ZeeSDR.App.Controls;
+
+/// <summary>
+/// The setting control templates (merged into the application's resources) and their helpers: the x:Bind functions and
+/// the handlers that send the user's changes to the <see cref="SettingViewModel"/>. UI thread only.
+/// </summary>
+public sealed partial class SettingTemplates : ResourceDictionary
+{
+    /// <summary>The longest path a File row shows in full while not editing.</summary>
+    public const int PathDisplayLength = 44;
+
+    /// <summary>A Frequency row's Up/Down step when its descriptor has none (1 kHz).</summary>
+    public const double DefaultFrequencyStep = 1000;
+
+    public SettingTemplates()
+    {
+        InitializeComponent();
+    }
+
+    /// <summary>A Number box's placeholder: its range (<c>1–1000000000</c>), or nothing without one.</summary>
+    public static string RangeText(double min, double max) =>
+        double.IsFinite(min) && double.IsFinite(max) && min < max
+            ? min.ToString("0.#########", CultureInfo.InvariantCulture) + "–" + max.ToString("0.#########", CultureInfo.InvariantCulture)
+            : "";
+
+    /// <summary>Visible when <paramref name="text"/> is empty (or, with <paramref name="whenText"/>, when it is not).</summary>
+    public static Visibility WhenEmpty(string? text, bool whenText) =>
+        string.IsNullOrEmpty(text) != whenText ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>One column per segment.</summary>
+    public static int Columns(IReadOnlyList<OptionViewModel>? options) => Math.Max(1, options?.Count ?? 1);
+
+    /// <summary>A Frequency row's Up/Down step: the descriptor's step, else 1 kHz.</summary>
+    public static double FrequencyStep(SettingDescriptor? d) => d is { Step: > 0 } ? d.Step : DefaultFrequencyStep;
+
+    public static string BrowseName(string? label) => "Browse for " + (label ?? "a file");
+
+    public static object? NullIfEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;
+
+    /// <summary>A long path with its middle replaced by "…", keeping the drive and the file name.</summary>
+    public static string TrimMiddle(string? path)
+    {
+        path ??= "";
+        if (path.Length <= PathDisplayLength)
+        {
+            return path;
+        }
+
+        int tail = (PathDisplayLength * 2) / 3;
+        int head = PathDisplayLength - tail - 1;
+        return path[..head] + "…" + path[^tail..];
+    }
+
+    /// <summary>A colour swatch for <c>#RRGGBB</c> or <c>#RRGGBBAA</c> (transparent when unreadable).</summary>
+    public static Brush Swatch(string? hex) => new SolidColorBrush(ParseColor(hex) ?? Colors.Transparent);
+
+    /// <summary>Reads <c>#RRGGBB</c> or <c>#RRGGBBAA</c>; null otherwise.</summary>
+    public static Color? ParseColor(string? hex)
+    {
+        if (hex is null || hex.Length is not (7 or 9) || hex[0] != '#'
+            || !uint.TryParse(hex.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint v))
+        {
+            return null;
+        }
+
+        return hex.Length == 7
+            ? Color.FromArgb(0xFF, (byte)(v >> 16), (byte)(v >> 8), (byte)v)
+            : Color.FromArgb((byte)v, (byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8));
+    }
+
+    /// <summary>Writes <c>#RRGGBB</c>, or <c>#RRGGBBAA</c> with <paramref name="alpha"/>.</summary>
+    public static string FormatColor(Color c, bool alpha) =>
+        alpha
+            ? string.Create(CultureInfo.InvariantCulture, $"#{c.R:X2}{c.G:X2}{c.B:X2}{c.A:X2}")
+            : string.Create(CultureInfo.InvariantCulture, $"#{c.R:X2}{c.G:X2}{c.B:X2}");
+
+    private static SettingViewModel? Vm(object sender) => (sender as FrameworkElement)?.DataContext as SettingViewModel;
+
+    /// <summary>Sends a change and has the row show the view-model's value afterwards (it may have snapped back).</summary>
+    private static void Push(object sender, Action<SettingViewModel> change)
+    {
+        if (SettingRow.Syncing || Vm(sender) is not { } vm)
+        {
+            return;
+        }
+
+        change(vm);
+        SettingRow.Of(sender as DependencyObject)?.ScheduleResync(force: false);
+    }
+
+    // XAML hooks these handlers up on this dictionary instance, so they stay instance methods.
+#pragma warning disable CA1822
+    private void OnToggled(object sender, RoutedEventArgs e) =>
+        Push(sender, vm =>
+        {
+            bool on = ((ToggleSwitch)sender).IsOn;
+            if (vm.BoolValue != on)
+            {
+                vm.BoolValue = on;
+            }
+        });
+
+    private void OnNumberChanged(NumberBox sender, NumberBoxValueChangedEventArgs args) =>
+        Push(sender, vm =>
+        {
+            double v = sender.Value;
+            if (!vm.NumberValue.Equals(v))
+            {
+                vm.NumberValue = v; // NaN (a cleared box) makes the view-model show the owner's value again
+            }
+        });
+
+    private void OnSliderChanged(object sender, RangeBaseValueChangedEventArgs e) =>
+        Push(sender, vm =>
+        {
+            var slider = (Slider)sender;
+
+            // An unfocused slider moved by itself: it clamped a value outside its range (or one set before its range
+            // was), which is not the user's change.
+            if (slider.FocusState == FocusState.Unfocused && (vm.NumberValue < slider.Minimum || vm.NumberValue > slider.Maximum))
+            {
+                return;
+            }
+
+            if (!vm.NumberValue.Equals(e.NewValue))
+            {
+                vm.NumberValue = e.NewValue;
+            }
+        });
+
+    private void OnChoiceChanged(object sender, SelectionChangedEventArgs e) =>
+        Push(sender, vm =>
+        {
+            if (((ComboBox)sender).SelectedItem is OptionViewModel o && !ReferenceEquals(o, vm.SelectedOption))
+            {
+                vm.SelectedOption = o;
+            }
+        });
+
+    private void OnSegmentChanged(object sender, SelectionChangedEventArgs e) =>
+        Push(sender, vm =>
+        {
+            int i = ((RadioButtons)sender).SelectedIndex;
+            if (i >= 0 && i < vm.Options.Count && !ReferenceEquals(vm.Options[i], vm.SelectedOption))
+            {
+                vm.SelectedOption = vm.Options[i];
+            }
+        });
+
+    private void OnFrequencyCommitted(FrequencyBox sender, double hz) =>
+        Push(sender, vm => vm.FrequencyHz = hz);
+
+    private void OnTextKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        var box = (TextBox)sender;
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            CommitText(box);
+        }
+        else if (e.Key == VirtualKey.Escape && Vm(sender) is { } vm)
+        {
+            e.Handled = true;
+            box.Text = vm.TextValue;
+            box.SelectAll();
+        }
+    }
+
+    private void OnTextLostFocus(object sender, RoutedEventArgs e) => CommitText((TextBox)sender);
+
+    /// <summary>A File row shows the whole path while it is being edited.</summary>
+    private void OnFileGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (Vm(sender) is { } vm && sender is TextBox box && box.Text != vm.TextValue)
+        {
+            box.Text = vm.TextValue;
+            box.SelectAll();
+        }
+    }
+
+#pragma warning restore CA1822
+
+    private static void CommitText(TextBox box)
+    {
+        if (SettingRow.Syncing || Vm(box) is not { } vm)
+        {
+            return;
+        }
+
+        if (box.Text != vm.TextValue)
+        {
+            vm.TextValue = box.Text;
+        }
+
+        SettingRow.Of(box)?.ScheduleResync(force: true);
+    }
+
+#pragma warning disable CA1822 // XAML hooks these handlers up on this dictionary instance.
+    private void OnColorOpening(object? sender, object e)
+    {
+        if (sender is Flyout { Content: ColorPicker picker, Target: FrameworkElement { DataContext: SettingViewModel vm } })
+        {
+            string hex = vm.TextValue;
+            picker.IsAlphaEnabled = hex.Length == 9;
+            picker.Color = ParseColor(hex) ?? Colors.White;
+        }
+    }
+
+    private void OnColorClosed(object? sender, object e)
+    {
+        if (sender is Flyout { Content: ColorPicker picker, Target: FrameworkElement { DataContext: SettingViewModel vm } target })
+        {
+            string hex = FormatColor(picker.Color, picker.IsAlphaEnabled);
+            if (!string.Equals(hex, vm.TextValue, StringComparison.OrdinalIgnoreCase))
+            {
+                vm.TextValue = hex;
+                SettingRow.Of(target)?.ScheduleResync(force: false);
+            }
+        }
+    }
+#pragma warning restore CA1822
+}
