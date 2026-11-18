@@ -85,7 +85,14 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<SectionViewModel> Sections { get; } = [];
 
-    /// <summary>The Simple/Advanced tier. It follows the engine's <c>core/ui.tier</c>; the toolbar sets it too.</summary>
+    /// <summary>
+    /// When true (the default, for a panel on its own) the panel follows the engine's <c>core/ui.tier</c> echoes. The
+    /// <see cref="MainViewModel"/> turns it off: it is then the only writer of <see cref="Tier"/>, with its own echo
+    /// suppression, so a stale echo can't flip the panel back during a quick double toggle.
+    /// </summary>
+    public bool FollowsEngineTier { get; set; } = true;
+
+    /// <summary>The Simple/Advanced tier. It follows the engine's <c>core/ui.tier</c> unless <see cref="FollowsEngineTier"/> is off.</summary>
     public Tier Tier
     {
         get => tier;
@@ -249,7 +256,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
                 foreach (string key in change.Keys)
                 {
                     var id = new SettingId(change.Owner, key);
-                    if (change.Owner == "core" && key == TierKey && ReadTier() is { } t)
+                    if (FollowsEngineTier && change.Owner == "core" && key == TierKey && ReadTier() is { } t)
                     {
                         Tier = t;
                     }
@@ -287,7 +294,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
                 RecomputeShown(touched);
                 break;
             case SettingsChangeKind.OwnerReplaced:
-                if (change.Owner == "core" && ReadTier() is { } tierNow)
+                if (FollowsEngineTier && change.Owner == "core" && ReadTier() is { } tierNow)
                 {
                     Tier = tierNow;
                 }

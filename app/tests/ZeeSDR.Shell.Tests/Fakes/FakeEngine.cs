@@ -59,13 +59,12 @@ internal sealed class FakeEngine : IEngineClient
 
     public event Action<IReadOnlyList<EngineEvent>>? EventsReceived;
 
-    public event Action<bool>? BusyChanged
-    {
-        add { }
-        remove { }
-    }
+    public event Action<bool>? BusyChanged;
 
     public TimeSpan StartDelay { get; set; }
+
+    /// <summary>When set, <see cref="SetValueAsync"/> applies its value (and echoes it) only after this task completes.</summary>
+    public Task? SetValueGate { get; set; }
 
     public TimeSpan SelectDelay { get; set; }
 
@@ -215,8 +214,25 @@ internal sealed class FakeEngine : IEngineClient
         }
     }
 
-    public Task<EngineResult> SetValueAsync(string owner, string key, string jsonValue) =>
-        Task.FromResult(SetValueCore("SetValueAsync", owner, key, jsonValue));
+    public Task<EngineResult> SetValueAsync(string owner, string key, string jsonValue)
+    {
+        Task? g = SetValueGate;
+        if (g is null)
+        {
+            return Task.FromResult(SetValueCore("SetValueAsync", owner, key, jsonValue));
+        }
+
+        lock (gate)
+        {
+            calls.Add($"SetValueAsync({owner}, {key}, {jsonValue})");
+        }
+
+        return g.ContinueWith(_ => SetValueCore(null, owner, key, jsonValue), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>Raises <see cref="BusyChanged"/> on the calling thread.</summary>
+    public void RaiseBusy(bool busy) => BusyChanged?.Invoke(busy);
 
     public void SetValueCoalesced(string owner, string key, string jsonValue, Action<EngineResult> done)
     {
@@ -440,9 +456,9 @@ internal sealed class FakeEngine : IEngineClient
         }
     }
 
-    private EngineResult SetValueCore(string method, string owner, string key, string jsonValue)
+    private EngineResult SetValueCore(string? method, string owner, string key, string jsonValue)
     {
-        if (Begin(method, owner, key, jsonValue) is { } f)
+        if (method is not null && Begin(method, owner, key, jsonValue) is { } f)
         {
             return f;
         }

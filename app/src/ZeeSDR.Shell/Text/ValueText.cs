@@ -53,7 +53,7 @@ public static class ValueText
 
         if (d.Type == SettingType.Frequency)
         {
-            return Hz(x);
+            return FrequencyText.Short(x);
         }
 
         if (d.Type == SettingType.Float && d.Min == 0 && d.Max == 1 && d.Unit.Length == 0)
@@ -81,32 +81,5 @@ public static class ValueText
         }
 
         return s;
-    }
-
-    // Stand-in for FrequencyText.Short (Task 9 moves this).
-    private static string Hz(double hz)
-    {
-        if (Math.Abs(hz) >= MaxPlain)
-        {
-            return hz.ToString("G6", CultureInfo.InvariantCulture).Replace("-", Minus.ToString(), StringComparison.Ordinal) + " Hz";
-        }
-
-        (double Div, string Unit)[] units = [(1.0, "Hz"), (1e3, "kHz"), (1e6, "MHz"), (1e9, "GHz")];
-        double a = Math.Abs(hz);
-        int i = a >= 1e9 ? 3 : a >= 1e6 ? 2 : a >= 1e3 ? 1 : 0;
-        double scaled = Math.Round(hz / units[i].Div, 3, MidpointRounding.AwayFromZero);
-        if (Math.Abs(scaled) >= 1000 && i < 3)
-        {
-            i++;
-            scaled = Math.Round(hz / units[i].Div, 3, MidpointRounding.AwayFromZero);
-        }
-
-        string s = Number(scaled, 3);
-        if (s.Contains('.', StringComparison.Ordinal))
-        {
-            s = s.TrimEnd('0').TrimEnd('.');
-        }
-
-        return s + " " + units[i].Unit;
     }
 }

@@ -1,0 +1,1157 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Buffers;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Storage;
+using ZeeSDR.Shell.Text;
+using ZeeSDR.Shell.Waterfall;
+
+namespace ZeeSDR.Shell.ViewModels;
+
+/// <summary>The band-plan names the display settings offer (<c>BandPlanCatalog.Names</c> in the app).</summary>
+public delegate IReadOnlyList<string> BandPlanNames();
+
+/// <summary>The selected source's run state, as the Start button shows it.</summary>
+public enum RunState { Stopped, Starting, Running, Stopping }
+
+/// <summary>What the command line asked for at startup.</summary>
+public sealed record StartupOptions(string EngineConfigDir, string ModulesDir, string? Source, string? IqFile);
+
+/// <summary>The outcome of <see cref="MainViewModel.InitializeAsync"/>; a failure is shown on the startup error page.</summary>
+public sealed record StartupResult(bool Ok, string Title, string Message);
+
+/// <summary>
+/// The main window: toolbar (source, start/stop, frequency, mode, tier), the settings panel, the status bar,
+/// notifications and bookmarks. It turns engine events into what the user sees. UI thread only: engine events and
+/// results arrive there, and every timer posts to the UI dispatcher.
+/// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item>Start, stop and source switches run one at a time, in order. Start/stop is ignored unless the source is
+/// stopped or running and no switch is under way, so repeated clicks during a slow start do nothing.</item>
+/// <item>The tier has one writer: this view-model. A toolbar change is shown at once and sent; <c>core/ui.tier</c>
+/// echoes are ignored while a set is in flight and for <see cref="SettingViewModel.EditWindow"/> after the last change
+/// (the P21 rule), then the tier snaps to the engine's value. The panel is told not to follow the echoes itself.</item>
+/// <item>A <c>DEVICE_LOST</c> from a bare source name is a lost device (stop, warn); from <c>sink.*</c> it is an audio
+/// output problem only.</item>
+/// </list>
+/// </remarks>
+public sealed class MainViewModel : ObservableObject, IDisposable
+{
+    public const string BusyMessage = "The radio engine is busy…";
+    private const string FrequencyHint = "Type a frequency like 100.3 or 7074k";
+    private const string FileSource = "File";
+    private const string SourcePrefix = "source.";
+    private const string SinkPrefix = "sink.";
+    private const string CoreOwner = "core";
+    private const string TierKey = "ui.tier";
+    private const string NoBandPlan = "None";
+    private const string DeviceLostId = "device-lost";
+    private const string StartFailedId = "start-failed";
+    private const string AudioOutputId = "audio-output";
+    private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(8);
+    private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private readonly IEngineClient engine;
+    private readonly SettingsCatalog catalog;
+    private readonly AppSettingsStore store;
+    private readonly BookmarkStore bookmarks;
+    private readonly IWaterfall waterfall;
+    private readonly BandPlanNames bandPlans;
+    private readonly IUiDispatcher ui;
+    private readonly TimeProvider time;
+    private readonly VfoTracker vfos = new();
+    private readonly ISettingBackend engineBackend;
+    // Not disposed: a start, stop or switch still running may release it after Dispose; it never allocates a wait handle.
+    private readonly SemaphoreSlim sourceGate = new(1, 1);
+    private readonly AsyncRelayCommand startStop;
+
+    private string? selectedSource;
+    private RunState runState;
+    private double centreHz;
+    private bool centerLocked;
+    private double tunedHz;
+    private string tunedText = FrequencyText.Toolbar(0);
+    private SettingViewModel? mode;
+    private Tier tier;
+    private bool isEngineBusy;
+    private int switchesPending;
+    private double? sampleRateHz;
+    private double? effectiveSampleRateHz;
+    private bool overloadOn;
+    private bool initialized;
+    private bool disposed;
+    private bool onBattery;
+    private bool lightTheme;
+    private string? lastBandPlan;
+    private bool bandPlanPushed;
+    private IReadOnlyList<Bookmark>? lastShown;
+    private string? deviceLostMessage;
+
+    // Tier echo suppression (P21-style).
+    private int tierInFlight;
+    private DateTimeOffset tierEditingUntil = DateTimeOffset.MinValue;
+    private bool tierEchoSinceEdit = true;
+    private ITimer? tierTimer;
+
+    public MainViewModel(IEngineClient engine, SettingsCatalog catalog, SettingsSync sync, SettingsPanelViewModel panel, AppSettingsStore store,
+        BookmarkStore bookmarks, IWaterfall waterfall, BandPlanNames bandPlans, IUiDispatcher ui, TimeProvider time)
+    {
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        Sync = sync ?? throw new ArgumentNullException(nameof(sync));
+        Panel = panel ?? throw new ArgumentNullException(nameof(panel));
+        this.store = store ?? throw new ArgumentNullException(nameof(store));
+        this.bookmarks = bookmarks ?? throw new ArgumentNullException(nameof(bookmarks));
+        this.waterfall = waterfall ?? throw new ArgumentNullException(nameof(waterfall));
+        this.bandPlans = bandPlans ?? throw new ArgumentNullException(nameof(bandPlans));
+        this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
+        this.time = time ?? throw new ArgumentNullException(nameof(time));
+        engineBackend = new EngineSettingBackend(engine);
+
+        Panel.FollowsEngineTier = false;
+        tier = Panel.Tier;
+        Status = new StatusBarViewModel(ui, time);
+        Bookmarks = new BookmarksViewModel(bookmarks, this);
+        startStop = new AsyncRelayCommand(StartStopAsync, CanStartStop);
+
+        engine.EventsReceived += OnEvents;
+        engine.BusyChanged += OnBusyChanged;
+        catalog.Changed += OnCatalogChanged;
+        bookmarks.Changed += OnBookmarksChanged;
+        UpdateTuned();
+        UpdateStatusSource();
+    }
+
+    /// <summary>The selected source started (1d coach hook).</summary>
+    public event Action? SourceStarted;
+
+    /// <summary>The selected source stopped, with the engine's reason (<c>"lost"</c>, or empty) (1d coach hook).</summary>
+    public event Action<string>? SourceStopped;
+
+    /// <summary>The selected source's overload state changed (1d coach hook).</summary>
+    public event Action<bool>? OverloadChanged;
+
+    /// <summary>Any readout changed (1d coach hook).</summary>
+    public event Action<SettingId, JsonElement>? TelemetryUpdated;
+
+    /// <summary>Receives a line for anything worth logging.</summary>
+    public Action<string>? Log { get; set; }
+
+    /// <summary>The band-plan JSON for a name (<c>BandPlanCatalog.RawJson</c> in the app). Unset: no band plan is drawn.</summary>
+    public Func<string, string?>? BandPlanJson { get; set; }
+
+    public SettingsSync Sync { get; }
+
+    public ObservableCollection<string> Sources { get; } = [];
+
+    /// <summary>The selected source's bare name. Change it with <see cref="SelectSourceAsync"/>.</summary>
+    public string? SelectedSource
+    {
+        get => selectedSource;
+        private set => SetProperty(ref selectedSource, value);
+    }
+
+    public RunState RunState
+    {
+        get => runState;
+        private set
+        {
+            if (SetProperty(ref runState, value))
+            {
+                startStop.NotifyCanExecuteChanged();
+                UpdateStatusSource();
+            }
+        }
+    }
+
+    /// <summary>The selected VFO's frequency: the centre plus its offset (the centre alone without a VFO).</summary>
+    public double TunedHz
+    {
+        get => tunedHz;
+        private set => SetProperty(ref tunedHz, value);
+    }
+
+    /// <summary><see cref="TunedHz"/> as the toolbar shows it (<c>100.300 000 MHz</c>).</summary>
+    public string TunedText
+    {
+        get => tunedText;
+        private set => SetProperty(ref tunedText, value);
+    }
+
+    /// <summary>True while the source has a fixed centre (a recording): tuning only moves the VFO inside it.</summary>
+    public bool CenterLocked
+    {
+        get => centerLocked;
+        private set => SetProperty(ref centerLocked, value);
+    }
+
+    /// <summary>The selected VFO owner's <c>mode</c> setting (the toolbar's mode picker), or null without a VFO.</summary>
+    public SettingViewModel? Mode
+    {
+        get => mode;
+        private set => SetProperty(ref mode, value);
+    }
+
+    /// <summary>The selected VFO, or null.</summary>
+    public VfoState? SelectedVfo => vfos.Selected;
+
+    public Tier Tier
+    {
+        get => tier;
+        private set => SetProperty(ref tier, value);
+    }
+
+    /// <summary>True while an engine job has run longer than 15 s.</summary>
+    public bool IsEngineBusy
+    {
+        get => isEngineBusy;
+        private set => SetProperty(ref isEngineBusy, value);
+    }
+
+    /// <summary>True while a source switch runs or waits; the source picker and Start are disabled meanwhile.</summary>
+    public bool IsSourceSwitching => switchesPending > 0;
+
+    /// <summary>Set by the app while on battery: bloom is cleared (1b P17).</summary>
+    public bool OnBattery
+    {
+        get => onBattery;
+        set
+        {
+            if (SetProperty(ref onBattery, value) && initialized)
+            {
+                ApplyDisplay();
+            }
+        }
+    }
+
+    /// <summary>Set by the app from the window's actual theme; "Same as Windows" follows it.</summary>
+    public bool IsLightTheme
+    {
+        get => lightTheme;
+        set
+        {
+            if (SetProperty(ref lightTheme, value) && initialized)
+            {
+                ApplyDisplay();
+            }
+        }
+    }
+
+    public SettingsPanelViewModel Panel { get; }
+
+    public StatusBarViewModel Status { get; }
+
+    public NotificationCenter Notifications { get; } = new();
+
+    public BookmarksViewModel Bookmarks { get; }
+
+    /// <summary>Starts the stopped source or stops the running one. Ignored while starting, stopping or switching.</summary>
+    public IAsyncRelayCommand StartStopCommand => startStop;
+
+    /// <summary>
+    /// Starts the engine and loads everything the window shows: settings, sources, the command-line source or recording,
+    /// VFOs, the centre, readouts, then the <c>app.display</c> settings, which it pushes to the waterfall with the
+    /// bookmarks and band plan. It does not start the source.
+    /// </summary>
+    public async Task<StartupResult> InitializeAsync(StartupOptions o)
+    {
+        ArgumentNullException.ThrowIfNull(o);
+        EngineResult init = await engine.InitAsync(o.EngineConfigDir, o.ModulesDir).ConfigureAwait(true);
+        if (!init.Ok)
+        {
+            return new StartupResult(false, "The radio engine didn't start", string.IsNullOrEmpty(init.Message) ? init.Status.ToString() : init.Message);
+        }
+
+        try
+        {
+            await Sync.LoadAllAsync().ConfigureAwait(true);
+        }
+#pragma warning disable CA1031 // A failed settings load is a startup failure shown on the error page, never a crash.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            return new StartupResult(false, "ZeeSDR couldn't read the radio's settings", ex.Message);
+        }
+
+        await LoadSourcesAsync().ConfigureAwait(true);
+
+        if (o.IqFile is { Length: > 0 } iq)
+        {
+            await OpenRecordingAsync(iq).ConfigureAwait(true);
+        }
+        else if (o.Source is { Length: > 0 } wanted && wanted != SelectedSource)
+        {
+            if (Sources.Contains(wanted))
+            {
+                await SelectCoreAsync(wanted).ConfigureAwait(true);
+            }
+            else
+            {
+                Status.PostMessage($"There is no source called \"{wanted}\".", StatusPriority.Warning, MessageTime);
+            }
+        }
+
+        await LoadRadioStateAsync().ConfigureAwait(true);
+        FollowTier();
+
+        initialized = true;
+        RefreshDisplayOwner();
+        ApplyDisplay();
+        PushBookmarks(force: true);
+        return new StartupResult(true, "", "");
+    }
+
+    /// <summary>Selects a source: stops the running one first. Calls made meanwhile wait their turn.</summary>
+    public async Task SelectSourceAsync(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        SetSwitching(+1);
+        try
+        {
+            await sourceGate.WaitAsync().ConfigureAwait(true);
+            try
+            {
+                if (name == SelectedSource)
+                {
+                    return;
+                }
+
+                if (RunState == RunState.Running)
+                {
+                    await StopCoreAsync().ConfigureAwait(true);
+                    if (RunState != RunState.Stopped)
+                    {
+                        return; // the stop failed and was reported; stay on this source
+                    }
+                }
+
+                await SelectCoreAsync(name).ConfigureAwait(true);
+            }
+            finally
+            {
+                sourceGate.Release();
+            }
+        }
+        finally
+        {
+            SetSwitching(-1);
+        }
+    }
+
+    /// <summary>Tunes to the typed frequency. Null on success; otherwise the message for the frequency box.</summary>
+    public async Task<string?> SubmitFrequencyAsync(string text)
+    {
+        if (!FrequencyText.TryParse(text, out double hz))
+        {
+            return FrequencyHint;
+        }
+
+        EngineResult r = await TuneAsync(hz).ConfigureAwait(true);
+        return r.Ok ? null : TuneFailureText(r);
+    }
+
+    /// <summary>Tunes the selected VFO (the centre without one) to <paramref name="hz"/>.</summary>
+    public Task<EngineResult> TuneAsync(double hz) => engine.TuneVfoAsync(vfos.Selected?.Name, hz);
+
+    /// <summary>The toolbar's tier toggle: shown at once, then written to <c>core/ui.tier</c>.</summary>
+    public async Task SetTierAsync(Tier t)
+    {
+        ApplyTier(t);
+        tierEditingUntil = time.GetUtcNow() + SettingViewModel.EditWindow;
+        tierEchoSinceEdit = false;
+        ArmTierTimer();
+        tierInFlight++;
+        EngineResult r;
+        try
+        {
+            r = await engine.SetValueAsync(CoreOwner, TierKey, t == Tier.Advanced ? "\"advanced\"" : "\"simple\"").ConfigureAwait(true);
+        }
+        finally
+        {
+            tierInFlight--;
+        }
+
+        if (disposed)
+        {
+            return;
+        }
+
+        if (!r.Ok)
+        {
+            tierEditingUntil = DateTimeOffset.MinValue;
+            FollowTier();
+            Status.PostMessage("ZeeSDR couldn't change the view: " + r.Message, StatusPriority.Warning, MessageTime);
+            return;
+        }
+
+        if (!TierEditing && tierEchoSinceEdit)
+        {
+            FollowTier();
+        }
+    }
+
+    /// <summary>Saves the shell's files, then shuts the engine down.</summary>
+    public async Task ShutdownAsync(TimeSpan timeout)
+    {
+        Flush("settings", store.Flush);
+        Flush("bookmarks", bookmarks.Flush);
+        EngineResult r = await engine.ShutdownAsync(timeout).ConfigureAwait(true);
+        if (!r.Ok)
+        {
+            Log?.Invoke($"main: engine shutdown: {r.Status} {r.Message}");
+        }
+    }
+
+    /// <summary>Pushes the stored display settings to the waterfall, and the band plan when it changed.</summary>
+    public void ApplyDisplay()
+    {
+        DisplayPrefs prefs = store.Current.Display;
+        waterfall.ApplyDisplay(AppDisplaySchema.ToDisplaySettings(prefs, waterfall.PaletteNames, onBattery, lightTheme));
+        string plan = prefs.BandPlan;
+        if (!bandPlanPushed || plan != lastBandPlan)
+        {
+            bandPlanPushed = true;
+            lastBandPlan = plan;
+            waterfall.SetBandPlan(plan == NoBandPlan ? null : BandPlanJson?.Invoke(plan));
+        }
+    }
+
+    /// <summary>Rebuilds the <c>app.display</c> owner from the current palette and band-plan names (after an import). Nothing happens when they are unchanged.</summary>
+    public void RefreshDisplayOwner()
+    {
+        (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) =
+            AppDisplaySchema.Build(waterfall.PaletteNames, bandPlans(), store.Current.Display);
+        catalog.ReplaceOwner(AppDisplaySchema.Owner, s, v);
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        engine.EventsReceived -= OnEvents;
+        engine.BusyChanged -= OnBusyChanged;
+        catalog.Changed -= OnCatalogChanged;
+        bookmarks.Changed -= OnBookmarksChanged;
+        tierTimer?.Dispose();
+        tierTimer = null;
+        Mode?.Dispose();
+        Bookmarks.Dispose();
+        Status.Dispose();
+    }
+
+    internal static string JsonString(string s) => Write(w => w.WriteStringValue(s));
+
+    internal static string JsonNumber(double x) => Write(w => w.WriteNumberValue(x));
+
+    /// <summary>Sets a setting of the selected VFO's owner (for example a bookmark's mode). NotFound without a VFO.</summary>
+    internal Task<EngineResult> SetVfoSettingAsync(string key, string json) =>
+        vfos.Selected is { } v
+            ? engine.SetValueAsync(v.Name, key, json)
+            : Task.FromResult(new EngineResult(EngineStatus.NotFound, "There is no radio to tune."));
+
+    /// <summary>What to tell the user when a tune failed.</summary>
+    internal string TuneFailureText(EngineResult r)
+    {
+        if (r.Status == EngineStatus.Rejected && CenterLocked)
+        {
+            if (effectiveSampleRateHz is { } band)
+            {
+                return $"This recording covers {FrequencyText.Short(centreHz - band / 2)}–{FrequencyText.Short(centreHz + band / 2)}";
+            }
+
+            return $"This recording covers only the frequencies around {FrequencyText.Short(centreHz)}";
+        }
+
+        return string.IsNullOrEmpty(r.Message) ? "ZeeSDR couldn't tune there." : r.Message;
+    }
+
+    private static string Write(Action<Utf8JsonWriter> write)
+    {
+        var buf = new ArrayBufferWriter<byte>();
+        using (var w = new Utf8JsonWriter(buf, WriterOptions))
+        {
+            write(w);
+        }
+
+        return Encoding.UTF8.GetString(buf.WrittenSpan);
+    }
+
+    private static bool TryPayload(string json, out JsonElement root)
+    {
+        root = default;
+        if (json is null || json.Length > SchemaParser.MaxBytes)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = SchemaParser.MaxDepth });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            root = doc.RootElement.Clone();
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static double? Number(JsonElement root, string key) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out JsonElement v) && v.ValueKind == JsonValueKind.Number &&
+        v.TryGetDouble(out double x) && double.IsFinite(x) ? x : null;
+
+    private static string? Str(JsonElement root, string key) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static Tier? ParseTier(JsonElement v) =>
+        v.ValueKind != JsonValueKind.String ? null
+        : v.GetString() switch
+        {
+            "simple" => Tier.Simple,
+            "advanced" => Tier.Advanced,
+            _ => null,
+        };
+
+    private static bool SameJson(JsonElement a, JsonElement b) =>
+        a.ValueKind == b.ValueKind && (a.ValueKind == JsonValueKind.Undefined || JsonElement.DeepEquals(a, b));
+
+    private bool TierEditing => tierInFlight > 0 || time.GetUtcNow() < tierEditingUntil;
+
+    private bool CanStartStop() => !IsSourceSwitching && RunState is RunState.Stopped or RunState.Running;
+
+    private void Flush(string what, Action flush)
+    {
+        try
+        {
+            flush();
+        }
+#pragma warning disable CA1031 // Shutdown goes on whatever a save does; the stores report their own failures.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Log?.Invoke($"main: saving {what} at shutdown failed: {ex.Message}");
+        }
+    }
+
+    private void SetSwitching(int delta)
+    {
+        bool before = IsSourceSwitching;
+        switchesPending += delta;
+        if (before != IsSourceSwitching)
+        {
+            OnPropertyChanged(nameof(IsSourceSwitching));
+            startStop.NotifyCanExecuteChanged();
+        }
+    }
+
+    private async Task StartStopAsync()
+    {
+        if (IsSourceSwitching || RunState is not (RunState.Stopped or RunState.Running))
+        {
+            return;
+        }
+
+        await sourceGate.WaitAsync().ConfigureAwait(true);
+        try
+        {
+            if (RunState == RunState.Stopped)
+            {
+                await StartCoreAsync().ConfigureAwait(true);
+            }
+            else if (RunState == RunState.Running)
+            {
+                await StopCoreAsync().ConfigureAwait(true);
+            }
+        }
+        finally
+        {
+            sourceGate.Release();
+        }
+    }
+
+    private async Task StartCoreAsync()
+    {
+        string source = SelectedSource ?? "the radio";
+        RunState = RunState.Starting;
+        EngineResult r = await engine.StartAsync().ConfigureAwait(true);
+        if (r.Ok)
+        {
+            if (RunState == RunState.Starting)
+            {
+                RunState = RunState.Running;
+            }
+
+            Notifications.Dismiss(DeviceLostId);
+            Notifications.Dismiss(StartFailedId);
+            if (deviceLostMessage is not null)
+            {
+                Status.ClearMessage(deviceLostMessage);
+                deviceLostMessage = null;
+            }
+
+            return;
+        }
+
+        if (RunState == RunState.Starting)
+        {
+            RunState = RunState.Stopped;
+        }
+
+        Notifications.Show(new ShellNotification(StartFailedId, NotificationSeverity.Error, $"Couldn't start {source}",
+            string.IsNullOrEmpty(r.Message) ? "The radio engine refused to start." : r.Message,
+            [new NotificationAction("Try again", () => StartStopCommand.ExecuteAsync(null))]));
+    }
+
+    private async Task StopCoreAsync()
+    {
+        RunState = RunState.Stopping;
+        EngineResult r = await engine.StopAsync().ConfigureAwait(true);
+        if (r.Ok)
+        {
+            RunState = RunState.Stopped;
+            return;
+        }
+
+        if (RunState == RunState.Stopping)
+        {
+            RunState = RunState.Running;
+        }
+
+        Status.PostMessage("ZeeSDR couldn't stop the radio: " + r.Message, StatusPriority.Warning, MessageTime);
+    }
+
+    /// <summary>Selects <paramref name="name"/> in the engine (the source is not running) and follows the new centre.</summary>
+    private async Task SelectCoreAsync(string name)
+    {
+        EngineResult r = await engine.SelectSourceAsync(name).ConfigureAwait(true);
+        if (!r.Ok)
+        {
+            Status.PostMessage($"ZeeSDR couldn't switch to {name}: {r.Message}", StatusPriority.Warning, MessageTime);
+            return;
+        }
+
+        SetSelectedSource(name);
+        sampleRateHz = null;
+        await LoadCentreAsync().ConfigureAwait(true);
+        UpdateStatusSource();
+    }
+
+    /// <summary>Opens a recording: File, then float32 off, then the path (so a stored float32 can't misread a 16-bit WAV).</summary>
+    private async Task OpenRecordingAsync(string path)
+    {
+        await SelectCoreAsync(FileSource).ConfigureAwait(true);
+        if (SelectedSource != FileSource)
+        {
+            return;
+        }
+
+        string owner = SourcePrefix + FileSource;
+        EngineResult f = await engine.SetValueAsync(owner, "float32", "false").ConfigureAwait(true);
+        if (!f.Ok)
+        {
+            Status.PostMessage($"ZeeSDR couldn't open the recording: {f.Message}", StatusPriority.Warning, MessageTime);
+            return;
+        }
+
+        EngineResult p = await engine.SetValueAsync(owner, "path", JsonString(path)).ConfigureAwait(true);
+        if (!p.Ok)
+        {
+            Status.PostMessage($"ZeeSDR couldn't open the recording: {p.Message}", StatusPriority.Warning, MessageTime);
+        }
+    }
+
+    private async Task LoadSourcesAsync()
+    {
+        EngineResult<IReadOnlyList<string>> list = await engine.ListSourcesAsync().ConfigureAwait(true);
+        if (list.Ok && list.Value is not null)
+        {
+            if (!Sources.SequenceEqual(list.Value))
+            {
+                Sources.Clear();
+                foreach (string s in list.Value)
+                {
+                    Sources.Add(s);
+                }
+            }
+        }
+        else
+        {
+            Log?.Invoke($"main: could not list sources ({list.Status}): {list.Message}");
+        }
+
+        EngineResult<string?> selected = await engine.GetSelectedSourceAsync().ConfigureAwait(true);
+        if (selected.Ok)
+        {
+            SetSelectedSource(selected.Value);
+        }
+    }
+
+    /// <summary>Run state, VFOs, centre and readouts.</summary>
+    private async Task LoadRadioStateAsync()
+    {
+        EngineResult<bool> running = await engine.IsRunningAsync().ConfigureAwait(true);
+        if (running.Ok && RunState is RunState.Stopped or RunState.Running)
+        {
+            RunState = running.Value ? RunState.Running : RunState.Stopped;
+        }
+
+        EngineResult<string> list = await engine.ListVfosJsonAsync().ConfigureAwait(true);
+        if (list.Ok && list.Value is not null)
+        {
+            vfos.Replace(list.Value);
+        }
+
+        await LoadCentreAsync().ConfigureAwait(true);
+        OnVfosChanged();
+
+        if (vfos.Selected is { } v)
+        {
+            EngineResult<string> tel = await engine.GetTelemetryJsonAsync(v.Name).ConfigureAwait(true);
+            if (tel.Ok && tel.Value is not null && TryPayload(tel.Value, out JsonElement root))
+            {
+                foreach (JsonProperty p in root.EnumerateObject())
+                {
+                    Status.OnTelemetry(v.Name, p.Name, p.Value);
+                }
+            }
+        }
+
+        if (SelectedSource is { } src)
+        {
+            var overload = new SettingId(SourcePrefix + src, "overloadFraction");
+            Status.OnTelemetry(overload.Owner, overload.Key, catalog.TelemetryOf(overload));
+        }
+
+        UpdateStatusSource();
+    }
+
+    private async Task LoadCentreAsync()
+    {
+        EngineResult<(double Hz, bool Locked)> c = await engine.GetCenterFrequencyAsync().ConfigureAwait(true);
+        if (c.Ok)
+        {
+            centreHz = c.Value.Hz;
+            CenterLocked = c.Value.Locked;
+            UpdateTuned();
+        }
+    }
+
+    /// <summary>After <c>EVENTS_DROPPED</c> or <c>MODULES_CHANGED</c>: re-read what this view-model mirrors from events.</summary>
+    private async Task ResyncAsync()
+    {
+        await LoadSourcesAsync().ConfigureAwait(true);
+        await LoadRadioStateAsync().ConfigureAwait(true);
+    }
+
+    private void SetSelectedSource(string? name)
+    {
+        SelectedSource = name;
+        Panel.SelectedSource = name;
+        UpdateStatusSource();
+    }
+
+    private void UpdateTuned()
+    {
+        double hz = centreHz + (vfos.Selected?.OffsetHz ?? 0);
+        TunedHz = hz;
+        TunedText = FrequencyText.Toolbar(hz);
+    }
+
+    private void UpdateStatusSource() =>
+        Status.SetSource(SelectedSource, sampleRateHz ?? CatalogSampleRate(), RunState == RunState.Running);
+
+    /// <summary>The selected source's configured rate (for example RTL-SDR's <c>"2400000"</c>) until the engine reports one.</summary>
+    private double? CatalogSampleRate()
+    {
+        if (SelectedSource is null)
+        {
+            return null;
+        }
+
+        JsonElement v = catalog.ValueOf(new SettingId(SourcePrefix + SelectedSource, "sampleRate"));
+        return v.ValueKind switch
+        {
+            JsonValueKind.Number when v.TryGetDouble(out double x) && x > 0 && double.IsFinite(x) => x,
+            JsonValueKind.String when double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double y) && y > 0 && double.IsFinite(y) => y,
+            _ => null,
+        };
+    }
+
+    private void OnVfosChanged()
+    {
+        UpdateTuned();
+        Status.SelectedVfo = vfos.Selected?.Name;
+        OnPropertyChanged(nameof(SelectedVfo));
+        RefreshMode();
+    }
+
+    /// <summary>Points <see cref="Mode"/> at the selected VFO owner's <c>mode</c> setting, reusing the row when it is the same setting.</summary>
+    private void RefreshMode()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (vfos.Selected is not { } v || !catalog.TryGet(new SettingId(v.Name, "mode"), out SettingDescriptor d))
+        {
+            if (Mode is { } old)
+            {
+                Mode = null;
+                old.Dispose();
+            }
+
+            return;
+        }
+
+        JsonElement value = catalog.ValueOf(d.Id);
+        if (Mode is { } current && current.Id == d.Id)
+        {
+            current.UpdateDescriptor(d);
+            if (!SameJson(current.EngineValue, value))
+            {
+                current.OnEngineValue(value); // an unchanged value is no echo: it must not end an edit early
+            }
+
+            return;
+        }
+
+        SettingViewModel? previous = Mode;
+        Mode = new SettingViewModel(d, value, engineBackend, NoFilePicker.Instance, ui, time);
+        previous?.Dispose();
+    }
+
+    private void OnCatalogChanged(SettingsCatalogChange change)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (change.Owner == CoreOwner &&
+            (change.Kind == SettingsChangeKind.OwnerReplaced || (change.Kind == SettingsChangeKind.Values && change.Keys.Contains(TierKey))))
+        {
+            tierEchoSinceEdit = true;
+            if (!TierEditing)
+            {
+                FollowTier();
+            }
+        }
+
+        if (vfos.Selected is not { } v || change.Owner != v.Name)
+        {
+            return;
+        }
+
+        switch (change.Kind)
+        {
+            case SettingsChangeKind.Values when change.Keys.Contains("mode") && Mode is { } m && m.Id.Owner == v.Name:
+                m.OnEngineValue(catalog.ValueOf(m.Id));
+                break;
+            case SettingsChangeKind.Visibility when change.Keys.Contains("mode"):
+            case SettingsChangeKind.OwnerReplaced:
+            case SettingsChangeKind.OwnerRemoved:
+                RefreshMode();
+                break;
+        }
+    }
+
+    /// <summary>Shows the engine's <c>core/ui.tier</c>, if it has a valid one.</summary>
+    private void FollowTier()
+    {
+        if (ParseTier(catalog.ValueOf(new SettingId(CoreOwner, TierKey))) is { } t)
+        {
+            ApplyTier(t);
+        }
+    }
+
+    private void ApplyTier(Tier t)
+    {
+        Tier = t;
+        Panel.Tier = t;
+    }
+
+    private void ArmTierTimer()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (tierTimer is null)
+        {
+            tierTimer = time.CreateTimer(_ => ui.Post(OnTierWindowEnded), null, SettingViewModel.EditWindow, Timeout.InfiniteTimeSpan);
+        }
+        else
+        {
+            tierTimer.Change(SettingViewModel.EditWindow, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    /// <summary>UI thread (posted by the timer).</summary>
+    private void OnTierWindowEnded()
+    {
+        if (!disposed && !TierEditing && tierEchoSinceEdit)
+        {
+            FollowTier();
+        }
+    }
+
+    private void OnBusyChanged(bool busy)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        IsEngineBusy = busy;
+        if (busy)
+        {
+            Status.PostMessage(BusyMessage, StatusPriority.Warning, null);
+        }
+        else
+        {
+            Status.ClearMessage(BusyMessage);
+        }
+    }
+
+    private void OnBookmarksChanged()
+    {
+        if (!disposed && initialized)
+        {
+            PushBookmarks(force: false);
+        }
+    }
+
+    private void PushBookmarks(bool force)
+    {
+        IReadOnlyList<Bookmark> shown = bookmarks.Shown;
+        if (!force && lastShown is not null && lastShown.SequenceEqual(shown))
+        {
+            return;
+        }
+
+        lastShown = shown;
+        waterfall.SetBookmarks(shown);
+    }
+
+    private void OnEvents(IReadOnlyList<EngineEvent> batch)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        bool resync = false;
+        foreach (EngineEvent e in batch)
+        {
+            switch (e.Type)
+            {
+                case EngineEventType.SourceStarted:
+                    OnSourceStarted(e.Owner);
+                    break;
+                case EngineEventType.SourceStopped:
+                    OnSourceStopped(e);
+                    break;
+                case EngineEventType.DeviceLost:
+                    OnDeviceLost(e);
+                    break;
+                case EngineEventType.Overload:
+                    OnOverload(e);
+                    break;
+                case EngineEventType.SampleRateChanged:
+                    if (TryPayload(e.PayloadJson, out JsonElement rates))
+                    {
+                        if (Number(rates, "sampleRate") is { } sr && sr > 0)
+                        {
+                            sampleRateHz = sr;
+                        }
+
+                        if (Number(rates, "effectiveSampleRate") is { } er && er > 0)
+                        {
+                            effectiveSampleRateHz = er;
+                        }
+
+                        UpdateStatusSource();
+                    }
+
+                    break;
+                case EngineEventType.VfoChanged:
+                    if (vfos.Apply(e.PayloadJson))
+                    {
+                        OnVfosChanged();
+                    }
+
+                    break;
+                case EngineEventType.FrequencyChanged:
+                    if (TryPayload(e.PayloadJson, out JsonElement f))
+                    {
+                        if (Number(f, "hz") is { } hz)
+                        {
+                            centreHz = hz;
+                        }
+
+                        if (f.TryGetProperty("locked", out JsonElement locked) && locked.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        {
+                            CenterLocked = locked.GetBoolean();
+                        }
+
+                        UpdateTuned();
+                    }
+
+                    break;
+                case EngineEventType.Log:
+                    if (TryPayload(e.PayloadJson, out JsonElement log) && Str(log, "message") is { Length: > 0 } text)
+                    {
+                        Log?.Invoke($"engine {Str(log, "level")}: {text}");
+                        if (Str(log, "level") == "error")
+                        {
+                            Status.PostMessage(text, StatusPriority.Warning, MessageTime);
+                        }
+                    }
+
+                    break;
+                case EngineEventType.Telemetry:
+                    OnTelemetry(e);
+                    break;
+                case EngineEventType.EventsDropped:
+                case EngineEventType.ModulesChanged:
+                    resync = true;
+                    break;
+            }
+
+        }
+
+        if (resync)
+        {
+            _ = ResyncAsync().ContinueWith(
+                t => Log?.Invoke("main: resync failed: " + t.Exception?.GetBaseException().Message),
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+    }
+
+    private void OnSourceStarted(string owner)
+    {
+        if (owner != SelectedSource)
+        {
+            return;
+        }
+
+        if (RunState != RunState.Stopping)
+        {
+            RunState = RunState.Running;
+        }
+
+        SourceStarted?.Invoke();
+    }
+
+    private void OnSourceStopped(EngineEvent e)
+    {
+        string reason = TryPayload(e.PayloadJson, out JsonElement p) ? Str(p, "reason") ?? "" : "";
+        Status.OnOverload(e.Owner, false);
+        if (e.Owner != SelectedSource)
+        {
+            return;
+        }
+
+        if (RunState is RunState.Running or RunState.Stopping)
+        {
+            RunState = RunState.Stopped;
+        }
+
+        Status.ClearSignal();
+        SetOverload(false);
+        SourceStopped?.Invoke(reason);
+    }
+
+    private void OnDeviceLost(EngineEvent e)
+    {
+        string message = TryPayload(e.PayloadJson, out JsonElement p) && Str(p, "message") is { Length: > 0 } m ? m : "The device stopped responding.";
+        if (e.Owner.StartsWith(SinkPrefix, StringComparison.Ordinal))
+        {
+            var device = new SettingId(e.Owner, "device");
+            Notifications.Show(new ShellNotification(AudioOutputId, NotificationSeverity.Informational, "Can't play sound on this output", message,
+                [new NotificationAction("Audio settings", () =>
+                {
+                    Panel.Reveal(device);
+                    return Task.CompletedTask;
+                })]));
+            return;
+        }
+
+        if (e.Owner == SelectedSource && RunState != RunState.Stopped)
+        {
+            RunState = RunState.Stopped;
+        }
+
+        Notifications.Show(new ShellNotification(DeviceLostId, NotificationSeverity.Warning, $"{e.Owner} disconnected", message,
+            [new NotificationAction("Start again", () => StartStopCommand.ExecuteAsync(null))]));
+        deviceLostMessage = $"{e.Owner} disconnected. Plug it back in, then press Start.";
+        Status.PostMessage(deviceLostMessage, StatusPriority.Warning, null);
+    }
+
+    private void OnOverload(EngineEvent e)
+    {
+        if (!TryPayload(e.PayloadJson, out JsonElement p) || !p.TryGetProperty("overloaded", out JsonElement o) ||
+            o.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return;
+        }
+
+        bool on = o.GetBoolean();
+        Status.OnOverload(e.Owner, on);
+        if (e.Owner == SelectedSource)
+        {
+            SetOverload(on);
+        }
+    }
+
+    private void SetOverload(bool on)
+    {
+        if (overloadOn != on)
+        {
+            overloadOn = on;
+            OverloadChanged?.Invoke(on);
+        }
+    }
+
+    private void OnTelemetry(EngineEvent e)
+    {
+        if (!TryPayload(e.PayloadJson, out JsonElement p) || Str(p, "key") is not { Length: > 0 } key || !p.TryGetProperty("value", out JsonElement value))
+        {
+            return;
+        }
+
+        Status.OnTelemetry(e.Owner, key, value);
+        TelemetryUpdated?.Invoke(new SettingId(e.Owner, key), value);
+    }
+
+    /// <summary>The mode picker never browses for files.</summary>
+    private sealed class NoFilePicker : IFilePicker
+    {
+        public static readonly NoFilePicker Instance = new();
+
+        public Task<string?> PickFileAsync(IReadOnlyList<string> extensions) => Task.FromResult<string?>(null);
+
+        public Task<string?> PickFolderAsync() => Task.FromResult<string?>(null);
+    }
+}
