@@ -100,8 +100,15 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            // The self-test starts first, so its deadline also covers a startup that never finishes.
+            Task<int>? selfTest = cl.SelfTestSeconds > 0 ? new SelfTestRunner(Composition, cl).RunAsync() : null;
+
             StartupResult r = await Composition.StartAsync().ConfigureAwait(true);
-            if (!r.Ok)
+            if (closing || Composition.IsShuttingDown)
+            {
+                // Closed while starting: the window is hidden or gone; nothing more to show.
+            }
+            else if (!r.Ok)
             {
                 ShowStartupError(r);
             }
@@ -113,9 +120,9 @@ public sealed partial class MainWindow : Window
                 UpdateStartButton();
             }
 
-            if (cl.SelfTestSeconds > 0)
+            if (selfTest is not null)
             {
-                int code = await new SelfTestRunner(Composition, cl).RunAsync().ConfigureAwait(true);
+                int code = await selfTest.ConfigureAwait(true);
                 Program.ExitCode = code;
                 await CloseAsync().ConfigureAwait(true);
             }
@@ -133,9 +140,14 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>Brings the window to the front (a second launch was redirected here).</summary>
+    /// <summary>Brings the window to the front (a second launch was redirected here). Never while shutting down: the window is hidden for good then.</summary>
     public void BringToFront()
     {
+        if (closing || Composition.IsShuttingDown)
+        {
+            return;
+        }
+
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p)
         {
             p.Restore();
@@ -262,8 +274,26 @@ public sealed partial class MainWindow : Window
         Tier wanted = TierToggle.SelectedIndex == 1 ? Tier.Advanced : Tier.Simple;
         if (wanted != Main.Tier)
         {
-            _ = Main.SetTierAsync(wanted); // MainViewModel is the tier's only writer
+            _ = SetTierAsync(wanted);
         }
+    }
+
+    /// <summary>MainViewModel is the tier's only writer. Afterwards the toggle shows its tier: a refused change raises no
+    /// <c>Tier</c> change, so without this the toggle would keep showing the refused choice.</summary>
+    private async Task SetTierAsync(Tier wanted)
+    {
+        try
+        {
+            await Main.SetTierAsync(wanted).ConfigureAwait(true);
+        }
+#pragma warning disable CA1031 // A failed change is reported by the view-model; this only guards the UI.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Composition.Log.Warn("tier change failed: " + ex.Message);
+        }
+
+        SyncTier();
     }
 
     private void OnSourcesChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncSources();

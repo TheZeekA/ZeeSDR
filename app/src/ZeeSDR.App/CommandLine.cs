@@ -46,6 +46,15 @@ public sealed class CommandLine
     /// <summary><c>--mute</c> (test only): the radio's audio goes to the "None" sink right after startup.</summary>
     public bool Mute { get; private set; }
 
+    /// <summary>The longest test-only delay, in milliseconds.</summary>
+    public const int MaxTestDelayMs = 120_000;
+
+    /// <summary><c>--test-startup-delay &lt;ms&gt;</c> (test only): startup waits this long first (a hung startup).</summary>
+    public int TestStartupDelayMs { get; private set; }
+
+    /// <summary><c>--test-shutdown-delay &lt;ms&gt;</c> (test only): shutdown waits this long after hiding the window (a slow shutdown).</summary>
+    public int TestShutdownDelayMs { get; private set; }
+
     /// <summary>What was wrong with the command line, in plain language. Empty when it was fine.</summary>
     public IReadOnlyList<string> Errors => errors;
 
@@ -98,6 +107,20 @@ public sealed class CommandLine
                     break;
                 case "--mute":
                     cl.Flag(name, inline, () => cl.Mute = true);
+                    break;
+                case "--test-startup-delay":
+                    if (cl.Value(args, ref i, name, inline) is { } startDelay && cl.DelayMs(name, startDelay) is { } s)
+                    {
+                        cl.TestStartupDelayMs = s;
+                    }
+
+                    break;
+                case "--test-shutdown-delay":
+                    if (cl.Value(args, ref i, name, inline) is { } stopDelay && cl.DelayMs(name, stopDelay) is { } d)
+                    {
+                        cl.TestShutdownDelayMs = d;
+                    }
+
                     break;
                 default:
                     cl.errors.Add(arg.StartsWith('-')
@@ -172,6 +195,17 @@ public sealed class CommandLine
         }
 
         errors.Add($"--adapter must be default, warp or an adapter number, not \"{value}\".");
+    }
+
+    private int? DelayMs(string name, string value)
+    {
+        if (int.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int ms) && ms <= MaxTestDelayMs)
+        {
+            return ms;
+        }
+
+        errors.Add($"{name} must be a whole number of milliseconds from 0 to {MaxTestDelayMs}, not \"{value}\".");
+        return null;
     }
 
     private void SetSelfTestSeconds(string value)

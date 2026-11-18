@@ -52,6 +52,19 @@ public sealed class SelfTestTests
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
     }
 
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void DeadlineCoversAHungStartup()
+    {
+        var sw = Stopwatch.StartNew();
+        (int code, string[] lines, string diag) = Run("--test-startup-delay 100000 --self-test 5");
+
+        Assert.AreEqual(2, code, diag);
+        Assert.IsTrue(lines.Any(l => l.StartsWith("FAIL startup:", StringComparison.Ordinal)), diag);
+        Assert.AreEqual("self-test: FAIL", lines[^1], diag);
+        Assert.IsLessThan(60, sw.Elapsed.TotalSeconds, "the deadline ends the run, not the startup");
+    }
+
     /// <summary>Runs the self-test and returns the exit code, the out file's lines and a diagnostic text (out file and log).</summary>
     private (int Code, string[] Lines, string Diagnostics) Run(string args)
     {

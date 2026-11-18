@@ -146,6 +146,72 @@ public class BandPlanCatalogTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ReloadAsyncNewestLoadWins()
+    {
+        CancellationToken ct = TestContext.CancellationToken;
+        string dir = TestPaths.NewTempDir("bp-order");
+        var ui = new QueueDispatcher();
+        var c = new BandPlanCatalog(PaletteProviderTests.ShippedDir, dir, _ => { }, ui);
+
+        Task older = c.ReloadAsync();
+        Bounded.Wait(() => ui.PendingCount == 1, TimeSpan.FromSeconds(5), "the first load to be posted", ct);
+        File.WriteAllText(Path.Combine(dir, "late.json"), "{\"name\":\"Late\",\"bands\":[{\"name\":\"a\",\"type\":\"x\",\"start\":1,\"end\":2}]}");
+        Task newer = c.ReloadAsync();
+        Bounded.Wait(() => ui.PendingCount == 2, TimeSpan.FromSeconds(5), "the second load to be posted", ct);
+
+        ui.RunNewestFirst(); // the newer snapshot lands first; the older one must not replace it
+        Bounded.Wait(() => older.IsCompleted && newer.IsCompleted, TimeSpan.FromSeconds(5), "both reloads to complete", ct);
+
+        Assert.IsNotNull(c.Get("Late"), "the snapshot of the reload started last is kept");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ReloadAsyncChangedHandlerThatThrowsIsLogged()
+    {
+        CancellationToken ct = TestContext.CancellationToken;
+        var ui = new QueueDispatcher();
+        var log = new ConcurrentQueue<string>();
+        var c = new BandPlanCatalog(PaletteProviderTests.ShippedDir, TestPaths.NewTempDir("bp-throw"), log.Enqueue, ui);
+        c.Changed += () => throw new InvalidOperationException("boom");
+
+        Task reload = c.ReloadAsync();
+        Bounded.Wait(() => ui.PendingCount > 0, TimeSpan.FromSeconds(5), "the load to be posted", ct);
+        ui.RunAll(); // must not throw onto the dispatcher
+        Bounded.Wait(() => reload.IsCompleted, TimeSpan.FromSeconds(5), "ReloadAsync to complete", ct);
+
+        Assert.IsFalse(reload.IsFaulted);
+        CollectionAssert.Contains(c.Names.ToArray(), "General");
+        Assert.IsTrue(log.Any(l => l.Contains("boom", StringComparison.Ordinal)), string.Join("\n", log));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ReloadAsyncCompletesWhenThePostNeverRuns()
+    {
+        CancellationToken ct = TestContext.CancellationToken;
+        var ui = new QueueDispatcher(); // accepts the post, never runs it (a queue that shut down)
+        var c = new BandPlanCatalog(PaletteProviderTests.ShippedDir, TestPaths.NewTempDir("bp-lost"), _ => { }, ui)
+        {
+            PostTimeoutForTests = TimeSpan.FromMilliseconds(200),
+        };
+
+        Task reload = c.ReloadAsync();
+        Bounded.Wait(() => reload.IsCompleted, TimeSpan.FromSeconds(5), "ReloadAsync to give up on the lost post", ct);
+        Assert.IsEmpty(c.Names);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ShippedNamesListOnlyTheShippedPlans()
+    {
+        string dir = TestPaths.NewTempDir("bp-shipped");
+        File.WriteAllText(Path.Combine(dir, "late.json"), "{\"name\":\"Late\",\"bands\":[{\"name\":\"a\",\"type\":\"x\",\"start\":1,\"end\":2}]}");
+        BandPlanCatalog c = Make(dir, []);
+
+        CollectionAssert.Contains(c.ShippedNames.ToArray(), "General");
+        CollectionAssert.DoesNotContain(c.ShippedNames.ToArray(), "Late");
+        CollectionAssert.Contains(c.Names.ToArray(), "Late");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void ReloadAsyncWithoutADispatcherIsSynchronous()
     {
         string dir = TestPaths.NewTempDir("bp-sync");

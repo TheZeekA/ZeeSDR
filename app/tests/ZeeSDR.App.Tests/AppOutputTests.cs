@@ -53,6 +53,52 @@ public sealed class AppOutputTests
 
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]
+    public void CloseDuringStartupExitsCleanly()
+    {
+        CancellationToken ct = TestContext.CancellationToken;
+        string configRoot = TestPaths.NewTempDir("close-early");
+        var psi = new ProcessStartInfo(TestPaths.AppExe)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = AppDir,
+            Arguments = $"--config-root \"{configRoot}\" --adapter warp --mute",
+        };
+
+        Process? p = null;
+        try
+        {
+            p = Process.Start(psi);
+            Assert.IsNotNull(p, "Process.Start returned null");
+            Process proc = p;
+            Bounded.Wait(() =>
+            {
+                proc.Refresh();
+                return proc.HasExited || proc.MainWindowHandle != IntPtr.Zero;
+            }, TimeSpan.FromSeconds(60), "ZeeSDR main window to appear", ct);
+            Assert.IsFalse(proc.HasExited, "ZeeSDR exited early");
+
+            // Closed as soon as the window shows: the engine is still starting (its init takes far longer than this).
+            Assert.IsTrue(proc.CloseMainWindow(), "CloseMainWindow failed");
+            Bounded.Wait(() => proc.HasExited, TimeSpan.FromSeconds(60), "ZeeSDR to exit after an early close", ct);
+
+            string log = string.Join("\n", Directory.GetFiles(Path.Combine(configRoot, "logs"), "*.log").Select(File.ReadAllText));
+            Assert.AreEqual(0, proc.ExitCode, log);
+            StringAssert.Contains(log, "shutdown complete", "the shutdown ran to the end");
+            Assert.DoesNotContain("window startup failed", log, "the window was not touched after it closed");
+            Assert.DoesNotContain("[ERROR]", log, log);
+        }
+        finally
+        {
+            if (p is not null)
+            {
+                UiSession.Kill(p, ct);
+                p.Dispose();
+            }
+        }
+    }
+
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
     public void LaunchesAndShowsWindow()
     {
         CancellationToken ct = TestContext.CancellationToken;

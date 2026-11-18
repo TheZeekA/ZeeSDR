@@ -44,7 +44,7 @@ public sealed class BandPlanCatalog
     private readonly string importedDir;
     private readonly Action<string> log;
     private readonly IUiDispatcher? ui;
-    private Snapshot current = new([], new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase));
+    private Snapshot current = new([], new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase), []);
     private int loadsStarted;
     private int applied; // UI thread only
 
@@ -71,6 +71,15 @@ public sealed class BandPlanCatalog
 
     /// <summary>The plan list changed (after <see cref="Reload"/>). The app pushes the names to the display settings and the active plan to the renderer.</summary>
     public event Action? Changed;
+
+    /// <summary>The names of the plans read from the shipped folder, sorted (the import keeps them apart from its own).</summary>
+    public IReadOnlyList<string> ShippedNames => current.ShippedNames;
+
+    /// <summary>
+    /// How long <see cref="ReloadAsync"/> waits for its posted swap before completing anyway (a dispatcher that accepted the
+    /// post and then shut down would otherwise leave the task, and an awaiting import, pending forever).
+    /// </summary>
+    internal TimeSpan PostTimeoutForTests { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>The plan names, sorted.</summary>
     public IReadOnlyList<string> Names => current.Names;
@@ -132,6 +141,12 @@ public sealed class BandPlanCatalog
                             Changed?.Invoke();
                         }
                     }
+#pragma warning disable CA1031 // A subscriber's failure must not escape onto the dispatcher; it is logged.
+                    catch (Exception e)
+#pragma warning restore CA1031
+                    {
+                        log($"bandplans: a Changed handler failed: {e.GetType().Name}: {Clip(e.Message, 200)}");
+                    }
                     finally
                     {
                         done.TrySetResult();
@@ -148,7 +163,11 @@ public sealed class BandPlanCatalog
             if (!posted)
             {
                 done.TrySetResult();
+                return;
             }
+
+            // The post was accepted; if the dispatcher shuts down before running it, give up after a while.
+            _ = Task.Delay(PostTimeoutForTests).ContinueWith(_ => done.TrySetResult(), TaskScheduler.Default);
         });
         return done.Task;
     }
@@ -271,6 +290,7 @@ public sealed class BandPlanCatalog
         long total = 0;
         bool exhausted = false;
         var importedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var shipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach ((string dir, bool imported) in new[] { (shippedDir, false), (importedDir, true) })
         {
             foreach (string path in ListJson(dir, newestFirst: imported))
@@ -295,6 +315,10 @@ public sealed class BandPlanCatalog
                     }
 
                     plans[e.Plan.Name] = e;
+                    if (!imported)
+                    {
+                        shipped.Add(e.Plan.Name);
+                    }
                 }
             }
 
@@ -305,7 +329,7 @@ public sealed class BandPlanCatalog
         }
 
         string[] names = [.. plans.Keys.Order(StringComparer.OrdinalIgnoreCase)];
-        return new Snapshot(names, plans);
+        return new Snapshot(names, plans, [.. shipped.Order(StringComparer.OrdinalIgnoreCase)]);
     }
 
 #pragma warning disable CA1031 // A band-plan file is untrusted: whatever is wrong with it, skip the file.
@@ -448,7 +472,7 @@ public sealed class BandPlanCatalog
 
     private sealed record Entry(BandPlan Plan, string Json);
 
-    private sealed record Snapshot(string[] Names, Dictionary<string, Entry> Plans);
+    private sealed record Snapshot(string[] Names, Dictionary<string, Entry> Plans, string[] ShippedNames);
 }
 
 /// <summary>

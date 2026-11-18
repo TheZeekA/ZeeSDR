@@ -23,6 +23,9 @@ public sealed class SelfTestRunner
     public const int ExitDeadline = 2;
 
     private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>The shutdown step's bound: up to 10 s of settings flush plus the 20 s engine stop, with room to spare.</summary>
+    private static readonly TimeSpan ShutdownStepTimeout = TimeSpan.FromSeconds(40);
     private static readonly string[] RequiredSources = ["File", "RTL-SDR"];
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -71,7 +74,7 @@ public sealed class SelfTestRunner
             await Step("startup-error-page", TimeSpan.FromSeconds(10), ErrorPageAsync).ConfigureAwait(true);
         }
 
-        await Step("shutdown", ShellComposition.EngineStopTimeout + TimeSpan.FromSeconds(5), ShutdownAsync).ConfigureAwait(true);
+        await Step("shutdown", ShutdownStepTimeout, ShutdownAsync).ConfigureAwait(true);
 
         lock (gate)
         {
@@ -215,7 +218,9 @@ public sealed class SelfTestRunner
             }
 
             finished = true;
-            WriteLocked($"FAIL deadline: the self-test did not finish within {cl.SelfTestSeconds} s");
+            WriteLocked(c.Startup.IsCompleted
+                ? $"FAIL deadline: the self-test did not finish within {cl.SelfTestSeconds} s"
+                : $"FAIL startup: ZeeSDR did not finish starting within the {cl.SelfTestSeconds} s self-test deadline");
             WriteLocked("self-test: FAIL");
         }
 
@@ -233,7 +238,7 @@ public sealed class SelfTestRunner
 
     private void WriteLocked(string line)
     {
-        if (finished && !line.StartsWith("self-test:", StringComparison.Ordinal) && !line.StartsWith("FAIL deadline", StringComparison.Ordinal))
+        if (finished && !line.StartsWith("self-test:", StringComparison.Ordinal) && !line.StartsWith("FAIL deadline", StringComparison.Ordinal) && !line.StartsWith("FAIL startup", StringComparison.Ordinal))
         {
             return; // the deadline has already written the result
         }

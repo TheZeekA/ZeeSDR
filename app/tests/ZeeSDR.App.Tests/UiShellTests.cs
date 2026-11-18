@@ -94,6 +94,66 @@ public sealed partial class UiShellTests
 
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]
+    public void RelaunchDuringShutdownStartsANewInstance()
+    {
+        UiSession.RequireDesktop();
+        CancellationToken ct = TestContext.CancellationToken;
+
+        // The first instance takes 8 s to shut down (test-only delay after its window is hidden).
+        using UiSession first = UiSession.Start("--test-shutdown-delay 8000", ct);
+        nint firstWindow = first.Process.MainWindowHandle;
+        first.Process.CloseMainWindow();
+        Bounded.Wait(() => !IsWindowVisible(firstWindow), TimeSpan.FromSeconds(15), "the first window to hide as it shuts down", ct);
+        Assert.IsFalse(first.Process.HasExited, "the first instance is still shutting down");
+
+        var psi = new ProcessStartInfo(TestPaths.AppExe)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(TestPaths.AppExe)!,
+            Arguments = $"--config-root \"{first.ConfigRoot}\" --adapter warp --mute",
+        };
+
+        Process? second = null;
+        try
+        {
+            second = Process.Start(psi);
+            Assert.IsNotNull(second);
+            Process proc = second;
+            Bounded.Wait(() => first.Process.HasExited, TimeSpan.FromSeconds(45), "the first instance to finish shutting down", ct);
+            Assert.IsFalse(firstWindow != 0 && IsWindowVisible(firstWindow), "the dying window was not shown again");
+            Bounded.Wait(() =>
+            {
+                Assert.IsFalse(proc.HasExited, $"the relaunch exited (code {(proc.HasExited ? proc.ExitCode : 0)}) instead of starting");
+                proc.Refresh();
+                return proc.MainWindowHandle != 0 && IsWindowVisible(proc.MainWindowHandle);
+            }, TimeSpan.FromSeconds(60), "the relaunched instance's window", ct);
+        }
+        finally
+        {
+            if (second is not null)
+            {
+                if (!second.HasExited)
+                {
+                    second.CloseMainWindow();
+                    try
+                    {
+                        Process p = second;
+                        Bounded.Wait(() => p.HasExited, TimeSpan.FromSeconds(30), "the relaunched instance to close", ct);
+                    }
+                    catch (AssertFailedException)
+                    {
+                        // Killed below.
+                    }
+                }
+
+                UiSession.Kill(second);
+                second.Dispose();
+            }
+        }
+    }
+
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
     public void WindowPlacementRestored()
     {
         UiSession.RequireDesktop();
@@ -167,6 +227,11 @@ public sealed partial class UiShellTests
     private static extern bool GetWindowRect(nint hwnd, out Rect rect);
 
     private static readonly nint PerMonitorAwareV2 = -4;
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint hwnd);
 
     [DllImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

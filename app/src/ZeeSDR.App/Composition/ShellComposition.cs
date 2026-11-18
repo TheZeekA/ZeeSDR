@@ -45,7 +45,9 @@ public sealed class ShellComposition
     /// <summary>How long the engine gets to stop at shutdown.</summary>
     public static readonly TimeSpan EngineStopTimeout = TimeSpan.FromSeconds(20);
 
-    private const int MaxPersistedPalettes = 32;
+    /// <summary>How long a shutdown waits for a startup still under way.</summary>
+    private static readonly TimeSpan StartupWaitAtShutdown = TimeSpan.FromSeconds(30);
+
     private const string MuteOwner = "core";
     private const string MuteKey = "stream.Radio.sink";
     private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(8);
@@ -119,7 +121,7 @@ public sealed class ShellComposition
 
         Applier = new ImportApplier(Engine, Store, Bookmarks, Bands, Waterfall, Paths) { AfterApply = Main.RefreshAfterImportAsync };
         Import = new ImportViewModel(new SdrppImporter(), Applier, picker,
-            () => ImportTargets.FromCatalog(Catalog, [.. Main.Sources], ShippedBandPlanNames, Waterfall.PaletteNames));
+            () => ImportTargets.FromCatalog(Catalog, [.. Main.Sources], Bands.ShippedNames, Waterfall.PaletteNames));
         PaletteProvider = new PaletteProvider(Main, Catalog, Panel, Bands, BuildActions()) { Log = s => Log.Warn(s) };
         Palette = new PaletteViewModel(PaletteProvider);
     }
@@ -190,6 +192,9 @@ public sealed class ShellComposition
     /// <summary>The main window.</summary>
     public Window Window => window;
 
+    /// <summary>True once <see cref="ShutdownAsync"/> has been called.</summary>
+    public bool IsShuttingDown => shutdownTask is not null;
+
     /// <summary>True once <see cref="StartAsync"/> succeeded, until shutdown begins.</summary>
     public bool IsReady => ready;
 
@@ -198,9 +203,6 @@ public sealed class ShellComposition
 
     /// <summary>The engine's modules folder: <c>&lt;exe&gt;\modules</c>.</summary>
     public static string ModulesDir => Path.Combine(AppContext.BaseDirectory, "modules");
-
-    /// <summary>The names of the shipped band plans (read at startup), for the import's targets.</summary>
-    public IReadOnlyList<string> ShippedBandPlanNames { get; private set; } = [];
 
     public static ShellComposition Create(CommandLine cl, Window window, DispatcherQueue dq)
     {
@@ -244,25 +246,6 @@ public sealed class ShellComposition
         }
     }
 
-    private static string? ReadPalette(string path, Action<string> log)
-    {
-        try
-        {
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            {
-                log($"palettes: skipped {Path.GetFileName(path)} (a link)");
-                return null;
-            }
-
-            return AtomicFile.ReadAllTextBounded(path);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            log($"palettes: skipped {Path.GetFileName(path)}: {e.Message}");
-            return null;
-        }
-    }
-
     private async Task<StartupResult> StartCoreAsync()
     {
         StartupResult result;
@@ -303,41 +286,21 @@ public sealed class ShellComposition
             return new StartupResult(false, "ZeeSDR didn't understand how it was started", string.Join(Environment.NewLine, lines));
         }
 
+        if (cl.TestStartupDelayMs > 0)
+        {
+            await Task.Delay(cl.TestStartupDelayMs).ConfigureAwait(true); // test only: a hung startup
+        }
+
         if (CheckAbi() is { } abiFailure)
         {
             return abiFailure;
         }
 
-        // Disk work off the UI thread: the persisted palettes (up to 32 x 4 MiB), the shipped plans' names and the
-        // band-plan catalog (up to 32 MiB and 4096 file stats).
+        // Disk work off the UI thread: the persisted palettes (the first 32 by name, up to 4 MiB each) and the band-plan
+        // catalog (up to 32 MiB and 4096 file stats).
         string palettesDir = Paths.PalettesDir;
         Action<string> info = s => Log.Info(s);
-        (List<string> palettes, IReadOnlyList<string> shipped) = await Task.Run(() =>
-        {
-            var found = new List<string>();
-            try
-            {
-                if (Directory.Exists(palettesDir))
-                {
-                    foreach (string f in Directory.EnumerateFiles(palettesDir, "*.json").Take(MaxPersistedPalettes * 8)
-                                 .Order(StringComparer.OrdinalIgnoreCase).Take(MaxPersistedPalettes))
-                    {
-                        if (ReadPalette(f, info) is { } json)
-                        {
-                            found.Add(json);
-                        }
-                    }
-                }
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                info("palettes: could not list the palettes folder: " + e.Message);
-            }
-
-            IReadOnlyList<string> names = new BandPlanCatalog(ShippedBandPlansDir, Path.Combine(palettesDir, "-none-"), _ => { }).Names;
-            return (found, names);
-        }).ConfigureAwait(true);
-        ShippedBandPlanNames = shipped;
+        IReadOnlyList<string> palettes = await Task.Run(() => PersistedPalettes.Read(palettesDir, info)).ConfigureAwait(true);
         foreach (string json in palettes)
         {
             Waterfall.AddPersistedPalette(json);
@@ -384,7 +347,7 @@ public sealed class ShellComposition
         {
             return new StartupResult(false, "ZeeSDR couldn't find its radio engine", e.Message.TrimEnd('.', ' ') + ". Reinstall ZeeSDR.");
         }
-        catch (EntryPointNotFoundException e)
+        catch (Exception e) when (e is EntryPointNotFoundException or BadImageFormatException)
         {
             return new StartupResult(false, "ZeeSDR's files don't match", e.Message.TrimEnd('.', ' ') + ". Reinstall ZeeSDR.");
         }
@@ -402,6 +365,7 @@ public sealed class ShellComposition
     private async Task<EngineResult> ShutdownCoreAsync()
     {
         Log.Info("shutting down");
+        Program.MarkClosing(); // a relaunch from now on waits for this process to exit and starts on its own
         ready = false;
         Bands.Changed -= OnBandPlansChanged;
 
@@ -434,6 +398,17 @@ public sealed class ShellComposition
             Log.Warn("shutdown: could not hide the window: " + e.Message);
         }
 
+        // A close while starting: let the startup finish first (bounded), so the engine's init and its shutdown, and the
+        // view-models' loading and their disposal, never overlap.
+        if (startTask is { IsCompleted: false } starting)
+        {
+            Task first = await Task.WhenAny(starting, Task.Delay(StartupWaitAtShutdown)).ConfigureAwait(true);
+            if (first != starting)
+            {
+                Log.Warn($"shutdown: startup still running after {StartupWaitAtShutdown.TotalSeconds:0} s; shutting down anyway");
+            }
+        }
+
         // 1. No more frames or renderer requests; the view-models stop forwarding to the renderer.
         try
         {
@@ -447,6 +422,11 @@ public sealed class ShellComposition
         }
 
         Waterfall.Detach();
+
+        if (cl.TestShutdownDelayMs > 0)
+        {
+            await Task.Delay(cl.TestShutdownDelayMs).ConfigureAwait(true); // test only: a slow shutdown
+        }
 
         // 2. Save, then stop the engine on its own threads.
         EngineResult r = await Main.ShutdownAsync(EngineStopTimeout).ConfigureAwait(true);
