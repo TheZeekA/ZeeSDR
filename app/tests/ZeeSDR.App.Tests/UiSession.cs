@@ -153,23 +153,19 @@ internal sealed class UiSession : IDisposable
                 {
                 }
 
-                var sw = Stopwatch.StartNew();
-                while (!Process.HasExited && sw.Elapsed < CloseTimeout)
-                {
-                    Thread.Sleep(50);
-                }
+                WaitQuietly(Process, CloseTimeout, "ZeeSDR to exit after closing its window", ct);
             }
         }
         finally
         {
-            Kill(Process);
+            Kill(Process, ct);
             automation?.Dispose();
             Process.Dispose();
         }
     }
 
     /// <summary>Kills <paramref name="p"/> (and its children) if it still runs. Never throws.</summary>
-    public static void Kill(Process p)
+    public static void Kill(Process p, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(p);
         try
@@ -177,7 +173,7 @@ internal sealed class UiSession : IDisposable
             if (!p.HasExited)
             {
                 p.Kill(entireProcessTree: true);
-                p.WaitForExit(10000);
+                WaitQuietly(p, TimeSpan.FromSeconds(10), "ZeeSDR to exit after being killed", ct);
             }
         }
         catch (InvalidOperationException)
@@ -190,6 +186,19 @@ internal sealed class UiSession : IDisposable
         }
         catch (NotSupportedException)
         {
+        }
+    }
+
+    /// <summary>A bounded wait for <paramref name="p"/> to exit that never throws (cleanup paths kill afterwards).</summary>
+    private static void WaitQuietly(Process p, TimeSpan timeout, string what, CancellationToken ct)
+    {
+        try
+        {
+            Bounded.Wait(() => p.HasExited, timeout, what, ct);
+        }
+        catch (Exception e) when (e is AssertFailedException or OperationCanceledException or InvalidOperationException)
+        {
+            // Timed out, cancelled or no longer associated: the caller kills (or has killed) it.
         }
     }
 

@@ -40,6 +40,14 @@ public sealed class CommandLineTests
         Assert.IsFalse(none.Mute);
         Assert.IsFalse(none.SimulateEngineFailure);
 
+        CommandLine delays = CommandLine.Parse(["--test-startup-delay", "60000", "--test-shutdown-delay=5000"]);
+        Assert.IsEmpty(delays.Errors, string.Join("; ", delays.Errors));
+        Assert.AreEqual(60000, delays.TestStartupDelayMs);
+        Assert.AreEqual(5000, delays.TestShutdownDelayMs);
+        Assert.AreEqual(0, none.TestStartupDelayMs);
+        Assert.AreEqual(0, none.TestShutdownDelayMs);
+        Assert.HasCount(1, CommandLine.Parse(["--test-shutdown-delay", "120001"]).Errors);
+
         Assert.AreEqual("3", CommandLine.Parse(["--adapter", "3"]).Adapter);
         Assert.AreEqual("default", CommandLine.Parse(["--adapter=default"]).Adapter);
         Assert.HasCount(1, CommandLine.Parse(["--adapter", "gpu"]).Errors);

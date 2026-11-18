@@ -78,6 +78,24 @@ internal sealed class QueueDispatcher : IUiDispatcher
         }
     }
 
+    /// <summary>Runs the actions queued now, newest first (an out-of-order dispatcher). Returns how many ran.</summary>
+    public int RunNewestFirst()
+    {
+        Action[] now;
+        lock (gate)
+        {
+            now = [.. queue.Reverse()];
+            queue.Clear();
+        }
+
+        foreach (Action a in now)
+        {
+            a();
+        }
+
+        return now.Length;
+    }
+
     /// <summary>Runs queued actions until the queue is empty. Returns how many ran.</summary>
     public int RunAll()
     {

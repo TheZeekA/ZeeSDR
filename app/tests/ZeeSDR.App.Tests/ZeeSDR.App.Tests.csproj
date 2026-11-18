@@ -10,12 +10,9 @@
   <ItemGroup>
     <PackageReference Include="MSTest" />
     <PackageReference Include="FlaUI.UIA3" />
-  </ItemGroup>
-  <ItemGroup>
-    <!-- FlaUI.Core 4.0.0 pulls System.Drawing.Common 5.0.2, whose advisory (GHSA-rxg9-xrhp-64gj) concerns parsing
-         untrusted images on non-Windows hosts. It is a test-only dependency that never ships, and adding a newer
-         System.Drawing.Common package would add a package outside the plan's list, so only this advisory is muted. -->
-    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-rxg9-xrhp-64gj" />
+    <!-- FlaUI.Core 4.0.0 pulls System.Drawing.Common 5.0.2 (critical advisory GHSA-rxg9-xrhp-64gj). The direct
+         reference lifts it to the patched version pinned in Directory.Packages.props (Task 1 ruling: test projects only). -->
+    <PackageReference Include="System.Drawing.Common" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />

@@ -7,5 +7,7 @@
     <PackageVersion Include="MSTest" Version="4.5.3" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.11.0" />
     <PackageVersion Include="FlaUI.UIA3" Version="4.0.0" />
+    <!-- Test projects only: replaces FlaUI's transitive System.Drawing.Common 5.0.2 (GHSA-rxg9-xrhp-64gj). -->
+    <PackageVersion Include="System.Drawing.Common" Version="9.0.23" />
   </ItemGroup>
 </Project>
