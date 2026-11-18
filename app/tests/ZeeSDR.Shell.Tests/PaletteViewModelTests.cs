@@ -109,4 +109,29 @@ public class PaletteViewModelTests
         Assert.AreEqual("", vm.Query);
         Assert.HasCount(3, vm.Results);
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SecondExecuteDoesNothing()
+    {
+        int runs = 0;
+        PaletteAction[] actions = [new("Once", "", () => { runs++; return Task.CompletedTask; })];
+        using var rig = new PaletteProviderTests.PaletteRig(TestContext, actions);
+        var vm = new PaletteViewModel(rig.Provider);
+        vm.Open();
+        rig.Main.Complete(vm.ExecuteSelectedAsync());
+        rig.Main.Complete(vm.ExecuteSelectedAsync());
+        Assert.AreEqual(1, runs);
+        Assert.AreEqual(-1, vm.SelectedIndex);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CancelledActionDoesNotEscape()
+    {
+        PaletteAction[] actions = [new("Cancel", "", () => throw new OperationCanceledException())];
+        using var rig = new PaletteProviderTests.PaletteRig(TestContext, actions);
+        var vm = new PaletteViewModel(rig.Provider);
+        vm.Open();
+        rig.Main.Complete(vm.ExecuteSelectedAsync());
+        Assert.IsFalse(vm.IsOpen);
+    }
 }

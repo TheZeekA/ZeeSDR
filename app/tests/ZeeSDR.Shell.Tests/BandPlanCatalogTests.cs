@@ -97,4 +97,89 @@ public class BandPlanCatalogTests
         var c = new BandPlanCatalog(Path.Combine(Path.GetTempPath(), "zee-nope-1"), Path.Combine(Path.GetTempPath(), "zee-nope-2"), _ => { });
         Assert.IsEmpty(c.Names);
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void EmojiAtTheNameClipBoundaryIsKeptWhole()
+    {
+        string dir = TestPaths.NewTempDir("bp-emoji");
+        string name = new string('a', 99) + "\U0001F600" + "zzz";
+        File.WriteAllText(Path.Combine(dir, "e.json"),
+            "{\"name\":\"Emoji\",\"bands\":[{\"name\":\"" + name + "\",\"type\":\"x\",\"start\":1,\"end\":2},"
+            + "{\"name\":\"lone\\ud83d\",\"type\":\"x\",\"start\":3,\"end\":4}]}");
+        BandPlan p = Make(dir, []).Get("Emoji")!;
+        foreach (Band b in p.Bands)
+        {
+            _ = b.Name.Normalize(NormalizationForm.FormD); // throws on a lone surrogate
+        }
+
+        Assert.IsNotNull(FuzzyMatcher.Score("aaa", p.Bands[0].Name));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void RawJsonHoldsOnlyTheAcceptedBands()
+    {
+        string dir = TestPaths.NewTempDir("bp-raw");
+        File.WriteAllText(Path.Combine(dir, "r.json"),
+            "{\"name\":\"Raw\",\"bands\":[{\"name\":\"good\",\"type\":\"amateur\",\"start\":1,\"end\":2,\"hint\":\"Hi there\"},"
+            + "{\"name\":\"rev\",\"type\":\"x\",\"start\":5,\"end\":2},{\"name\":\"nostart\",\"end\":2},7]}");
+        BandPlanCatalog c = Make(dir, []);
+        string raw = c.RawJson("Raw")!;
+        using var doc = System.Text.Json.JsonDocument.Parse(raw, new System.Text.Json.JsonDocumentOptions { MaxDepth = 16 });
+        System.Text.Json.JsonElement bands = doc.RootElement.GetProperty("bands");
+        Assert.AreEqual(1, bands.GetArrayLength());
+        Assert.AreEqual("good", bands[0].GetProperty("name").GetString());
+        Assert.AreEqual("Hi there", bands[0].GetProperty("hint").GetString());
+        Assert.AreEqual(1d, bands[0].GetProperty("start").GetDouble());
+        Assert.IsLessThan(1 << 20, raw.Length);
+        Assert.AreEqual("Raw", doc.RootElement.GetProperty("name").GetString());
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void RawJsonOfAFullPlanStaysUnderTheRendererLimit()
+    {
+        string dir = TestPaths.NewTempDir("bp-fat");
+        var sb = new StringBuilder("{\"name\":\"Fat\",\"bands\":[");
+        string hint = new string('h', 600);
+        for (int i = 0; i < 2048; i++)
+        {
+            sb.Append(i > 0 ? "," : "").Append(CultureInfo.InvariantCulture, $"{{\"name\":\"{new string('n', 100)}{i}\",\"type\":\"{new string('t', 60)}\",\"start\":{i},\"end\":{i + 1},\"hint\":\"{hint}\"}}");
+        }
+
+        File.WriteAllText(Path.Combine(dir, "fat.json"), sb.Append("]}").ToString());
+        // The file is over 1 MiB of input but under the 4 MiB read cap; the plan sent on stays under the renderer's 1 MiB.
+        BandPlanCatalog c = Make(dir, []);
+        Assert.IsLessThan(1 << 20, Encoding.UTF8.GetByteCount(c.RawJson("Fat")!));
+        Assert.HasCount(2048, c.Get("Fat")!.Bands);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void EmptyAndNoneNamedPlansAreNotListed()
+    {
+        string dir = TestPaths.NewTempDir("bp-names");
+        File.WriteAllText(Path.Combine(dir, "empty.json"), "{\"name\":\"Empty\",\"bands\":[{\"name\":\"bad\",\"start\":9,\"end\":1}]}");
+        File.WriteAllText(Path.Combine(dir, "none.json"), "{\"name\":\"nOnE\",\"bands\":[{\"name\":\"a\",\"type\":\"x\",\"start\":1,\"end\":2}]}");
+        var log = new List<string>();
+        BandPlanCatalog c = Make(dir, log);
+        Assert.IsNull(c.Get("Empty"));
+        Assert.IsNull(c.Get("none"));
+        Assert.IsFalse(c.Names.Any(n => n.Equals("none", StringComparison.OrdinalIgnoreCase)));
+        Assert.IsTrue(log.Any(l => l.Contains("empty.json", StringComparison.OrdinalIgnoreCase)));
+        Assert.IsTrue(log.Any(l => l.Contains("none.json", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void TotalBudgetStopsFurtherReads()
+    {
+        string dir = TestPaths.NewTempDir("bp-budget");
+        for (int i = 0; i < 12; i++)
+        {
+            using FileStream f = File.Create(Path.Combine(dir, $"f{i:D2}.json"));
+            f.SetLength(3_900_000);
+        }
+
+        var log = new List<string>();
+        _ = Make(dir, log);
+        Assert.IsTrue(log.Any(l => l.Contains("too many band-plan files", StringComparison.Ordinal)), string.Join("\n", log));
+        Assert.IsLessThanOrEqualTo(9, log.Count(l => l.Contains("skipped f", StringComparison.Ordinal) && !l.Contains("too many", StringComparison.Ordinal)));
+    }
 }

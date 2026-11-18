@@ -54,7 +54,12 @@ public sealed class PaletteViewModel : ObservableObject
         IsOpen = true;
     }
 
-    public void Close() => IsOpen = false;
+    public void Close()
+    {
+        IsOpen = false;
+        Results.Clear();
+        SetProperty(ref selectedIndex, -1, nameof(SelectedIndex));
+    }
 
     /// <summary>Moves the highlight by <paramref name="delta"/>, wrapping at both ends.</summary>
     public void MoveSelection(int delta)
@@ -73,6 +78,11 @@ public sealed class PaletteViewModel : ObservableObject
     /// <summary>Closes the palette, then runs the highlighted item, so the palette never covers a revealed control.</summary>
     public async Task ExecuteSelectedAsync()
     {
+        if (!isOpen)
+        {
+            return; // already chosen: a second Enter or click does nothing
+        }
+
         PaletteItem? item = selectedIndex >= 0 && selectedIndex < Results.Count ? Results[selectedIndex] : null;
         Close();
         if (item is null)
@@ -86,7 +96,7 @@ public sealed class PaletteViewModel : ObservableObject
         {
             await item.Execute().ConfigureAwait(true);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e)
         {
             provider.Log?.Invoke($"palette: '{item.Title}' failed: {e.GetType().Name}: {e.Message}");
         }

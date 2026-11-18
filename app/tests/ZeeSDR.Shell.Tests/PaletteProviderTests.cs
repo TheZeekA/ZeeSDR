@@ -6,6 +6,7 @@ using System.Text.Json;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.Waterfall;
 using ZeeSDR.Tests.Shared;
 
@@ -248,5 +249,72 @@ public class PaletteProviderTests
         double median = (times[9] + times[10]) / 2;
         double limit = Environment.GetEnvironmentVariable("CI") is { Length: > 0 } ? 25 : 5;
         Assert.IsLessThan(limit, median, $"median {median:F2} ms");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void HiddenSettingsExcludedInNfm()
+    {
+        using var rig = new PaletteRig(TestContext);
+        var stereo = new SettingId("Radio", "stereo");
+        rig.Main.Engine.Emit(new EngineEvent(EngineEventType.SettingChanged, "Radio", "{\"key\":\"mode\",\"value\":\"NFM\"}"));
+        rig.Main.Engine.Emit(new EngineEvent(EngineEventType.VisibilityChanged, "Radio", "{\"visible\":{\"stereo\":false}}"));
+        Assert.AreEqual("NFM", rig.Main.Main.Mode!.SelectedOption?.Value);
+        Assert.IsFalse(rig.Provider.Search("stereo").Any(i => i.Setting == stereo));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void StaleRecentsAreDroppedAndSubtitlesAreLive()
+    {
+        using var rig = new PaletteRig(TestContext);
+        rig.Main.Panel.SelectedSource = "RTL-SDR";
+        PaletteItem gainMode = rig.Provider.Search("gain mode")[0];
+        Assert.AreEqual(new SettingId("source.RTL-SDR", "gainMode"), gainMode.Setting);
+        rig.Provider.Remember(gainMode);
+        PaletteItem hp = rig.Provider.Search("high pass").First(i => i.Title == "High pass");
+        rig.Provider.Remember(hp);
+        string key = hp.Setting!.Value.Key;
+        rig.Main.Engine.Emit(new EngineEvent(EngineEventType.SettingChanged, "Radio", "{\"key\":\"" + key + "\",\"value\":true}"));
+        PaletteItem live = rig.Provider.Search("").First(i => i.Title == "High pass");
+        Assert.AreNotEqual(hp.Subtitle, live.Subtitle, "the subtitle follows the live value");
+
+        rig.Main.Panel.SelectedSource = "File";
+        Assert.IsFalse(rig.Provider.Search("").Any(i => i.Setting == gainMode.Setting), "the RTL-SDR row is gone");
+        rig.Main.Engine.Emit(new EngineEvent(EngineEventType.VisibilityChanged, "Radio", "{\"visible\":{\"" + key + "\":false}}"));
+        Assert.IsFalse(rig.Provider.Search("").Any(i => i.Title == "High pass"), "a hidden row is not offered");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OptionsDoNotMatchOnTheSectionName()
+    {
+        using var rig = new PaletteRig(TestContext);
+        IReadOnlyList<PaletteItem> r = rig.Provider.Search("display", 500);
+        Assert.IsTrue(r.Any(i => i.Kind == PaletteItemKind.Setting), "settings in the Display section still match");
+        Assert.IsFalse(r.Any(i => i.Kind == PaletteItemKind.Option));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void IdenticalTitlesKeepFrequencyOrder()
+    {
+        using var rig = new PaletteRig(TestContext);
+        PaletteItem[] r = rig.Provider.Search("Shortwave Broadcast", 500).Where(i => i.Title == "Shortwave Broadcast").ToArray();
+        string[] expected = rig.Bands.Get("General")!.Bands.Where(b => b.Name == "Shortwave Broadcast").OrderBy(b => b.StartHz)
+            .Select(b => FrequencyText.Short(b.StartHz) + "–" + FrequencyText.Short(b.EndHz)).ToArray();
+        Assert.HasCount(expected.Length, r);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            StringAssert.EndsWith(r[i].Subtitle, expected[i]);
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void EmojiNamedBandAndLongQueriesNeverThrow()
+    {
+        string imported = TestPaths.NewTempDir("emoji-plan");
+        File.WriteAllText(Path.Combine(imported, "e.json"),
+            "{\"name\":\"Emo\",\"bands\":[{\"name\":\"" + new string('a', 99) + "\\ud83d\\ude00\",\"type\":\"x\",\"start\":1000,\"end\":2000}]}");
+        using var rig = new PaletteRig(TestContext, imported: imported);
+        Assert.IsTrue(rig.Main.Catalog.SetValue(new SettingId(AppDisplaySchema.Owner, "bandPlan"), JsonSerializer.SerializeToElement("Emo")));
+        Assert.IsNotEmpty(rig.Provider.Search("aaa"));
+        _ = rig.Provider.Search(new string('a', 127) + "\U0001F600" + "b");
     }
 }
