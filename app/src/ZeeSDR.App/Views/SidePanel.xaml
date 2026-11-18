@@ -47,6 +47,21 @@
                               IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
                               Visibility="{x:Bind IsShown, Mode=OneWay}"
                               AutomationProperties.Name="{x:Bind Title}">
+                        <!-- Reordering without a mouse: the section's context menu (Shift+F10 or the Menu key on its header). -->
+                        <Expander.ContextFlyout>
+                            <MenuFlyout Opening="OnSectionMenuOpening">
+                                <MenuFlyoutItem Text="Move up" Tag="up" Click="OnMoveSectionClick">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE70E;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="Move down" Tag="down" Click="OnMoveSectionClick">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE70D;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                            </MenuFlyout>
+                        </Expander.ContextFlyout>
                         <Expander.Header>
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" />

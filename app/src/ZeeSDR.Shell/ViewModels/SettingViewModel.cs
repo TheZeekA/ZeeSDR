@@ -31,6 +31,9 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     /// <summary>How long after a local edit engine echoes are stored but not shown.</summary>
     public static readonly TimeSpan EditWindow = TimeSpan.FromMilliseconds(300);
 
+    /// <summary>How long a typed file path's existence check may take before the path is refused.</summary>
+    public static readonly TimeSpan FileCheckTimeout = TimeSpan.FromSeconds(3);
+
     private const string Refresh = "refresh";
     private const string NothingFound = "Nothing found — press Refresh";
     private const string NothingAvailable = "Nothing available";
@@ -52,6 +55,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     private bool applying;
     private bool disposed;
     private bool ownerHasRefresh;
+    private int fileCheck;
 
     private bool isShown;
     private bool isPinned;
@@ -222,9 +226,66 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
             value ??= "";
             if (SetProperty(ref textValue, value) && !applying && Kind is ControlKind.Text or ControlKind.File or ControlKind.Color)
             {
-                Edit(WriteString(value));
+                if (Kind == ControlKind.File)
+                {
+                    SubmitFile(value);
+                }
+                else
+                {
+                    Edit(WriteString(value));
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// A typed, pasted or picked path: it must be a full local path (<see cref="LocalFilePath"/>) to a file that exists.
+    /// The existence check runs off the UI thread, bounded by <see cref="FileCheckTimeout"/>; only the latest path is
+    /// sent. A refused path shows a plain message and the owner's path again; nothing is sent.
+    /// </summary>
+    private void SubmitFile(string raw)
+    {
+        int ticket = ++fileCheck;
+        if (!LocalFilePath.TryNormalize(raw, descriptor.FileExtensions, out string path, out string? problem))
+        {
+            if (problem is not null)
+            {
+                Error = problem;
+            }
+
+            Show(EngineValue);
+            return;
+        }
+
+        Apply(() => TextValue = path);
+        Func<string, bool> exists = FileExists;
+        Task<bool> check = Task.Run(() => exists(path));
+        Task timeout = Task.Delay(FileCheckTimeout, time);
+        _ = Task.WhenAny(check, timeout).ContinueWith(
+            first =>
+            {
+                bool? found = first.Result == check && check.IsCompletedSuccessfully ? check.Result : null;
+                ui.Post(() => FinishFile(ticket, path, found));
+            },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>UI thread: the existence check of <paramref name="path"/> ended (null: it timed out or failed).</summary>
+    private void FinishFile(int ticket, string path, bool? found)
+    {
+        if (disposed || ticket != fileCheck)
+        {
+            return; // a newer path replaced it
+        }
+
+        if (found == true)
+        {
+            Edit(WriteString(path));
+            return;
+        }
+
+        Error = found == false ? LocalFilePath.Missing : LocalFilePath.Slow;
+        Show(EngineValue);
     }
 
     public OptionViewModel? SelectedOption
@@ -257,6 +318,9 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
             }
         }
     }
+
+    /// <summary>Whether a file exists. It runs off the UI thread (a path may be slow to reach); tests replace it.</summary>
+    public Func<string, bool> FileExists { get; set; } = File.Exists;
 
     public IAsyncRelayCommand InvokeCommand { get; }
 

@@ -80,6 +80,8 @@ public sealed class SelfTestRunner
             await Step("waterfall-snapshot", TimeSpan.FromSeconds(10), SnapshotAsync).ConfigureAwait(true);
             await Step("settings-render", TimeSpan.FromSeconds(12), SettingsRenderAsync).ConfigureAwait(true);
             await Step("settings-controls", TimeSpan.FromSeconds(8), SettingsControlsAsync).ConfigureAwait(true);
+            await Step("settings-reorder", TimeSpan.FromSeconds(5), SettingsReorderAsync).ConfigureAwait(true);
+            await Step("frequency-box", TimeSpan.FromSeconds(8), FrequencyBoxAsync).ConfigureAwait(true);
         }
         else
         {
@@ -347,7 +349,10 @@ public sealed class SelfTestRunner
         }
 
         string? problem = "not checked";
-        return await WaitFor(() => (problem = CheckRows(view)) is null, TimeSpan.FromSeconds(10)).ConfigureAwait(true) ? null : problem;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        bool ok = await WaitFor(() => (problem = CheckRows(view)) is null, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
+        Write($"INFO settings-render rows={view.RealisedRows().Count} shown={ShownSettings().Count()} ms={sw.ElapsedMilliseconds}");
+        return ok ? null : problem;
     }
 
     private string? CheckRows(SidePanel view)
@@ -376,6 +381,8 @@ public sealed class SelfTestRunner
                 return $"{v.Id}: a {v.Kind} row shows {row.RealisedKind ?? "no template"} (visible: {row.Visibility == Visibility.Visible})";
             }
 
+            // The counts are cumulative since startup, so this only shows the selector chose the kind at some point;
+            // the realised template's Tag above is the real proof.
             if (SettingTemplateSelector.LastSelections.GetValueOrDefault(v.Kind) == 0)
             {
                 return $"{v.Id}: the selector never chose the {v.Kind} template";
@@ -449,13 +456,135 @@ public sealed class SelfTestRunner
         }
 
         double start = snap.NumberValue;
-        double typed = start + 0.6;
+        double typed = start + 0.4; // rounds back to the value it had: the control must show the snap-back
         double expect = Math.Round(typed, MidpointRounding.AwayFromZero);
         box.Value = typed; // as if typed and committed
         bool shown = await WaitFor(() => box.Value == expect && snap.NumberValue == expect, TimeSpan.FromSeconds(2)).ConfigureAwait(true);
         string seen = $"the box shows {box.Value} and the setting {snap.NumberValue} after {typed}";
         box.Value = start;
         return shown ? null : seen + $" (expected {expect})";
+    }
+
+    /// <summary>
+    /// Sections reorder through the view-model, which saves the order: by keyboard ("Move up"/"Move down") and after a
+    /// drag (the list moves the item itself; the panel then applies it).
+    /// </summary>
+    private Task<string?> SettingsReorderAsync()
+    {
+        if (c.Window is not MainWindow { SidePanelView: { } view })
+        {
+            return Task.FromResult<string?>("the window has no side panel");
+        }
+
+        var shown = c.Panel.Sections.Where(s => s.IsShown).ToList();
+        if (shown.Count < 3)
+        {
+            return Task.FromResult<string?>($"only {shown.Count} sections are shown");
+        }
+
+        // Keyboard: the second shown section moves above the first.
+        SectionViewModel second = shown[1];
+        if (!view.MoveSectionBy(second, -1))
+        {
+            return Task.FromResult<string?>($"Move up on {second.Title} did nothing");
+        }
+
+        string? problem = CheckOrder(second, shown[0], "Move up");
+        if (problem is not null)
+        {
+            return Task.FromResult<string?>(problem);
+        }
+
+        // Drag: the list has already moved the third shown section to the top; the panel applies and saves it.
+        SectionViewModel third = shown[2];
+        int from = c.Panel.Sections.IndexOf(third);
+        c.Panel.Sections.Move(from, 0);
+        view.ApplyReorder(third, from);
+        return Task.FromResult(CheckOrder(third, second, "a drag"));
+    }
+
+    /// <summary>Null when <paramref name="a"/> is now before <paramref name="b"/>, both in the list and in the saved order.</summary>
+    private string? CheckOrder(SectionViewModel a, SectionViewModel b, string how)
+    {
+        int ia = c.Panel.Sections.IndexOf(a), ib = c.Panel.Sections.IndexOf(b);
+        if (ia < 0 || ib < 0 || ia > ib)
+        {
+            return $"after {how}, {a.Title} is at {ia} and {b.Title} at {ib}";
+        }
+
+        List<string> saved = c.Store.Current.SectionOrder;
+        int sa = saved.IndexOf(a.Id), sb = saved.IndexOf(b.Id);
+        return sa >= 0 && sb >= 0 && sa < sb ? null : $"after {how}, the saved order is {string.Join(",", saved)}";
+    }
+
+    /// <summary>
+    /// The toolbar frequency box: quick steps add up from the box's own pending value and a late echo doesn't move it
+    /// (a standalone box, no engine round trip), and a real tune while the user's text is half-typed leaves the text.
+    /// </summary>
+    private async Task<string?> FrequencyBoxAsync()
+    {
+        if (c.Window is not MainWindow { ToolbarFrequencyBox: { } toolbar })
+        {
+            return "the window has no frequency box";
+        }
+
+        // 1. Five steps with no dispatcher turn in between, then a late echo of the first one.
+        const double start = 100_000_000, step = 1_000;
+        var box = new FrequencyBox { IsToolbar = true, Value = start };
+        var commits = new List<double>();
+        box.Committed += (_, hz) => commits.Add(hz);
+        for (int i = 0; i < 5; i++)
+        {
+            box.StepForTest(1, step);
+        }
+
+        double[] want = [.. Enumerable.Range(1, 5).Select(i => start + (i * step))];
+        if (!commits.SequenceEqual(want))
+        {
+            return $"five quick steps committed {string.Join(", ", commits)}";
+        }
+
+        box.Value = start + step; // the echo of the first step arrives late
+        if (box.Text != Shell.Text.FrequencyText.Toolbar(start + (5 * step)))
+        {
+            return $"a late echo moved the stepping box to {box.Text}";
+        }
+
+        box.Value = start + (5 * step);
+        if (!await WaitFor(() => box.Text == Shell.Text.FrequencyText.Toolbar(start + (5 * step)), TimeSpan.FromSeconds(2)).ConfigureAwait(true))
+        {
+            return $"after the last echo the box shows {box.Text}";
+        }
+
+        // 2. Half-typed text survives a real tune.
+        c.Log.Info("self-test: toolbar frequency box geometry: " + toolbar.DescribeGeometry());
+        toolbar.TypeForTest("7074");
+        if (!await WaitFor(() => toolbar.HintText == "→ 7.074 GHz", TimeSpan.FromSeconds(2)).ConfigureAwait(true))
+        {
+            return $"typing 7074 previews '{toolbar.HintText}'";
+        }
+
+        double before = Main.TunedHz;
+        EngineResult r = await Main.TuneAsync(before - 100_000).ConfigureAwait(true);
+        if (!r.Ok)
+        {
+            return $"tune refused: {r.Status} {r.Message}";
+        }
+
+        if (!await WaitFor(() => Main.TunedHz != before && toolbar.Value == Main.TunedHz, TimeSpan.FromSeconds(4)).ConfigureAwait(true))
+        {
+            return $"the tune did not reach the box (tuned {Main.TunedHz}, box value {toolbar.Value})";
+        }
+
+        if (toolbar.Text != "7074" || toolbar.HintText != "→ 7.074 GHz")
+        {
+            return $"a tune replaced the half-typed text: '{toolbar.Text}', hint '{toolbar.HintText}'";
+        }
+
+        toolbar.Revert();
+        return await WaitFor(() => toolbar.Text == Shell.Text.FrequencyText.Toolbar(Main.TunedHz), TimeSpan.FromSeconds(2)).ConfigureAwait(true)
+            ? null
+            : $"Escape shows '{toolbar.Text}', not the tuned {Main.TunedHz}";
     }
 
     private async Task<string?> ErrorPageAsync() =>

@@ -60,6 +60,11 @@ public sealed partial class MainWindow : Window
         StatusBarView.ViewModel = Main.Status;
         SidePanel.Panel = Composition.Panel;
         Composition.Panel.RevealRequested += _ => OpenSidePanel(); // a revealed setting needs the panel open
+        SidePanel.RevealFailed += text =>
+        {
+            Composition.Log.Info("reveal failed: " + text);
+            Main.Status.PostMessage(text, StatusPriority.Info, TimeSpan.FromSeconds(8));
+        };
         Composition.FilePicker = new FilePickerService(hwnd, Main.Status, s => Composition.Log.Warn(s));
         Waterfall.Composition = Composition; // before it loads: it creates the renderer once startup has finished
         Main.PropertyChanged += OnMainChanged;
@@ -96,6 +101,9 @@ public sealed partial class MainWindow : Window
 
     /// <summary>The settings side panel (the self-test checks its rows).</summary>
     public Views.SidePanel SidePanelView => SidePanel;
+
+    /// <summary>The toolbar's frequency box (the self-test drives it).</summary>
+    public Controls.FrequencyBox ToolbarFrequencyBox => FrequencyBox;
 
     /// <summary>The waterfall view (the self-test reads the size it sent to the renderer).</summary>
     public Controls.WaterfallView WaterfallView => Waterfall;
@@ -350,6 +358,7 @@ public sealed partial class MainWindow : Window
     private async void OnFrequencyCommitted(Controls.FrequencyBox sender, double hz)
     {
         string? problem;
+        sender.RequestStarted(); // the box holds its display until the tune has answered
         try
         {
             problem = await Main.SubmitFrequencyAsync(hz.ToString("0.######", CultureInfo.InvariantCulture) + " Hz").ConfigureAwait(true);
@@ -360,6 +369,10 @@ public sealed partial class MainWindow : Window
         {
             Composition.Log.Warn("tune failed: " + ex.Message);
             problem = "ZeeSDR couldn't tune there. Please try again.";
+        }
+        finally
+        {
+            sender.RequestEnded();
         }
 
         if (problem is not null)

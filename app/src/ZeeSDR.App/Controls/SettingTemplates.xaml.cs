@@ -128,9 +128,18 @@ public sealed partial class SettingTemplates : ResourceDictionary
         {
             var slider = (Slider)sender;
 
-            // An unfocused slider moved by itself: it clamped a value outside its range (or one set before its range
-            // was), which is not the user's change.
-            if (slider.FocusState == FocusState.Unfocused && (vm.NumberValue < slider.Minimum || vm.NumberValue > slider.Maximum))
+            // The slider moved by itself, not by the user, so nothing goes back to the owner (P21):
+            // - it clamped the owner's value into its range (a narrowed range while focused, or a value set before its
+            //   range was): the new value is exactly that clamp;
+            // - unfocused, it snapped the owner's value onto its step grid (less than one step away).
+            double v = vm.NumberValue;
+            double clamped = Math.Clamp(v, slider.Minimum, Math.Max(slider.Minimum, slider.Maximum));
+            if (clamped != v && e.NewValue == clamped)
+            {
+                return;
+            }
+
+            if (slider.FocusState == FocusState.Unfocused && Math.Abs(e.NewValue - v) < Math.Max(slider.StepFrequency, 1e-12))
             {
                 return;
             }

@@ -252,9 +252,12 @@ public class SettingViewModelTests
         using var rig = new Rig(TestContext);
         using SettingViewModel vm = rig.Make("source.File", "path");
         Assert.AreEqual(ControlKind.File, vm.Kind);
+        vm.FileExists = _ => true;
         rig.Picker.NextFile = @"C:\Zoë\a.wav";
 
         await Bounded.RunAsync(async () => { await vm.BrowseCommand.ExecuteAsync(null).ConfigureAwait(false); return 0; }, Wait, "browse", TestContext.CancellationToken);
+        Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"), "sent only once the file is known to exist");
+        RunFileCheck(rig);
 
         CollectionAssert.Contains(rig.Engine.Calls.ToArray(), "SetValueCoalesced(source.File, path, \"C:\\\\Zoë\\\\a.wav\")");
         Assert.AreEqual(@"C:\Zoë\a.wav", vm.TextValue);
@@ -460,5 +463,117 @@ public class SettingViewModelTests
     {
         // A list without an item template (and a screen reader) shows the item's text: the label, not the record dump.
         Assert.AreEqual("Wide FM", new OptionViewModel("WFM", "Wide FM", "help").ToString());
+    }
+    /// <summary>Waits (bounded) for the file check to post its result to the UI queue, then runs the queue.</summary>
+    private void RunFileCheck(Rig rig)
+    {
+        Bounded.Wait(() => rig.Ui.PendingCount > 0, Wait, "the file check's result", TestContext.CancellationToken);
+        rig.Ui.RunAll();
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void TypedFilePathIsUnquotedCheckedOffTheUiThreadThenSent()
+    {
+        using var rig = new Rig(TestContext);
+        using SettingViewModel vm = rig.Make("source.File", "path");
+        int uiThread = Environment.CurrentManagedThreadId;
+        int checkedOn = uiThread;
+        string? checkedPath = null;
+        vm.FileExists = p =>
+        {
+            checkedOn = Environment.CurrentManagedThreadId;
+            checkedPath = p;
+            return true;
+        };
+
+        vm.TextValue = "  \"C:\\Zoë\\rec.wav\" ";
+        Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"), "nothing is sent before the check");
+        RunFileCheck(rig);
+
+        Assert.AreEqual(@"C:\Zoë\rec.wav", checkedPath);
+        Assert.AreNotEqual(uiThread, checkedOn, "the check runs off the UI thread");
+        CollectionAssert.Contains(rig.Engine.Calls.ToArray(), "SetValueCoalesced(source.File, path, \"C:\\\\Zoë\\\\rec.wav\")");
+        Assert.AreEqual(@"C:\Zoë\rec.wav", vm.TextValue);
+        Assert.IsNull(vm.Error);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NetworkOrRelativeFilePathIsRefusedInline()
+    {
+        using var rig = new Rig(TestContext);
+        using SettingViewModel vm = rig.Make("source.File", "path");
+        string before = vm.TextValue;
+        bool checkedAny = false;
+        vm.FileExists = _ => checkedAny = true;
+
+        vm.TextValue = @"\\nas\radio\x.wav";
+        Assert.AreEqual(LocalFilePath.NetworkPath, vm.Error);
+        Assert.AreEqual(before, vm.TextValue, "the box shows the owner's path again");
+
+        vm.TextValue = "rec.wav";
+        Assert.AreEqual(LocalFilePath.NotFullPath, vm.Error);
+
+        Assert.IsFalse(checkedAny, "a refused path is never touched on disk");
+        Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void MissingFileIsRefusedInline()
+    {
+        using var rig = new Rig(TestContext);
+        using SettingViewModel vm = rig.Make("source.File", "path");
+        vm.FileExists = _ => false;
+
+        vm.TextValue = @"C:\nothing\here.wav";
+        RunFileCheck(rig);
+
+        Assert.AreEqual(LocalFilePath.Missing, vm.Error);
+        Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StuckFileCheckTimesOut()
+    {
+        using var rig = new Rig(TestContext);
+        using SettingViewModel vm = rig.Make("source.File", "path");
+        using var gate = new ManualResetEventSlim(false);
+        using var started = new ManualResetEventSlim(false);
+        vm.FileExists = _ =>
+        {
+            started.Set();
+            gate.Wait(TimeSpan.FromSeconds(20));
+            return true;
+        };
+
+        try
+        {
+            vm.TextValue = @"C:\slow\x.wav";
+            Assert.IsTrue(started.Wait(Wait, TestContext.CancellationToken), "the check started");
+            rig.Time.Advance(SettingViewModel.FileCheckTimeout);
+            RunFileCheck(rig);
+
+            Assert.AreEqual(LocalFilePath.Slow, vm.Error);
+            Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"));
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void OnlyTheLatestTypedFileIsSent()
+    {
+        using var rig = new Rig(TestContext);
+        using SettingViewModel vm = rig.Make("source.File", "path");
+        vm.FileExists = _ => true;
+
+        vm.TextValue = @"C:\a.wav";
+        vm.TextValue = @"C:\b.wav";
+        Bounded.Wait(() => rig.Ui.PendingCount >= 2, Wait, "both checks", TestContext.CancellationToken);
+        rig.Ui.RunAll();
+
+        Assert.AreEqual(1, rig.Engine.CountCalls("SetValueCoalesced"));
+        CollectionAssert.Contains(rig.Engine.Calls.ToArray(), "SetValueCoalesced(source.File, path, \"C:\\\\b.wav\")");
     }
 }
