@@ -48,6 +48,16 @@ public static class AutomationIds
     public const string ImportFolderBox = "ImportFolderBox";
     public const string ImportPreviewButton = "ImportPreviewButton";
     public const string ImportApplyButton = "ImportApplyButton";
+    public const string ImportCloseButton = "ImportCloseButton";
+    public const string ImportLink = "ImportLink";
+
+    // Side panel extras.
+    public const string AdvancedRevealBar = "AdvancedRevealBar";
+    public const string BookmarkList = "BookmarkList";
+    public const string BookmarkAdd = "BookmarkAdd";
+
+    // About.
+    public const string AboutDialog = "AboutDialog";
 
     /// <summary>A setting row: <c>"Setting:" + owner + "/" + key</c>.</summary>
     public static string Setting(string owner, string key) => "Setting:" + owner + "/" + key;

@@ -243,7 +243,7 @@ public sealed class UiSettingsTests
         }
     }
 
-    private static bool IsShown(UiSession s, string id) =>
+    internal static bool IsShown(UiSession s, string id) =>
         s.Find(AutomationIds.SidePanel, FindTimeout).FindFirstDescendant(cf => cf.ByAutomationId(id)) is not null;
 
     private static string Describe(IEnumerable<string> ids) => "[" + string.Join(", ", ids.Order(StringComparer.Ordinal)) + "]";
@@ -258,14 +258,14 @@ public sealed class UiSettingsTests
     }
 
     /// <summary>Waits until the engine has started: the toolbar's tier toggle is enabled then.</summary>
-    private static void WaitReady(UiSession s)
+    internal static void WaitReady(UiSession s)
     {
         AutomationElement tier = s.Find(AutomationIds.TierToggle, FindTimeout);
         s.WaitUntil(() => tier.IsEnabled, TimeSpan.FromSeconds(60), "the engine to start (tier toggle enabled)");
     }
 
     /// <summary>Selects "Simple" or "Advanced" in the toolbar's tier toggle.</summary>
-    private static void SetTier(UiSession s, string name)
+    internal static void SetTier(UiSession s, string name)
     {
         AutomationElement tier = s.Find(AutomationIds.TierToggle, FindTimeout);
         AutomationElement? item = null;

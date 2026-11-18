@@ -158,5 +158,8 @@
 
         <!-- Row 2: the status bar. -->
         <views:StatusBar x:Name="StatusBarView" Grid.Row="2" />
+
+        <!-- The Ctrl+K command palette, over everything (collapsed while closed). -->
+        <views:CommandPalette x:Name="Palette" Grid.Row="0" Grid.RowSpan="3" Canvas.ZIndex="10" />
     </Grid>
 </Window>

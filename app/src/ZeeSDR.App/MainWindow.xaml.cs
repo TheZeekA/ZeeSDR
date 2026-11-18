@@ -14,6 +14,7 @@ using ZeeSDR.App.Composition;
 using ZeeSDR.App.SelfTest;
 using ZeeSDR.App.Services;
 using ZeeSDR.App.Views;
+using ZeeSDR.Shell.Import;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.ViewModels;
@@ -36,6 +37,7 @@ public sealed partial class MainWindow : Window
     private bool updatingSource;
     private bool resizing;
     private bool radioReady;
+    private bool dialogOpen;
     private double resizeStartX;
     private double resizeStartWidth;
 
@@ -65,6 +67,14 @@ public sealed partial class MainWindow : Window
             Composition.Log.Info("reveal failed: " + text);
             Main.Status.PostMessage(text, StatusPriority.Info, TimeSpan.FromSeconds(8));
         };
+        Composition.Panel.AdvancedRevealRequested += _ => OpenSidePanel(); // the pin/Advanced offer is in the panel
+        SidePanel.ShowAdvanced = () => SetTierAsync(Tier.Advanced);
+        SidePanel.ImportRequested += () => _ = ShowImportAsync(null);
+        SidePanel.BookmarksContent = new BookmarksSection { ViewModel = Main.Bookmarks, Log = s => Composition.Log.Warn(s) };
+        Palette.ViewModel = Composition.Palette;
+        Palette.Log = s => Composition.Log.Warn(s);
+        Composition.ShowImport = () => ShowImportAsync(null);
+        Composition.ShowAbout = ShowAboutAsync;
         Composition.FilePicker = new FilePickerService(hwnd, Main.Status, s => Composition.Log.Warn(s));
         Waterfall.Composition = Composition; // before it loads: it creates the renderer once startup has finished
         Main.PropertyChanged += OnMainChanged;
@@ -549,6 +559,69 @@ public sealed partial class MainWindow : Window
         resizing = false;
         double width = SidePanelColumn.Width.Value;
         Composition.Store.Update(a => a.SidePanelWidth = width);
+    }
+
+    /// <summary>
+    /// Opens the SDR++ import dialog: afresh, or showing <paramref name="report"/> (the notification's "Show details").
+    /// Only once the engine has started (the import needs it) and when no other dialog is open.
+    /// </summary>
+    public async Task ShowImportAsync(ImportReport? report)
+    {
+        if (!Composition.IsReady)
+        {
+            Main.Status.PostMessage("The SDR++ import can be used once ZeeSDR has finished starting.", StatusPriority.Info, TimeSpan.FromSeconds(8));
+            return;
+        }
+
+        var dialog = new ImportDialog(Composition.Import, report, () => Composition.Waterfall.IsAttached,
+            () => Composition.Bookmarks.Lists.Sum(l => l.Bookmarks.Count));
+        dialog.Imported += OnImported;
+        await ShowDialogAsync(dialog).ConfigureAwait(true);
+    }
+
+    /// <summary>Opens the About dialog.</summary>
+    public Task ShowAboutAsync() => ShowDialogAsync(new AboutDialog());
+
+    /// <summary>The import-result notification: Success, or Warning when something was skipped; "Show details" reopens the report.</summary>
+    private void OnImported(ImportReport r, int bookmarksAdded)
+    {
+        string title = ImportDialog.ResultTitle(r, bookmarksAdded);
+        Composition.Log.Info($"import: {title}; skipped {r.Skipped}");
+        string message = r.Skipped > 0
+            ? $"{ImportDialog.Plural(r.Skipped, "item")} couldn't be imported. Choose Show details to see why."
+            : "Everything you chose is ready to use.";
+        Main.Notifications.Show(new ShellNotification(ImportResultId, r.Skipped > 0 ? NotificationSeverity.Warning : NotificationSeverity.Success,
+            title, message, [new NotificationAction("Show details", () => ShowImportAsync(r))]));
+    }
+
+    private const string ImportResultId = "import-result";
+
+    /// <summary>Shows one dialog at a time (WinUI allows only one per window), in the window's theme.</summary>
+    private async Task ShowDialogAsync(ContentDialog dialog)
+    {
+        if (dialogOpen || closing || RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+
+        dialogOpen = true;
+        try
+        {
+            Composition.Palette.Close();
+            dialog.XamlRoot = RootGrid.XamlRoot;
+            dialog.RequestedTheme = RootGrid.ActualTheme;
+            await dialog.ShowAsync();
+        }
+#pragma warning disable CA1031 // A dialog that can't open must not take the window down.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Composition.Log.Warn("dialog failed: " + ex.Message);
+        }
+        finally
+        {
+            dialogOpen = false;
+        }
     }
 
     private void OnPaletteButton(object sender, RoutedEventArgs e) => Composition.Palette.Open();

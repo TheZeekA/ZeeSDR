@@ -183,10 +183,10 @@ public sealed class ShellComposition
         set => picker.Target = value;
     }
 
-    /// <summary>Opens the SDR++ import dialog (set by the window in Task 15).</summary>
+    /// <summary>Opens the SDR++ import dialog (set by the window).</summary>
     public Func<Task>? ShowImport { get; set; }
 
-    /// <summary>Opens the About dialog (set by the window in Task 15).</summary>
+    /// <summary>Opens the About dialog (set by the window).</summary>
     public Func<Task>? ShowAbout { get; set; }
 
     /// <summary>Reads the window's placement to save at shutdown (set by the window).</summary>
@@ -540,7 +540,7 @@ public sealed class ShellComposition
         new("Start / Stop", "start stop play run", () => Main.StartStopCommand.ExecuteAsync(null)),
         new("Show only the essential settings (Simple)", "simple basic tier view less", () => Main.SetTierAsync(Tier.Simple)),
         new("Show all settings (Advanced)", "advanced expert tier view more", () => Main.SetTierAsync(Tier.Advanced)),
-        new("Import settings from SDR++…", "import sdr++ sdrpp migrate settings bookmarks", () => ShowImport is { } show ? show() : NotYet("The SDR++ import")),
+        new("Import settings from SDR++…", "import sdr++ sdrpp migrate settings bookmarks", () => ShowImport is { } show ? show() : NotReady("import")),
         new("Save a snapshot of the waterfall", "snapshot screenshot picture png save", SnapshotAsync),
         new("Hide the spectrum", "spectrum hide waterfall only", () => SetSpectrumShown(false)),
         new("Show the spectrum", "spectrum show", () => SetSpectrumShown(true)),
@@ -559,7 +559,7 @@ public sealed class ShellComposition
             OpenFolder(Paths.Root);
             return Task.CompletedTask;
         }),
-        new("About ZeeSDR", "about version credits licence license", () => ShowAbout is { } show ? show() : NotYet("The About window")),
+        new("About ZeeSDR", "about version credits licence license", () => ShowAbout is { } show ? show() : NotReady("about")),
     ];
 
     /// <summary>Writes the waterfall to <c>Pictures\ZeeSDR\ZeeSDR-YYYYMMDD-HHMMSS.png</c> (palette action and Ctrl+Shift+S).</summary>
@@ -599,9 +599,10 @@ public sealed class ShellComposition
         }
     }
 
-    private Task NotYet(string what)
+    /// <summary>The window sets <see cref="ShowImport"/> and <see cref="ShowAbout"/> as it is built; this is only a guard.</summary>
+    private Task NotReady(string what)
     {
-        Main.Status.PostMessage(what + " isn't available in this build yet.", StatusPriority.Info, MessageTime);
+        Log.Warn($"palette: the {what} window isn't hooked up");
         return Task.CompletedTask;
     }
 

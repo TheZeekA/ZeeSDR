@@ -70,9 +70,12 @@ public sealed class SelfTestRunner
         {
             await Step("startup", TimeSpan.FromSeconds(1), () => Task.FromResult<string?>(null)).ConfigureAwait(true);
             await Step("waterfall-attached", TimeSpan.FromSeconds(11), AttachedAsync).ConfigureAwait(true);
+            WriteDisplayInfo();
             await Step("sources", TimeSpan.FromSeconds(5), SourcesAsync).ConfigureAwait(true);
             await Step("start", TimeSpan.FromSeconds(10), StartAsync).ConfigureAwait(true);
             await Step("tune", TimeSpan.FromSeconds(5), TuneAsync).ConfigureAwait(true);
+            await Step("palette", TimeSpan.FromSeconds(6), PaletteAsync).ConfigureAwait(true);
+            await Step("palette-search", TimeSpan.FromSeconds(3), PaletteSearchAsync).ConfigureAwait(true);
             await Step("tier", TimeSpan.FromSeconds(10), TierAsync).ConfigureAwait(true);
             await Step("waterfall-frames", TimeSpan.FromSeconds(11), FramesAsync).ConfigureAwait(true);
             await Step("waterfall-resize", TimeSpan.FromSeconds(12), ResizeAsync).ConfigureAwait(true);
@@ -82,6 +85,12 @@ public sealed class SelfTestRunner
             await Step("settings-controls", TimeSpan.FromSeconds(8), SettingsControlsAsync).ConfigureAwait(true);
             await Step("settings-reorder", TimeSpan.FromSeconds(5), SettingsReorderAsync).ConfigureAwait(true);
             await Step("frequency-box", TimeSpan.FromSeconds(8), FrequencyBoxAsync).ConfigureAwait(true);
+            await Step("bookmark", TimeSpan.FromSeconds(5), BookmarkAsync).ConfigureAwait(true);
+            if (cl.SelfTestImport is { } folder)
+            {
+                await Step("import", TimeSpan.FromSeconds(60), () => ImportAsync(folder)).ConfigureAwait(true);
+                await Step("palette-persist", TimeSpan.FromSeconds(10), PalettePersistAsync).ConfigureAwait(true);
+            }
         }
         else
         {
@@ -249,7 +258,17 @@ public sealed class SelfTestRunner
         }
 
         (int W, int H, float Scale)? before = view.SentSize;
-        c.Window.AppWindow.ResizeClient(new SizeInt32(900, 600));
+        // A size the window doesn't have yet: a restart with the same config root restores the size saved last time.
+        if (c.Window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } max)
+        {
+            max.Restore();
+        }
+
+        SizeInt32 now = c.Window.AppWindow.ClientSize;
+        // Shrinking stops at the window's minimum size, which a restart (the saved, smallest size) may already be at: then grow.
+        SizeInt32 target = now.Width > 1400 ? new SizeInt32(900, 600) : new SizeInt32(now.Width + 160, now.Height + 100);
+        Write($"INFO waterfall-resize client {now.Width}x{now.Height} -> {target.Width}x{target.Height}, view {before}");
+        c.Window.AppWindow.ResizeClient(target);
         ulong from = Stats()?.FramesRendered ?? 0;
 
         // The new panel size reached the renderer (zsr_resize), not only the window.
@@ -585,6 +604,125 @@ public sealed class SelfTestRunner
         return await WaitFor(() => toolbar.Text == Shell.Text.FrequencyText.Toolbar(Main.TunedHz), TimeSpan.FromSeconds(2)).ConfigureAwait(true)
             ? null
             : $"Escape shows '{toolbar.Text}', not the tuned {Main.TunedHz}";
+    }
+
+    /// <summary>The palette's own frequency result tunes: the earlier tune step left 100.200, so a no-op fails.</summary>
+    private async Task<string?> PaletteAsync()
+    {
+        string before = Main.TunedText;
+        c.Palette.Open();
+        c.Palette.Query = "100.1";
+        if (c.Palette.Results.Count == 0 || c.Palette.Results[0].Kind != Shell.Palette.PaletteItemKind.Frequency)
+        {
+            c.Palette.Close();
+            return $"\"100.1\" gives {c.Palette.Results.Count} results, the first not a frequency";
+        }
+
+        await c.Palette.ExecuteSelectedAsync().ConfigureAwait(true);
+        if (c.Palette.IsOpen)
+        {
+            return "the palette stayed open after running a result";
+        }
+
+        return await WaitFor(() => Main.TunedText.StartsWith("100.100", StringComparison.Ordinal) && Main.TunedText != before, TimeSpan.FromSeconds(5)).ConfigureAwait(true)
+            ? null
+            : $"the frequency is {Main.TunedText} (was {before})";
+    }
+
+    private Task<string?> PaletteSearchAsync()
+    {
+        c.Palette.Open();
+        c.Palette.Query = "squelch";
+        int n = c.Palette.Results.Count;
+        c.Palette.Close();
+        return Task.FromResult(n >= 1 ? null : "\"squelch\" found nothing");
+    }
+
+    /// <summary>Bookmarks the current frequency (one more in the list), then removes it again.</summary>
+    private async Task<string?> BookmarkAsync()
+    {
+        BookmarksViewModel b = Main.Bookmarks;
+        Shell.Waterfall.Bookmark[] before = [.. b.All];
+        b.AddCurrentCommand.Execute(null);
+        if (!await WaitFor(() => b.All.Count == before.Length + 1, TimeSpan.FromSeconds(2)).ConfigureAwait(true))
+        {
+            return $"adding the current frequency left {b.All.Count} bookmarks (had {before.Length})";
+        }
+
+        Shell.Waterfall.Bookmark added = b.All.First(x => !before.Contains(x));
+        b.RemoveCommand.Execute(added);
+        return await WaitFor(() => b.All.Count == before.Length && !b.All.Contains(added), TimeSpan.FromSeconds(2)).ConfigureAwait(true)
+            ? null
+            : $"removing {added.Name} left {b.All.Count} bookmarks";
+    }
+
+    /// <summary>
+    /// Previews and applies the whole SDR++ folder through the import view-model (as the dialog does), then checks the
+    /// wiring after it: the display settings list the imported palette and band plan (AfterApply and the band-plan reload).
+    /// </summary>
+    private async Task<string?> ImportAsync(string folder)
+    {
+        ImportViewModel vm = c.Import;
+        vm.Reset();
+        vm.FolderPath = folder;
+        await vm.PreviewCommand.ExecuteAsync(null).ConfigureAwait(true);
+        if (vm.Plan is null)
+        {
+            return "the preview found nothing: " + (vm.FolderError ?? "no error");
+        }
+
+        vm.IncludeRadio = vm.IncludeSource = vm.IncludeAudio = vm.IncludeDisplay = vm.IncludeBookmarks = vm.IncludeBandPlans = true;
+        await vm.ApplyCommand.ExecuteAsync(null).ConfigureAwait(true);
+        if (vm.Report is not { } r)
+        {
+            return "the import gave no report";
+        }
+
+        Write($"INFO import applied={r.Applied} skipped={r.Skipped}");
+        foreach (string line in r.Lines)
+        {
+            Write("INFO import: " + OneLine(line));
+        }
+
+        if (r.Applied <= 0)
+        {
+            return "nothing was applied";
+        }
+
+        string? file = r.Lines.FirstOrDefault(l => l.Contains("source.File", StringComparison.Ordinal)
+            || l.Contains("file_source", StringComparison.OrdinalIgnoreCase) || l.Contains("File/path", StringComparison.Ordinal));
+        if (file is not null)
+        {
+            return "the report mentions a File setting: " + file;
+        }
+
+        bool Lists(string key, string value) =>
+            c.Catalog.TryGet(new SettingId(AppDisplaySchema.Owner, key), out SettingDescriptor d) && d.Options.Any(o => o.Value == value);
+        return await WaitFor(() => c.Bands.Names.Contains("MyPlan") && Lists("bandPlan", "MyPlan") && Lists("palette", "MyColors"), TimeSpan.FromSeconds(10)).ConfigureAwait(true)
+            ? null
+            : $"after the import the display settings don't list MyPlan/MyColors (band plans: {string.Join(", ", c.Bands.Names)})";
+    }
+
+    /// <summary>The imported palette is listed by the waterfall and saved as a file for the next start.</summary>
+    private async Task<string?> PalettePersistAsync()
+    {
+        if (!c.Waterfall.PaletteNames.Contains("MyColors"))
+        {
+            return $"MyColors is not listed ({string.Join(", ", c.Waterfall.PaletteNames)})";
+        }
+
+        string dir = c.Paths.PalettesDir;
+        bool saved = await Task.Run(() => Directory.Exists(dir) && Directory.GetFiles(dir, "*.json")
+            .Any(f => new FileInfo(f).Length < (1 << 20) && File.ReadAllText(f).Contains("\"MyColors\"", StringComparison.Ordinal))).ConfigureAwait(true);
+        return saved ? null : $"no .json file for MyColors in {dir}";
+    }
+
+    /// <summary>The selected palette and whether the waterfall lists it (a restart after an import checks it).</summary>
+    private void WriteDisplayInfo()
+    {
+        string palette = c.Store.Current.Display.Palette;
+        bool listed = c.Waterfall.PaletteNames.Contains(palette);
+        Write($"INFO display palette={palette} listed={(listed ? "yes" : "no")}");
     }
 
     private async Task<string?> ErrorPageAsync() =>

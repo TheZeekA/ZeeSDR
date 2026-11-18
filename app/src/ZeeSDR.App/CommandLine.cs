@@ -40,6 +40,9 @@ public sealed class CommandLine
     /// <summary><c>--self-test-out &lt;file&gt;</c>: where the self-test writes its lines.</summary>
     public string? SelfTestOut { get; private set; }
 
+    /// <summary><c>--self-test-import &lt;folder&gt;</c>: an SDR++ folder the self-test imports (steps <c>import</c> and <c>palette-persist</c>).</summary>
+    public string? SelfTestImport { get; private set; }
+
     /// <summary><c>--simulate-engine-failure</c> (test only): startup fails as if the engine DLL were missing.</summary>
     public bool SimulateEngineFailure { get; private set; }
 
@@ -101,6 +104,9 @@ public sealed class CommandLine
                     break;
                 case "--self-test-out":
                     cl.SelfTestOut = cl.Value(args, ref i, name, inline) ?? cl.SelfTestOut;
+                    break;
+                case "--self-test-import":
+                    cl.SelfTestImport = cl.Value(args, ref i, name, inline) ?? cl.SelfTestImport;
                     break;
                 case "--simulate-engine-failure":
                     cl.Flag(name, inline, () => cl.SimulateEngineFailure = true);
