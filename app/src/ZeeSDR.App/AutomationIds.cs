@@ -19,6 +19,12 @@ public static class AutomationIds
     public const string PaletteButton = "PaletteButton";
     public const string SidePanelToggle = "SidePanelToggle";
 
+    /// <summary>The "More" (⋯) button of a narrow window's toolbar, and its menu items (MainWindow.FitToolbar).</summary>
+    public const string ToolbarOverflow = "ToolbarOverflow";
+    public const string OverflowSimple = "OverflowSimple";
+    public const string OverflowAdvanced = "OverflowAdvanced";
+    public const string OverflowSearch = "OverflowSearch";
+
     /// <summary>The frequency box's live preview (<c>→ 7.074 GHz</c>) or its message (<c>Type a frequency like …</c>).</summary>
     public const string FrequencyHint = "FrequencyHint";
 

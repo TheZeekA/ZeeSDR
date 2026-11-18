@@ -62,9 +62,8 @@ public sealed class UiPaletteTests
         WaitClosed(s);
         s.WaitUntil(() => freq.Properties.HasKeyboardFocus.ValueOrDefault, ReactTimeout, "the focus to return to the frequency box");
 
-        // The toolbar button opens it too.
-        AutomationElement button = s.Find(AutomationIds.PaletteButton, FindTimeout);
-        button.Patterns.Invoke.Pattern.Invoke();
+        // The toolbar button (or, in a narrow window, the "More" menu's Search) opens it too.
+        UiToolbar.OpenSearch(s);
         s.Find(AutomationIds.PaletteBox, ReactTimeout);
         Keyboard.Type(VirtualKeyShort.ESCAPE);
         WaitClosed(s);
@@ -136,9 +135,7 @@ public sealed class UiPaletteTests
 
         pin!.Patterns.Invoke.Pattern.Invoke();
         s.WaitUntil(() => UiSettingsTests.IsShown(s, fft), ReactTimeout, "core/fft.size to show in Simple after pinning");
-        AutomationElement tier = s.Find(AutomationIds.TierToggle, FindTimeout);
-        AutomationElement? simple = tier.FindFirstDescendant(cf => cf.ByName("Simple").And(cf.ByControlType(ControlType.RadioButton)));
-        Assert.IsTrue(simple?.Patterns.SelectionItem.Pattern.IsSelected.Value ?? false, "pinning keeps the window in Simple");
+        Assert.IsTrue(UiToolbar.IsTierSelected(s, "Simple"), "pinning keeps the window in Simple");
     }
 
     [TestMethod]

@@ -25,10 +25,25 @@ public sealed partial class UiShellTests
         foreach (string id in new[]
         {
             AutomationIds.StartButton, AutomationIds.SourcePicker, AutomationIds.FrequencyBox, AutomationIds.ModePicker,
-            AutomationIds.TierToggle, AutomationIds.PaletteButton, AutomationIds.StatusBar,
+            AutomationIds.StatusBar,
         })
         {
             Assert.IsNotNull(s.Find(id, FindTimeout), id);
+        }
+
+        // The tier and search are on the toolbar, or (narrower than about 1220 DIP, as here and on CI) in its "More" menu.
+        UiToolbar.WaitReady(s);
+        s.WaitUntil(() => s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.ToolbarOverflow)) is not null, FindTimeout,
+            $"the compact toolbar (More button) at the test width of {UiSession.TestWidthDip} DIP, as on the CI runner");
+        foreach ((string onToolbar, string inMenu) in new[]
+        {
+            (AutomationIds.TierToggle, AutomationIds.OverflowAdvanced), (AutomationIds.PaletteButton, AutomationIds.OverflowSearch),
+        })
+        {
+            if (s.Window.FindFirstDescendant(cf => cf.ByAutomationId(onToolbar)) is null)
+            {
+                Assert.IsTrue(UiToolbar.HasMenuItem(s, inMenu), $"{onToolbar} is neither on the toolbar nor {inMenu} in the More menu");
+            }
         }
 
         AutomationElement box = s.Find(AutomationIds.FrequencyBox, FindTimeout);

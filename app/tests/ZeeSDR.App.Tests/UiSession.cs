@@ -62,7 +62,8 @@ internal sealed class UiSession : IDisposable
     /// <summary>
     /// Launches ZeeSDR with <c>--config-root &lt;temp&gt; --adapter warp --mute --iq-file &lt;temp wav&gt;</c> plus
     /// <paramref name="extraArgs"/> and waits up to 60 s for the element <c>ZeeSDR.Main</c>.
-    /// <paramref name="configRoot"/> reuses a config root (a restart).
+    /// <paramref name="configRoot"/> reuses a config root (a restart, which keeps its saved window size); a fresh session
+    /// is narrowed to <see cref="TestWidthDip"/> first.
     /// </summary>
     public static UiSession Start(string extraArgs, CancellationToken ct, string? configRoot = null)
     {
@@ -79,6 +80,11 @@ internal sealed class UiSession : IDisposable
         try
         {
             session.Attach();
+            if (configRoot is null)
+            {
+                session.NarrowToTestWidth(); // a restart keeps the size the first session saved
+            }
+
             return session;
         }
         catch
@@ -267,6 +273,71 @@ internal sealed class UiSession : IDisposable
         }
     }
 
+
+    /// <summary>
+    /// The outer width (DIP) a fresh session's window is narrowed to before a test drives it. GitHub's Windows runners
+    /// have a 1024×768 screen, so the window there is about 1009 DIP of client and the toolbar is compact (Simple|Advanced
+    /// in the "More" menu); every developer machine runs the UI tests the same way (final re-review N1).
+    /// </summary>
+    public const double TestWidthDip = 1024;
+
+    /// <summary>Narrows the window to <see cref="TestWidthDip"/> (never widens it), in this monitor's pixels.</summary>
+    private void NarrowToTestWidth()
+    {
+        nint hwnd = Process.MainWindowHandle;
+        nint previous = SetThreadDpiAwarenessContext(PerMonitorAwareV2); // physical pixels, as ZeeSDR sees them
+        try
+        {
+            int width = (int)Math.Round(TestWidthDip * GetDpiForWindow(hwnd) / 96.0);
+            if (!GetWindowRect(hwnd, out Rect r) || r.Right - r.Left <= width)
+            {
+                return;
+            }
+
+            if (!SetWindowPos(hwnd, 0, r.Left, r.Top, width, r.Bottom - r.Top, SwpNoZOrder | SwpNoActivate))
+            {
+                throw new AssertFailedException($"SetWindowPos failed ({Marshal.GetLastWin32Error()})");
+            }
+
+            Bounded.Wait(() => GetWindowRect(hwnd, out Rect now) && Math.Abs(now.Right - now.Left - width) <= 2,
+                TimeSpan.FromSeconds(10), "the window to narrow to the test width", ct);
+        }
+        finally
+        {
+            SetThreadDpiAwarenessContext(previous);
+        }
+    }
+
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+    private static readonly nint PerMonitorAwareV2 = -4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint hwnd, out Rect rect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern nint SetThreadDpiAwarenessContext(nint context);
     private const uint DesktopReadObjects = 0x0001;
 
     // DllImport, not LibraryImport: the generated marshalling would need AllowUnsafeBlocks, which only Native has.

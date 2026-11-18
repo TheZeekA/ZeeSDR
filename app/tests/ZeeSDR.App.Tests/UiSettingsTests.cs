@@ -257,21 +257,9 @@ public sealed class UiSettingsTests
         return c!;
     }
 
-    /// <summary>Waits until the engine has started: the toolbar's tier toggle is enabled then.</summary>
-    internal static void WaitReady(UiSession s)
-    {
-        AutomationElement tier = s.Find(AutomationIds.TierToggle, FindTimeout);
-        s.WaitUntil(() => tier.IsEnabled, TimeSpan.FromSeconds(60), "the engine to start (tier toggle enabled)");
-    }
+    /// <summary>Waits until the engine has started (<see cref="UiToolbar.WaitReady"/>).</summary>
+    internal static void WaitReady(UiSession s) => UiToolbar.WaitReady(s);
 
-    /// <summary>Selects "Simple" or "Advanced" in the toolbar's tier toggle.</summary>
-    internal static void SetTier(UiSession s, string name)
-    {
-        AutomationElement tier = s.Find(AutomationIds.TierToggle, FindTimeout);
-        AutomationElement? item = null;
-        s.WaitUntil(() => (item = tier.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.RadioButton)))) is not null,
-            FindTimeout, $"the '{name}' choice");
-        item!.Patterns.SelectionItem.Pattern.Select();
-        s.WaitUntil(() => item.Patterns.SelectionItem.Pattern.IsSelected.Value, FindTimeout, $"'{name}' to be selected");
-    }
+    /// <summary>Selects "Simple" or "Advanced", on the toolbar or in its "More" menu (<see cref="UiToolbar.SetTier"/>).</summary>
+    internal static void SetTier(UiSession s, string name) => UiToolbar.SetTier(s, name);
 }
