@@ -44,7 +44,7 @@ public static class FuzzyMatcher
         ArgumentNullException.ThrowIfNull(query);
         if (query.Length > MaxQueryLength)
         {
-            query = query[..MaxQueryLength];
+            query = Cut(query, MaxQueryLength);
         }
 
         string n = Normalize(query);
@@ -74,7 +74,7 @@ public static class FuzzyMatcher
 
         if (text.Length > MaxTextLength)
         {
-            text = text[..MaxTextLength];
+            text = Cut(text, MaxTextLength);
         }
 
         string t = Normalize(text);
@@ -124,7 +124,16 @@ public static class FuzzyMatcher
             return s;
         }
 
-        string d = s.Normalize(NormalizationForm.FormD);
+        string d;
+        try
+        {
+            d = s.Normalize(NormalizationForm.FormD);
+        }
+        catch (ArgumentException)
+        {
+            d = Sanitize(s).Normalize(NormalizationForm.FormD); // a lone surrogate
+        }
+
         var sb = new StringBuilder(d.Length);
         foreach (char c in d)
         {
@@ -137,6 +146,43 @@ public static class FuzzyMatcher
         return sb.ToString();
     }
 
+    /// <summary>The first <paramref name="max"/> chars of <paramref name="s"/>, never ending in half of a surrogate pair.</summary>
+    internal static string Cut(string s, int max)
+    {
+        if (s.Length <= max)
+        {
+            return s;
+        }
+
+        if (max > 0 && char.IsHighSurrogate(s[max - 1]))
+        {
+            max--;
+        }
+
+        return s[..max];
+    }
+
+    /// <summary>Replaces every lone surrogate with U+FFFD (so the text can be normalised and sent as UTF-8).</summary>
+    internal static string Sanitize(string s)
+    {
+        StringBuilder? sb = null;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            bool bad = char.IsHighSurrogate(c) ? i + 1 >= s.Length || !char.IsLowSurrogate(s[i + 1]) : char.IsLowSurrogate(c) && (i == 0 || !char.IsHighSurrogate(s[i - 1]));
+            if (bad)
+            {
+                sb ??= new StringBuilder(s, 0, i, s.Length);
+                sb.Append('\uFFFD');
+            }
+            else
+            {
+                sb?.Append(c);
+            }
+        }
+
+        return sb?.ToString() ?? s;
+    }
     private static int? ScoreToken(string token, string text, bool wordPrefix)
     {
         int? best = null;

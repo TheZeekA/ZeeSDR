@@ -77,4 +77,35 @@ public class FuzzyMatcherTests
         Assert.IsNotNull(FuzzyMatcher.Score(new string('a', 5000), huge));
         Assert.IsNull(FuzzyMatcher.Score("b", huge));
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SkipPenaltyIsOnePerCharacterBelowTheCap()
+    {
+        Assert.AreEqual(25 + 10 - 2, FuzzyMatcher.Score("ab", "axxb", wholeQueryBonuses: false));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void BestStartPositionWins()
+    {
+        // From the first "a" the match scores 18; from the "a" of "ab" it scores 25 + 18.
+        Assert.AreEqual(43, FuzzyMatcher.Score("ab", "xa ab", wholeQueryBonuses: false));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CutsNeverSplitASurrogatePair()
+    {
+        string emoji = "\U0001F600";
+        string query = new string('a', 127) + emoji;
+        string text = new string('a', 511) + emoji;
+        Assert.IsNotNull(FuzzyMatcher.Score(query, text));
+        Assert.IsNotNull(FuzzyMatcher.Score(new string('a', 5), new string('a', 511) + emoji + "tail"));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void LoneSurrogatesDoNotThrow()
+    {
+        Assert.IsNotNull(FuzzyMatcher.Score("abcd", "ab\uD83Dcd"));
+        _ = FuzzyMatcher.Score("a\uDE00b", "ab é");
+    }
 }
+

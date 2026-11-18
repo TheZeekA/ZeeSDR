@@ -32,6 +32,9 @@ public sealed class BandPlanCatalog
     private const long MaxTotalBytes = 32L << 20;
     private const int MaxNameLength = 100;
     private const int MaxTypeLength = 64;
+    private const int MaxHintLength = 512;
+    private const int RendererMaxBytes = (1 << 20) - 1024;
+    private const string NoneName = "None";
 
     private static readonly JsonDocumentOptions ParseOptions = new() { MaxDepth = 64, AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
 
@@ -56,8 +59,11 @@ public sealed class BandPlanCatalog
 
     public BandPlan? Get(string name) => current.Plans.TryGetValue(name ?? "", out Entry? e) ? e.Plan : null;
 
-    /// <summary>The file text of a plan, as <c>IWaterfall.SetBandPlan</c> takes it.</summary>
-    public string? RawJson(string name) => current.Plans.TryGetValue(name ?? "", out Entry? e) ? e.Raw : null;
+    /// <summary>
+    /// The plan as <c>IWaterfall.SetBandPlan</c> takes it: rebuilt from the bands that were accepted, so the renderer's
+    /// stricter parser (1 MiB, depth 16, the whole plan refused on one bad band) never sees what this catalog dropped.
+    /// </summary>
+    public string? RawJson(string name) => current.Plans.TryGetValue(name ?? "", out Entry? e) ? e.Json : null;
 
     /// <summary>Reads both folders again (after an import) and raises <see cref="Changed"/>.</summary>
     public void Reload() => Reload(raise: true);
@@ -67,7 +73,7 @@ public sealed class BandPlanCatalog
         try
         {
             return Directory.Exists(dir)
-                ? Directory.EnumerateFiles(dir, "*.json").Order(StringComparer.OrdinalIgnoreCase).Take(MaxFilesPerDir).ToArray()
+                ? Directory.EnumerateFiles(dir, "*.json").Take(MaxFilesPerDir * 4).Order(StringComparer.OrdinalIgnoreCase).Take(MaxFilesPerDir).ToArray()
                 : [];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
@@ -76,7 +82,20 @@ public sealed class BandPlanCatalog
         }
     }
 
-    private static string Clip(string s, int max) => s.Length > max ? s[..max] : s;
+    /// <summary>The string value, or null when it is not valid text (a JSON string with a lone surrogate escape throws).</summary>
+    private static string? Str(JsonElement e)
+    {
+        try
+        {
+            return e.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static string Clip(string s, int max) => FuzzyMatcher.Sanitize(FuzzyMatcher.Cut(s, max));
 
     private static bool TryNumber(JsonElement o, string key, out double v)
     {
@@ -84,15 +103,56 @@ public sealed class BandPlanCatalog
         return o.TryGetProperty(key, out JsonElement e) && e.ValueKind == JsonValueKind.Number && e.TryGetDouble(out v) && double.IsFinite(v);
     }
 
+    private static string? Serialize(string name, List<Band> list, List<string> hints, bool withHints)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>(4096);
+        using (var w = new Utf8JsonWriter(buffer))
+        {
+            w.WriteStartObject();
+            w.WriteString("name", name);
+            w.WriteStartArray("bands");
+            for (int i = 0; i < list.Count; i++)
+            {
+                Band b = list[i];
+                w.WriteStartObject();
+                w.WriteString("name", b.Name);
+                if (b.Type.Length > 0)
+                {
+                    w.WriteString("type", b.Type);
+                }
+
+                w.WriteNumber("start", b.StartHz);
+                w.WriteNumber("end", b.EndHz);
+                if (withHints && hints[i].Length > 0)
+                {
+                    w.WriteString("hint", hints[i]);
+                }
+
+                w.WriteEndObject();
+            }
+
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+
+        return buffer.WrittenCount <= RendererMaxBytes ? Encoding.UTF8.GetString(buffer.WrittenSpan) : null;
+    }
+
     private void Reload(bool raise)
     {
         var plans = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
+        bool exhausted = false;
         foreach (string dir in new[] { shippedDir, importedDir })
         {
             foreach (string path in ListJson(dir))
             {
-                Entry? e = LoadFile(path, ref total);
+                Entry? e = LoadFile(path, ref total, ref exhausted);
+                if (exhausted)
+                {
+                    break;
+                }
+
                 if (e is not null)
                 {
                     if (plans.ContainsKey(e.Plan.Name))
@@ -102,6 +162,11 @@ public sealed class BandPlanCatalog
 
                     plans[e.Plan.Name] = e;
                 }
+            }
+
+            if (exhausted)
+            {
+                break;
             }
         }
 
@@ -114,7 +179,7 @@ public sealed class BandPlanCatalog
     }
 
 #pragma warning disable CA1031 // A band-plan file is untrusted: whatever is wrong with it, skip the file.
-    private Entry? LoadFile(string path, ref long total)
+    private Entry? LoadFile(string path, ref long total, ref bool exhausted)
     {
         string file = Path.GetFileName(path);
         try
@@ -125,16 +190,18 @@ public sealed class BandPlanCatalog
                 return null;
             }
 
-            string? raw = AtomicFile.ReadAllTextBounded(path);
-            if (raw is null)
+            long length = new FileInfo(path).Length;
+            if (total + length > MaxTotalBytes)
             {
+                log($"bandplans: skipped {file} and the rest (too many band-plan files)");
+                exhausted = true;
                 return null;
             }
 
-            total += raw.Length;
-            if (total > MaxTotalBytes)
+            total += length;
+            string? raw = AtomicFile.ReadAllTextBounded(path);
+            if (raw is null)
             {
-                log($"bandplans: skipped {file} (too many band-plan files)");
                 return null;
             }
 
@@ -146,10 +213,17 @@ public sealed class BandPlanCatalog
                 return null;
             }
 
-            string name = root.TryGetProperty("name", out JsonElement n) && n.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(n.GetString())
-                ? Clip(n.GetString()!.Trim(), MaxNameLength)
+            string name = root.TryGetProperty("name", out JsonElement n) && n.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(Str(n))
+                ? Clip(Str(n)!.Trim(), MaxNameLength)
                 : Clip(Path.GetFileNameWithoutExtension(path), MaxNameLength);
+            if (name.Equals(NoneName, StringComparison.OrdinalIgnoreCase))
+            {
+                log($"bandplans: skipped {file} (a plan can't be called {NoneName})");
+                return null;
+            }
+
             var list = new List<Band>();
+            var hints = new List<string>();
             int skipped = 0;
             foreach (JsonElement b in bands.EnumerateArray())
             {
@@ -159,13 +233,14 @@ public sealed class BandPlanCatalog
                     break;
                 }
 
-                if (!TryBand(b, out Band? band))
+                if (!TryBand(b, out Band? band, out string hint))
                 {
                     skipped++;
                     continue;
                 }
 
                 list.Add(band);
+                hints.Add(hint);
             }
 
             if (skipped > 0)
@@ -173,7 +248,20 @@ public sealed class BandPlanCatalog
                 log($"bandplans: {file}: skipped {skipped} unusable band(s)");
             }
 
-            return new Entry(new BandPlan(name, list), raw);
+            if (list.Count == 0)
+            {
+                log($"bandplans: skipped {file} (no usable bands)");
+                return null;
+            }
+
+            string? json = Serialize(name, list, hints, withHints: true) ?? Serialize(name, list, hints, withHints: false);
+            if (json is null)
+            {
+                log($"bandplans: skipped {file} (too large for the display)");
+                return null;
+            }
+
+            return new Entry(new BandPlan(name, list), json);
         }
         catch (Exception e)
         {
@@ -183,22 +271,28 @@ public sealed class BandPlanCatalog
     }
 #pragma warning restore CA1031
 
-    private static bool TryBand(JsonElement b, out Band band)
+    private static bool TryBand(JsonElement b, out Band band, out string hint)
     {
         band = null!;
+        hint = "";
         if (b.ValueKind != JsonValueKind.Object || !b.TryGetProperty("name", out JsonElement n) || n.ValueKind != JsonValueKind.String
-            || string.IsNullOrWhiteSpace(n.GetString()) || !TryNumber(b, "start", out double lo) || !TryNumber(b, "end", out double hi)
+            || string.IsNullOrWhiteSpace(Str(n)) || !TryNumber(b, "start", out double lo) || !TryNumber(b, "end", out double hi)
             || lo < 0 || hi <= lo || hi > FrequencyText.MaxHz)
         {
             return false;
         }
 
-        string type = b.TryGetProperty("type", out JsonElement t) && t.ValueKind == JsonValueKind.String ? Clip(t.GetString() ?? "", MaxTypeLength) : "";
-        band = new Band(Clip(n.GetString()!.Trim(), MaxNameLength), type, lo, hi);
+        string type = b.TryGetProperty("type", out JsonElement t) && t.ValueKind == JsonValueKind.String ? Clip(Str(t) ?? "", MaxTypeLength) : "";
+        if (b.TryGetProperty("hint", out JsonElement h) && h.ValueKind == JsonValueKind.String)
+        {
+            hint = Clip(Str(h) ?? "", MaxHintLength);
+        }
+
+        band = new Band(Clip(Str(n)!.Trim(), MaxNameLength), type, lo, hi);
         return true;
     }
 
-    private sealed record Entry(BandPlan Plan, string Raw);
+    private sealed record Entry(BandPlan Plan, string Json);
 
     private sealed record Snapshot(string[] Names, Dictionary<string, Entry> Plans);
 }
@@ -251,7 +345,7 @@ public sealed class PaletteProvider
         }
 
         FuzzyQuery fq = FuzzyMatcher.Prepare(q);
-        var hits = new List<(PaletteItem Item, int Score)>();
+        var hits = new List<(PaletteItem Item, int Score, double Hz)>();
         PaletteItem? frequency = null;
         if (FrequencyText.TryParse(q, out double hz))
         {
@@ -264,32 +358,43 @@ public sealed class PaletteProvider
         AddBookmarks(fq, hits);
         AddBands(fq, hits);
 
-        hits.Sort(static (a, b) =>
+        // Score, then kind rank, then title, then frequency, then the order found: a stable, repeatable list.
+        int[] order = [.. Enumerable.Range(0, hits.Count)];
+        Array.Sort(order, (x, y) =>
         {
+            (PaletteItem Item, int Score, double Hz) a = hits[x], b = hits[y];
             int c = b.Score.CompareTo(a.Score);
-            if (c != 0)
+            if (c == 0)
             {
-                return c;
+                c = a.Item.KindRank.CompareTo(b.Item.KindRank);
             }
 
-            c = a.Item.KindRank.CompareTo(b.Item.KindRank);
-            return c != 0 ? c : StringComparer.OrdinalIgnoreCase.Compare(a.Item.Title, b.Item.Title);
-        });
+            if (c == 0)
+            {
+                c = StringComparer.OrdinalIgnoreCase.Compare(a.Item.Title, b.Item.Title);
+            }
 
+            if (c == 0)
+            {
+                c = a.Hz.CompareTo(b.Hz);
+            }
+
+            return c != 0 ? c : x.CompareTo(y);
+        });
         var result = new List<PaletteItem>(Math.Min(max, hits.Count + 1));
         if (frequency is not null)
         {
             result.Add(frequency);
         }
 
-        foreach ((PaletteItem item, _) in hits)
+        foreach (int index in order)
         {
             if (result.Count >= max)
             {
                 break;
             }
 
-            result.Add(item);
+            result.Add(hits[index].Item);
         }
 
         return result;
@@ -345,7 +450,10 @@ public sealed class PaletteProvider
     {
         foreach (PaletteItem r in recent)
         {
-            yield return r;
+            if (Refreshed(r) is { } live)
+            {
+                yield return live;
+            }
         }
 
         foreach (PaletteAction a in actions)
@@ -357,6 +465,37 @@ public sealed class PaletteProvider
         }
     }
 
+    /// <summary>A recent item as it is now: a setting or option whose row is gone, hidden or read-only is dropped (null), and its subtitle is rebuilt from the live row.</summary>
+    private PaletteItem? Refreshed(PaletteItem r)
+    {
+        if (r.Kind is not (PaletteItemKind.Setting or PaletteItemKind.Option) || r.Setting is not { } id)
+        {
+            return r;
+        }
+
+        foreach (SectionViewModel section in panel.Sections)
+        {
+            foreach (SettingGroupViewModel group in section.Groups)
+            {
+                foreach (SettingViewModel row in group.Settings)
+                {
+                    if (row.Id != id)
+                    {
+                        continue;
+                    }
+
+                    if (!row.Descriptor.Visible || row.Descriptor.ReadOnly)
+                    {
+                        return null;
+                    }
+
+                    return r with { Subtitle = r.Kind == PaletteItemKind.Setting ? SettingSubtitle(row, section.Title, group.Title) : Join(section.Title, group.Title) };
+                }
+            }
+        }
+
+        return null;
+    }
     private static PaletteItem ActionItem(PaletteAction a) =>
         new(PaletteItemKind.Action, a.Title, "", a.Title + " " + a.Keywords, 4, a.Execute);
 
@@ -369,7 +508,7 @@ public sealed class PaletteProvider
         }
     }
 
-    private void AddModes(FuzzyQuery q, List<(PaletteItem, int)> hits)
+    private void AddModes(FuzzyQuery q, List<(PaletteItem, int, double)> hits)
     {
         SettingViewModel? mode = main.Mode;
         if (mode is null)
@@ -385,7 +524,7 @@ public sealed class PaletteProvider
             if (ScoreOf(q, title, search) is int s)
             {
                 string value = o.Value;
-                hits.Add((new PaletteItem(PaletteItemKind.Mode, title, o.Help, search, 1, () => SetOption(id, value), id), s));
+                hits.Add((new PaletteItem(PaletteItemKind.Mode, title, o.Help, search, 1, () => SetOption(id, value), id), s, 0));
             }
         }
     }
@@ -402,7 +541,7 @@ public sealed class PaletteProvider
         return Task.CompletedTask;
     }
 
-    private void AddSettings(FuzzyQuery q, List<(PaletteItem, int)> hits)
+    private void AddSettings(FuzzyQuery q, List<(PaletteItem, int, double)> hits)
     {
         foreach (SectionViewModel section in panel.Sections)
         {
@@ -421,28 +560,29 @@ public sealed class PaletteProvider
                     if (ScoreOf(q, row.Label, entry.Text) is int s)
                     {
                         hits.Add((new PaletteItem(PaletteItemKind.Setting, row.Label, SettingSubtitle(row, section.Title, group.Title), entry.Text, 2,
-                            () => RevealAsync(id), id), s));
+                            () => RevealAsync(id), id), s, 0));
                     }
 
                     if (d.Tier == Tier.Simple && d.Type == SettingType.Enum && row.Kind is ControlKind.Choice or ControlKind.Segmented)
                     {
-                        AddOptions(q, hits, row, section.Title, group.Title, entry.Text);
+                        AddOptions(q, hits, row, section.Title, group.Title);
                     }
                 }
             }
         }
     }
 
-    private void AddOptions(FuzzyQuery q, List<(PaletteItem, int)> hits, SettingViewModel row, string section, string group, string settingSearch)
+    private void AddOptions(FuzzyQuery q, List<(PaletteItem, int, double)> hits, SettingViewModel row, string section, string group)
     {
         SettingId id = row.Id;
         foreach (OptionViewModel o in row.Options)
         {
             string title = row.Label + ": " + o.Label;
-            if (ScoreOf(q, title, settingSearch) is int s)
+            string search = title + " " + o.Value + " " + o.Help;
+            if (ScoreOf(q, title, search) is int s)
             {
                 string value = o.Value;
-                hits.Add((new PaletteItem(PaletteItemKind.Option, title, Join(section, group), settingSearch, 3, () => SetOption(id, value), id), s));
+                hits.Add((new PaletteItem(PaletteItemKind.Option, title, Join(section, group), search, 3, () => SetOption(id, value), id), s, 0));
             }
         }
     }
@@ -495,19 +635,19 @@ public sealed class PaletteProvider
         return made;
     }
 
-    private void AddActions(FuzzyQuery q, List<(PaletteItem, int)> hits)
+    private void AddActions(FuzzyQuery q, List<(PaletteItem, int, double)> hits)
     {
         foreach (PaletteAction a in actions)
         {
             string search = a.Title + " " + a.Keywords;
             if (ScoreOf(q, a.Title, search) is int s)
             {
-                hits.Add((ActionItem(a), s));
+                hits.Add((ActionItem(a), s, 0));
             }
         }
     }
 
-    private void AddBookmarks(FuzzyQuery q, List<(PaletteItem, int)> hits)
+    private void AddBookmarks(FuzzyQuery q, List<(PaletteItem, int, double)> hits)
     {
         foreach (Bookmark b in main.Bookmarks.Items)
         {
@@ -517,12 +657,12 @@ public sealed class PaletteProvider
             {
                 Bookmark bm = b;
                 hits.Add((new PaletteItem(PaletteItemKind.Bookmark, title, FrequencyText.Short(b.FrequencyHz), search, 5,
-                    () => main.Bookmarks.TuneCommand.ExecuteAsync(bm)), s));
+                    () => main.Bookmarks.TuneCommand.ExecuteAsync(bm)), s, 0));
             }
         }
     }
 
-    private void AddBands(FuzzyQuery q, List<(PaletteItem, int)> hits)
+    private void AddBands(FuzzyQuery q, List<(PaletteItem, int, double)> hits)
     {
         JsonElement v = catalog.ValueOf(new SettingId(AppDisplaySchema.Owner, "bandPlan"));
         string? name = v.ValueKind == JsonValueKind.String ? v.GetString() : null;
@@ -546,7 +686,7 @@ public sealed class PaletteProvider
             {
                 double centre = (info.Band.StartHz + info.Band.EndHz) / 2;
                 string label = info.Band.Name;
-                hits.Add((new PaletteItem(PaletteItemKind.Band, info.Band.Name, info.Subtitle, info.Search, 6, () => TuneAsync(centre, label)), s));
+                hits.Add((new PaletteItem(PaletteItemKind.Band, info.Band.Name, info.Subtitle, info.Search, 6, () => TuneAsync(centre, label)), s, info.Band.StartHz));
             }
         }
     }
