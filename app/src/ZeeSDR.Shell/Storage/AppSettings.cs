@@ -37,7 +37,7 @@ public sealed class AppSettings
     public List<PinnedSetting> Pins { get; set; } = [];
 
     /// <summary>The <c>app.display</c> values. The band plan is <c>Display.BandPlan</c>.</summary>
-    public DisplayPrefs Display { get; set; } = DisplayPrefs.Default;
+    public DisplayPrefs Display { get; set; } = new();
 
     public bool FirstRunCompleted { get; set; }
 

@@ -5,6 +5,11 @@ namespace ZeeSDR.Shell.Settings;
 /// The user's display preferences (one property per <c>app.display</c> key). The defaults equal the renderer's
 /// (<c>zsr_display_defaults</c>). Values read from disk are untrusted: call <see cref="Clamped"/>.
 /// </summary>
+/// <remarks>
+/// Treat an instance as immutable and change it with <c>with</c>. The properties have setters only for the JSON reader:
+/// the source generator sets every <c>init</c> property in its object initialiser, so a key missing from an older
+/// <c>shell.json</c> loaded as zero or false instead of its default (P15). Never set a property of <see cref="Default"/>.
+/// </remarks>
 public sealed record DisplayPrefs
 {
     /// <summary>The values <see cref="MaxFps"/> accepts.</summary>
@@ -16,49 +21,49 @@ public sealed record DisplayPrefs
 
     public static DisplayPrefs Default { get; } = new();
 
-    public string Palette { get; init; } = "Aurora";
+    public string Palette { get; set; } = "Aurora";
 
-    public bool AutoLevels { get; init; } = true;
+    public bool AutoLevels { get; set; } = true;
 
-    public string BandPlan { get; init; } = "General";
+    public string BandPlan { get; set; } = "General";
 
-    public double MinDb { get; init; } = -110;
+    public double MinDb { get; set; } = -110;
 
-    public double MaxDb { get; init; } = -30;
+    public double MaxDb { get; set; } = -30;
 
-    public double Contrast { get; init; } = 1;
+    public double Contrast { get; set; } = 1;
 
-    public string Reduction { get; init; } = "peak";
+    public string Reduction { get; set; } = "peak";
 
-    public double SpectrumHeight { get; init; } = 0.3;
+    public double SpectrumHeight { get; set; } = 0.3;
 
-    public bool Glow { get; init; } = true;
+    public bool Glow { get; set; } = true;
 
-    public bool Fill { get; init; } = true;
+    public bool Fill { get; set; } = true;
 
-    public bool PeakHold { get; init; } = true;
+    public bool PeakHold { get; set; } = true;
 
-    public bool Persistence { get; init; }
+    public bool Persistence { get; set; }
 
-    public bool Bloom { get; init; }
+    public bool Bloom { get; set; }
 
-    public bool TimeTicks { get; init; } = true;
+    public bool TimeTicks { get; set; } = true;
 
-    public bool Vignette { get; init; } = true;
+    public bool Vignette { get; set; } = true;
 
-    public bool BandStrip { get; init; } = true;
+    public bool BandStrip { get; set; } = true;
 
-    public bool BookmarkChips { get; init; } = true;
+    public bool BookmarkChips { get; set; } = true;
 
-    public bool Crosshair { get; init; } = true;
+    public bool Crosshair { get; set; } = true;
 
-    public double SpectrumAveraging { get; init; } = 0.3;
+    public double SpectrumAveraging { get; set; } = 0.3;
 
-    public double PeakHoldDecay { get; init; } = 10;
+    public double PeakHoldDecay { get; set; } = 10;
 
-    public string MaxFps { get; init; } = "0";
+    public string MaxFps { get; set; } = "0";
 
-    public string Theme { get; init; } = "system";
+    public string Theme { get; set; } = "system";
 
     /// <summary>A copy with every number inside its range (non-finite becomes the default) and every unknown choice reset.</summary>
     public DisplayPrefs Clamped()
