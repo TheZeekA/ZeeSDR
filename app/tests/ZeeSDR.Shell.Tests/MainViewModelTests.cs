@@ -356,6 +356,23 @@ public class MainViewModelTests
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void SlowSourceSwitchShowsProgress()
+    {
+        // Final review m1: a source switch that takes seconds (an RTL-SDR opening) says what is happening.
+        using var rig = new MainRig(TestContext, e => e.SelectDelay = TimeSpan.FromSeconds(2));
+        MainViewModel m = rig.Main;
+        rig.Init();
+
+        Task switching = m.SelectSourceAsync("RTL-SDR");
+        Assert.AreEqual("Switching to RTL-SDR…", m.Status.Message);
+        rig.Time.Advance(TimeSpan.FromSeconds(2));
+        rig.Complete(switching);
+
+        Assert.AreEqual("RTL-SDR", m.SelectedSource);
+        Assert.AreNotEqual("Switching to RTL-SDR…", m.Status.Message, "the progress text goes when the switch is done");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SourceSwitchStopsFirst()
     {
         using var rig = new MainRig(TestContext, e => e.SelectDelay = TimeSpan.FromSeconds(1));
