@@ -153,6 +153,34 @@ public class MainViewModelTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void StopIsEnabledOnceRunningEvenWhileTheStartCallIsStillOut()
+    {
+        // CI (no audio devices): SOURCE_STARTED arrived while zse_start had not yet returned. The button read "Stop"
+        // (RunState Running) but the command was still executing, so it was disabled: label and state disagreed.
+        using var rig = new MainRig(TestContext, e => e.StartDelay = TimeSpan.FromSeconds(2));
+        MainViewModel m = rig.Main;
+        rig.Init();
+
+        m.StartStopCommand.Execute(null);
+        Assert.AreEqual(RunState.Starting, m.RunState);
+        Assert.IsFalse(m.StartStopCommand.CanExecute(null), "disabled while starting");
+
+        rig.Engine.Emit(new EngineEvent(EngineEventType.SourceStarted, "File", "{}"));
+        Assert.AreEqual(RunState.Running, m.RunState, "the button reads Stop");
+        Assert.IsTrue(m.StartStopCommand.CanExecute(null), "and Stop can be pressed");
+
+        // Pressed now (twice), the stop waits for the start to finish, then runs once (queued, not lost, not doubled).
+        m.StartStopCommand.Execute(null);
+        m.StartStopCommand.Execute(null);
+        Assert.AreEqual(0, rig.Engine.CountCalls("StopAsync"), "not before the start has returned");
+        rig.Time.Advance(TimeSpan.FromSeconds(2));
+        Bounded.Wait(() => m.RunState == RunState.Stopped, TimeSpan.FromSeconds(5), "stopped after the start returned", TestContext.CancellationToken);
+        Assert.AreEqual(1, rig.Engine.CountCalls("StartAsync"));
+        Assert.AreEqual(1, rig.Engine.CountCalls("StopAsync"));
+        Assert.IsTrue(m.StartStopCommand.CanExecute(null), "Start can be pressed again");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void DeviceLostShowsNotificationAndStops()
     {
         using var rig = new MainRig(TestContext);
