@@ -1,0 +1,15 @@
+{
+  "device": "Generic RTL2832U OEM [00000001]",
+  "devices": {
+    "Generic RTL2832U OEM [00000001]": {
+      "biasT": false,
+      "directSampling": 0,
+      "gain": 20,
+      "offsetTuning": false,
+      "ppm": 3,
+      "rtlAgc": false,
+      "sampleRate": 2400000.0,
+      "tunerAgc": false
+    }
+  }
+}

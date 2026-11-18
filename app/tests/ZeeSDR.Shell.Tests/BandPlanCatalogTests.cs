@@ -182,4 +182,24 @@ public class BandPlanCatalogTests
         Assert.IsTrue(log.Any(l => l.Contains("too many band-plan files", StringComparison.Ordinal)), string.Join("\n", log));
         Assert.IsLessThanOrEqualTo(9, log.Count(l => l.Contains("skipped f", StringComparison.Ordinal) && !l.Contains("too many", StringComparison.Ordinal)));
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NewestImportedPlanOfANameWins()
+    {
+        string dir = TestPaths.NewTempDir("bp-newest");
+        string a = Path.Combine(dir, "MyPlan.json");
+        string b = Path.Combine(dir, "MyPlan (2).json");
+        File.WriteAllText(a, "{\"name\":\"MyPlan\",\"bands\":[{\"name\":\"old\",\"start\":1,\"end\":2}]}");
+        File.WriteAllText(b, "{\"name\":\"MyPlan\",\"bands\":[{\"name\":\"new\",\"start\":1,\"end\":2}]}");
+        File.SetLastWriteTimeUtc(a, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(b, new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+        var log = new List<string>();
+
+        BandPlanCatalog c = Make(dir, log);
+        Assert.AreEqual("new", c.Get("MyPlan")!.Bands[0].Name, "the newer file wins, whatever the names sort as");
+
+        File.SetLastWriteTimeUtc(a, new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc));
+        c.Reload();
+        Assert.AreEqual("old", c.Get("MyPlan")!.Bands[0].Name);
+    }
 }

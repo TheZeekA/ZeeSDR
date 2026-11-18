@@ -1,0 +1,31 @@
+{
+  "Radio": {
+    "AM": {
+      "bandwidth": 10000.0,
+      "carrierAgc": false,
+      "snapInterval": 1000.0,
+      "squelchEnabled": false,
+      "squelchLevel": -100.0
+    },
+    "NFM": {
+      "bandwidth": 12500.0,
+      "deempMode": "None",
+      "highPass": false,
+      "lowPass": true,
+      "snapInterval": 2500.0,
+      "squelchEnabled": true,
+      "squelchLevel": -60.0
+    },
+    "WFM": {
+      "bandwidth": 200000.0,
+      "deempMode": "None",
+      "lowPass": true,
+      "rds": false,
+      "snapInterval": 100000.0,
+      "squelchEnabled": true,
+      "squelchLevel": -60.0,
+      "stereo": false
+    },
+    "selectedDemodId": 0
+  }
+}

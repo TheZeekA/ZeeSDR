@@ -57,6 +57,8 @@ public class SettingViewModelTests
     {
         public string? NextFile { get; set; }
 
+        public string? NextFolder { get; set; }
+
         /// <summary>When set, <see cref="PickFileAsync"/> fails with it (a WinUI picker without a window, for example).</summary>
         public Exception? Throw { get; set; }
 
@@ -68,7 +70,7 @@ public class SettingViewModelTests
             return Throw is { } e ? Task.FromException<string?>(e) : Task.FromResult(NextFile);
         }
 
-        public Task<string?> PickFolderAsync() => Task.FromResult<string?>(null);
+        public Task<string?> PickFolderAsync() => Task.FromResult(NextFolder);
     }
 
     /// <summary>

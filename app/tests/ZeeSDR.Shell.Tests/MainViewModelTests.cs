@@ -389,6 +389,26 @@ public class MainViewModelTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ApplyDisplayRepushesBandPlanWhenItsJsonChanges()
+    {
+        using var rig = new MainRig(TestContext);
+        string json = "{\"name\":\"General\",\"bands\":[{\"name\":\"a\",\"start\":1,\"end\":2}]}";
+        rig.Main.BandPlanJson = _ => json;
+        rig.Init();
+        int pushes = rig.Waterfall.BandPlans.Count;
+        Assert.AreEqual(json, rig.Waterfall.BandPlans[^1]);
+
+        rig.Main.ApplyDisplay();
+        Assert.HasCount(pushes, rig.Waterfall.BandPlans, "the same plan is not sent again");
+
+        // A re-import rewrote the plan under the same name.
+        json = "{\"name\":\"General\",\"bands\":[{\"name\":\"b\",\"start\":1,\"end\":2}]}";
+        rig.Main.ApplyDisplay();
+        Assert.HasCount(pushes + 1, rig.Waterfall.BandPlans);
+        Assert.AreEqual(json, rig.Waterfall.BandPlans[^1]);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void InitializeInsertsAppDisplayOwner()
     {
         using var rig = new MainRig(TestContext);

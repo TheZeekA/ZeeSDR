@@ -90,7 +90,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool disposed;
     private bool onBattery;
     private bool lightTheme;
-    private string? lastBandPlan;
+    private string? lastBandPlanJson;
     private bool bandPlanPushed;
     private IReadOnlyList<Bookmark>? lastShown;
     private string? deviceLostMessage;
@@ -421,17 +421,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Pushes the stored display settings to the waterfall, and the band plan when it changed.</summary>
+    /// <summary>
+    /// Pushes the stored display settings to the waterfall, and the band plan when its JSON changed (another plan, or the
+    /// same name with new content after a re-import).
+    /// </summary>
     public void ApplyDisplay()
     {
         DisplayPrefs prefs = store.Current.Display;
         waterfall.ApplyDisplay(AppDisplaySchema.ToDisplaySettings(prefs, waterfall.PaletteNames, onBattery, lightTheme));
         string plan = prefs.BandPlan;
-        if (!bandPlanPushed || plan != lastBandPlan)
+        string? json = plan == NoBandPlan ? null : BandPlanJson?.Invoke(plan);
+        if (!bandPlanPushed || !string.Equals(json, lastBandPlanJson, StringComparison.Ordinal))
         {
             bandPlanPushed = true;
-            lastBandPlan = plan;
-            waterfall.SetBandPlan(plan == NoBandPlan ? null : BandPlanJson?.Invoke(plan));
+            lastBandPlanJson = json;
+            waterfall.SetBandPlan(json);
         }
     }
 
@@ -441,6 +445,27 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) =
             AppDisplaySchema.Build(waterfall.PaletteNames, bandPlans(), store.Current.Display);
         catalog.ReplaceOwner(AppDisplaySchema.Owner, s, v);
+    }
+
+    /// <summary>
+    /// After an SDR++ import (<c>ImportApplier.AfterApply</c>): the display settings list the new palettes and band plans and
+    /// show the imported values, the waterfall gets them, and the source, run state, VFOs and centre are read again (the
+    /// import may have stopped the radio and switched the source behind this view-model's back).
+    /// </summary>
+    public async Task RefreshAfterImportAsync()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (initialized)
+        {
+            RefreshDisplayOwner();
+            ApplyDisplay();
+        }
+
+        await ResyncLoggedAsync().ConfigureAwait(true);
     }
 
     public void Dispose()

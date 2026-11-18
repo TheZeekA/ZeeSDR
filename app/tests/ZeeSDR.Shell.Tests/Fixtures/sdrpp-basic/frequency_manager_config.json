@@ -1,0 +1,21 @@
+{
+  "bookmarkDisplayMode": 1,
+  "lists": {
+    "Airband": {
+      "bookmarks": {
+        "Tower": { "bandwidth": 8330.0, "frequency": 118300000.0, "mode": 2 },
+        "Ground": { "bandwidth": 8330.0, "frequency": 121900000.0, "mode": 2 }
+      },
+      "showOnWaterfall": false
+    },
+    "General": {
+      "bookmarks": {
+        "Local FM": { "bandwidth": 200000.0, "frequency": 98500000.0, "mode": 1 },
+        "NOAA 1": { "bandwidth": 40000.0, "frequency": 137100000.0, "mode": 0 },
+        "PMR 1": { "bandwidth": 12500.0, "frequency": 446006250.0, "mode": 0 }
+      },
+      "showOnWaterfall": true
+    }
+  },
+  "selectedList": "General"
+}
