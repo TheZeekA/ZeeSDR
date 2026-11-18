@@ -50,12 +50,32 @@ public sealed class SelfTestTests
         Assert.AreEqual(0, code, diag);
         CollectionAssert.Contains(lines, "PASS palette-persist", diag);
 
-        // The second run's exit code is not checked: a known crash at exit (0xC000027B), present before Task 15, follows a
-        // restart with a saved section order (the first run's settings-reorder step saves one). Its own result line is.
-        (_, lines, diag) = Run("--self-test 80", root, TimeSpan.FromSeconds(85));
+        (code, lines, diag) = Run("--self-test 80", root, TimeSpan.FromSeconds(85));
+        Assert.AreEqual(0, code, $"second run exit 0x{code:X8}\n{diag}");
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
         CollectionAssert.DoesNotContain(lines, "PASS import", "no import on the second run\n" + diag);
         CollectionAssert.Contains(lines, "INFO display palette=MyColors listed=yes", diag);
+    }
+
+    /// <summary>
+    /// Regression (exit crash 0xC000027B): a restart on the same config root, which now has a saved section order (the
+    /// first run's settings-reorder step saves one), exits with code 0 both times. The crash came from UI work still
+    /// queued when the window closed (a frequency box's pending-edit timer) touching the torn-down window.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void RestartWithSavedSectionOrderExitsCleanly()
+    {
+        string root = TestPaths.NewTempDir("selftest-twice");
+        (int code, string[] lines, string diag) = Run("--self-test 80", root, TimeSpan.FromSeconds(85));
+        Assert.AreEqual(0, code, $"first run exit 0x{code:X8}\n{diag}");
+        Assert.AreEqual("self-test: PASS", lines[^1], diag);
+        string shell = File.ReadAllText(Path.Combine(root, "shell.json"));
+        Assert.Contains("\"sectionOrder\"", shell, "the first run saves a section order\n" + shell);
+
+        (code, lines, diag) = Run("--self-test 80", root, TimeSpan.FromSeconds(85));
+        Assert.AreEqual(0, code, $"second run exit 0x{code:X8}\n{diag}");
+        Assert.AreEqual("self-test: PASS", lines[^1], diag);
     }
 
     /// <summary>A fresh copy of the SDR++ test folder (<c>sdrpp-basic</c>) in a temporary directory with a non-ASCII name.</summary>

@@ -99,6 +99,7 @@ public sealed class SelfTestRunner
         }
 
         await Step("shutdown", ShutdownStepTimeout, ShutdownAsync).ConfigureAwait(true);
+        QueueUiWorkForClose();
 
         lock (gate)
         {
@@ -734,6 +735,26 @@ public sealed class SelfTestRunner
     {
         EngineResult r = await c.ShutdownAsync().ConfigureAwait(true);
         return r.Ok ? null : $"{r.Status} {r.Message}";
+    }
+
+    /// <summary>
+    /// Leaves UI work due as the window closes, as a user who steps the frequency and closes the window straight away
+    /// does: frequency boxes whose pending-edit timers fire over the first 160 ms after the close. The window closes with
+    /// no dispatcher turn in between, and WinUI tears the window's XAML down a few tens of ms later while the dispatcher
+    /// still runs, so some of these ticks come after that. They must not touch the window then (the exit crash
+    /// 0xC000027B, which the process exit code shows).
+    /// </summary>
+    private void QueueUiWorkForClose()
+    {
+        int[] dueMs = [0, 5, 10, 20, 30, 40, 60, 80, 120, 160];
+        foreach (int ms in dueMs)
+        {
+            var box = new FrequencyBox { IsToolbar = true, Value = 100_000_000 };
+            box.StepForTest(1, 1_000);
+            box.ExpirePendingForTest(TimeSpan.FromMilliseconds(ms));
+        }
+
+        Write($"INFO pending edits due at close: {dueMs.Length}");
     }
 
     /// <summary>The runner's own deadline (a timer thread): record it and end the process with code 2.</summary>
