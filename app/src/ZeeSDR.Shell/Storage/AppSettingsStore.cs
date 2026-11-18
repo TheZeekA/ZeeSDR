@@ -136,6 +136,8 @@ public sealed class AppSettingsStore : IDisposable
             // Earlier failures were already reported by the write itself.
         }
 
+        // This must stay after the chain wait above: a failed chained write sets dirty again from the thread pool, so
+        // dirty is read (and cleared below) only once that write has finished, or is known to be still running (!idle).
         if (!dirty)
         {
             return;
