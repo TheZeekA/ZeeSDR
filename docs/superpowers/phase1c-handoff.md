@@ -6,6 +6,7 @@ Completed 2026-11-19 on branch `phase1c` (draft PR #3). Plan: [2026-11-17-phase1
 Tests after Task 16 (this machine, WARP for the GPU and app tests):
 - **Native (CTest, superbuild):** Debug 619 passed + 3 expected skips of 622; Release 620 passed + 2 expected skips of 622. These are the 1b expected skips only. The engine and renderer are unchanged.
 - **App (`scripts/test-app.ps1`):** Debug Native 64/64, Shell 316 passed + 1 expected skip of 317, App 43/43; Release the same (Native 64/64, Shell 316 + 1 skip of 317, App 43/43), 0 build warnings.
+- **After the fix for the Task 16 open issues:** Debug and Release each Native 64/64, Shell 331 passed + 1 expected skip of 332, App 44/44, 0 build warnings.
 
 CI runs on draft PR #3 (`gh run list --branch phase1c`).
 
@@ -13,9 +14,9 @@ Screenshots, taken by `--self-test` with `--screenshot` at 150 % scale on this m
 [Simple, dark](phase1c/main-simple.png), [Advanced, dark](phase1c/main-advanced.png),
 [Simple, light](phase1c/main-simple-light.png), [Advanced, light](phase1c/main-advanced-light.png).
 
-> **Open issue found in Task 16 (fix before merge):** opening Advanced sets the FFT rate to 1 fps. See
-> [Open issues found in Task 16](#open-issues-found-in-task-16). The screenshots show its effect: only the top of the
-> waterfall has history.
+> **Fixed after Task 16:** opening Advanced no longer sets the FFT rate to 1 fps (see
+> [Open issues found in Task 16](#open-issues-found-in-task-16)). The screenshots were retaken after the fix, so the
+> waterfall has a full history.
 
 ## What shipped
 - **`app/ZeeSDR.sln`** (P2). It holds three projects:
@@ -85,9 +86,9 @@ Screenshots, taken by `--self-test` with `--screenshot` at 150 % scale on this m
   - The waterfall host, the status bar, notifications, the startup error page and the About dialog.
   - Single instance per config root (P17). The orderly shutdown hides the window first and shows "Saving…".
 - **Self-test (P18):** `ZeeSDR.exe --self-test <s> --self-test-out <file>` runs these steps: startup,
-  waterfall-attached, sources, start, tune, palette, palette-search, tier, waterfall-frames, waterfall-resize,
-  waterfall-minimise, waterfall-snapshot, settings-render, settings-controls, settings-reorder, frequency-box, bookmark,
-  [import, palette-persist], [screenshot], shutdown. FlaUI UIA tests click the real controls by `AutomationId`.
+  waterfall-attached, sources, settings-untouched, start, tune, mode-picker, palette, palette-search, tier,
+  waterfall-frames, waterfall-resize, waterfall-minimise, waterfall-snapshot, settings-render, settings-controls,
+  settings-reorder, frequency-box, bookmark, [import, palette-persist], [screenshot], shutdown. FlaUI UIA tests click the real controls by `AutomationId`.
 - **Task 16:** the debug flag `--screenshot <file>` (see below), these docs, a README "Shell" section, and the roadmap.
 
 ### `--screenshot` (debug)
@@ -130,27 +131,36 @@ Any other skip is a failure to investigate.
 - **The title-bar drag region** is the default one (Task 15 M2, for 1d).
 
 ## Open issues found in Task 16
-1. **Opening Advanced sets `core/fft.rate` to 1 fps** (Critical for the owner trial). Reproduced without the self-test:
-   - A fresh config root, started in Simple and closed after 12 s, keeps `fftRate: 20`.
-   - The same root with `uiTier: "advanced"`, started and closed the same way, saves `fftRate: 1.0`.
-   - No other engine or shell value changed.
-
-   The likely cause is the Slider template (`SettingTemplates.xaml`). When the "Spectrum update rate" row (float 1–200)
-   is realised, `Minimum` is bound before `Value`. The slider's initial 0 is coerced up to 1 and raises `ValueChanged`.
-   `OnSliderChanged` only ignores a clamp of the *view-model's* value, so it sends 1 to the engine, which saves it. Every
-   later start then runs the waterfall at 1 row/s. Only sliders with `Minimum > 0` are affected. Nothing tests this.
-   A regression test should start in Advanced and assert `fft.rate` is unchanged.
+1. **Fixed: opening Advanced set `core/fft.rate` to 1 fps** (was Critical for the owner trial).
+   - **Cause (confirmed with a diagnostic log):** when the "Spectrum update rate" row (float 1–200) was realised, the
+     new, not yet loaded slider coerced its initial 0 up to its minimum while its bindings arrived and raised
+     `ValueChanged` (1, with the view-model at 20). `OnSliderChanged` only ignored a clamp of the *view-model's* value,
+     so it sent 1, and the engine saved it. The same handlers ran for every control as it was created, but only this
+     slider's value differed from the view-model's.
+   - **Fix, for the whole class:** a row's control sends nothing until it has loaded and its row has written the
+     setting's value into it (`SettingRow.AcceptsInput`: the control is "armed" by `Resync` after `Loaded`; a new
+     template or a recycled row gets a new token, so its controls start unarmed). `SettingViewModel.UpdateDescriptor`
+     treats a control's write during its range/options notifications as display only. The toolbar mode picker is bound
+     one way, with a handler that sends only a loaded list's choice of one of the current setting's own options.
+   - **Tests:** the self-test step `settings-untouched` (every control's send since startup is recorded; with Advanced
+     on and every section open, none may have been sent and `fft.rate` is unchanged), App test
+     `SelfTestTests.StartInAdvancedSendsNothingUntouched` (a fresh root with `uiTier: "advanced"` keeps `fftRate: 20`),
+     and Shell tests `ControlWritesDuringDescriptorUpdateAreNotSent` and `ObservedBackendReportsThenForwards`.
 2. **A partial `display` object in `shell.json` zeroes the missing display keys** (Minor). A hand-written
    `{"display":{"theme":"dark"}}` was treated as lossy (it produced a `.corrupt-*` copy), and the saved result had
    `spectrumHeight 0`, `autoLevels false`, `contrast 0.25`, `glow false`, and so on, instead of the `DisplayPrefs`
    defaults. The app always writes every key, so this only bites hand edits or a future version that adds a display key.
    1e/Phase 5 should make missing keys take their defaults.
-3. **Visual nits seen in the screenshots** (Minor, for 1d):
-   - "Squelch" appears twice (group title and toggle label).
-   - Snap interval shows raw Hz (`100000`), not `100 kHz`.
-   - The VFO chip is truncated (`WFM · 100.000 MHz ·…`).
-   - The VFO centre line runs through the `100.0` axis label.
-   - The recording path box both middle-trims and clips (`G:\ZeeSDR-wt\p…ld\shots\de`).
+3. **Visual nits seen in the screenshots** (Minor):
+   - Fixed: "Squelch" appeared twice (group title and toggle label). A group named like its first setting shows no
+     header (`SettingGroupViewModel.Header`; `Title` still names the group).
+   - Fixed: Snap interval showed raw Hz (`100000`). A number measured in Hz reads as a frequency: `ValueText` uses
+     `FrequencyText.Short`, and its number box shows and takes `100 kHz` (`HzNumberFormatter`; a bare number is Hz,
+     `FrequencyText.TryParseHz`).
+   - Fixed: the recording path box both middle-trimmed and clipped. It now middle-trims to the box's measured width
+     (`PathText.Fit`, again on resize), and the full path is its tooltip.
+   - Open, renderer-drawn (for 1d): the VFO chip is truncated (`WFM · 100.000 MHz ·…`), the VFO centre line runs
+     through the `100.0` axis label, and in the light theme the frequency axis strip stays dark.
 
 ## Notes for later phases
 - **Engine settings not yet exposed:** core DC block, IQ correction, invert IQ and decimation. This is an engine task,
