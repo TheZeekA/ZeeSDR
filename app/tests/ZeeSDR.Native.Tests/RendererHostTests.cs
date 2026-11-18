@@ -311,8 +311,17 @@ public class RendererHostTests
         {
             r.InjectRequestForTest(Request(ZsrConst.ReqSplit, 0.4, 0, ""));
             Assert.AreEqual(1, ui.RunAll(), "routed before the stop");
+            Assert.HasCount(1, splits);
 
+            // Posted before the stop, run after it: dropped.
+            r.InjectRequestForTest(Request(ZsrConst.ReqSplit, 0.45, 0, ""));
+            r.InjectRequestForTest(Request(ZsrConst.ReqDeviceLost, 0, 0, ""));
             r.StopRequests();
+            Assert.AreEqual(2, ui.RunAll(), "the two posts run");
+            Assert.HasCount(1, splits, "but their handlers do not");
+            Assert.AreEqual(0, lost);
+
+            // Requested after the stop: not even posted.
             r.InjectRequestForTest(Request(ZsrConst.ReqSplit, 0.5, 0, ""));
             r.InjectRequestForTest(Request(ZsrConst.ReqCursor, ZsrConst.CursorHand, 0, ""));
             r.InjectRequestForTest(Request(ZsrConst.ReqDeviceLost, 0, 0, ""));
@@ -320,7 +329,10 @@ public class RendererHostTests
             Assert.HasCount(1, splits);
             Assert.IsEmpty(cursors);
             Assert.AreEqual(0, lost);
-            r.SetVisible(true); // the renderer itself still works
+
+            // The renderer itself still works.
+            Assert.AreEqual(ZsrStatus.Ok, r.RenderFrameOffscreen(RendererHost.MonotonicNowNs()));
+            Assert.IsGreaterThan(0ul, r.Stats().FramesRendered);
         }
         finally
         {

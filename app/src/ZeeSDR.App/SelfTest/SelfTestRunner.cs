@@ -72,9 +72,9 @@ public sealed class SelfTestRunner
             await Step("tune", TimeSpan.FromSeconds(5), TuneAsync).ConfigureAwait(true);
             await Step("tier", TimeSpan.FromSeconds(10), TierAsync).ConfigureAwait(true);
             await Step("waterfall-frames", TimeSpan.FromSeconds(11), FramesAsync).ConfigureAwait(true);
-            await Step("waterfall-resize", TimeSpan.FromSeconds(20), ResizeAsync).ConfigureAwait(true);
-            await Step("waterfall-minimise", TimeSpan.FromSeconds(15), MinimiseAsync).ConfigureAwait(true);
-            await Step("waterfall-snapshot", TimeSpan.FromSeconds(15), SnapshotAsync).ConfigureAwait(true);
+            await Step("waterfall-resize", TimeSpan.FromSeconds(12), ResizeAsync).ConfigureAwait(true);
+            await Step("waterfall-minimise", TimeSpan.FromSeconds(10), MinimiseAsync).ConfigureAwait(true);
+            await Step("waterfall-snapshot", TimeSpan.FromSeconds(10), SnapshotAsync).ConfigureAwait(true);
         }
         else
         {
@@ -236,14 +236,27 @@ public sealed class SelfTestRunner
 
     private async Task<string?> ResizeAsync()
     {
+        if (c.Window is not MainWindow { WaterfallView: { } view })
+        {
+            return "the window has no waterfall view";
+        }
+
+        (int W, int H, float Scale)? before = view.SentSize;
         c.Window.AppWindow.ResizeClient(new SizeInt32(900, 600));
         ulong from = Stats()?.FramesRendered ?? 0;
-        if (!await WaitFor(() => Stats() is { HistoryWidth: > 0 }, TimeSpan.FromSeconds(8)).ConfigureAwait(true))
+
+        // The new panel size reached the renderer (zsr_resize), not only the window.
+        if (!await WaitFor(() => view.SentSize is { W: > 0, H: > 0 } now && now != before, TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+        {
+            return $"the renderer was not resized (still {before}): " + Describe(Stats());
+        }
+
+        if (Stats() is not { HistoryWidth: > 0 })
         {
             return "no waterfall history after the resize: " + Describe(Stats());
         }
 
-        return await FramesRiseAsync(from, TimeSpan.FromSeconds(10)).ConfigureAwait(true)
+        return await FramesRiseAsync(from, TimeSpan.FromSeconds(6)).ConfigureAwait(true)
             ? null
             : "no new frames after the resize: " + Describe(Stats());
     }

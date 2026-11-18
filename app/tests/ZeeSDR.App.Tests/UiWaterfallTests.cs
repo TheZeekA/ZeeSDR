@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Input;
+using ZeeSDR.Tests.Shared;
 
 namespace ZeeSDR.App.Tests;
 
@@ -42,6 +43,7 @@ public sealed partial class UiWaterfallTests
         Assert.IsGreaterThan(before, after, $"70 % of the width is above the centre: {before} -> {after} MHz");
     }
 
+    /// <summary>A smoke test: wheel notches over the waterfall crash nothing and drawing goes on (it does not prove the zoom).</summary>
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]
     public void WheelZoomKeepsRunning()
@@ -61,11 +63,58 @@ public sealed partial class UiWaterfallTests
         }
 
         Assert.IsNotNull(s.Find(AutomationIds.StartButton, FindTimeout), "the app still responds");
-        AutomationElement stats = s.Find(AutomationIds.Stats, FindTimeout);
-        long first = Frames(stats);
+        long first = Frames(s);
         long now = first;
-        s.WaitUntil(() => (now = Frames(stats)) > first, DataTimeout, $"the frame count to rise after zooming (stuck at {first})");
+        s.WaitUntil(() => (now = Frames(s)) > first, DataTimeout, $"the frame count to rise after zooming (stuck at {first})");
         Assert.IsGreaterThan(first, now);
+    }
+
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void StatsAreHiddenFromScreenReaders()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        AutomationElement stats = s.FindRaw(AutomationIds.Stats, FindTimeout);
+        StringAssert.StartsWith(stats.Name, "frames=");
+        Assert.IsNull(s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.Stats)),
+            "the statistics are not in the Control view a screen reader walks");
+        Assert.IsTrue(s.Find(AutomationIds.WaterfallView, FindTimeout).Properties.IsKeyboardFocusable.ValueOrDefault,
+            "the waterfall takes keyboard focus");
+    }
+
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void RendererCreateFailureIsPlain()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("--adapter 99", TestContext.CancellationToken);
+        s.WaitUntil(() => s.Window.FindFirstDescendant(cf => cf.ByName("The waterfall couldn't start")) is not null, FindTimeout,
+            "the waterfall's start failure to be shown");
+        Assert.IsNotNull(s.Window.FindFirstDescendant(cf => cf.ByName(
+            "Your graphics driver couldn't start the waterfall. Updating the graphics driver may help.")),
+            "plain words, not the renderer's own message");
+        Assert.IsNotNull(s.Find(AutomationIds.StartButton, FindTimeout), "the rest of the window works");
+    }
+
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void RefusedSavedPaletteIsSetAsideAndReported()
+    {
+        UiSession.RequireDesktop();
+        CancellationToken ct = TestContext.CancellationToken;
+        string root = TestPaths.NewTempDir("ui-badpal");
+        string palettes = Path.Combine(root, "palettes");
+        Directory.CreateDirectory(palettes);
+        string bad = Path.Combine(palettes, "broken.json");
+        File.WriteAllText(bad, "{\"name\":\"Broken\",\"stops\":[]}");
+        File.WriteAllText(Path.Combine(palettes, "fine.json"), "{\"name\":\"Fine\",\"map\":[\"#000000\",\"#FFFFFF\"]}");
+
+        using UiSession s = UiSession.Start("", ct, root);
+        s.WaitUntil(() => File.Exists(bad + ".bad") && !File.Exists(bad), FindTimeout, "the refused palette's file to be set aside");
+        Assert.IsTrue(File.Exists(Path.Combine(palettes, "fine.json")), "an accepted palette stays");
+        s.WaitUntil(() => s.Window.FindFirstDescendant(cf => cf.ByName("A saved colour scheme was set aside")) is not null, FindTimeout,
+            "the user to be told");
     }
 
     /// <summary>Starts the radio and waits until the waterfall has taken in FFT frames and drawn some.</summary>
@@ -76,13 +125,13 @@ public sealed partial class UiWaterfallTests
         start.Patterns.Invoke.Pattern.Invoke();
         s.WaitUntil(() => start.Name == "Stop", TimeSpan.FromSeconds(15), "the radio to start");
 
-        AutomationElement stats = s.Find(AutomationIds.Stats, FindTimeout);
+        s.FindRaw(AutomationIds.Stats, FindTimeout);
         string seen = "";
         try
         {
             s.WaitUntil(() =>
             {
-                seen = stats.Name;
+                seen = s.TryFindRaw(AutomationIds.Stats)?.Name ?? "";
                 Match m = StatsText().Match(seen);
                 return m.Success && long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) > 0
                     && long.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) > 0;
@@ -94,9 +143,10 @@ public sealed partial class UiWaterfallTests
         }
     }
 
-    private static long Frames(AutomationElement stats)
+    /// <summary>The frame count from a fresh read of the hidden statistics (-1 when unreadable).</summary>
+    private static long Frames(UiSession s)
     {
-        Match m = StatsText().Match(stats.Name);
+        Match m = StatsText().Match(s.TryFindRaw(AutomationIds.Stats)?.Name ?? "");
         return m.Success ? long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : -1;
     }
 

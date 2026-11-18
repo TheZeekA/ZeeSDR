@@ -12,7 +12,8 @@ namespace ZeeSDR.App.Tests;
 [TestClass]
 public sealed class SelfTestTests
 {
-    private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(120);
+    /// <summary>Above the longest self-test deadline used here (140 s), below the 180 s test timeout.</summary>
+    private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(160);
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -20,7 +21,8 @@ public sealed class SelfTestTests
     [Timeout(180000, CooperativeCancellation = true)]
     public void PassesWithFileSource()
     {
-        (int code, string[] lines, string diag) = Run("--self-test 90");
+        // The deadline covers the sum of the step bounds (125 s), so a slow step fails with its own message.
+        (int code, string[] lines, string diag) = Run("--self-test 140");
 
         Assert.AreEqual(0, code, diag);
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
