@@ -167,6 +167,11 @@ public sealed partial class SettingRow : UserControl
     private void OnFlashEnded(DispatcherQueueTimer sender, object args)
     {
         sender.Stop();
+        if (UiLifetime.IsClosed)
+        {
+            return; // the window is closing: its XAML may already be gone
+        }
+
         RootGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
@@ -405,7 +410,7 @@ public sealed partial class SettingRow : UserControl
         resyncPending = false;
         bool force = resyncForce;
         resyncForce = false;
-        if (attached is not { } vm || templateKind is not { } kind)
+        if (UiLifetime.IsClosed || attached is not { } vm || templateKind is not { } kind)
         {
             return;
         }

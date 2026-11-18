@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.System;
+using ZeeSDR.App.Services;
 using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.ViewModels;
 
@@ -156,7 +157,7 @@ public sealed partial class CommandPalette : UserControl
         {
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (vm?.IsOpen == true)
+                if (vm?.IsOpen == true && !UiLifetime.IsClosed)
                 {
                     PaletteBox.Focus(FocusState.Programmatic);
                 }

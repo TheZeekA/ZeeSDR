@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.System;
+using ZeeSDR.App.Services;
 using ZeeSDR.Shell.Text;
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
@@ -153,6 +154,17 @@ public sealed partial class FrequencyBox : UserControl
     /// <summary>Self-test hook: one Up/Down step (or wheel notch) of <paramref name="place"/> Hz.</summary>
     internal void StepForTest(int direction, double place) => StepBy(direction, place);
 
+    /// <summary>Self-test hook: the pending edit's timer (if running) is due after <paramref name="due"/> instead.</summary>
+    internal void ExpirePendingForTest(TimeSpan due)
+    {
+        if (pendingHz is not null && pendingTimer is { } t)
+        {
+            t.Stop();
+            t.Interval = due;
+            t.Start();
+        }
+    }
+
     /// <summary>Self-test hook: where the box measures its characters (for the wheel's digit hit test).</summary>
     internal string DescribeGeometry()
     {
@@ -229,6 +241,11 @@ public sealed partial class FrequencyBox : UserControl
         t.Tick += (s, _) =>
         {
             s.Stop();
+            if (UiLifetime.IsClosed)
+            {
+                return; // the window is closing: its XAML may already be gone
+            }
+
             if (inFlight > 0 && DateTime.UtcNow - pendingSince < MaxPending)
             {
                 s.Interval = EditWindow; // the tune hasn't answered yet: keep holding (bounded)
@@ -517,7 +534,10 @@ public sealed partial class FrequencyBox : UserControl
         t.Tick += (s, _) =>
         {
             s.Stop();
-            HideHint();
+            if (!UiLifetime.IsClosed)
+            {
+                HideHint();
+            }
         };
         return t;
     }

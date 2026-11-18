@@ -16,10 +16,25 @@ public sealed class WinUiDispatcher : IUiDispatcher
 
     public bool HasThreadAccess => queue.HasThreadAccess;
 
-    /// <summary>False once the queue has shut down (the window is gone): the action is dropped.</summary>
+    /// <summary>
+    /// False once the window has closed or the queue has shut down: the action is dropped. An action still queued when
+    /// the window closes is dropped too (<see cref="UiLifetime"/>): view-model changes then reach bindings whose XAML may
+    /// already be gone.
+    /// </summary>
     public bool Post(Action action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        return queue.TryEnqueue(() => action());
+        if (UiLifetime.IsClosed)
+        {
+            return false;
+        }
+
+        return queue.TryEnqueue(() =>
+        {
+            if (!UiLifetime.IsClosed)
+            {
+                action();
+            }
+        });
     }
 }

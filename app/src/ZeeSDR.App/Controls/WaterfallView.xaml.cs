@@ -10,6 +10,7 @@ using Windows.System;
 using Windows.UI.Core;
 using WinRT;
 using ZeeSDR.App.Composition;
+using ZeeSDR.App.Services;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
 using ZeeSDR.Shell.Settings;
@@ -201,7 +202,10 @@ public sealed partial class WaterfallView : UserControl
         if (!DispatcherQueue.TryEnqueue(() =>
         {
             sizePending = false;
-            ApplySizeNow();
+            if (!UiLifetime.IsClosed)
+            {
+                ApplySizeNow();
+            }
         }))
         {
             sizePending = false;
@@ -366,7 +370,13 @@ public sealed partial class WaterfallView : UserControl
     {
         DispatcherQueueTimer t = DispatcherQueue.CreateTimer();
         t.IsRepeating = false;
-        t.Tick += (_, _) => tick();
+        t.Tick += (_, _) =>
+        {
+            if (!UiLifetime.IsClosed)
+            {
+                tick(); // never after the window has closed: its XAML may already be gone
+            }
+        };
         return t;
     }
 
@@ -382,7 +392,16 @@ public sealed partial class WaterfallView : UserControl
         statsTimer = DispatcherQueue.CreateTimer();
         statsTimer.Interval = StatsInterval;
         statsTimer.IsRepeating = true;
-        statsTimer.Tick += (_, _) => UpdateStats();
+        statsTimer.Tick += (s, _) =>
+        {
+            if (UiLifetime.IsClosed)
+            {
+                s.Stop();
+                return;
+            }
+
+            UpdateStats();
+        };
         statsTimer.Start();
     }
 

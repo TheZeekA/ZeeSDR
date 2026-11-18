@@ -204,6 +204,7 @@ public sealed partial class MainWindow : Window
         }
 
         closeAllowed = true;
+        UiLifetime.MarkClosed(); // queued UI work that runs after this leaves the window alone
         Close();
     }
 
