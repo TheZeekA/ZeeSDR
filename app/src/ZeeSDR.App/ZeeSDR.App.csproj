@@ -1,0 +1,36 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  The WinUI 3 exe. Unpackaged and self-contained (Phase 1c P1): the Windows App SDK runtime is copied next to the exe,
+  with no MSIX, no bootstrapper and no runtime installer. Only the WinUI component package is referenced (not the
+  Microsoft.WindowsAppSDK metapackage), which keeps the AI/ML payload (DirectML, ONNX Runtime) out of the output.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>ZeeSDR.App</RootNamespace>
+    <AssemblyName>ZeeSDR</AssemblyName>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Program.Main (single instance, P17) replaces the generated entry point. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ZeeSDR.Shell\ZeeSDR.Shell.csproj" />
+    <ProjectReference Include="..\ZeeSDR.Native\ZeeSDR.Native.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The title-bar glyph (§10). -->
+    <Content Include="..\..\..\assets\brand\zeesdr-glyph-small.svg" Link="Assets\zeesdr-glyph-small.svg"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Import Project="..\..\NativeBinaries.targets" />
+</Project>

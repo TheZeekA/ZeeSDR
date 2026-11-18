@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
+
+namespace ZeeSDR.App.Tests;
+
+/// <summary>
+/// Toolbar actions that work at any window width. Below about 1220 DIP the toolbar moves Simple|Advanced (and, narrower
+/// still, search) into its "More" menu (<c>MainWindow.FitToolbar</c>), and a collapsed control is not in the UIA tree.
+/// The CI runner's 1024×768 screen always gives that compact toolbar, and so does every fresh <see cref="UiSession"/>
+/// (<see cref="UiSession.TestWidthDip"/>).
+/// </summary>
+internal static class UiToolbar
+{
+    private static readonly TimeSpan FindTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan MenuTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Waits until the engine has started: the Start button (which never collapses) is enabled then.</summary>
+    public static void WaitReady(UiSession s)
+    {
+        AutomationElement start = s.Find(AutomationIds.StartButton, FindTimeout);
+        s.WaitUntil(() => start.IsEnabled, TimeSpan.FromSeconds(60), "the engine to start (Start enabled)");
+    }
+
+    /// <summary>The toolbar's Simple|Advanced toggle when it is shown, else null (it is in the "More" menu).</summary>
+    public static AutomationElement? TierToggle(UiSession s)
+    {
+        // Both are laid out by the same fit, so one of them is in the tree once the toolbar exists.
+        AutomationElement? found = null;
+        s.WaitUntil(() => (found = s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.TierToggle))) is not null
+            || s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.ToolbarOverflow)) is not null,
+            FindTimeout, "the tier toggle or the More button");
+        return found;
+    }
+
+    /// <summary>Selects "Simple" or "Advanced": on the toolbar's toggle, or in the "More" menu.</summary>
+    public static void SetTier(UiSession s, string name)
+    {
+        if (TierToggle(s) is { } tier)
+        {
+            AutomationElement? item = null;
+            s.WaitUntil(() => (item = tier.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.RadioButton)))) is not null,
+                FindTimeout, $"the '{name}' choice");
+            item!.Patterns.SelectionItem.Pattern.Select();
+            s.WaitUntil(() => item.Patterns.SelectionItem.Pattern.IsSelected.Value, FindTimeout, $"'{name}' to be selected");
+            return;
+        }
+
+        AutomationElement menuItem = OpenMenuItem(s, MenuId(name));
+        s.WaitUntil(() => menuItem.IsEnabled, FindTimeout, $"'{name}' in the More menu to be enabled");
+        if (menuItem.Patterns.Invoke.IsSupported)
+        {
+            menuItem.Patterns.Invoke.Pattern.Invoke();
+        }
+        else if (menuItem.Patterns.SelectionItem.IsSupported)
+        {
+            menuItem.Patterns.SelectionItem.Pattern.Select(); // a RadioMenuFlyoutItem
+        }
+        else
+        {
+            menuItem.Patterns.Toggle.Pattern.Toggle();
+        }
+
+        s.WaitUntil(() => IsTierSelected(s, name), FindTimeout, $"'{name}' to be selected in the More menu");
+    }
+
+    /// <summary>True when <paramref name="name"/> ("Simple" or "Advanced") is the selected tier, wherever the choice is shown.</summary>
+    public static bool IsTierSelected(UiSession s, string name)
+    {
+        if (TierToggle(s) is { } tier)
+        {
+            AutomationElement? item = tier.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.RadioButton)));
+            return item?.Patterns.SelectionItem.Pattern.IsSelected.Value ?? false;
+        }
+
+        AutomationElement menuItem = OpenMenuItem(s, MenuId(name));
+        try
+        {
+            return menuItem.Patterns.Toggle.IsSupported
+                ? menuItem.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On
+                : menuItem.Patterns.SelectionItem.Pattern.IsSelected.Value;
+        }
+        finally
+        {
+            CloseMenu(s);
+        }
+    }
+
+    /// <summary>True when the "More" menu (opened and closed again here) shows the item <paramref name="id"/>.</summary>
+    public static bool HasMenuItem(UiSession s, string id)
+    {
+        if (s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.ToolbarOverflow)) is null)
+        {
+            return false;
+        }
+
+        s.Find(AutomationIds.ToolbarOverflow, FindTimeout).Patterns.Invoke.Pattern.Invoke();
+        try
+        {
+            AutomationElement? any = null;
+            s.WaitUntil(() => (any = FindMenuItem(s, AutomationIds.OverflowSimple)) is not null, MenuTimeout, "the More menu to open");
+            return FindMenuItem(s, id) is { IsOffscreen: false };
+        }
+        finally
+        {
+            CloseMenu(s);
+        }
+    }
+
+    /// <summary>Opens search (the Ctrl+K palette) with the toolbar button, or from the "More" menu.</summary>
+    public static void OpenSearch(UiSession s)
+    {
+        if (s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.PaletteButton)) is { } button)
+        {
+            button.Patterns.Invoke.Pattern.Invoke();
+            return;
+        }
+
+        OpenMenuItem(s, AutomationIds.OverflowSearch).Patterns.Invoke.Pattern.Invoke();
+    }
+
+    private static string MenuId(string tier) => tier switch
+    {
+        "Simple" => AutomationIds.OverflowSimple,
+        "Advanced" => AutomationIds.OverflowAdvanced,
+        _ => throw new ArgumentException($"unknown tier '{tier}'", nameof(tier)),
+    };
+
+    /// <summary>Opens the "More" menu (if it isn't open) and returns its item <paramref name="id"/>.</summary>
+    private static AutomationElement OpenMenuItem(UiSession s, string id)
+    {
+        if (FindMenuItem(s, id) is { } open)
+        {
+            return open;
+        }
+
+        s.Find(AutomationIds.ToolbarOverflow, FindTimeout).Patterns.Invoke.Pattern.Invoke();
+        AutomationElement? item = null;
+        s.WaitUntil(() => (item = FindMenuItem(s, id)) is not null, MenuTimeout, $"'{id}' in the More menu");
+        return item!;
+    }
+
+    /// <summary>
+    /// The menu's popup is normally part of the window's tree in WinUI 3; ZeeSDR's other top-level elements (a popup
+    /// window) are searched too in case it isn't.
+    /// </summary>
+    private static AutomationElement? FindMenuItem(UiSession s, string id)
+    {
+        if (s.Window.FindFirstDescendant(cf => cf.ByAutomationId(id)) is { } inWindow)
+        {
+            return inWindow;
+        }
+
+        int pid = s.Process.Id;
+        foreach (AutomationElement top in s.Window.Automation.GetDesktop().FindAllChildren(cf => cf.ByProcessId(pid)))
+        {
+            if (top.FindFirstDescendant(cf => cf.ByAutomationId(id)) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static void CloseMenu(UiSession s)
+    {
+        Keyboard.Type(VirtualKeyShort.ESCAPE);
+        s.WaitUntil(() => FindMenuItem(s, AutomationIds.OverflowSimple) is null, MenuTimeout, "the More menu to close");
+    }
+}

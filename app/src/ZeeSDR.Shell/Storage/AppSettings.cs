@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using ZeeSDR.Shell.Settings;
+
+namespace ZeeSDR.Shell.Storage;
+
+/// <summary>The saved window position and size (device-independent pixels). <c>WindowPlacement</c> (Task 12) fits it to a visible display.</summary>
+public sealed record WindowPlacementData(double X, double Y, double Width, double Height, bool Maximized);
+
+/// <summary>A setting the user pinned into Simple mode.</summary>
+public sealed record PinnedSetting(string Owner, string Key);
+
+/// <summary>The contents of <c>shell.json</c>. Values read from disk are untrusted: the store calls <see cref="Sanitize"/>.</summary>
+public sealed class AppSettings
+{
+    public const double DefaultSidePanelWidth = 320;
+    public const double MinSidePanelWidth = 240;
+    public const double MaxSidePanelWidth = 520;
+    public const double MinWindowWidth = 400;
+    public const double MinWindowHeight = 300;
+
+    private const int MaxListItems = 1024;
+
+    public int Version { get; set; } = 1;
+
+    public WindowPlacementData? Window { get; set; }
+
+    public double SidePanelWidth { get; set; } = DefaultSidePanelWidth;
+
+    public bool SidePanelOpen { get; set; } = true;
+
+    public List<string> SectionOrder { get; set; } = [];
+
+    public Dictionary<string, bool> SectionExpanded { get; set; } = [];
+
+    public List<PinnedSetting> Pins { get; set; } = [];
+
+    /// <summary>The <c>app.display</c> values. The band plan is <c>Display.BandPlan</c>.</summary>
+    public DisplayPrefs Display { get; set; } = new();
+
+    public bool FirstRunCompleted { get; set; }
+
+    public List<string> TipsSeen { get; set; } = [];
+
+    /// <summary>Keys this version does not know (a newer ZeeSDR wrote them). They are written back unchanged.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
+
+    /// <summary>Forces every value into a valid range (P26). Safe to call repeatedly.</summary>
+    public void Sanitize()
+    {
+        if (Version < 1)
+        {
+            Version = 1;
+        }
+
+        Display = (Display ?? DisplayPrefs.Default).Clamped();
+        SidePanelWidth = double.IsFinite(SidePanelWidth) ? Math.Clamp(SidePanelWidth, MinSidePanelWidth, MaxSidePanelWidth) : DefaultSidePanelWidth;
+        if (Window is { } w && !(double.IsFinite(w.X) && double.IsFinite(w.Y) && double.IsFinite(w.Width) && double.IsFinite(w.Height)
+            && w.Width >= MinWindowWidth && w.Height >= MinWindowHeight))
+        {
+            Window = null;
+        }
+
+        SectionOrder = Distinct(SectionOrder);
+        TipsSeen = Distinct(TipsSeen);
+        SectionExpanded = SectionExpanded is null ? [] : SectionExpanded.Take(MaxListItems).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        var pins = new List<PinnedSetting>();
+        var seen = new HashSet<PinnedSetting>();
+        foreach (PinnedSetting? p in Pins ?? [])
+        {
+            if (p is not null && !string.IsNullOrEmpty(p.Owner) && !string.IsNullOrEmpty(p.Key) && pins.Count < MaxListItems && seen.Add(p))
+            {
+                pins.Add(p);
+            }
+        }
+
+        Pins = pins;
+    }
+
+    private static List<string> Distinct(List<string>? list) =>
+        (list ?? []).Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.Ordinal).Take(MaxListItems).ToList();
+}
+
+/// <summary>Source-generated (reflection-free) JSON metadata for <c>shell.json</c>.</summary>
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    WriteIndented = true,
+    NumberHandling = JsonNumberHandling.Strict,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(AppSettings))]
+internal sealed partial class StorageJsonContext : JsonSerializerContext
+{
+}

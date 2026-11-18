@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  One setting: its label and help slot, the pin (Advanced settings only), its control (SettingTemplates), and the
+  owner's error message in red below. The label sits above wide controls and left of compact ones; SettingRow.xaml.cs
+  places the parts for the setting's kind.
+-->
+<UserControl x:Class="ZeeSDR.App.Controls.SettingRow"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             IsTabStop="False">
+    <Grid x:Name="RootGrid" Padding="12,6,8,6" ColumnSpacing="8" RowSpacing="4" CornerRadius="4" Background="Transparent">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" MinWidth="96" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition x:Name="PinColumn" Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel x:Name="LabelPanel" Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <TextBlock x:Name="LabelText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center"
+                       AutomationProperties.AccessibilityView="Raw" />
+            <!-- 1d's help button goes here. -->
+            <ContentPresenter x:Name="HelpSlot" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <ContentPresenter x:Name="ControlHost" Grid.Row="0" Grid.Column="1" VerticalAlignment="Center"
+                          HorizontalContentAlignment="Stretch" />
+
+        <ToggleButton x:Name="PinButton" Grid.Row="0" Grid.Column="2" Width="32" Height="32" Padding="0"
+                      VerticalAlignment="Center" Visibility="Collapsed"
+                      Background="Transparent" BorderThickness="0"
+                      Checked="OnPinChecked" Unchecked="OnPinChecked"
+                      AutomationProperties.AutomationId="SettingPin">
+            <FontIcon Glyph="&#xE718;" FontSize="14" />
+        </ToggleButton>
+
+        <TextBlock x:Name="ErrorText" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
+                   TextWrapping="Wrap" Visibility="Collapsed"
+                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                   AutomationProperties.AutomationId="SettingError"
+                   AutomationProperties.LiveSetting="Assertive" />
+    </Grid>
+</UserControl>

@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using CommunityToolkit.Mvvm.ComponentModel;
+using ZeeSDR.Shell.Engine;
+
+namespace ZeeSDR.Shell.ViewModels;
+
+/// <summary>How important a status-bar message is. A message replaces the current one only at a higher or equal priority.</summary>
+public enum StatusPriority { Tip, Info, Coaching, Warning }
+
+/// <summary>
+/// The status bar: signal level of the selected VFO, overload of the selected source, the source and its rate, process
+/// CPU, and one message line (the 1d coaching slot). Its timers (message expiry, CPU sampling every 2 s) post their
+/// bodies to the UI dispatcher, so the view-model is only touched on the UI thread (P25).
+/// </summary>
+public sealed class StatusBarViewModel : ObservableObject, IDisposable
+{
+    public const string DefaultTip = "Tip: scroll on the waterfall to zoom";
+
+    /// <summary>How often process CPU is sampled.</summary>
+    public static readonly TimeSpan CpuInterval = TimeSpan.FromSeconds(2);
+
+    private const string SourcePrefix = "source.";
+    private const string OverloadKey = "overloadFraction";
+    private const string SignalKey = "signalDbfs";
+    private const string SnrKey = "snrDb";
+    private const double OverloadThreshold = 0.01;
+    private const char Minus = '\u2212';
+
+    private readonly IUiDispatcher ui;
+    private readonly TimeProvider time;
+    private readonly Dictionary<string, bool> overloaded = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Vfo, string Key), double> signal = [];
+    private readonly ITimer cpuTimer;
+    private ITimer? expiryTimer;
+    private int messageGeneration;
+    private TimeSpan lastCpu;
+    private long lastCpuStamp;
+    private bool disposed;
+
+    private string? message = DefaultTip;
+    private StatusPriority messagePriority = StatusPriority.Tip;
+    private string signalText = "Signal —";
+    private bool overloadVisible;
+    private string sourceText = "";
+    private string cpuText = "CPU —";
+    private string? selectedVfo;
+    private string? source;
+    private double? sampleRateHz;
+    private bool running;
+    private string? sticky;
+    private StatusPriority stickyPriority;
+
+    public StatusBarViewModel(IUiDispatcher ui, TimeProvider time)
+    {
+        this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
+        this.time = time ?? throw new ArgumentNullException(nameof(time));
+        lastCpu = ReadCpu();
+        lastCpuStamp = time.GetTimestamp();
+        cpuTimer = time.CreateTimer(_ => ui.Post(SampleCpu), null, CpuInterval, CpuInterval);
+    }
+
+    /// <summary><c>Signal −42 dB · SNR 31 dB</c> for the selected VFO, or <c>Signal —</c> when unavailable.</summary>
+    public string SignalText
+    {
+        get => signalText;
+        private set => SetProperty(ref signalText, value);
+    }
+
+    /// <summary>True while the selected source reports that more than 1 % of samples clip.</summary>
+    public bool OverloadVisible
+    {
+        get => overloadVisible;
+        private set => SetProperty(ref overloadVisible, value);
+    }
+
+    /// <summary><c>RTL-SDR · 2.4 MS/s</c>, or <c>File · 1.024 MS/s · stopped</c>.</summary>
+    public string SourceText
+    {
+        get => sourceText;
+        private set => SetProperty(ref sourceText, value);
+    }
+
+    /// <summary>The process's share of all CPUs, for example <c>CPU 3 %</c>.</summary>
+    public string CpuText
+    {
+        get => cpuText;
+        private set => SetProperty(ref cpuText, value);
+    }
+
+    /// <summary>The message line; the default tip when nothing else is shown.</summary>
+    public string? Message
+    {
+        get => message;
+        private set => SetProperty(ref message, value);
+    }
+
+    public StatusPriority MessagePriority
+    {
+        get => messagePriority;
+        private set => SetProperty(ref messagePriority, value);
+    }
+
+    /// <summary>The selected VFO's name (its telemetry owner); <see cref="SignalText"/> follows it.</summary>
+    public string? SelectedVfo
+    {
+        get => selectedVfo;
+        set
+        {
+            if (SetProperty(ref selectedVfo, value))
+            {
+                UpdateSignal();
+            }
+        }
+    }
+
+    /// <summary>Shows <paramref name="text"/> unless a higher-priority message is showing. It expires after <paramref name="duration"/> (null: until replaced).</summary>
+    public void PostMessage(string text, StatusPriority p, TimeSpan? duration)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (p < MessagePriority)
+        {
+            return;
+        }
+
+        int generation = ++messageGeneration;
+        Message = text;
+        MessagePriority = p;
+        expiryTimer?.Dispose();
+        expiryTimer = null;
+        if (duration is { } d && !disposed)
+        {
+            expiryTimer = time.CreateTimer(_ => ui.Post(() => Expire(generation)), null, d < TimeSpan.Zero ? TimeSpan.Zero : d, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    /// <summary>
+    /// A note that holds while a condition lasts (a lost device). It is shown now (when <paramref name="p"/> allows),
+    /// and whenever a later message expires or is cleared it comes back instead of the tip. Null removes it.
+    /// </summary>
+    public void SetSticky(string? text, StatusPriority p)
+    {
+        string? old = sticky;
+        sticky = text;
+        stickyPriority = p;
+        if (text is not null)
+        {
+            PostMessage(text, p, null);
+        }
+        else if (old is not null && string.Equals(Message, old, StringComparison.Ordinal))
+        {
+            ShowTip();
+        }
+    }
+
+    /// <summary>Removes <paramref name="text"/> if it is the message showing (for example the "busy" note once the engine is free).</summary>
+    public void ClearMessage(string text)
+    {
+        if (string.Equals(Message, text, StringComparison.Ordinal))
+        {
+            ShowTip();
+        }
+    }
+
+    /// <summary>The selected source (bare name), its sample rate (null when unknown) and whether it runs.</summary>
+    public void SetSource(string? name, double? sampleRateHz, bool running)
+    {
+        source = name;
+        this.sampleRateHz = sampleRateHz is { } r && double.IsFinite(r) && r > 0 ? r : null;
+        this.running = running;
+        UpdateSource();
+        UpdateOverload();
+    }
+
+    /// <summary>A readout from <c>TELEMETRY</c>: the selected VFO's <c>signalDbfs</c>/<c>snrDb</c> and each source's <c>overloadFraction</c>.</summary>
+    public void OnTelemetry(string owner, string key, JsonElement value)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        double? number = value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double x) && double.IsFinite(x) ? x : null;
+        if (key == OverloadKey && owner.StartsWith(SourcePrefix, StringComparison.Ordinal))
+        {
+            overloaded[owner[SourcePrefix.Length..]] = number > OverloadThreshold;
+            UpdateOverload();
+        }
+        else if (key is SignalKey or SnrKey)
+        {
+            if (number is { } n)
+            {
+                signal[(owner, key)] = n;
+            }
+            else
+            {
+                signal.Remove((owner, key));
+            }
+
+            if (owner == selectedVfo)
+            {
+                UpdateSignal();
+            }
+        }
+    }
+
+    /// <summary>An <c>OVERLOAD</c> event (bare source name), or a source that stopped (false).</summary>
+    public void OnOverload(string source, bool overloaded)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        this.overloaded[source] = overloaded;
+        UpdateOverload();
+    }
+
+    /// <summary>Forgets every signal readout (a source stopped: the engine nulls them, this makes sure none is left).</summary>
+    public void ClearSignal()
+    {
+        signal.Clear();
+        UpdateSignal();
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        cpuTimer.Dispose();
+        expiryTimer?.Dispose();
+        expiryTimer = null;
+    }
+
+    private static TimeSpan ReadCpu()
+    {
+        try
+        {
+            using var p = Process.GetCurrentProcess();
+            return p.TotalProcessorTime;
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
+        {
+            return TimeSpan.Zero;
+        }
+    }
+
+    private static string Db(double x)
+    {
+        string s = Math.Round(x, MidpointRounding.AwayFromZero).ToString("F0", CultureInfo.InvariantCulture);
+        if (s[0] == '-')
+        {
+            s = s == "-0" ? "0" : Minus + s[1..];
+        }
+
+        return s + " dB";
+    }
+
+    /// <summary>UI thread (posted by the expiry timer).</summary>
+    private void Expire(int generation)
+    {
+        if (!disposed && generation == messageGeneration)
+        {
+            ShowTip();
+        }
+    }
+
+    private void ShowTip()
+    {
+        ++messageGeneration;
+        expiryTimer?.Dispose();
+        expiryTimer = null;
+        Message = sticky ?? DefaultTip;
+        MessagePriority = sticky is null ? StatusPriority.Tip : stickyPriority;
+    }
+
+    /// <summary>UI thread (posted by the CPU timer).</summary>
+    private void SampleCpu()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        TimeSpan cpu = ReadCpu();
+        long now = time.GetTimestamp();
+        TimeSpan wall = time.GetElapsedTime(lastCpuStamp, now);
+        if (wall > TimeSpan.Zero)
+        {
+            double share = (cpu - lastCpu).TotalSeconds / (wall.TotalSeconds * Environment.ProcessorCount) * 100;
+            int pct = (int)Math.Round(Math.Clamp(double.IsFinite(share) ? share : 0, 0, 100), MidpointRounding.AwayFromZero);
+            CpuText = "CPU " + pct.ToString(CultureInfo.InvariantCulture) + " %";
+        }
+
+        lastCpu = cpu;
+        lastCpuStamp = now;
+    }
+
+    private void UpdateSignal()
+    {
+        if (selectedVfo is null || !signal.TryGetValue((selectedVfo, SignalKey), out double level))
+        {
+            SignalText = "Signal —";
+            return;
+        }
+
+        string text = "Signal " + Db(level);
+        if (signal.TryGetValue((selectedVfo, SnrKey), out double snr))
+        {
+            text += " · SNR " + Db(snr);
+        }
+
+        SignalText = text;
+    }
+
+    private void UpdateOverload() =>
+        OverloadVisible = source is not null && overloaded.TryGetValue(source, out bool on) && on;
+
+    private void UpdateSource()
+    {
+        if (source is null)
+        {
+            SourceText = "";
+            return;
+        }
+
+        string text = source;
+        if (sampleRateHz is { } r)
+        {
+            string rate = Math.Round(r / 1e6, 3, MidpointRounding.AwayFromZero).ToString("0.###", CultureInfo.InvariantCulture);
+            text += " · " + rate + " MS/s";
+        }
+
+        if (!running)
+        {
+            text += " · stopped";
+        }
+
+        SourceText = text;
+    }
+}

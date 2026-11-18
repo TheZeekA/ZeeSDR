@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  The waterfall: the renderer's SwapChainPanel, which takes the pointer, touch and keys (a cyan focus ring shows when it
+  has keyboard focus), plus a hidden 1×1 statistics text for the UI tests (AutomationIds.Stats). The statistics are in
+  the UIA Raw view only, so screen readers never land on them.
+-->
+<UserControl x:Class="ZeeSDR.App.Controls.WaterfallView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:ZeeSDR.App.Controls"
+             IsTabStop="True"
+             UseSystemFocusVisuals="True"
+             FocusVisualPrimaryBrush="{StaticResource ZsCyanBrush}"
+             FocusVisualPrimaryThickness="2"
+             FocusVisualSecondaryThickness="0"
+             FocusVisualMargin="2"
+             AutomationProperties.AutomationId="WaterfallView"
+             AutomationProperties.Name="Waterfall">
+    <Grid>
+        <controls:WaterfallPanel x:Name="SwapPanel" ManipulationMode="Scale,TranslateX" />
+        <TextBlock x:Name="StatsText" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top"
+                   Foreground="Transparent" IsHitTestVisible="False" Text="frames=0 ingested=0"
+                   AutomationProperties.AccessibilityView="Raw"
+                   AutomationProperties.AutomationId="ZeeSDR.Stats"
+                   AutomationProperties.Name="frames=0 ingested=0" />
+    </Grid>
+</UserControl>

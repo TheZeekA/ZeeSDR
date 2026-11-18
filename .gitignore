@@ -6,3 +6,4 @@ obj/
 *.user
 vcpkg_installed/
 .superpowers/
+app/**/TestResults/

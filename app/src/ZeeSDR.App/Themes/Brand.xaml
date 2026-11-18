@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- ZeeSDR brand (§10): colours, brushes, the mono font, and the accent (P22: Signal cyan in dark, #0E7490 in light). -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Color x:Key="ZsNight">#FF0B1020</Color>
+    <Color x:Key="ZsDeep">#FF141B33</Color>
+    <Color x:Key="ZsCyan">#FF22D3EE</Color>
+    <Color x:Key="ZsViolet">#FF8B5CF6</Color>
+    <Color x:Key="ZsMagenta">#FFF472B6</Color>
+    <Color x:Key="ZsWarmWhite">#FFFFF7ED</Color>
+
+    <SolidColorBrush x:Key="ZsNightBrush" Color="{StaticResource ZsNight}" />
+    <SolidColorBrush x:Key="ZsDeepBrush" Color="{StaticResource ZsDeep}" />
+    <SolidColorBrush x:Key="ZsCyanBrush" Color="{StaticResource ZsCyan}" />
+    <SolidColorBrush x:Key="ZsVioletBrush" Color="{StaticResource ZsViolet}" />
+    <SolidColorBrush x:Key="ZsMagentaBrush" Color="{StaticResource ZsMagenta}" />
+    <SolidColorBrush x:Key="ZsWarmWhiteBrush" Color="{StaticResource ZsWarmWhite}" />
+
+    <FontFamily x:Key="ZsMonoFont">Cascadia Mono, Consolas</FontFamily>
+
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+            <!-- Dark: Signal cyan and its lighter/darker steps. -->
+            <Color x:Key="SystemAccentColor">#FF22D3EE</Color>
+            <Color x:Key="SystemAccentColorLight1">#FF67E8F9</Color>
+            <Color x:Key="SystemAccentColorLight2">#FFA5F3FC</Color>
+            <Color x:Key="SystemAccentColorLight3">#FFCFFAFE</Color>
+            <Color x:Key="SystemAccentColorDark1">#FF06B6D4</Color>
+            <Color x:Key="SystemAccentColorDark2">#FF0891B2</Color>
+            <Color x:Key="SystemAccentColorDark3">#FF0E7490</Color>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+            <!-- Light: #0E7490 (5.4:1 on white). -->
+            <Color x:Key="SystemAccentColor">#FF0E7490</Color>
+            <Color x:Key="SystemAccentColorLight1">#FF0891B2</Color>
+            <Color x:Key="SystemAccentColorLight2">#FF06B6D4</Color>
+            <Color x:Key="SystemAccentColorLight3">#FF22D3EE</Color>
+            <Color x:Key="SystemAccentColorDark1">#FF155E75</Color>
+            <Color x:Key="SystemAccentColorDark2">#FF164E63</Color>
+            <Color x:Key="SystemAccentColorDark3">#FF083344</Color>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast" />
+    </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+namespace ZeeSDR.App;
+
+/// <summary>
+/// Stable UI Automation ids: the UI tests find controls by them, and 1d's teaching tips will target them. Pure constants
+/// (the test project compiles this file in).
+/// </summary>
+public static class AutomationIds
+{
+    public const string MainWindow = "ZeeSDR.Main";
+
+    // Toolbar.
+    public const string StartButton = "StartButton";
+    public const string SourcePicker = "SourcePicker";
+    public const string FrequencyBox = "FrequencyBox";
+    public const string ModePicker = "ModePicker";
+    public const string PresetSlot = "PresetSlot";
+    public const string TierToggle = "TierToggle";
+    public const string PaletteButton = "PaletteButton";
+    public const string SidePanelToggle = "SidePanelToggle";
+
+    /// <summary>The "More" (⋯) button of a narrow window's toolbar, and its menu items (MainWindow.FitToolbar).</summary>
+    public const string ToolbarOverflow = "ToolbarOverflow";
+    public const string OverflowSimple = "OverflowSimple";
+    public const string OverflowAdvanced = "OverflowAdvanced";
+    public const string OverflowSearch = "OverflowSearch";
+
+    /// <summary>The frequency box's live preview (<c>→ 7.074 GHz</c>) or its message (<c>Type a frequency like …</c>).</summary>
+    public const string FrequencyHint = "FrequencyHint";
+
+    // Body and status bar.
+    public const string SidePanel = "SidePanel";
+    public const string WaterfallView = "WaterfallView";
+
+    // Inside a setting row (each row is <see cref="Setting"/>): its control, its pin button and its error text.
+    public const string SettingControl = "SettingControl";
+    public const string SettingPin = "SettingPin";
+    public const string SettingError = "SettingError";
+
+    /// <summary>A hidden 1×1 text in the waterfall whose name is <c>frames=&lt;n&gt; ingested=&lt;n&gt;</c> (renderer stats, refreshed every second; for the UI tests).</summary>
+    public const string Stats = "ZeeSDR.Stats";
+    public const string StatusBar = "StatusBar";
+    public const string StatusSignal = "StatusSignal";
+    public const string StatusMessage = "StatusMessage";
+
+    // Overlays and pages.
+    public const string NotificationArea = "NotificationArea";
+    public const string StartupError = "StartupError";
+    public const string PaletteBox = "PaletteBox";
+    public const string PaletteResults = "PaletteResults";
+
+    // SDR++ import dialog.
+    public const string ImportDialog = "ImportDialog";
+    public const string ImportFolderBox = "ImportFolderBox";
+    public const string ImportPreviewButton = "ImportPreviewButton";
+    public const string ImportApplyButton = "ImportApplyButton";
+    public const string ImportCloseButton = "ImportCloseButton";
+    public const string ImportLink = "ImportLink";
+
+    // Side panel extras.
+    public const string AdvancedRevealBar = "AdvancedRevealBar";
+    public const string BookmarkList = "BookmarkList";
+    public const string BookmarkAdd = "BookmarkAdd";
+
+    // About.
+    public const string AboutDialog = "AboutDialog";
+
+    /// <summary>A setting row: <c>"Setting:" + owner + "/" + key</c>.</summary>
+    public static string Setting(string owner, string key) => "Setting:" + owner + "/" + key;
+}
