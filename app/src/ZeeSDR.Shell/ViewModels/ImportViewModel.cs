@@ -2,6 +2,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZeeSDR.Shell.Import;
+using ZeeSDR.Shell.Settings;
 
 namespace ZeeSDR.Shell.ViewModels;
 
@@ -196,6 +197,22 @@ public sealed class ImportViewModel : ObservableObject
         private set => SetProperty(ref bandPlansSummary, value);
     }
 
+    /// <summary>
+    /// Back to the first page (the dialog opens afresh): forgets the preview, the report and the folder's error; keeps
+    /// the folder. Does nothing while busy.
+    /// </summary>
+    public void Reset()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        Show(null, null);
+        Report = null;
+        ProgressText = "";
+    }
+
     private static string Settings(int n, string what) => n == 0 ? NothingText : ImportApplier.Plural(n, what);
 
     private void SetInclude(ref bool field, bool value)
@@ -234,10 +251,12 @@ public sealed class ImportViewModel : ObservableObject
         }
 
         Report = null;
-        string folder = FolderPath.Trim();
-        if (folder.Length == 0)
+
+        // The folder is user input: only a local drive path is read (never a network share or a device), checked before
+        // anything touches the disk.
+        if (!LocalFilePath.TryNormalizeFolder(FolderPath, out string folder, out string? invalid))
         {
-            Show(null, "Choose your SDR++ folder first.");
+            Show(null, invalid ?? "Choose your SDR++ folder first.");
             return;
         }
 

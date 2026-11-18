@@ -36,6 +36,12 @@ public sealed class BookmarksViewModel : IDisposable
     /// <summary>The bookmarks of the shown lists, in list order.</summary>
     public ObservableCollection<Bookmark> Items { get; } = [];
 
+    /// <summary>
+    /// Every bookmark, in list order, including the lists hidden on the waterfall: the side panel's Bookmarks section shows
+    /// these, so a bookmark never becomes unreachable (at most <see cref="BookmarkStore.MaxShown"/>).
+    /// </summary>
+    public ObservableCollection<Bookmark> All { get; } = [];
+
     /// <summary>Tunes to the bookmark, then sets its mode and bandwidth (when it has them) on the selected VFO's radio.</summary>
     public IAsyncRelayCommand<Bookmark> TuneCommand { get; }
 
@@ -105,16 +111,21 @@ public sealed class BookmarksViewModel : IDisposable
 
     private void Refresh()
     {
-        IReadOnlyList<Bookmark> shown = store.Shown;
-        if (Items.SequenceEqual(shown))
+        Sync(Items, store.Shown);
+        Sync(All, [.. store.Lists.SelectMany(l => l.Bookmarks).Take(BookmarkStore.MaxShown)]);
+    }
+
+    private static void Sync(ObservableCollection<Bookmark> target, IReadOnlyList<Bookmark> now)
+    {
+        if (target.SequenceEqual(now))
         {
             return;
         }
 
-        Items.Clear();
-        foreach (Bookmark b in shown)
+        target.Clear();
+        foreach (Bookmark b in now)
         {
-            Items.Add(b);
+            target.Add(b);
         }
     }
 }

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  About ZeeSDR: the wordmark, the version, the licence (GPLv3) and the credit to SDR++ (§10), and the engine and
+  renderer ABI versions for bug reports.
+  The wordmark is drawn here rather than from zeesdr-wordmark-*.svg: WinUI's SVG renderer (Direct2D) draws no <text>
+  and no <image>, so those files would show an empty rectangle. Glyph, colours and type match the brand files.
+-->
+<ContentDialog x:Class="ZeeSDR.App.Views.AboutDialog"
+               xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+               CloseButtonText="Close"
+               DefaultButton="Close"
+               AutomationProperties.AutomationId="AboutDialog"
+               AutomationProperties.Name="About ZeeSDR">
+    <StackPanel Width="440" Spacing="14">
+        <!-- The wordmark: the glyph, "Zee" in the text colour, "SDR" in the cyan-violet-magenta gradient, the tagline. -->
+        <Border x:Name="Wordmark" CornerRadius="8" Padding="20,16">
+            <StackPanel Orientation="Horizontal" Spacing="16">
+                <Image Width="64" Height="64" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
+                    <Image.Source>
+                        <SvgImageSource UriSource="ms-appx:///Assets/zeesdr-glyph-small.svg" RasterizePixelWidth="128" RasterizePixelHeight="128" />
+                    </Image.Source>
+                </Image>
+                <StackPanel VerticalAlignment="Center" AutomationProperties.Name="ZeeSDR">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="Zee" Text="Zee" FontSize="40" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" CharacterSpacing="-20" />
+                        <TextBlock Text="SDR" FontSize="40" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" CharacterSpacing="-20">
+                            <TextBlock.Foreground>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Offset="0" Color="{StaticResource ZsCyan}" />
+                                    <GradientStop Offset="0.5" Color="{StaticResource ZsViolet}" />
+                                    <GradientStop Offset="1" Color="{StaticResource ZsMagenta}" />
+                                </LinearGradientBrush>
+                            </TextBlock.Foreground>
+                        </TextBlock>
+                    </StackPanel>
+                    <TextBlock x:Name="Tagline" Text="SEE EVERY SIGNAL" FontSize="11" CharacterSpacing="150" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock x:Name="VersionText" Style="{StaticResource BodyStrongTextBlockStyle}" IsTextSelectionEnabled="True" />
+
+        <StackPanel Spacing="4">
+            <TextBlock Text="Free software under the GNU GPL v3" Style="{StaticResource BodyStrongTextBlockStyle}" />
+            <TextBlock TextWrapping="Wrap"
+                       Text="You're free to use ZeeSDR, share it, look at how it works and change it. If you pass it on, the same freedoms go with it. It comes with no warranty." />
+            <HyperlinkButton Content="Read the licence" NavigateUri="https://www.gnu.org/licenses/gpl-3.0.html" Padding="0" />
+        </StackPanel>
+
+        <StackPanel Spacing="4">
+            <TextBlock Text="Built on SDR++ by Alexandre Rouma and contributors." Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+            <TextBlock TextWrapping="Wrap"
+                       Text="ZeeSDR's radio engine comes from SDR++, the free radio app. Thank you to everyone who built it." />
+            <HyperlinkButton Content="SDR++ on GitHub" NavigateUri="https://github.com/AlexandreRouma/SDRPlusPlus" Padding="0" />
+        </StackPanel>
+
+        <TextBlock x:Name="AbiText" Style="{StaticResource CaptionTextBlockStyle}" FontFamily="{StaticResource ZsMonoFont}"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True" />
+    </StackPanel>
+</ContentDialog>

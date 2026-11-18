@@ -80,4 +80,23 @@ public class BookmarksViewModelTests
         b.AddCurrentCommand.Execute(null);
         Assert.HasCount(1, b.Items, "nothing to add without an owner");
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AllHoldsEveryListForTheSidePanel()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Bookmarks.MergeImported([
+            new BookmarkList("Shown", true, [new Bookmark("A", 1e6, null, null, "Shown")]),
+            new BookmarkList("Hidden", false, [new Bookmark("B", 2e6, null, null, "Hidden"), new Bookmark("C", 3e6, null, null, "Hidden")]),
+        ]);
+        using var b = new BookmarksViewModel(rig.Bookmarks, null);
+
+        CollectionAssert.AreEqual(A("A", "B", "C"), b.All.Select(x => x.Name).ToArray(), "a list hidden on the waterfall is still in the side panel");
+        CollectionAssert.AreEqual(A("A"), b.Items.Select(x => x.Name).ToArray(), "Items stays the shown lists");
+
+        b.RemoveCommand.Execute(b.All[1]);
+        CollectionAssert.AreEqual(A("A", "C"), b.All.Select(x => x.Name).ToArray(), "removing from a hidden list updates the panel");
+        rig.Bookmarks.Add(new Bookmark("D", 4e6, null, null, "General"));
+        CollectionAssert.AreEqual(A("A", "C", "D"), b.All.Select(x => x.Name).ToArray());
+    }
 }

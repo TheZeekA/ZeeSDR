@@ -196,4 +196,56 @@ public class ImportViewModelTests
         Assert.IsTrue(rig.Engine.Calls.Any(c => c.StartsWith("SetValueAsync(Radio, bandwidth", StringComparison.Ordinal)));
         Assert.IsEmpty(rig.Bookmarks.Lists.SelectMany(l => l.Bookmarks));
     }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NetworkOrDeviceFolderIsRefusedWithoutReading()
+    {
+        var stub = new StubImporter(new ImportPlan { IsSdrppFolder = true });
+        var rig = new Rig(TestContext, stub);
+        foreach (string folder in new[] { @"\\nas\sdrpp", @"\\?\C:\sdrpp", @"\\.\PhysicalDrive0", "sdrpp" })
+        {
+            rig.Vm.FolderPath = folder;
+            rig.Run(rig.Vm.PreviewCommand.ExecuteAsync(null));
+
+            Assert.IsNull(stub.Folder, $"{folder} was never read");
+            Assert.IsNull(rig.Vm.Plan, folder);
+            Assert.IsNotNull(rig.Vm.FolderError, folder);
+        }
+
+        Assert.AreEqual(LocalFilePath.NetworkFolder, PreviewError(rig, @"\\nas\sdrpp"));
+        Assert.AreEqual(LocalFilePath.NotFullFolder, PreviewError(rig, "sdrpp"));
+
+        // A quoted, slash-separated local path is cleaned up before it is read.
+        rig.Vm.FolderPath = "\"C:/SDR++/\"";
+        rig.Run(rig.Vm.PreviewCommand.ExecuteAsync(null));
+        Assert.AreEqual(@"C:\SDR++", stub.Folder);
+        Assert.IsNotNull(rig.Vm.Plan);
+    }
+
+    private static string? PreviewError(Rig rig, string folder)
+    {
+        rig.Vm.FolderPath = folder;
+        rig.Run(rig.Vm.PreviewCommand.ExecuteAsync(null));
+        return rig.Vm.FolderError;
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ResetGoesBackToTheFirstPage()
+    {
+        var rig = new Rig(TestContext);
+        rig.Vm.FolderPath = SdrppImporterTests.Fixture("sdrpp-basic");
+        rig.Run(rig.Vm.PreviewCommand.ExecuteAsync(null));
+        Assert.IsNotNull(rig.Vm.Plan);
+        rig.Run(rig.Vm.ApplyCommand.ExecuteAsync(null));
+        Assert.IsNotNull(rig.Vm.Report);
+
+        rig.Vm.Reset();
+
+        Assert.IsNull(rig.Vm.Plan);
+        Assert.IsNull(rig.Vm.Report);
+        Assert.IsNull(rig.Vm.FolderError);
+        Assert.IsEmpty(rig.Vm.Warnings);
+        Assert.IsFalse(rig.Vm.ApplyCommand.CanExecute(null), "nothing to apply until the next preview");
+        Assert.AreEqual(SdrppImporterTests.Fixture("sdrpp-basic"), rig.Vm.FolderPath, "the folder is kept for the next time");
+    }
 }

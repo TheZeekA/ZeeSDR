@@ -14,89 +14,122 @@
              xmlns:controls="using:ZeeSDR.App.Controls"
              xmlns:vm="using:ZeeSDR.Shell.ViewModels"
              IsTabStop="False">
-    <ScrollViewer x:Name="Scroller" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
-                  VerticalScrollBarVisibility="Auto">
-        <ListView x:Name="SectionList"
-                  ItemsSource="{x:Bind Panel.Sections, Mode=OneWay}"
-                  SelectionMode="None"
-                  IsItemClickEnabled="False"
-                  CanDragItems="True"
-                  CanReorderItems="True"
-                  AllowDrop="True"
-                  ReorderMode="Enabled"
-                  Padding="0,4,0,12"
-                  DragItemsStarting="OnDragItemsStarting"
-                  DragItemsCompleted="OnDragItemsCompleted"
-                  AutomationProperties.Name="Settings sections">
-            <ListView.ItemContainerStyle>
-                <Style TargetType="ListViewItem">
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Padding" Value="4,2" />
-                    <Setter Property="MinHeight" Value="0" />
-                    <Setter Property="IsTabStop" Value="False" />
-                </Style>
-            </ListView.ItemContainerStyle>
-            <ListView.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <ItemsStackPanel CacheLength="64" />
-                </ItemsPanelTemplate>
-            </ListView.ItemsPanel>
-            <ListView.ItemTemplate>
-                <DataTemplate x:DataType="vm:SectionViewModel">
-                    <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0,4"
-                              IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
-                              Visibility="{x:Bind IsShown, Mode=OneWay}"
-                              AutomationProperties.Name="{x:Bind Title}">
-                        <!-- Reordering without a mouse: the section's context menu (Shift+F10 or the Menu key on its header). -->
-                        <Expander.ContextFlyout>
-                            <MenuFlyout Opening="OnSectionMenuOpening">
-                                <MenuFlyoutItem Text="Move up" Tag="up" Click="OnMoveSectionClick">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE70E;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="Move down" Tag="down" Click="OnMoveSectionClick">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE70D;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                            </MenuFlyout>
-                        </Expander.ContextFlyout>
-                        <Expander.Header>
-                            <StackPanel Orientation="Horizontal" Spacing="12">
-                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" />
-                                <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- An advanced setting chosen in the palette while in Simple: offer to pin it or to show Advanced. -->
+        <InfoBar x:Name="AdvancedBar" Grid.Row="0" Margin="8,8,8,0" IsOpen="False" IsClosable="True"
+                 Severity="Informational"
+                 AutomationProperties.AutomationId="AdvancedRevealBar">
+            <InfoBar.Content>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                    <Button x:Name="PinToSimpleButton" Content="Pin to Simple" Click="OnPinToSimpleClick"
+                            Style="{StaticResource AccentButtonStyle}"
+                            ToolTipService.ToolTip="Keep this setting in Simple from now on" />
+                    <Button x:Name="ShowAdvancedButton" Content="Show Advanced" Click="OnShowAdvancedClick"
+                            ToolTipService.ToolTip="Show all settings" />
+                </StackPanel>
+            </InfoBar.Content>
+        </InfoBar>
+
+        <ScrollViewer x:Name="Scroller" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <ListView x:Name="SectionList"
+                      ItemsSource="{x:Bind Panel.Sections, Mode=OneWay}"
+                      SelectionMode="None"
+                      IsItemClickEnabled="False"
+                      CanDragItems="True"
+                      CanReorderItems="True"
+                      AllowDrop="True"
+                      ReorderMode="Enabled"
+                      Padding="0,4,0,12"
+                      DragItemsStarting="OnDragItemsStarting"
+                      DragItemsCompleted="OnDragItemsCompleted"
+                      AutomationProperties.Name="Settings sections">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Padding" Value="4,2" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="IsTabStop" Value="False" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsStackPanel CacheLength="64" />
+                    </ItemsPanelTemplate>
+                </ListView.ItemsPanel>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SectionViewModel">
+                        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0,4"
+                                  IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
+                                  Visibility="{x:Bind IsShown, Mode=OneWay}"
+                                  AutomationProperties.Name="{x:Bind Title}">
+                            <!-- Reordering without a mouse: the section's context menu (Shift+F10 or the Menu key on its header). -->
+                            <Expander.ContextFlyout>
+                                <MenuFlyout Opening="OnSectionMenuOpening">
+                                    <MenuFlyoutItem Text="Move up" Tag="up" Click="OnMoveSectionClick">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE70E;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem Text="Move down" Tag="down" Click="OnMoveSectionClick">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE70D;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                </MenuFlyout>
+                            </Expander.ContextFlyout>
+                            <Expander.Header>
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" />
+                                    <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                </StackPanel>
+                            </Expander.Header>
+                            <StackPanel>
+                                <ItemsControl ItemsSource="{x:Bind Groups}" IsTabStop="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SettingGroupViewModel">
+                                            <StackPanel Visibility="{x:Bind IsShown, Mode=OneWay}">
+                                                <TextBlock Margin="12,10,12,2" Text="{x:Bind Title}"
+                                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                           Visibility="{x:Bind views:SidePanel.WhenText(Title)}"
+                                                           AutomationProperties.HeadingLevel="Level3" />
+                                                <ItemsRepeater ItemsSource="{x:Bind Settings}" VerticalCacheLength="64"
+                                                               ElementPrepared="OnRowPrepared" ElementClearing="OnRowClearing">
+                                                    <ItemsRepeater.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:SettingViewModel">
+                                                            <controls:SettingRow Setting="{x:Bind}" />
+                                                        </DataTemplate>
+                                                    </ItemsRepeater.ItemTemplate>
+                                                </ItemsRepeater>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <!-- The bookmark list (Task 15) or a placeholder; only in the Bookmarks section. -->
+                                <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
+                                                Visibility="{x:Bind views:SidePanel.WhenBookmarks(Id)}"
+                                                Loaded="OnBookmarksHostLoaded" />
                             </StackPanel>
-                        </Expander.Header>
-                        <StackPanel>
-                            <ItemsControl ItemsSource="{x:Bind Groups}" IsTabStop="False">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:SettingGroupViewModel">
-                                        <StackPanel Visibility="{x:Bind IsShown, Mode=OneWay}">
-                                            <TextBlock Margin="12,10,12,2" Text="{x:Bind Title}"
-                                                       Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                       Visibility="{x:Bind views:SidePanel.WhenText(Title)}"
-                                                       AutomationProperties.HeadingLevel="Level3" />
-                                            <ItemsRepeater ItemsSource="{x:Bind Settings}" VerticalCacheLength="64"
-                                                           ElementPrepared="OnRowPrepared" ElementClearing="OnRowClearing">
-                                                <ItemsRepeater.ItemTemplate>
-                                                    <DataTemplate x:DataType="vm:SettingViewModel">
-                                                        <controls:SettingRow Setting="{x:Bind}" />
-                                                    </DataTemplate>
-                                                </ItemsRepeater.ItemTemplate>
-                                            </ItemsRepeater>
-                                        </StackPanel>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <!-- The bookmark list (Task 15) or a placeholder; only in the Bookmarks section. -->
-                            <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
-                                            Visibility="{x:Bind views:SidePanel.WhenBookmarks(Id)}"
-                                            Loaded="OnBookmarksHostLoaded" />
-                        </StackPanel>
-                    </Expander>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
-    </ScrollViewer>
+                        </Expander>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </ScrollViewer>
+
+        <!-- Always here, below the sections (General is hidden in Simple, so the import can't live there). -->
+        <HyperlinkButton x:Name="ImportLink" Grid.Row="2" Margin="8,4,8,8" Click="OnImportLinkClick"
+                         ToolTipService.ToolTip="Copy your settings, bookmarks, colour schemes and band plans from SDR++"
+                         AutomationProperties.AutomationId="ImportLink">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <FontIcon Glyph="&#xE8B5;" FontSize="14" />
+                <TextBlock Text="Import from SDR++…" />
+            </StackPanel>
+        </HyperlinkButton>
+    </Grid>
 </UserControl>

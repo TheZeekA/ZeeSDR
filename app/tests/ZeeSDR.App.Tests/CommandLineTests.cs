@@ -94,4 +94,18 @@ public sealed class CommandLineTests
         Assert.AreNotEqual(a, CommandLine.InstanceKey(@"C:\Temp\other"));
         StringAssert.StartsWith(a, "ZeeSDR-");
     }
+
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = true)]
+    public void ParsesSelfTestImport()
+    {
+        CommandLine cl = CommandLine.Parse(["--self-test", "60", "--self-test-import", @"C:\Temp\SDR++ Zoë"]);
+        Assert.IsEmpty(cl.Errors, string.Join("; ", cl.Errors));
+        Assert.AreEqual(@"C:\Temp\SDR++ Zoë", cl.SelfTestImport);
+
+        Assert.AreEqual(@"D:\sdrpp", CommandLine.Parse([@"--self-test-import=D:\sdrpp"]).SelfTestImport);
+        Assert.IsNull(CommandLine.Parse([]).SelfTestImport);
+        Assert.HasCount(1, CommandLine.Parse(["--self-test-import"]).Errors, "it needs a folder");
+        Assert.HasCount(1, CommandLine.Parse(["--self-test-import", "--mute"]).Errors, "a flag is not a folder");
+    }
 }

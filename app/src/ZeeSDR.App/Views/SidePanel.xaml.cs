@@ -26,6 +26,7 @@ public sealed partial class SidePanel : UserControl
     private TextBlock? bookmarksPlaceholder;
     private int dragFrom = -1;
     private SectionViewModel? menuSection;
+    private SettingViewModel? advancedOffer; // the advanced setting the InfoBar is about
 
     public SidePanel()
     {
@@ -35,6 +36,12 @@ public sealed partial class SidePanel : UserControl
     /// <summary>A reveal could not show its setting; the text tells the user where to find it.</summary>
     public event Action<string>? RevealFailed;
 
+    /// <summary>The "Import from SDR++…" link at the bottom of the panel was clicked.</summary>
+    public event Action? ImportRequested;
+
+    /// <summary>Switches the window to Advanced (the main view-model is the tier's only writer; set by the window).</summary>
+    public Func<Task>? ShowAdvanced { get; set; }
+
     public SettingsPanelViewModel Panel
     {
         get => panel;
@@ -43,11 +50,13 @@ public sealed partial class SidePanel : UserControl
             if (panel is not null)
             {
                 panel.RevealRequested -= OnRevealRequested;
+                panel.AdvancedRevealRequested -= OnAdvancedRevealRequested;
                 panel.PropertyChanged -= OnPanelChanged;
             }
 
             panel = value ?? throw new ArgumentNullException(nameof(value));
             panel.RevealRequested += OnRevealRequested;
+            panel.AdvancedRevealRequested += OnAdvancedRevealRequested;
             panel.PropertyChanged += OnPanelChanged;
             Bindings.Update();
         }
@@ -136,6 +145,11 @@ public sealed partial class SidePanel : UserControl
     {
         if (sender is ContentControl host && host.Visibility == Visibility.Visible)
         {
+            if (bookmarksHost is not null && !ReferenceEquals(bookmarksHost, host))
+            {
+                bookmarksHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
             bookmarksHost = host;
             UpdateBookmarksHost();
         }
@@ -251,7 +265,79 @@ public sealed partial class SidePanel : UserControl
         }
     }
 
-    private void OnRevealRequested(SettingViewModel vm) => _ = RevealAsync(vm);
+    private void OnRevealRequested(SettingViewModel vm)
+    {
+        if (ReferenceEquals(vm, advancedOffer))
+        {
+            CloseAdvancedOffer();
+        }
+
+        _ = RevealAsync(vm);
+    }
+
+    /// <summary>An advanced setting chosen while in Simple: the InfoBar offers to pin it into Simple or to show Advanced.</summary>
+    private void OnAdvancedRevealRequested(SettingViewModel vm)
+    {
+        advancedOffer = vm;
+        AdvancedBar.Title = $"{vm.Label} is an advanced setting.";
+        AdvancedBar.Message = vm.CanPin
+            ? "Pin it to keep it in Simple, or show all the settings."
+            : "Show all the settings to see it.";
+        PinToSimpleButton.Visibility = vm.CanPin ? Visibility.Visible : Visibility.Collapsed;
+        AdvancedBar.IsOpen = true;
+        AdvancedBar.StartBringIntoView();
+        (vm.CanPin ? PinToSimpleButton : ShowAdvancedButton).Focus(FocusState.Programmatic);
+    }
+
+    private void CloseAdvancedOffer()
+    {
+        advancedOffer = null;
+        AdvancedBar.IsOpen = false;
+    }
+
+    private void OnPinToSimpleClick(object sender, RoutedEventArgs e)
+    {
+        if (advancedOffer is not { } vm)
+        {
+            return;
+        }
+
+        CloseAdvancedOffer();
+        if (!vm.IsPinned && vm.TogglePinCommand.CanExecute(null))
+        {
+            vm.TogglePinCommand.Execute(null); // the panel saves the pin and shows the row in Simple
+        }
+
+        panel.Reveal(vm.Id);
+    }
+
+    private async void OnShowAdvancedClick(object sender, RoutedEventArgs e)
+    {
+        if (advancedOffer is not { } vm)
+        {
+            return;
+        }
+
+        CloseAdvancedOffer();
+        try
+        {
+            if (ShowAdvanced is { } show)
+            {
+                await show().ConfigureAwait(true);
+            }
+        }
+#pragma warning disable CA1031 // A refused tier change is reported by the view-model; this only guards the UI.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            RevealFailed?.Invoke("ZeeSDR couldn't switch to Advanced: " + ex.Message);
+            return;
+        }
+
+        panel.Reveal(vm.Id);
+    }
+
+    private void OnImportLinkClick(object sender, RoutedEventArgs e) => ImportRequested?.Invoke();
 
     /// <summary>
     /// Waits (up to about 3 s) for the row to be realised and laid out after its section expanded, then reveals it.

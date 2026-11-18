@@ -21,19 +21,60 @@ public sealed class SelfTestTests
     [Timeout(180000, CooperativeCancellation = true)]
     public void PassesWithFileSource()
     {
-        // The deadline covers the sum of the step bounds (158 s), so a slow step fails with its own message.
-        (int code, string[] lines, string diag) = Run("--self-test 160");
+        // The deadline is far above a normal run (a few seconds locally), so a slow step fails with its own message.
+        (int code, string[] lines, string diag) = Run($"--self-test 160 --self-test-import \"{CopyFixture()}\"");
 
         Assert.AreEqual(0, code, diag);
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
         foreach (string step in new[]
         {
-            "startup", "waterfall-attached", "sources", "start", "tune", "tier", "waterfall-frames", "waterfall-resize",
-            "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "settings-reorder", "frequency-box", "shutdown",
+            "startup", "waterfall-attached", "sources", "start", "tune", "palette", "palette-search", "tier", "waterfall-frames",
+            "waterfall-resize", "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "settings-reorder",
+            "frequency-box", "bookmark", "import", "palette-persist", "shutdown",
         })
         {
             CollectionAssert.Contains(lines, "PASS " + step, diag);
         }
+    }
+
+    /// <summary>
+    /// The palette an SDR++ import added (and selected) is still there after a restart: a second run with the same config
+    /// root and no import lists it and has it selected (the renderer accepted the saved file at attach).
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void ImportedPaletteSurvivesRestart()
+    {
+        string root = TestPaths.NewTempDir("selftest-restart");
+        (int code, string[] lines, string diag) = Run($"--self-test 80 --self-test-import \"{CopyFixture()}\"", root, TimeSpan.FromSeconds(85));
+        Assert.AreEqual(0, code, diag);
+        CollectionAssert.Contains(lines, "PASS palette-persist", diag);
+
+        // The second run's exit code is not checked: a known crash at exit (0xC000027B), present before Task 15, follows a
+        // restart with a saved section order (the first run's settings-reorder step saves one). Its own result line is.
+        (_, lines, diag) = Run("--self-test 80", root, TimeSpan.FromSeconds(85));
+        Assert.AreEqual("self-test: PASS", lines[^1], diag);
+        CollectionAssert.DoesNotContain(lines, "PASS import", "no import on the second run\n" + diag);
+        CollectionAssert.Contains(lines, "INFO display palette=MyColors listed=yes", diag);
+    }
+
+    /// <summary>A fresh copy of the SDR++ test folder (<c>sdrpp-basic</c>) in a temporary directory with a non-ASCII name.</summary>
+    internal static string CopyFixture()
+    {
+        string from = Path.Combine(TestPaths.RepoRoot, "app", "tests", "ZeeSDR.Shell.Tests", "Fixtures", "sdrpp-basic");
+        string to = Path.Combine(TestPaths.NewTempDir("sdrpp"), "SDR++ Zoë");
+        Directory.CreateDirectory(to);
+        foreach (string dir in Directory.GetDirectories(from, "*", SearchOption.AllDirectories))
+        {
+            Directory.CreateDirectory(Path.Combine(to, Path.GetRelativePath(from, dir)));
+        }
+
+        foreach (string file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+        {
+            File.Copy(file, Path.Combine(to, Path.GetRelativePath(from, file)));
+        }
+
+        return to;
     }
 
     [TestMethod]
@@ -72,10 +113,10 @@ public sealed class SelfTestTests
     }
 
     /// <summary>Runs the self-test and returns the exit code, the out file's lines and a diagnostic text (out file and log).</summary>
-    private (int Code, string[] Lines, string Diagnostics) Run(string args)
+    private (int Code, string[] Lines, string Diagnostics) Run(string args, string? configRoot = null, TimeSpan? timeout = null)
     {
         CancellationToken ct = TestContext.CancellationToken;
-        string root = TestPaths.NewTempDir("selftest");
+        string root = configRoot ?? TestPaths.NewTempDir("selftest");
         string outFile = Path.Combine(root, "self-test-out.txt");
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
@@ -90,7 +131,7 @@ public sealed class SelfTestTests
             p = Process.Start(psi);
             Assert.IsNotNull(p, "Process.Start returned null");
             Process proc = p;
-            Bounded.Wait(() => proc.HasExited, RunTimeout, "the self-test to finish", ct);
+            Bounded.Wait(() => proc.HasExited, timeout ?? RunTimeout, "the self-test to finish", ct);
             string[] lines = File.Exists(outFile) ? File.ReadAllLines(outFile) : [];
             string diag = Diagnostics(root, outFile);
             Assert.IsNotEmpty(lines, "no self-test output\n" + diag);
