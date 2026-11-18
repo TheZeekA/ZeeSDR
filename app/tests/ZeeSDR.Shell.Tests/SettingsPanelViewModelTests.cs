@@ -13,7 +13,7 @@ namespace ZeeSDR.Shell.Tests;
 [TestClass]
 public class SettingsPanelViewModelTests
 {
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Wait = Bounded.Io;
     private static readonly string[] SourceGroups = ["Device", "Gain"];
     private static readonly string[] RadioGroups = ["", "Squelch", "Audio", "Noise reduction", "Demodulator", "Signal"];
 
@@ -95,7 +95,7 @@ public class SettingsPanelViewModelTests
 
     private static SectionViewModel Section(SettingsPanelViewModel p, string id) => p.Sections.Single(s => s.Id == id);
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SimpleShowsOnlySimpleSections()
     {
         using var rig = new Rig(TestContext);
@@ -128,7 +128,7 @@ public class SettingsPanelViewModelTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void AdvancedShowsMore()
     {
         using var rig = new Rig(TestContext, withDisplay: true);
@@ -150,7 +150,7 @@ public class SettingsPanelViewModelTests
         Assert.AreEqual(simple, ShownRows(p).Count());
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void VisibilityFlipTogglesRowInPlace()
     {
         using var rig = new Rig(TestContext);
@@ -177,7 +177,7 @@ public class SettingsPanelViewModelTests
         Assert.IsFalse(gain.IsShown);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ValuesAndTelemetryUpdateInPlace()
     {
         using var rig = new Rig(TestContext);
@@ -203,7 +203,7 @@ public class SettingsPanelViewModelTests
         Assert.AreEqual(0, changes);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void CatalogEchoNeverResends()
     {
         using var rig = new Rig(TestContext);
@@ -221,7 +221,7 @@ public class SettingsPanelViewModelTests
         Assert.AreEqual(1, rig.Engine.CountCalls("SetValueCoalesced"), "only the local edit sends");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void PinShowsAdvancedRowInSimple()
     {
         using var rig = new Rig(TestContext);
@@ -258,7 +258,7 @@ public class SettingsPanelViewModelTests
         Assert.IsFalse(rig.Store.IsPinned(stereo.Id));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SourceSwitchSwapsSourceRows()
     {
         using var rig = new Rig(TestContext);
@@ -281,7 +281,7 @@ public class SettingsPanelViewModelTests
         Assert.IsTrue(source.IsShown);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void EmptySectionHidden()
     {
         using var rig = new Rig(TestContext, withDisplay: true);
@@ -294,7 +294,7 @@ public class SettingsPanelViewModelTests
         Assert.IsTrue(Section(p, SectionIds.General).IsShown);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void GroupNamedLikeSectionHasNoHeader()
     {
         using var rig = new Rig(TestContext);
@@ -305,7 +305,7 @@ public class SettingsPanelViewModelTests
         CollectionAssert.AreEqual(RadioGroups, radio.Groups.Select(g => g.Title).ToArray());
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SectionOrderPersisted()
     {
         using var rig = new Rig(TestContext);
@@ -337,7 +337,7 @@ public class SettingsPanelViewModelTests
         Assert.IsTrue(Section(again, SectionIds.Audio).IsExpanded);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void UnknownOwnerSectionAppears()
     {
         using var rig = new Rig(TestContext);
@@ -363,7 +363,7 @@ public class SettingsPanelViewModelTests
         Assert.IsNull(p.Find(new SettingId("Recorder", "folder")));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void AutoLevelsFlipsMinMaxVisibility()
     {
         using var rig = new Rig(TestContext, withDisplay: true);
@@ -398,7 +398,7 @@ public class SettingsPanelViewModelTests
         Assert.IsFalse(minDb.IsShown);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task RadioRowsMoveOnceModulesAreKnown()
     {
         // The panel exists before the first load: owners arrive before the module list says which are radios.
@@ -420,7 +420,7 @@ public class SettingsPanelViewModelTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void AdvancedRevealRaisesEvent()
     {
         using var rig = new Rig(TestContext);
@@ -442,7 +442,7 @@ public class SettingsPanelViewModelTests
     private static string[] Layout(SettingsPanelViewModel p) =>
         p.Sections.SelectMany(s => s.Groups.SelectMany(g => g.Settings.Select(r => $"{s.Id}|{g.Title}|{r.Id}"))).ToArray();
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void OwnerReplacedKeepsSurvivingRowsAndOtherOwners()
     {
         using var rig = new Rig(TestContext);
@@ -490,7 +490,7 @@ public class SettingsPanelViewModelTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void RecreatedGroupsKeepColdStartOrder()
     {
         using var rig = new Rig(TestContext);

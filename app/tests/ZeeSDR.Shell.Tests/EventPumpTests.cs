@@ -17,7 +17,7 @@ public class EventPumpTests
     private static EngineEvent Telemetry(string owner, string key, double value) =>
         new(EngineEventType.Telemetry, owner, $"{{\"owner\":\"{owner}\",\"key\":\"{key}\",\"value\":{value}}}");
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void DeliversInOrder()
     {
         var ui = new QueueDispatcher();
@@ -45,7 +45,7 @@ public class EventPumpTests
         Assert.HasCount(1501, got);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void FloodIsBatched()
     {
         const int Threads = 4;
@@ -107,7 +107,7 @@ public class EventPumpTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TelemetryCoalescedPerKey()
     {
         var ui = new QueueDispatcher();
@@ -131,7 +131,7 @@ public class EventPumpTests
         Assert.AreSame(setting, got[1]);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TelemetryKeysAndOwnersAreSeparate()
     {
         var ui = new QueueDispatcher();
@@ -154,7 +154,7 @@ public class EventPumpTests
         Assert.AreEqual(4, ValueOf(got[5]));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ClosedDispatcherDropsAndRecovers()
     {
         var ui = new QueueDispatcher { Closed = true };
@@ -168,7 +168,7 @@ public class EventPumpTests
         Assert.Contains("\"b\"", got[0].PayloadJson);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void OverflowBecomesOneEventsDropped()
     {
         var ui = new QueueDispatcher();
@@ -220,7 +220,7 @@ public class EventPumpTests
         Assert.HasCount(3, got, "the marker plus the two events queued after the second overflow");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TelemetryNeverMergesAcrossSourceStateChanges()
     {
         foreach (EngineEventType barrier in new[] { EngineEventType.SourceStopped, EngineEventType.SourceStarted,

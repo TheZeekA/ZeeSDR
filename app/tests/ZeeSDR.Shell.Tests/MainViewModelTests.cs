@@ -26,7 +26,7 @@ public class MainViewModelTests
     /// </summary>
     internal sealed class MainRig : IDisposable
     {
-        private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan Wait = Bounded.Io;
         private readonly CancellationToken ct;
 
         public MainRig(TestContext tc, Action<FakeEngine>? setup = null)
@@ -98,7 +98,7 @@ public class MainViewModelTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void InitializeLoadsSourcesAndFrequency()
     {
         using var rig = new MainRig(TestContext);
@@ -127,7 +127,7 @@ public class MainViewModelTests
         Assert.IsTrue(m.CenterLocked);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SlowStartKeepsUiResponsiveAndIgnoresRepeats()
     {
         using var rig = new MainRig(TestContext, e => e.StartDelay = TimeSpan.FromSeconds(2));
@@ -148,11 +148,11 @@ public class MainViewModelTests
         Assert.AreEqual(RunState.Starting, m.RunState);
 
         rig.Time.Advance(TimeSpan.FromSeconds(2));
-        Bounded.Wait(() => m.RunState == RunState.Running, TimeSpan.FromSeconds(5), "running after the delay", TestContext.CancellationToken);
+        Bounded.Wait(() => m.RunState == RunState.Running, Bounded.Io, "running after the delay", TestContext.CancellationToken);
         Assert.AreEqual(1, rig.Engine.CountCalls("StartAsync"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void StopIsEnabledOnceRunningEvenWhileTheStartCallIsStillOut()
     {
         // CI (no audio devices): SOURCE_STARTED arrived while zse_start had not yet returned. The button read "Stop"
@@ -174,13 +174,13 @@ public class MainViewModelTests
         m.StartStopCommand.Execute(null);
         Assert.AreEqual(0, rig.Engine.CountCalls("StopAsync"), "not before the start has returned");
         rig.Time.Advance(TimeSpan.FromSeconds(2));
-        Bounded.Wait(() => m.RunState == RunState.Stopped, TimeSpan.FromSeconds(5), "stopped after the start returned", TestContext.CancellationToken);
+        Bounded.Wait(() => m.RunState == RunState.Stopped, Bounded.Io, "stopped after the start returned", TestContext.CancellationToken);
         Assert.AreEqual(1, rig.Engine.CountCalls("StartAsync"));
         Assert.AreEqual(1, rig.Engine.CountCalls("StopAsync"));
         Assert.IsTrue(m.StartStopCommand.CanExecute(null), "Start can be pressed again");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void DeviceLostShowsNotificationAndStops()
     {
         using var rig = new MainRig(TestContext);
@@ -217,7 +217,7 @@ public class MainViewModelTests
         Assert.AreEqual(RunState.Running, m.RunState);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SinkDeviceLostIsInformationalOnly()
     {
         using var rig = new MainRig(TestContext);
@@ -241,7 +241,7 @@ public class MainViewModelTests
         Assert.AreEqual(new SettingId("sink.Radio.Audio", "device"), revealed?.Id);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void StartAfterDeviceLostClearsNotification()
     {
         using var rig = new MainRig(TestContext);
@@ -271,7 +271,7 @@ public class MainViewModelTests
         Assert.IsFalse(m.Notifications.Visible.Any(x => x.Id is "device-lost" or "start-failed"), "a successful start clears both");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void LockedCentreTuneOutsideBandExplains()
     {
         using var rig = new MainRig(TestContext, e => e.CenterLocked = true);
@@ -290,7 +290,7 @@ public class MainViewModelTests
         CollectionAssert.Contains(rig.Engine.Calls.ToArray(), "TuneVfoAsync(Radio, 120000000)");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SubmitFrequencyRejectsGarbage()
     {
         using var rig = new MainRig(TestContext);
@@ -304,7 +304,7 @@ public class MainViewModelTests
         CollectionAssert.Contains(rig.Engine.Calls.ToArray(), "TuneVfoAsync(Radio, 100300000)");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SourceSwitchStopsFirst()
     {
         using var rig = new MainRig(TestContext, e => e.SelectDelay = TimeSpan.FromSeconds(1));
@@ -328,7 +328,7 @@ public class MainViewModelTests
         Assert.IsTrue(m.StartStopCommand.CanExecute(null));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TierToggleWritesCoreUiTier()
     {
         using var rig = new MainRig(TestContext);
@@ -342,7 +342,7 @@ public class MainViewModelTests
         Assert.AreEqual(Tier.Advanced, rig.Panel.Tier);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TierDoubleToggleDoesNotFlipBack()
     {
         var gate = new TaskCompletionSource();
@@ -387,7 +387,7 @@ public class MainViewModelTests
         Assert.AreEqual(Tier.Advanced, rig.Panel.Tier);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void IqFileSetsFloat32FalseBeforePath()
     {
         const string Path = @"C:\Recordings\Zoë 100000000Hz.wav";
@@ -405,7 +405,7 @@ public class MainViewModelTests
         Assert.AreEqual(0, rig.Engine.CountCalls("StartAsync"), "no auto-start");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SourceOptionSelectsIt()
     {
         using var rig = new MainRig(TestContext);
@@ -416,7 +416,7 @@ public class MainViewModelTests
         CollectionAssert.AreEqual(A("SelectSourceAsync(RTL-SDR)"), rig.CallsOf("SelectSourceAsync"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ApplyDisplayRepushesBandPlanWhenItsJsonChanges()
     {
         using var rig = new MainRig(TestContext);
@@ -436,7 +436,7 @@ public class MainViewModelTests
         Assert.AreEqual(json, rig.Waterfall.BandPlans[^1]);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void InitializeInsertsAppDisplayOwner()
     {
         using var rig = new MainRig(TestContext);
@@ -460,7 +460,7 @@ public class MainViewModelTests
         Assert.HasCount(8, rebuilt.Options);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ModeFollowsSelectedVfoOwner()
     {
         using var rig = new MainRig(TestContext);
@@ -494,7 +494,7 @@ public class MainViewModelTests
         Assert.AreEqual("AM", m.Mode!.SelectedOption?.Value);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void BusyAndErrorLogsReachTheStatusBar()
     {
         using var rig = new MainRig(TestContext);
@@ -517,7 +517,7 @@ public class MainViewModelTests
         Assert.AreEqual(StatusBarViewModel.DefaultTip, m.Status.Message, "gone after 8 s");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void EventsForThe1dCoach()
     {
         using var rig = new MainRig(TestContext);
@@ -544,32 +544,32 @@ public class MainViewModelTests
         Assert.IsFalse(m.Status.OverloadVisible, "a stopped source shows no overload");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ShutdownFlushesThenStopsTheEngine()
     {
         using var rig = new MainRig(TestContext);
         rig.Init();
         rig.Bookmarks.Add(new Waterfall.Bookmark("Before exit", 145_500_000, null, null, "General"));
 
-        rig.Complete(rig.Main.ShutdownAsync(TimeSpan.FromSeconds(5)));
+        rig.Complete(rig.Main.ShutdownAsync(Bounded.Io));
 
         Assert.AreEqual("ShutdownAsync", rig.Engine.Calls[^1]);
         StringAssert.Contains(File.ReadAllText(rig.Paths.BookmarksJson), "Before exit", "the bookmarks were saved before the engine stopped");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ShutdownReturnsTheEngineResult()
     {
         using var rig = new MainRig(TestContext);
         rig.Init();
 
         rig.Engine.FailNext("ShutdownAsync", EngineStatus.Timeout, "stuck");
-        EngineResult r = rig.Complete(rig.Main.ShutdownAsync(TimeSpan.FromSeconds(5)));
+        EngineResult r = rig.Complete(rig.Main.ShutdownAsync(Bounded.Io));
 
         Assert.AreEqual(EngineStatus.Timeout, r.Status, "the composition must see a timeout to skip the renderer and terminate");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NotificationActionsOnlyStart()
     {
         using var rig = new MainRig(TestContext);
@@ -596,7 +596,7 @@ public class MainViewModelTests
         Assert.AreEqual(0, rig.Engine.CountCalls("StartAsync"), "already running: nothing to do");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TryAgainNeverStops()
     {
         using var rig = new MainRig(TestContext);
@@ -614,7 +614,7 @@ public class MainViewModelTests
         Assert.AreEqual(0, rig.Engine.CountCalls("StopAsync"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SourceSwitchForgetsTheOldBand()
     {
         using var rig = new MainRig(TestContext);
@@ -633,7 +633,7 @@ public class MainViewModelTests
         Assert.IsFalse(error.Contains("98.8", StringComparison.Ordinal), "not the RTL-SDR's 2.4 MHz band: " + error);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void DeviceLostNoteSurvivesOtherMessages()
     {
         using var rig = new MainRig(TestContext);

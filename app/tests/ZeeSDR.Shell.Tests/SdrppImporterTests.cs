@@ -47,7 +47,7 @@ public class SdrppImporterTests
     internal static string? Value(ImportPlan p, string owner, string key, string? demod = null) =>
         p.Ops.SingleOrDefault(o => o.Target == new SettingId(owner, key) && o.Demod == demod)?.JsonValue;
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void BasicFolderMapsEveryRow()
     {
         ImportPlan p = new SdrppImporter().Read(Fixture("sdrpp-basic"), Targets());
@@ -98,7 +98,7 @@ public class SdrppImporterTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NeverCarriesFileSettingsOrModules()
     {
         string folder = Fixture("sdrpp-basic");
@@ -126,7 +126,7 @@ public class SdrppImporterTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void HostileFolderYieldsWarningsOnly()
     {
         string folder = Path.Combine(TestPaths.NewTempDir("hostile"), "sdrpp-hostile");
@@ -164,7 +164,7 @@ public class SdrppImporterTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void MissingConfigJsonIsNotSdrpp()
     {
         string empty = TestPaths.NewTempDir("not-sdrpp");
@@ -182,7 +182,7 @@ public class SdrppImporterTests
         Assert.IsFalse(rig.Vm.ApplyCommand.CanExecute(null));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SkipsReparsePoints()
     {
         string folder = CopyFixture("sdrpp-basic", withRes: false);
@@ -203,7 +203,7 @@ public class SdrppImporterTests
         Assert.IsNotEmpty(p.Ops, "the rest of the folder still imports");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NonAsciiFolderParses()
     {
         string folder = CopyFixture("sdrpp-basic", "SDR++ Zoë");
@@ -218,7 +218,7 @@ public class SdrppImporterTests
         StringAssert.Contains(p.ReadPaths[0], "Zoë");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SkipsLinksInsideRes()
     {
         string folder = CopyFixture("sdrpp-basic");
@@ -240,7 +240,7 @@ public class SdrppImporterTests
         Assert.IsFalse(p.ReadPaths.Any(r => Path.GetFullPath(r).StartsWith(Path.GetFullPath(outside), StringComparison.OrdinalIgnoreCase)), string.Join("\n", p.ReadPaths));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SkipsFileLinkEntries()
     {
         string folder = CopyFixture("sdrpp-basic");
@@ -258,7 +258,7 @@ public class SdrppImporterTests
         Assert.HasCount(1, p.BandPlans, "the real plan beside the link still imports");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void OpeningThroughALinkIsRefusedAtTheHandle()
     {
         // What a link swapped in after the attribute check would look like: the path runs through a junction.
@@ -283,7 +283,7 @@ public class SdrppImporterTests
         Assert.IsFalse(ContainedFile.IsPlainDirectory(rootFinal, Path.Combine(root, "res"), "res"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void DriveRootIsAFolderLikeAnyOther()
     {
         Assert.IsTrue(ContainedFile.IsInside(@"E:\", @"E:\config.json"));
@@ -323,7 +323,7 @@ public class SdrppImporterTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void OtherRowsMap()
     {
         string folder = WriteFolder(new()
@@ -384,7 +384,7 @@ public class SdrppImporterTests
         Assert.IsEmpty(p.Palettes, "a built-in palette is not imported");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void OutOfRangeValuesWarn()
     {
         string folder = WriteFolder(new()
@@ -407,7 +407,7 @@ public class SdrppImporterTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ListedNamesAreCleanInWarnings()
     {
         string folder = CopyFixture("sdrpp-basic");
@@ -469,7 +469,7 @@ public class SdrppImporterTests
         using Process proc = Process.Start(psi)!;
         try
         {
-            Bounded.Wait(() => proc.HasExited, TimeSpan.FromSeconds(5), string.Join(' ', args), TestContext.CancellationToken);
+            Bounded.Wait(() => proc.HasExited, Bounded.Io, string.Join(' ', args), TestContext.CancellationToken);
             return proc.ExitCode;
         }
         finally
@@ -589,7 +589,7 @@ public class SdrppImporterTests
         using Process proc = Process.Start(psi)!;
         try
         {
-            Bounded.Wait(() => proc.HasExited, TimeSpan.FromSeconds(5), "mklink", TestContext.CancellationToken);
+            Bounded.Wait(() => proc.HasExited, Bounded.Io, "mklink", TestContext.CancellationToken);
             Assert.AreEqual(0, proc.ExitCode, proc.StandardError.ReadToEnd());
         }
         finally

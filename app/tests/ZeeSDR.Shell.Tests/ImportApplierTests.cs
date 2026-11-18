@@ -78,13 +78,13 @@ public class ImportApplierTests
 
         public T Complete<T>(Task<T> t)
         {
-            Bounded.Wait(() => t.IsCompleted, TimeSpan.FromSeconds(5), "import task", ct);
+            Bounded.Wait(() => t.IsCompleted, Bounded.Io, "import task", ct);
             return t.GetAwaiter().GetResult();
         }
 
         public void Complete(Task t)
         {
-            Bounded.Wait(() => t.IsCompleted, TimeSpan.FromSeconds(5), "import task", ct);
+            Bounded.Wait(() => t.IsCompleted, Bounded.Io, "import task", ct);
             t.GetAwaiter().GetResult();
         }
 
@@ -107,7 +107,7 @@ public class ImportApplierTests
     /// <summary>Applied items for the basic fixture with everything selected: ops, source, mode, centre, palette, band plan, display, 5 bookmarks.</summary>
     private static int AllItems(ImportPlan p) => p.Ops.Count + 1 + 1 + 1 + 1 + 1 + 1 + 5;
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SafeFileNameRejectsDeviceNames()
     {
         Assert.AreEqual("_NUL", ImportApplier.SafeFileName("NUL"));
@@ -125,7 +125,7 @@ public class ImportApplierTests
         Assert.AreEqual(new string('a', 64), ImportApplier.SafeFileName(new string('a', 100)));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void AppliesInOrderAndReports()
     {
         using var rig = new Rig(TestContext);
@@ -202,7 +202,7 @@ public class ImportApplierTests
         Assert.AreEqual(RunState.Stopped, rig.Main.RunState);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void FailureOfOneOpContinues()
     {
         using var rig = new Rig(TestContext);
@@ -218,7 +218,7 @@ public class ImportApplierTests
         Assert.AreEqual("MyColors", rig.Store.Current.Display.Palette);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NeverOverwritesPaletteFiles()
     {
         using var rig = new Rig(TestContext);
@@ -245,7 +245,7 @@ public class ImportApplierTests
         Assert.AreEqual(1, rig.Waterfall.Calls.Count(c => c.StartsWith("ImportPalette(", StringComparison.Ordinal)));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void HostileNamesStayInsideTheirFolders()
     {
         using var rig = new Rig(TestContext);
@@ -267,7 +267,7 @@ public class ImportApplierTests
         Assert.IsEmpty(Directory.GetFiles(parent, "*.json"), "nothing above the shell folder");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ReimportedBandPlanReachesTheDisplay()
     {
         using var rig = new Rig(TestContext);
@@ -284,7 +284,7 @@ public class ImportApplierTests
         Assert.IsTrue(doc.RootElement.GetProperty("bands").EnumerateArray().Any(b => b.GetProperty("name").GetString() == "PMR446 new"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void FailedWriteLeavesNoPartialFiles()
     {
         using var rig = new Rig(TestContext);
@@ -308,7 +308,7 @@ public class ImportApplierTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void IdenticalReimportWritesNothing()
     {
         using var rig = new Rig(TestContext);
@@ -323,7 +323,7 @@ public class ImportApplierTests
         Assert.IsTrue(again.Lines.Any(l => l.Contains("MyPlan", StringComparison.Ordinal) && l.Contains("already", StringComparison.Ordinal)), string.Join("\n", again.Lines));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void DisplayPatchNamesAPlanThatWasNotImported()
     {
         using var rig = new Rig(TestContext);
@@ -335,7 +335,7 @@ public class ImportApplierTests
         Assert.IsTrue(r.Lines.Any(l => l.Contains("MyPlan", StringComparison.Ordinal) && l.Contains("wasn't imported", StringComparison.Ordinal)), string.Join("\n", r.Lines));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void BookmarkCountIsWhatWasAdded()
     {
         using var rig = new Rig(TestContext);

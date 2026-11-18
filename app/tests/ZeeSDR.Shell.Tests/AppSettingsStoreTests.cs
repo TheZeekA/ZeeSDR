@@ -22,7 +22,7 @@ public class AppSettingsStoreTests
         // flushed bookmark saves 16 s; both < 100 ms locally). A fixed per-Settle bound is either too tight for that
         // or, summed over a test's Settles, too loose for the test timeout; each Settle instead waits on the real
         // condition (the write chain is idle) until this deadline. Tests that Settle run with a 45 s timeout (the budget plus a synchronous Flush and file reads).
-        private static readonly TimeSpan IoBudget = TimeSpan.FromSeconds(25);
+        private static readonly TimeSpan IoBudget = Bounded.Io;
         private readonly Stopwatch age = Stopwatch.StartNew();
         private readonly List<string> logs = [];
 
@@ -91,7 +91,7 @@ public class AppSettingsStoreTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void RoundTripsDefaults()
     {
         var r = new Rig();
@@ -111,7 +111,7 @@ public class AppSettingsStoreTests
         Assert.AreEqual(first, File.ReadAllText(r.Paths.ShellJson));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void CorruptFileIsBackedUpAndDefaultsUsed()
     {
         var r = new Rig();
@@ -132,7 +132,7 @@ public class AppSettingsStoreTests
         StringAssert.EndsWith(newest, "20261117-080004");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SameSecondBackupsDoNotCollide()
     {
         var r = new Rig();
@@ -148,7 +148,7 @@ public class AppSettingsStoreTests
         Assert.IsTrue(r.Backups().Any(n => n.EndsWith("-3", StringComparison.Ordinal)));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ClampsUntrustedValues()
     {
         var r = new Rig();
@@ -164,7 +164,7 @@ public class AppSettingsStoreTests
         Assert.AreEqual(new WindowPlacementData(10, 20, 900, 700, true), r.Store.Current.Window);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NonFiniteValuesAreRepairedOnUpdate()
     {
         var r = new Rig();
@@ -180,7 +180,7 @@ public class AppSettingsStoreTests
         Assert.IsTrue(File.Exists(r.Paths.ShellJson));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void WrongTypedFieldKeepsTheOtherData()
     {
         var r = new Rig();
@@ -228,7 +228,7 @@ public class AppSettingsStoreTests
         StringAssert.Contains(File.ReadAllText(r.Paths.ShellJson), "309");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void DeepNestingTreatedAsCorrupt()
     {
         var r = new Rig();
@@ -238,7 +238,7 @@ public class AppSettingsStoreTests
         Assert.AreEqual(320, r.Store.Current.SidePanelWidth);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void OversizeFileTreatedAsCorrupt()
     {
         var r = new Rig();
@@ -248,7 +248,7 @@ public class AppSettingsStoreTests
         Assert.AreEqual(1, r.Backups().Length);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void UnknownKeysSurviveSave()
     {
         var r = new Rig();
@@ -297,7 +297,7 @@ public class AppSettingsStoreTests
         StringAssert.Contains(File.ReadAllText(r.Paths.ShellJson), "400");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NonAsciiRootRoundTrips()
     {
         string root = Path.Combine(TestPaths.NewTempDir("shell"), "Zo\u00eb-\u03b6", "ZeeSDR");
@@ -316,7 +316,7 @@ public class AppSettingsStoreTests
         StringAssert.Contains(r2.Paths.EngineConfigDir, "Zo\u00eb-\u03b6");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void PinsPersistAcrossInstances()
     {
         var r = new Rig();
@@ -337,7 +337,7 @@ public class AppSettingsStoreTests
         Assert.IsFalse(r3.Store.IsPinned(id));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void LockedFileAtLoadIsNeverOverwritten()
     {
         var r = new Rig();
@@ -363,7 +363,7 @@ public class AppSettingsStoreTests
         Assert.AreEqual(3, doc.RootElement.GetProperty("tipsSeen").GetArrayLength());
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void FlushRetriesEvenIfFailureReportHasNotRunYet()
     {
         var r = new Rig();
@@ -375,7 +375,7 @@ public class AppSettingsStoreTests
             r.Store.Update(a => a.SidePanelWidth = 455);
             r.Time.Advance(TimeSpan.FromMilliseconds(600));
             r.Ui.RunAll(); // runs the timer post, which queues the write
-            Bounded.Wait(() => r.Store.IdleTask.IsCompleted, TimeSpan.FromSeconds(5), "failed write", TestContext.CancellationToken);
+            Bounded.Wait(() => r.Store.IdleTask.IsCompleted, Bounded.Io, "failed write", TestContext.CancellationToken);
             Assert.AreEqual(1, r.Ui.PendingCount, "the failure report is queued but has not run");
         }
 
@@ -383,7 +383,7 @@ public class AppSettingsStoreTests
         StringAssert.Contains(File.ReadAllText(r.Paths.ShellJson), "455");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void PendingCapKeepsTheNewestChanges()
     {
         var r = new Rig();
@@ -434,7 +434,7 @@ public class AppSettingsStoreTests
         StringAssert.Contains(File.ReadAllText(r.Paths.ShellJson), "444");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void StaleTempFilesAreSweptAtLoad()
     {
         var r = new Rig();
@@ -446,7 +446,7 @@ public class AppSettingsStoreTests
         Assert.IsFalse(File.Exists(stale));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void LossyLoadKeepsOneBackupCopyBeforeFirstSave()
     {
         var r = new Rig();
@@ -463,7 +463,7 @@ public class AppSettingsStoreTests
         Assert.IsTrue(File.Exists(r.Paths.ShellJson));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void AppPathsLayout()
     {
         var p = new AppPaths(@"C:\x\ZeeSDR");

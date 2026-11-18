@@ -12,7 +12,7 @@ namespace ZeeSDR.Shell.Tests;
 [TestClass]
 public class SettingViewModelTests
 {
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Wait = Bounded.Io;
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -106,7 +106,7 @@ public class SettingViewModelTests
         return doc.RootElement.Clone();
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ToggleSendsJsonTrue()
     {
         using var rig = new Rig(TestContext);
@@ -120,7 +120,7 @@ public class SettingViewModelTests
         Assert.AreEqual(1, rig.Engine.CountCalls("SetValueCoalesced"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void EchoTimerPostsToUiThread()
     {
         using var rig = new Rig(TestContext);
@@ -138,7 +138,7 @@ public class SettingViewModelTests
         Assert.AreEqual("33.5 dB", vm.ValueText);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void FailedSetRevertsAndShowsError()
     {
         using var rig = new Rig(TestContext);
@@ -160,7 +160,7 @@ public class SettingViewModelTests
         Assert.IsNull(vm.Error);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void EchoesDuringDragDoNotMoveTheSlider()
     {
         foreach (string last in new[] { "12", "11.9" })
@@ -193,7 +193,7 @@ public class SettingViewModelTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void PercentMapsZeroToOne()
     {
         using var rig = new Rig(TestContext);
@@ -210,7 +210,7 @@ public class SettingViewModelTests
         Assert.AreEqual("40 %", vm.ValueText);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void EnumSelectsOptionByValue()
     {
         using var rig = new Rig(TestContext);
@@ -228,7 +228,7 @@ public class SettingViewModelTests
         CollectionAssert.Contains(rig.Engine.Calls.ToArray(), $"SetValueCoalesced(source.RTL-SDR, directSampling, \"{third.Value}\")");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void EmptyEnumShowsRefreshHint()
     {
         using var rig = new Rig(TestContext);
@@ -246,7 +246,7 @@ public class SettingViewModelTests
         Assert.AreEqual("Nothing available", lone.EmptyStateText);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task FileBrowseSetsPathFromPicker()
     {
         using var rig = new Rig(TestContext);
@@ -266,7 +266,7 @@ public class SettingViewModelTests
         Assert.AreEqual(1, rig.Engine.CountCalls("SetValueCoalesced"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ReadoutShowsTelemetry()
     {
         using var rig = new Rig(TestContext);
@@ -281,7 +281,7 @@ public class SettingViewModelTests
         Assert.AreEqual("—", vm.ValueText);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task ActionInvokesAndReportsFailure()
     {
         using var rig = new Rig(TestContext);
@@ -298,7 +298,7 @@ public class SettingViewModelTests
         Assert.AreEqual(2, rig.Engine.CountCalls("InvokeActionAsync(source.RTL-SDR, refresh)"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void StepFallsBackToHundredthOfRange()
     {
         using var rig = new Rig(TestContext);
@@ -308,7 +308,7 @@ public class SettingViewModelTests
         Assert.AreEqual(0.1, gain.Step, 1e-12);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TogglePinRaisesOnlyWhenPinnable()
     {
         using var rig = new Rig(TestContext);
@@ -328,7 +328,7 @@ public class SettingViewModelTests
         Assert.IsTrue(raised[0].Item2);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void EchoWhileSetInFlightWaitsForDone()
     {
         using var rig = new Rig(TestContext);
@@ -346,7 +346,7 @@ public class SettingViewModelTests
         Assert.AreEqual(25, vm.NumberValue, "the done shows the value that arrived meanwhile");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SlowSetDoneBeforeEchoNeverShowsPreEditValue()
     {
         using var rig = new Rig(TestContext);
@@ -367,7 +367,7 @@ public class SettingViewModelTests
         CollectionAssert.DoesNotContain(shown, 29.7, "the control never jumps back to the pre-edit value");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void WindowEndWithoutEchoKeepsLocalValue()
     {
         using var rig = new Rig(TestContext);
@@ -385,7 +385,7 @@ public class SettingViewModelTests
         Assert.AreEqual(20.1, vm.NumberValue, "the late echo shows at once");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SupersededDonesReturnToIdle()
     {
         // Pins existing behaviour: the worker's "superseded" dones count down like any other.
@@ -411,7 +411,7 @@ public class SettingViewModelTests
         Assert.IsNull(vm.Error);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ClearedNumberBoxReshowsEngineValue()
     {
         using var rig = new Rig(TestContext);
@@ -428,7 +428,7 @@ public class SettingViewModelTests
         Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"), "nothing is sent");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task ThrowingPickerSetsErrorAndSendsNothing()
     {
         using var rig = new Rig(TestContext);
@@ -442,7 +442,7 @@ public class SettingViewModelTests
         Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task ThrowingInvokeSetsError()
     {
         using var rig = new Rig(TestContext);

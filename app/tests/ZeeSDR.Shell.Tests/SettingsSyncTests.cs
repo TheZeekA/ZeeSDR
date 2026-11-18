@@ -12,7 +12,7 @@ public class SettingsSyncTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Wait = Bounded.Io;
 
     private static EngineEvent Evt(EngineEventType t, string owner, string payload = "{}") => new(t, owner, payload);
 
@@ -26,7 +26,7 @@ public class SettingsSyncTests
         return (engine, catalog, sync);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task LoadAllLoadsOwnersSchemasAndTelemetry()
     {
         var engine = new FakeEngine();
@@ -45,7 +45,7 @@ public class SettingsSyncTests
         Assert.AreEqual(0, engine.CountCalls("GetTelemetryJsonAsync(core)"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task SchemaChangedRefetchesOnlyThatOwner()
     {
         (FakeEngine engine, _, SettingsSync sync) = await LoadedAsync();
@@ -59,7 +59,7 @@ public class SettingsSyncTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task SchemaChangedForVanishedOwnerRemovesIt()
     {
         (FakeEngine engine, SettingsCatalog catalog, SettingsSync sync) = await LoadedAsync();
@@ -74,7 +74,7 @@ public class SettingsSyncTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task OwnersAppearAndDisappearOnResync()
     {
         (FakeEngine engine, SettingsCatalog catalog, SettingsSync sync) = await LoadedAsync();
@@ -98,7 +98,7 @@ public class SettingsSyncTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task EventsDroppedResyncsEverything()
     {
         (FakeEngine engine, SettingsCatalog catalog, SettingsSync sync) = await LoadedAsync();
@@ -116,7 +116,7 @@ public class SettingsSyncTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task ConcurrentResyncsCollapse()
     {
         (FakeEngine engine, _, SettingsSync sync) = await LoadedAsync();
@@ -140,7 +140,7 @@ public class SettingsSyncTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task RadioInstancesFromModules()
     {
         (FakeEngine engine, _, SettingsSync sync) = await LoadedAsync();
@@ -155,7 +155,7 @@ public class SettingsSyncTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task ResyncKeepsAppOwners()
     {
         (FakeEngine engine, SettingsCatalog catalog, SettingsSync sync) = await LoadedAsync();
@@ -176,7 +176,7 @@ public class SettingsSyncTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task ForwardsOtherEventsToTheCatalog()
     {
         (FakeEngine engine, SettingsCatalog catalog, SettingsSync sync) = await LoadedAsync();
@@ -187,7 +187,7 @@ public class SettingsSyncTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task FailedListOwnersKeepsTheCatalog()
     {
         (FakeEngine engine, SettingsCatalog catalog, SettingsSync sync) = await LoadedAsync();
@@ -199,7 +199,7 @@ public class SettingsSyncTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task SchemaChangedIsDeduplicatedPerBatch()
     {
         (FakeEngine engine, _, SettingsSync sync) = await LoadedAsync();
@@ -219,7 +219,7 @@ public class SettingsSyncTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task UnchangedResyncDoesNotRebuildOrBlink()
     {
         var engine = new FakeEngine();
@@ -242,7 +242,7 @@ public class SettingsSyncTests
         Assert.AreEqual(-61.5, catalog.TelemetryOf(new SettingId("Radio", "signalDbfs")).GetDouble());
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task ChangedSchemaRebuildsButKeepsReadouts()
     {
         var engine = new FakeEngine();
@@ -271,7 +271,7 @@ public class SettingsSyncTests
         Assert.AreEqual(-61.5, catalog.TelemetryOf(new SettingId("Radio", "signalDbfs")).GetDouble());
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task ThrowingSubscriberDoesNotAbortResync()
     {
         var engine = new FakeEngine();
@@ -285,7 +285,7 @@ public class SettingsSyncTests
         Assert.IsNotEmpty(logs);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void FakeEngineRejectsBareWords()
     {
         var engine = new FakeEngine();

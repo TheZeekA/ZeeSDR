@@ -42,7 +42,7 @@ public class FileLogTests
         Assert.AreEqual("zeesdr-20261109.log", names[6]);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ConcurrentWritersDoNotThrow()
     {
         string dir = TestPaths.NewTempDir("log");
@@ -68,7 +68,7 @@ public class FileLogTests
         threads.ForEach(t => t.Start());
         foreach (Thread t in threads)
         {
-            Assert.IsTrue(t.Join(8000), "writer thread hung");
+            Assert.IsTrue(t.Join(Bounded.Io), "writer thread hung");
         }
 
         Assert.AreEqual(0, errors.Count);

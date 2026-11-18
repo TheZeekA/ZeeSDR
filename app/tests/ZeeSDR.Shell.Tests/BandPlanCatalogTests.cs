@@ -18,7 +18,7 @@ public class BandPlanCatalogTests
     private static BandPlanCatalog Make(string imported, List<string> log) =>
         new(PaletteProviderTests.ShippedDir, imported, log.Add);
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void LoadsShippedPlan()
     {
         var log = new List<string>();
@@ -35,7 +35,7 @@ public class BandPlanCatalogTests
         Assert.IsNull(c.RawJson("Nope"));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void BadFilesAndEntriesAreSkippedWithLogLines()
     {
         string dir = TestPaths.NewTempDir("bp-bad");
@@ -66,7 +66,7 @@ public class BandPlanCatalogTests
         CollectionAssert.Contains(c.Names.ToArray(), "General");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void BandCountIsCapped()
     {
         string dir = TestPaths.NewTempDir("bp-many");
@@ -81,7 +81,7 @@ public class BandPlanCatalogTests
         Assert.HasCount(2048, p.Bands);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ReloadSeesNewImportsAndRaisesChanged()
     {
         string dir = TestPaths.NewTempDir("bp-reload");
@@ -95,7 +95,7 @@ public class BandPlanCatalogTests
         Assert.AreEqual(1, changed);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ReloadAsyncReadsOffTheUiThreadAndSwapsOnIt()
     {
         CancellationToken ct = TestContext.CancellationToken;
@@ -118,13 +118,13 @@ public class BandPlanCatalogTests
         Assert.IsEmpty(logThreads);
 
         Task reload = c.ReloadAsync();
-        Bounded.Wait(() => ui.PendingCount > 0, TimeSpan.FromSeconds(5), "the loaded snapshot to be posted", ct);
+        Bounded.Wait(() => ui.PendingCount > 0, Bounded.Io, "the loaded snapshot to be posted", ct);
         Assert.IsEmpty(c.Names, "the snapshot is swapped only on the UI thread");
         Assert.AreEqual(0, changed);
         Assert.IsFalse(reload.IsCompleted);
 
         ui.RunAll();
-        Bounded.Wait(() => reload.IsCompleted, TimeSpan.FromSeconds(5), "ReloadAsync to complete", ct);
+        Bounded.Wait(() => reload.IsCompleted, Bounded.Io, "ReloadAsync to complete", ct);
 
         CollectionAssert.Contains(c.Names.ToArray(), "General");
         Assert.IsNotNull(c.Get("Late"));
@@ -134,18 +134,18 @@ public class BandPlanCatalogTests
         Assert.IsFalse(logThreads.Contains(uiThread), "the files were read off the UI thread");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ReloadAsyncWithAClosedDispatcherCompletesWithoutSwapping()
     {
         CancellationToken ct = TestContext.CancellationToken;
         var ui = new QueueDispatcher { Closed = true };
         var c = new BandPlanCatalog(PaletteProviderTests.ShippedDir, TestPaths.NewTempDir("bp-closed"), _ => { }, ui);
         Task reload = c.ReloadAsync();
-        Bounded.Wait(() => reload.IsCompleted, TimeSpan.FromSeconds(5), "ReloadAsync to complete", ct);
+        Bounded.Wait(() => reload.IsCompleted, Bounded.Io, "ReloadAsync to complete", ct);
         Assert.IsEmpty(c.Names);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ReloadAsyncNewestLoadWins()
     {
         CancellationToken ct = TestContext.CancellationToken;
@@ -154,18 +154,18 @@ public class BandPlanCatalogTests
         var c = new BandPlanCatalog(PaletteProviderTests.ShippedDir, dir, _ => { }, ui);
 
         Task older = c.ReloadAsync();
-        Bounded.Wait(() => ui.PendingCount == 1, TimeSpan.FromSeconds(5), "the first load to be posted", ct);
+        Bounded.Wait(() => ui.PendingCount == 1, Bounded.Io, "the first load to be posted", ct);
         File.WriteAllText(Path.Combine(dir, "late.json"), "{\"name\":\"Late\",\"bands\":[{\"name\":\"a\",\"type\":\"x\",\"start\":1,\"end\":2}]}");
         Task newer = c.ReloadAsync();
-        Bounded.Wait(() => ui.PendingCount == 2, TimeSpan.FromSeconds(5), "the second load to be posted", ct);
+        Bounded.Wait(() => ui.PendingCount == 2, Bounded.Io, "the second load to be posted", ct);
 
         ui.RunNewestFirst(); // the newer snapshot lands first; the older one must not replace it
-        Bounded.Wait(() => older.IsCompleted && newer.IsCompleted, TimeSpan.FromSeconds(5), "both reloads to complete", ct);
+        Bounded.Wait(() => older.IsCompleted && newer.IsCompleted, Bounded.Io, "both reloads to complete", ct);
 
         Assert.IsNotNull(c.Get("Late"), "the snapshot of the reload started last is kept");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ReloadAsyncChangedHandlerThatThrowsIsLogged()
     {
         CancellationToken ct = TestContext.CancellationToken;
@@ -175,16 +175,16 @@ public class BandPlanCatalogTests
         c.Changed += () => throw new InvalidOperationException("boom");
 
         Task reload = c.ReloadAsync();
-        Bounded.Wait(() => ui.PendingCount > 0, TimeSpan.FromSeconds(5), "the load to be posted", ct);
+        Bounded.Wait(() => ui.PendingCount > 0, Bounded.Io, "the load to be posted", ct);
         ui.RunAll(); // must not throw onto the dispatcher
-        Bounded.Wait(() => reload.IsCompleted, TimeSpan.FromSeconds(5), "ReloadAsync to complete", ct);
+        Bounded.Wait(() => reload.IsCompleted, Bounded.Io, "ReloadAsync to complete", ct);
 
         Assert.IsFalse(reload.IsFaulted);
         CollectionAssert.Contains(c.Names.ToArray(), "General");
         Assert.IsTrue(log.Any(l => l.Contains("boom", StringComparison.Ordinal)), string.Join("\n", log));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ReloadAsyncCompletesWhenThePostNeverRuns()
     {
         CancellationToken ct = TestContext.CancellationToken;
@@ -195,11 +195,11 @@ public class BandPlanCatalogTests
         };
 
         Task reload = c.ReloadAsync();
-        Bounded.Wait(() => reload.IsCompleted, TimeSpan.FromSeconds(5), "ReloadAsync to give up on the lost post", ct);
+        Bounded.Wait(() => reload.IsCompleted, Bounded.Io, "ReloadAsync to give up on the lost post", ct);
         Assert.IsEmpty(c.Names);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ShippedNamesListOnlyTheShippedPlans()
     {
         string dir = TestPaths.NewTempDir("bp-shipped");
@@ -211,7 +211,7 @@ public class BandPlanCatalogTests
         CollectionAssert.Contains(c.Names.ToArray(), "Late");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ReloadAsyncWithoutADispatcherIsSynchronous()
     {
         string dir = TestPaths.NewTempDir("bp-sync");
@@ -225,14 +225,14 @@ public class BandPlanCatalogTests
         Assert.AreEqual(1, changed);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void MissingDirectoriesAreFine()
     {
         var c = new BandPlanCatalog(Path.Combine(Path.GetTempPath(), "zee-nope-1"), Path.Combine(Path.GetTempPath(), "zee-nope-2"), _ => { });
         Assert.IsEmpty(c.Names);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void EmojiAtTheNameClipBoundaryIsKeptWhole()
     {
         string dir = TestPaths.NewTempDir("bp-emoji");
@@ -249,7 +249,7 @@ public class BandPlanCatalogTests
         Assert.IsNotNull(FuzzyMatcher.Score("aaa", p.Bands[0].Name));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void RawJsonHoldsOnlyTheAcceptedBands()
     {
         string dir = TestPaths.NewTempDir("bp-raw");
@@ -268,7 +268,7 @@ public class BandPlanCatalogTests
         Assert.AreEqual("Raw", doc.RootElement.GetProperty("name").GetString());
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void RawJsonOfAFullPlanStaysUnderTheRendererLimit()
     {
         string dir = TestPaths.NewTempDir("bp-fat");
@@ -286,7 +286,7 @@ public class BandPlanCatalogTests
         Assert.HasCount(2048, c.Get("Fat")!.Bands);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void EmptyAndNoneNamedPlansAreNotListed()
     {
         string dir = TestPaths.NewTempDir("bp-names");
@@ -301,7 +301,7 @@ public class BandPlanCatalogTests
         Assert.IsTrue(log.Any(l => l.Contains("none.json", StringComparison.OrdinalIgnoreCase)));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TotalBudgetStopsFurtherReads()
     {
         string dir = TestPaths.NewTempDir("bp-budget");
@@ -317,7 +317,7 @@ public class BandPlanCatalogTests
         Assert.IsLessThanOrEqualTo(9, log.Count(l => l.Contains("skipped f", StringComparison.Ordinal) && !l.Contains("too many", StringComparison.Ordinal)));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NewestImportedPlanOfANameWins()
     {
         string dir = TestPaths.NewTempDir("bp-newest");
@@ -337,7 +337,7 @@ public class BandPlanCatalogTests
         Assert.AreEqual("old", c.Get("MyPlan")!.Bands[0].Name);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TimestampTiesFavourTheHigherSuffix()
     {
         string dir = TestPaths.NewTempDir("bp-tie");
@@ -354,7 +354,7 @@ public class BandPlanCatalogTests
         Assert.AreEqual("c", c.Get("MyPlan")!.Bands[0].Name, "the highest (n) is the latest import");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NewestPlanSurvivesTheByteBudget()
     {
         string dir = TestPaths.NewTempDir("bp-budget-newest");
@@ -379,7 +379,7 @@ public class BandPlanCatalogTests
         Assert.IsNotNull(c.Get("Fresh"), "the budget is spent newest first");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NewestPlanBeyondTheListingWindowIsLoaded()
     {
         string dir = TestPaths.NewTempDir("bp-window");
