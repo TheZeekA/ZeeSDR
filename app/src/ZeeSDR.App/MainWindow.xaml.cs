@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Input;
@@ -9,7 +10,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Windows.System;
 using ZeeSDR.App.Composition;
 using ZeeSDR.App.SelfTest;
 using ZeeSDR.App.Services;
@@ -27,8 +27,6 @@ namespace ZeeSDR.App;
 /// </summary>
 public sealed partial class MainWindow : Window
 {
-    private static readonly TimeSpan FrequencyMessageTime = TimeSpan.FromSeconds(4);
-
     private readonly CommandLine cl;
     private readonly WindowPlacement placement;
     private readonly nint hwnd;
@@ -60,6 +58,9 @@ public sealed partial class MainWindow : Window
         Composition.CapturePlacement = placement.Capture;
 
         StatusBarView.ViewModel = Main.Status;
+        SidePanel.Panel = Composition.Panel;
+        Composition.Panel.RevealRequested += _ => OpenSidePanel(); // a revealed setting needs the panel open
+        Composition.FilePicker = new FilePickerService(hwnd, Main.Status, s => Composition.Log.Warn(s));
         Waterfall.Composition = Composition; // before it loads: it creates the renderer once startup has finished
         Main.PropertyChanged += OnMainChanged;
         Main.Sources.CollectionChanged += OnSourcesChanged;
@@ -92,6 +93,9 @@ public sealed partial class MainWindow : Window
     public ShellComposition Composition { get; }
 
     public MainViewModel Main => Composition.Main;
+
+    /// <summary>The settings side panel (the self-test checks its rows).</summary>
+    public Views.SidePanel SidePanelView => SidePanel;
 
     /// <summary>The waterfall view (the self-test reads the size it sent to the renderer).</summary>
     public Controls.WaterfallView WaterfallView => Waterfall;
@@ -342,40 +346,27 @@ public sealed partial class MainWindow : Window
         SyncSources();
     }
 
-    private void OnFrequencyKeyDown(object sender, KeyRoutedEventArgs e)
+    /// <summary>The toolbar box committed a frequency: tune to it; a refusal puts the tuned frequency back with the reason below the box.</summary>
+    private async void OnFrequencyCommitted(Controls.FrequencyBox sender, double hz)
     {
-        if (e.Key == VirtualKey.Enter)
-        {
-            e.Handled = true;
-            _ = SubmitFrequencyAsync(FrequencyBox.Text);
-        }
-        else if (e.Key == VirtualKey.Escape)
-        {
-            e.Handled = true;
-            FrequencyBox.Text = Main.TunedText;
-        }
-    }
-
-    private void OnFrequencyLostFocus(object sender, RoutedEventArgs e) => FrequencyBox.Text = Main.TunedText;
-
-    private async Task SubmitFrequencyAsync(string text)
-    {
+        string? problem;
         try
         {
-            string? problem = await Main.SubmitFrequencyAsync(text).ConfigureAwait(true);
-            if (problem is not null)
-            {
-                Main.Status.PostMessage(problem, StatusPriority.Warning, FrequencyMessageTime);
-            }
+            problem = await Main.SubmitFrequencyAsync(hz.ToString("0.######", CultureInfo.InvariantCulture) + " Hz").ConfigureAwait(true);
         }
-#pragma warning disable CA1031 // A failed tune is reported in the status bar.
+#pragma warning disable CA1031 // A failed tune is shown under the box.
         catch (Exception ex)
 #pragma warning restore CA1031
         {
             Composition.Log.Warn("tune failed: " + ex.Message);
+            problem = "ZeeSDR couldn't tune there. Please try again.";
         }
 
-        FrequencyBox.Text = Main.TunedText;
+        if (problem is not null)
+        {
+            sender.Revert();
+            sender.ShowMessage(problem);
+        }
     }
 
     private void OnNotificationsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -491,6 +482,14 @@ public sealed partial class MainWindow : Window
         ApplySidePanel();
     }
 
+    private void OpenSidePanel()
+    {
+        if (!Composition.Store.Current.SidePanelOpen)
+        {
+            ToggleSidePanel();
+        }
+    }
+
     private void OnSidePanelToggle(object sender, RoutedEventArgs e) => ToggleSidePanel();
 
     private void OnThumbPressed(object sender, PointerRoutedEventArgs e)
@@ -550,8 +549,7 @@ public sealed partial class MainWindow : Window
     private void OnFocusFrequencyAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        FrequencyBox.Focus(FocusState.Keyboard);
-        FrequencyBox.SelectAll();
+        FrequencyBox.FocusAndSelectAll();
     }
 
     private void OnStartStopAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)

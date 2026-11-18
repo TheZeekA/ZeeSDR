@@ -176,7 +176,7 @@ public sealed class ShellComposition
     /// <summary>The startup task (<see cref="StartAsync"/>'s), which the waterfall view awaits before creating the renderer.</summary>
     public Task<StartupResult> Startup => startup.Task;
 
-    /// <summary>Picks files and folders for the settings and the import (the WinUI pickers come with Task 14).</summary>
+    /// <summary>Picks files and folders for the settings and the import: the window sets the system pickers (<see cref="FilePickerService"/>); until then every pick is cancelled.</summary>
     public IFilePicker? FilePicker
     {
         get => picker.Target;

@@ -454,4 +454,11 @@ public class SettingViewModelTests
         Assert.IsFalse(string.IsNullOrEmpty(vm.Error));
         Assert.IsFalse(vm.IsBusy);
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OptionToStringIsItsLabel()
+    {
+        // A list without an item template (and a screen reader) shows the item's text: the label, not the record dump.
+        Assert.AreEqual("Wide FM", new OptionViewModel("WFM", "Wide FM", "help").ToString());
+    }
 }

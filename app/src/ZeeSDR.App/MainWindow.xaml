@@ -83,14 +83,13 @@
                       AutomationProperties.AutomationId="SourcePicker"
                       AutomationProperties.Name="Source" />
 
-            <!-- Task 14 replaces this with the FrequencyBox control. -->
-            <TextBox x:Name="FrequencyBox" Grid.Column="4" Width="240" VerticalAlignment="Center"
-                     FontFamily="{StaticResource ZsMonoFont}" FontSize="20" TextAlignment="Right"
-                     Text="{x:Bind Main.TunedText, Mode=OneWay}"
-                     KeyDown="OnFrequencyKeyDown" LostFocus="OnFrequencyLostFocus"
-                     ToolTipService.ToolTip="Type a frequency like 100.3 or 7074k, then press Enter (Ctrl+L)"
-                     AutomationProperties.AutomationId="FrequencyBox"
-                     AutomationProperties.Name="Frequency" />
+            <controls:FrequencyBox x:Name="FrequencyBox" Grid.Column="4" Width="240" VerticalAlignment="Center"
+                                   IsToolbar="True"
+                                   Value="{x:Bind Main.TunedHz, Mode=OneWay}"
+                                   Committed="OnFrequencyCommitted"
+                                   ToolTipService.ToolTip="Type a frequency like 100.3 or 7074k, then press Enter (Ctrl+L). Up/Down or the mouse wheel step the digit."
+                                   BoxAutomationId="FrequencyBox"
+                                   BoxName="Frequency" />
 
             <ComboBox x:Name="ModePicker" Grid.Column="5" MinWidth="96" VerticalAlignment="Center"
                       PlaceholderText="Mode"
@@ -133,10 +132,9 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Task 14 fills the side panel. -->
-            <Border x:Name="SidePanel" Grid.Column="0" Background="{ThemeResource LayerFillColorDefaultBrush}"
-                    AutomationProperties.AutomationId="SidePanel"
-                    AutomationProperties.Name="Settings" />
+            <views:SidePanel x:Name="SidePanel" Grid.Column="0" Background="{ThemeResource LayerFillColorDefaultBrush}"
+                             AutomationProperties.AutomationId="SidePanel"
+                             AutomationProperties.Name="Settings" />
 
             <local:ResizeThumb x:Name="SidePanelThumb" Grid.Column="1" Background="Transparent"
                                AutomationProperties.Name="Resize the settings panel" />
