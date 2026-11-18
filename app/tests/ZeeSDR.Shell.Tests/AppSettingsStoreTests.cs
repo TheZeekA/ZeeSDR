@@ -22,12 +22,17 @@ public class AppSettingsStoreTests
         // flushed bookmark saves 16 s; both < 100 ms locally). A fixed per-Settle bound is either too tight for that
         // or, summed over a test's Settles, too loose for the test timeout; each Settle instead waits on the real
         // condition (the write chain is idle) until this deadline. Tests that Settle run with a 45 s timeout (the budget plus a synchronous Flush and file reads).
-        private static readonly TimeSpan IoBudget = Bounded.Io;
+        // CI run 44280326090 lost ~20 s to a runner-wide stall (its console output and the concurrent Native suite's
+        // engine log froze too) while three locked-file writes ran; a failed write costs ~370 ms locally (350 ms of
+        // rename retries). Each Settle's duration is kept so a timeout shows where the budget went.
+        private readonly TimeSpan ioBudget;
         private readonly Stopwatch age = Stopwatch.StartNew();
         private readonly List<string> logs = [];
+        private readonly List<long> settleMs = [];
 
-        public Rig(string? root = null)
+        public Rig(string? root = null, TimeSpan? ioBudget = null)
         {
+            this.ioBudget = ioBudget ?? Bounded.Io;
             Paths = new AppPaths(root ?? TestPaths.NewTempDir("shell"));
             Ui = new QueueDispatcher();
             Time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 17, 8, 0, 0, TimeSpan.Zero));
@@ -66,7 +71,7 @@ public class AppSettingsStoreTests
         public void Settle(CancellationToken ct)
         {
             Ui.RunAll();
-            TimeSpan left = IoBudget - age.Elapsed;
+            TimeSpan left = ioBudget - age.Elapsed;
             var sw = Stopwatch.StartNew();
             try
             {
@@ -75,10 +80,11 @@ public class AppSettingsStoreTests
             catch (AssertFailedException ex)
             {
                 Assert.Fail($"{ex.Message} | waited {sw.ElapsedMilliseconds} ms, rig age {age.ElapsedMilliseconds} ms "
-                    + $"(budget {IoBudget.TotalSeconds:0} s), write attempts {Store.WriteAttempts}, write chain "
-                    + $"{Store.IdleTask.Status}, log: [{string.Join(" | ", Logs)}]");
+                    + $"(budget {ioBudget.TotalSeconds:0} s), earlier settles [{string.Join(", ", settleMs)}] ms, write "
+                    + $"attempts {Store.WriteAttempts}, write chain {Store.IdleTask.Status}, log: [{string.Join(" | ", Logs)}]");
             }
 
+            settleMs.Add(sw.ElapsedMilliseconds);
             Ui.RunAll();
         }
 
@@ -266,7 +272,10 @@ public class AppSettingsStoreTests
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SaveFailureRaisesOnceAndKeepsRunning()
     {
-        var r = new Rig();
+        // Two failed writes are enough to show the streak is reported once; each is a real fsynced write, so a third
+        // only spent more of the shared budget (CI run 44280326090). This test has no synchronous Flush, so it takes
+        // a larger share of its 45 s timeout for Settles than the default budget.
+        var r = new Rig(ioBudget: TimeSpan.FromSeconds(35));
         Directory.CreateDirectory(r.Paths.Root);
         File.WriteAllText(r.Paths.ShellJson, "{}");
         r.Store.Load();
@@ -278,7 +287,7 @@ public class AppSettingsStoreTests
         };
         using (new FileStream(r.Paths.ShellJson, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 2; i++)
             {
                 int w = 300 + i;
                 r.Store.Update(a => a.SidePanelWidth = w);
@@ -286,6 +295,7 @@ public class AppSettingsStoreTests
                 r.Settle(TestContext.CancellationToken);
             }
 
+            Assert.AreEqual(2, r.Store.WriteAttempts, "both saves were attempted while the file was locked");
             Assert.AreEqual(1, failures);
         }
 
