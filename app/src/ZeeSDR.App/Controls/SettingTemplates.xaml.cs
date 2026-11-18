@@ -165,9 +165,12 @@ public sealed partial class SettingTemplates : ResourceDictionary
             double v = sender.Value;
 
             // The box re-reads its own text when it loses focus. A Hz box shows 3 decimals of the unit, so a value like
-            // 1 000 500 Hz reads back as 1 001 000 although the user typed nothing: that is the same text, not an edit (P21).
+            // 1 000 500 Hz reads back as 1 001 000 although the user typed nothing (P21). Only the text tells the two
+            // apart: the unchanged display text is a read-back, while a typed "1001000" (other text, same number) is a
+            // real edit and is sent.
             if (sender.NumberFormatter is HzNumberFormatter hz && !vm.NumberValue.Equals(v) && double.IsFinite(vm.NumberValue)
-                && hz.ParseDouble(hz.FormatDouble(vm.NumberValue)) is double shown && shown.Equals(v))
+                && string.Equals(sender.Text, hz.FormatDouble(vm.NumberValue), StringComparison.Ordinal)
+                && hz.ParseDouble(sender.Text) is double shown && shown.Equals(v))
             {
                 return;
             }
