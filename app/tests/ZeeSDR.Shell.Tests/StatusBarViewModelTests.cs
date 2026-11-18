@@ -124,13 +124,13 @@ public class StatusBarViewModelTests
         s.SelectedVfo = "Radio";
         s.OnTelemetry("Radio", "signalDbfs", J("-42.4"));
         s.OnTelemetry("Radio", "snrDb", J("31.2"));
-        Assert.AreEqual("Signal −42 dB · SNR 31 dB", s.SignalText);
+        Assert.AreEqual("Signal \u221242 dB · SNR 31 dB", s.SignalText);
 
         s.OnTelemetry("Radio 2", "signalDbfs", J("-10"));
-        Assert.AreEqual("Signal −42 dB · SNR 31 dB", s.SignalText, "only the selected VFO");
+        Assert.AreEqual("Signal \u221242 dB · SNR 31 dB", s.SignalText, "only the selected VFO");
 
         s.SelectedVfo = "Radio 2";
-        Assert.AreEqual("Signal −10 dB", s.SignalText);
+        Assert.AreEqual("Signal \u221210 dB", s.SignalText);
         s.SelectedVfo = "Radio";
         s.OnTelemetry("Radio", "signalDbfs", J("null"));
         Assert.AreEqual("Signal —", s.SignalText);
@@ -141,6 +141,29 @@ public class StatusBarViewModelTests
         Assert.AreEqual("File · 1.024 MS/s · stopped", s.SourceText);
         s.SetSource("File", null, running: false);
         Assert.AreEqual("File · stopped", s.SourceText);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void StickyMessageComesBackAfterOthers()
+    {
+        var ui = new QueueDispatcher();
+        FakeTimeProvider time = NewTime();
+        using var s = new StatusBarViewModel(ui, time);
+
+        s.SetSticky("unplugged", StatusPriority.Warning);
+        Assert.AreEqual("unplugged", s.Message);
+        s.PostMessage("boom", StatusPriority.Warning, TimeSpan.FromSeconds(8));
+        Assert.AreEqual("boom", s.Message);
+        time.Advance(TimeSpan.FromSeconds(8));
+        ui.RunAll();
+        Assert.AreEqual("unplugged", s.Message, "the sticky note comes back, not the tip");
+
+        s.PostMessage("other", StatusPriority.Warning, null);
+        s.ClearMessage("other");
+        Assert.AreEqual("unplugged", s.Message);
+
+        s.SetSticky(null, StatusPriority.Warning);
+        Assert.AreEqual(Tip, s.Message, "cleared: back to the tip");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

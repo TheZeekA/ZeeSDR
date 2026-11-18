@@ -18,6 +18,9 @@ internal sealed class FakeWaterfall : IWaterfall
     /// <summary>Every call, in order: <c>ApplyDisplay</c>, <c>SetBookmarks(n)</c>, <c>SetBandPlan(json|null)</c>, <c>ImportPalette(json)</c>, <c>SnapshotAsync(path)</c>, <c>ResetView</c>.</summary>
     public List<string> Calls { get; } = [];
 
+    /// <summary>Palette names this renderer refuses to import (a palette with bad stops, for example).</summary>
+    public HashSet<string> Refuse { get; } = new(StringComparer.Ordinal);
+
     public List<DisplaySettings> Displays { get; } = [];
 
     public List<IReadOnlyList<Bookmark>> BookmarkSets { get; } = [];
@@ -51,7 +54,7 @@ internal sealed class FakeWaterfall : IWaterfall
         {
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("name", out JsonElement n) &&
-                n.ValueKind == JsonValueKind.String)
+                n.ValueKind == JsonValueKind.String && !Refuse.Contains(n.GetString()!))
             {
                 names.Add(n.GetString()!);
                 return names.Count - 1;

@@ -402,7 +402,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public async Task ShutdownAsync(TimeSpan timeout)
     {
         Flush("settings", store.Flush);
-        Flush("bookmarks", bookmarks.Flush);
+        try
+        {
+            // BookmarkStore.Flush is lock-protected, so it can wait for its writes off the UI thread.
+            await Task.Run(bookmarks.Flush).ConfigureAwait(true);
+        }
+#pragma warning disable CA1031 // Shutdown goes on whatever a save does; the store reports its own failures.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Log?.Invoke($"main: saving bookmarks at shutdown failed: {ex.Message}");
+        }
+
         EngineResult r = await engine.ShutdownAsync(timeout).ConfigureAwait(true);
         if (!r.Ok)
         {
@@ -561,9 +572,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task StartStopAsync()
+    private Task StartStopAsync() => StartOrStopAsync(startOnly: false);
+
+    /// <summary>The notifications' "Start again" / "Try again": starts a stopped source, never stops a running one.</summary>
+    private Task StartOnlyAsync() => StartOrStopAsync(startOnly: true);
+
+    private async Task StartOrStopAsync(bool startOnly)
     {
-        if (IsSourceSwitching || RunState is not (RunState.Stopped or RunState.Running))
+        if (IsSourceSwitching || RunState is not (RunState.Stopped or RunState.Running) || (startOnly && RunState != RunState.Stopped))
         {
             return;
         }
@@ -575,7 +591,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 await StartCoreAsync().ConfigureAwait(true);
             }
-            else if (RunState == RunState.Running)
+            else if (RunState == RunState.Running && !startOnly)
             {
                 await StopCoreAsync().ConfigureAwait(true);
             }
@@ -598,14 +614,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 RunState = RunState.Running;
             }
 
-            Notifications.Dismiss(DeviceLostId);
-            Notifications.Dismiss(StartFailedId);
-            if (deviceLostMessage is not null)
-            {
-                Status.ClearMessage(deviceLostMessage);
-                deviceLostMessage = null;
-            }
-
+            OnStartSucceeded();
             return;
         }
 
@@ -616,7 +625,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         Notifications.Show(new ShellNotification(StartFailedId, NotificationSeverity.Error, $"Couldn't start {source}",
             string.IsNullOrEmpty(r.Message) ? "The radio engine refused to start." : r.Message,
-            [new NotificationAction("Try again", () => StartStopCommand.ExecuteAsync(null))]));
+            [new NotificationAction("Try again", StartOnlyAsync)]));
+    }
+
+    /// <summary>The selected source runs: the lost-device and start-failure notes are out of date.</summary>
+    private void OnStartSucceeded()
+    {
+        Notifications.Dismiss(DeviceLostId);
+        Notifications.Dismiss(StartFailedId);
+        if (deviceLostMessage is not null)
+        {
+            deviceLostMessage = null;
+            Status.SetSticky(null, StatusPriority.Warning);
+        }
     }
 
     private async Task StopCoreAsync()
@@ -649,6 +670,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         SetSelectedSource(name);
         sampleRateHz = null;
+        effectiveSampleRateHz = null; // the new source's band is unknown until its SAMPLE_RATE_CHANGED
         await LoadCentreAsync().ConfigureAwait(true);
         UpdateStatusSource();
     }
@@ -758,6 +780,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         await LoadSourcesAsync().ConfigureAwait(true);
         await LoadRadioStateAsync().ConfigureAwait(true);
+    }
+
+    /// <summary>Runs <see cref="ResyncAsync"/> and logs a failure. The catch runs where the awaits resumed: the UI thread.</summary>
+    private async Task ResyncLoggedAsync()
+    {
+        try
+        {
+            await ResyncAsync().ConfigureAwait(true);
+        }
+#pragma warning disable CA1031 // A failed resync is logged; the next event or resync tries again.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Log?.Invoke("main: resync failed: " + ex.Message);
+        }
     }
 
     private void SetSelectedSource(string? name)
@@ -1041,11 +1078,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         if (resync)
         {
-            _ = ResyncAsync().ContinueWith(
-                t => Log?.Invoke("main: resync failed: " + t.Exception?.GetBaseException().Message),
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+            _ = ResyncLoggedAsync();
         }
     }
 
@@ -1061,6 +1094,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             RunState = RunState.Running;
         }
 
+        OnStartSucceeded();
         SourceStarted?.Invoke();
     }
 
@@ -1104,9 +1138,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         Notifications.Show(new ShellNotification(DeviceLostId, NotificationSeverity.Warning, $"{e.Owner} disconnected", message,
-            [new NotificationAction("Start again", () => StartStopCommand.ExecuteAsync(null))]));
+            [new NotificationAction("Start again", StartOnlyAsync)]));
         deviceLostMessage = $"{e.Owner} disconnected. Plug it back in, then press Start.";
-        Status.PostMessage(deviceLostMessage, StatusPriority.Warning, null);
+        Status.SetSticky(deviceLostMessage, StatusPriority.Warning); // comes back after later messages until a start succeeds
     }
 
     private void OnOverload(EngineEvent e)

@@ -27,7 +27,7 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
     private const string SignalKey = "signalDbfs";
     private const string SnrKey = "snrDb";
     private const double OverloadThreshold = 0.01;
-    private const char Minus = '−';
+    private const char Minus = '\u2212';
 
     private readonly IUiDispatcher ui;
     private readonly TimeProvider time;
@@ -50,6 +50,8 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
     private string? source;
     private double? sampleRateHz;
     private bool running;
+    private string? sticky;
+    private StatusPriority stickyPriority;
 
     public StatusBarViewModel(IUiDispatcher ui, TimeProvider time)
     {
@@ -131,6 +133,25 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         if (duration is { } d && !disposed)
         {
             expiryTimer = time.CreateTimer(_ => ui.Post(() => Expire(generation)), null, d < TimeSpan.Zero ? TimeSpan.Zero : d, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    /// <summary>
+    /// A note that holds while a condition lasts (a lost device). It is shown now (when <paramref name="p"/> allows),
+    /// and whenever a later message expires or is cleared it comes back instead of the tip. Null removes it.
+    /// </summary>
+    public void SetSticky(string? text, StatusPriority p)
+    {
+        string? old = sticky;
+        sticky = text;
+        stickyPriority = p;
+        if (text is not null)
+        {
+            PostMessage(text, p, null);
+        }
+        else if (old is not null && string.Equals(Message, old, StringComparison.Ordinal))
+        {
+            ShowTip();
         }
     }
 
@@ -242,8 +263,8 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         ++messageGeneration;
         expiryTimer?.Dispose();
         expiryTimer = null;
-        Message = DefaultTip;
-        MessagePriority = StatusPriority.Tip;
+        Message = sticky ?? DefaultTip;
+        MessagePriority = sticky is null ? StatusPriority.Tip : stickyPriority;
     }
 
     /// <summary>UI thread (posted by the CPU timer).</summary>

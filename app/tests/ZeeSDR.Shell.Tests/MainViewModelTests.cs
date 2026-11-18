@@ -501,9 +501,100 @@ public class MainViewModelTests
     {
         using var rig = new MainRig(TestContext);
         rig.Init();
+        rig.Bookmarks.Add(new Waterfall.Bookmark("Before exit", 145_500_000, null, null, "General"));
 
         rig.Complete(rig.Main.ShutdownAsync(TimeSpan.FromSeconds(5)));
 
         Assert.AreEqual("ShutdownAsync", rig.Engine.Calls[^1]);
+        StringAssert.Contains(File.ReadAllText(rig.Paths.BookmarksJson), "Before exit", "the bookmarks were saved before the engine stopped");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NotificationActionsOnlyStart()
+    {
+        using var rig = new MainRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Init();
+        rig.Complete(m.SelectSourceAsync("RTL-SDR"));
+        rig.Start();
+        rig.Engine.Emit([
+            new EngineEvent(EngineEventType.DeviceLost, "RTL-SDR", "{\"message\":\"unplugged\",\"code\":-1}"),
+            new EngineEvent(EngineEventType.SourceStopped, "RTL-SDR", "{\"reason\":\"lost\"}"),
+        ]);
+        ShellNotification lost = m.Notifications.Visible.Single(n => n.Id == "device-lost");
+
+        // The engine reports the source running again on its own: the stale notifications go.
+        rig.Engine.Emit(new EngineEvent(EngineEventType.SourceStarted, "RTL-SDR", "{}"));
+        Assert.AreEqual(RunState.Running, m.RunState);
+        Assert.IsFalse(m.Notifications.Visible.Any(n => n.Id is "device-lost" or "start-failed"));
+
+        // An action clicked anyway (an old copy still on screen) must never stop the running radio.
+        rig.Engine.ClearCalls();
+        rig.Complete(lost.Actions[0].Execute());
+        Assert.AreEqual(RunState.Running, m.RunState);
+        Assert.AreEqual(0, rig.Engine.CountCalls("StopAsync"), "\"Start again\" never stops");
+        Assert.AreEqual(0, rig.Engine.CountCalls("StartAsync"), "already running: nothing to do");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void TryAgainNeverStops()
+    {
+        using var rig = new MainRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Init();
+        rig.Engine.FailNext("StartAsync", EngineStatus.Device, "busy");
+        rig.Complete(m.StartStopCommand.ExecuteAsync(null));
+        ShellNotification failed = m.Notifications.Visible.Single(n => n.Id == "start-failed");
+        rig.Start();
+
+        rig.Engine.ClearCalls();
+        rig.Complete(failed.Actions[0].Execute());
+
+        Assert.AreEqual(RunState.Running, m.RunState);
+        Assert.AreEqual(0, rig.Engine.CountCalls("StopAsync"));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SourceSwitchForgetsTheOldBand()
+    {
+        using var rig = new MainRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Init();
+        rig.Complete(m.SelectSourceAsync("RTL-SDR"));
+        rig.Engine.Emit(new EngineEvent(EngineEventType.SampleRateChanged, "core", "{\"sampleRate\":2400000,\"effectiveSampleRate\":2400000}"));
+        rig.Complete(m.SelectSourceAsync("File"));
+        Assert.IsTrue(m.CenterLocked);
+        rig.Engine.FailNext("TuneVfoAsync", EngineStatus.Rejected, "outside the band");
+
+        string? error = rig.Complete(m.SubmitFrequencyAsync("120"));
+
+        Assert.IsNotNull(error);
+        StringAssert.Contains(error, "around", "the recording's band is not known yet");
+        Assert.IsFalse(error.Contains("98.8", StringComparison.Ordinal), "not the RTL-SDR's 2.4 MHz band: " + error);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void DeviceLostNoteSurvivesOtherMessages()
+    {
+        using var rig = new MainRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Init();
+        rig.Complete(m.SelectSourceAsync("RTL-SDR"));
+        rig.Start();
+        rig.Engine.Emit([
+            new EngineEvent(EngineEventType.DeviceLost, "RTL-SDR", "{\"message\":\"unplugged\",\"code\":-1}"),
+            new EngineEvent(EngineEventType.SourceStopped, "RTL-SDR", "{\"reason\":\"lost\"}"),
+        ]);
+        string? note = m.Status.Message;
+        StringAssert.Contains(note, "disconnected");
+
+        rig.Engine.Emit(new EngineEvent(EngineEventType.Log, "core", "{\"level\":\"error\",\"message\":\"boom\",\"suppressed\":0}"));
+        Assert.AreEqual("boom", m.Status.Message);
+        rig.Time.Advance(TimeSpan.FromSeconds(8));
+        rig.Ui.RunAll();
+        Assert.AreEqual(note, m.Status.Message, "the device is still lost: the note comes back");
+
+        rig.Start();
+        Assert.AreEqual(StatusBarViewModel.DefaultTip, m.Status.Message, "a successful start clears it");
     }
 }
