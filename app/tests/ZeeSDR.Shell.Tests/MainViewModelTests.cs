@@ -530,6 +530,18 @@ public class MainViewModelTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ShutdownReturnsTheEngineResult()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+
+        rig.Engine.FailNext("ShutdownAsync", EngineStatus.Timeout, "stuck");
+        EngineResult r = rig.Complete(rig.Main.ShutdownAsync(TimeSpan.FromSeconds(5)));
+
+        Assert.AreEqual(EngineStatus.Timeout, r.Status, "the composition must see a timeout to skip the renderer and terminate");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void NotificationActionsOnlyStart()
     {
         using var rig = new MainRig(TestContext);

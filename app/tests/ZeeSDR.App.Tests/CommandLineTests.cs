@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using ZeeSDR.App;
+
+namespace ZeeSDR.App.Tests;
+
+/// <summary>The command-line parser (<c>CommandLine.cs</c> is compiled into this project: it is pure).</summary>
+[TestClass]
+public sealed class CommandLineTests
+{
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = true)]
+    public void ParsesKnownFlags()
+    {
+        CommandLine cl = CommandLine.Parse([
+            "--config-root", @"C:\Temp\Zoë root",
+            "--adapter", "warp",
+            "--source", "RTL-SDR",
+            "--iq-file", @"C:\Temp\rec_100000000Hz.wav",
+            "--self-test", "90",
+            "--self-test-out", @"C:\Temp\out.txt",
+            "--simulate-engine-failure",
+            "--mute",
+        ]);
+
+        Assert.IsEmpty(cl.Errors, string.Join("; ", cl.Errors));
+        Assert.AreEqual(@"C:\Temp\Zoë root", cl.ConfigRoot);
+        Assert.AreEqual("warp", cl.Adapter);
+        Assert.AreEqual("RTL-SDR", cl.Source);
+        Assert.AreEqual(@"C:\Temp\rec_100000000Hz.wav", cl.IqFile);
+        Assert.AreEqual(90, cl.SelfTestSeconds);
+        Assert.AreEqual(@"C:\Temp\out.txt", cl.SelfTestOut);
+        Assert.IsTrue(cl.SimulateEngineFailure);
+        Assert.IsTrue(cl.Mute);
+
+        CommandLine none = CommandLine.Parse([]);
+        Assert.IsEmpty(none.Errors);
+        Assert.IsNull(none.ConfigRoot);
+        Assert.AreEqual("default", none.Adapter);
+        Assert.AreEqual(0, none.SelfTestSeconds);
+        Assert.IsFalse(none.Mute);
+        Assert.IsFalse(none.SimulateEngineFailure);
+
+        Assert.AreEqual("3", CommandLine.Parse(["--adapter", "3"]).Adapter);
+        Assert.AreEqual("default", CommandLine.Parse(["--adapter=default"]).Adapter);
+        Assert.HasCount(1, CommandLine.Parse(["--adapter", "gpu"]).Errors);
+        Assert.HasCount(1, CommandLine.Parse(["--adapter", "-4"]).Errors);
+    }
+
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = true)]
+    public void UnknownFlagIsError()
+    {
+        CommandLine cl = CommandLine.Parse(["--frobnicate", "--mute", "--self-test", "30", "stray"]);
+
+        Assert.HasCount(2, cl.Errors);
+        StringAssert.Contains(cl.Errors[0], "--frobnicate");
+        StringAssert.Contains(cl.Errors[1], "stray");
+        Assert.IsTrue(cl.Mute, "known flags are still read after an unknown one");
+        Assert.AreEqual(30, cl.SelfTestSeconds);
+
+        CommandLine missing = CommandLine.Parse(["--config-root"]);
+        Assert.HasCount(1, missing.Errors);
+        StringAssert.Contains(missing.Errors[0], "--config-root");
+    }
+
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = true)]
+    public void SelfTestSecondsOutOfRangeIsError()
+    {
+        Assert.AreEqual(600, CommandLine.Parse(["--self-test", "600"]).SelfTestSeconds);
+        Assert.IsEmpty(CommandLine.Parse(["--self-test", "0"]).Errors);
+        foreach (string bad in new[] { "601", "-1", "abc", "1.5", "99999999999" })
+        {
+            CommandLine cl = CommandLine.Parse(["--self-test", bad]);
+            Assert.HasCount(1, cl.Errors, bad);
+            Assert.AreEqual(0, cl.SelfTestSeconds, bad);
+        }
+    }
+
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = true)]
+    public void InstanceKeyIgnoresCaseAndTrailingSeparators()
+    {
+        string a = CommandLine.InstanceKey(@"C:\Users\Zoë\AppData\Roaming\ZeeSDR");
+        Assert.AreEqual(a, CommandLine.InstanceKey(@"c:\users\ZOË\appdata\roaming\zeesdr\"));
+        Assert.AreNotEqual(a, CommandLine.InstanceKey(@"C:\Temp\other"));
+        StringAssert.StartsWith(a, "ZeeSDR-");
+    }
+}

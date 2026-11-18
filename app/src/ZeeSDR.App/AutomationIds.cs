@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+namespace ZeeSDR.App;
+
+/// <summary>
+/// Stable UI Automation ids: the UI tests find controls by them, and 1d's teaching tips will target them. Pure constants
+/// (the test project compiles this file in).
+/// </summary>
+public static class AutomationIds
+{
+    public const string MainWindow = "ZeeSDR.Main";
+
+    // Toolbar.
+    public const string StartButton = "StartButton";
+    public const string SourcePicker = "SourcePicker";
+    public const string FrequencyBox = "FrequencyBox";
+    public const string ModePicker = "ModePicker";
+    public const string PresetSlot = "PresetSlot";
+    public const string TierToggle = "TierToggle";
+    public const string PaletteButton = "PaletteButton";
+    public const string SidePanelToggle = "SidePanelToggle";
+
+    // Body and status bar.
+    public const string SidePanel = "SidePanel";
+    public const string WaterfallView = "WaterfallView";
+    public const string StatusBar = "StatusBar";
+    public const string StatusSignal = "StatusSignal";
+    public const string StatusMessage = "StatusMessage";
+
+    // Overlays and pages.
+    public const string NotificationArea = "NotificationArea";
+    public const string StartupError = "StartupError";
+    public const string PaletteBox = "PaletteBox";
+    public const string PaletteResults = "PaletteResults";
+
+    // SDR++ import dialog.
+    public const string ImportDialog = "ImportDialog";
+    public const string ImportFolderBox = "ImportFolderBox";
+    public const string ImportPreviewButton = "ImportPreviewButton";
+    public const string ImportApplyButton = "ImportApplyButton";
+
+    /// <summary>A setting row: <c>"Setting:" + owner + "/" + key</c>.</summary>
+    public static string Setting(string owner, string key) => "Setting:" + owner + "/" + key;
+}

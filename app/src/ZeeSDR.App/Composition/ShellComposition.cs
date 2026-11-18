@@ -1,0 +1,603 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Diagnostics;
+using System.Globalization;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using ZeeSDR.App.Services;
+using ZeeSDR.Native.Engine;
+using ZeeSDR.Native.Interop;
+using ZeeSDR.Native.Render;
+using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Import;
+using ZeeSDR.Shell.Palette;
+using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Storage;
+using ZeeSDR.Shell.ViewModels;
+using ZeeSDR.Shell.Waterfall;
+
+namespace ZeeSDR.App.Composition;
+
+/// <summary>
+/// Builds and owns every service and view-model of the window, starts them (<see cref="StartAsync"/>) and shuts them
+/// down in order (<see cref="ShutdownAsync"/>). UI thread only.
+/// </summary>
+/// <remarks>
+/// Wiring that the view-models leave to the app:
+/// <list type="bullet">
+/// <item>The band plans come from <see cref="BandPlanCatalog"/>: its names feed the display settings, its normalised JSON
+/// the waterfall, and its <c>Changed</c> rebuilds the display owner and re-applies the display. It is read off the UI
+/// thread at startup and after an import.</item>
+/// <item><see cref="MainViewModel"/> is the only writer of the tier (the panel does not follow the engine's echoes).</item>
+/// <item>An SDR++ import ends with <see cref="MainViewModel.RefreshAfterImportAsync"/>.</item>
+/// <item>The display settings' backend applies through <see cref="MainViewModel.ApplyDisplay"/>; after the renderer
+/// attaches (Task 13) <see cref="OnRendererAttached"/> rebuilds the display owner (the renderer's palette names) and
+/// applies the display again.</item>
+/// </list>
+/// </remarks>
+public sealed class ShellComposition
+{
+    /// <summary>The engine ABI this app is built for (<c>zse_abi_version</c>).</summary>
+    public const uint EngineAbi = 2;
+
+    /// <summary>The renderer ABI this app is built for (<c>zsr_abi_version</c>).</summary>
+    public const uint RendererAbi = 1;
+
+    /// <summary>How long the engine gets to stop at shutdown.</summary>
+    public static readonly TimeSpan EngineStopTimeout = TimeSpan.FromSeconds(20);
+
+    private const int MaxPersistedPalettes = 32;
+    private const string MuteOwner = "core";
+    private const string MuteKey = "stream.Radio.sink";
+    private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(8);
+
+    private readonly CommandLine cl;
+    private readonly Window window;
+    private readonly TaskCompletionSource<StartupResult> startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly string? pathError;
+    private readonly bool argsOk;
+    private readonly DeferredFilePicker picker = new();
+    private Task<StartupResult>? startTask;
+    private Task<EngineResult>? shutdownTask;
+    private bool ready;
+    private double lastSpectrumHeight = DisplayPrefs.Default.SpectrumHeight;
+
+    private ShellComposition(CommandLine cl, Window window, DispatcherQueue dq)
+    {
+        this.cl = cl;
+        this.window = window;
+        Ui = new WinUiDispatcher(dq);
+        Time = TimeProvider.System;
+        Adapter = AdapterIndex(cl.Adapter);
+
+        // 1. Paths, log, settings, bookmarks, band plans.
+        AppPaths? paths = null;
+        try
+        {
+            paths = AppPaths.FromCommandLine(cl.ConfigRoot);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+        {
+            pathError = $"The folder given with --config-root can't be used: {e.Message}";
+        }
+
+        argsOk = cl.Errors.Count == 0 && pathError is null;
+        Paths = paths ?? AppPaths.Default();
+        Log = new FileLog(Paths.LogsDir, Time);
+        Log.Info($"ZeeSDR starting: {Environment.CommandLine}");
+        Store = new AppSettingsStore(Paths, Ui, Time, s => Log.Warn("settings: " + s));
+        if (argsOk)
+        {
+            // A broken command line changes nothing on disk: the store stays unloaded (it never saves).
+            Store.Load();
+        }
+
+        Bookmarks = new BookmarkStore(Paths, s => Log.Warn("bookmarks: " + s));
+        Bands = new BandPlanCatalog(ShippedBandPlansDir, Paths.BandPlansDir, s => Log.Info(s), Ui);
+
+        // 2. The engine and the deferred waterfall (persisted palettes are read in StartAsync, off the UI thread).
+        Engine = new EngineHost(Ui, Time) { Log = s => Log.Warn("engine host: " + s) };
+        Waterfall = new DeferredWaterfall();
+
+        // 3. Catalog, sync, backends, panel, main window view-model.
+        Catalog = new SettingsCatalog { Log = s => Log.Warn("catalog: " + s) };
+        Sync = new SettingsSync(Engine, Catalog) { Log = s => Log.Warn("sync: " + s) };
+        var engineBackend = new EngineSettingBackend(Engine);
+        MainViewModel? main = null; // the display backend applies through the main view-model, built below
+        DisplayBackend = new AppDisplayBackend(Store, Catalog, () => main?.ApplyDisplay());
+        Panel = new SettingsPanelViewModel(Catalog, Sync, Store, Engine, engineBackend, DisplayBackend, picker, Ui, Time);
+        Main = new MainViewModel(Engine, Catalog, Sync, Panel, Store, Bookmarks, Waterfall, () => Bands.Names, Ui, Time)
+        {
+            Log = s => Log.Info(s),
+            BandPlanJson = Bands.RawJson,
+        };
+        main = Main;
+        Bands.Changed += OnBandPlansChanged;
+
+        Power = new PowerWatcher(Ui, s => Log.Warn(s));
+        Power.Changed += () => Main.OnBattery = Power.OnBattery;
+        Main.OnBattery = Power.OnBattery;
+
+        Applier = new ImportApplier(Engine, Store, Bookmarks, Bands, Waterfall, Paths) { AfterApply = Main.RefreshAfterImportAsync };
+        Import = new ImportViewModel(new SdrppImporter(), Applier, picker,
+            () => ImportTargets.FromCatalog(Catalog, [.. Main.Sources], ShippedBandPlanNames, Waterfall.PaletteNames));
+        PaletteProvider = new PaletteProvider(Main, Catalog, Panel, Bands, BuildActions()) { Log = s => Log.Warn(s) };
+        Palette = new PaletteViewModel(PaletteProvider);
+    }
+
+    public IUiDispatcher Ui { get; }
+
+    public TimeProvider Time { get; }
+
+    public AppPaths Paths { get; }
+
+    public FileLog Log { get; }
+
+    public AppSettingsStore Store { get; }
+
+    public BookmarkStore Bookmarks { get; }
+
+    public BandPlanCatalog Bands { get; }
+
+    public EngineHost Engine { get; }
+
+    public DeferredWaterfall Waterfall { get; }
+
+    public SettingsCatalog Catalog { get; }
+
+    public SettingsSync Sync { get; }
+
+    public AppDisplayBackend DisplayBackend { get; }
+
+    public SettingsPanelViewModel Panel { get; }
+
+    public MainViewModel Main { get; }
+
+    public PowerWatcher Power { get; }
+
+    public ImportApplier Applier { get; }
+
+    public ImportViewModel Import { get; }
+
+    public PaletteProvider PaletteProvider { get; }
+
+    public PaletteViewModel Palette { get; }
+
+    /// <summary>The renderer adapter from <c>--adapter</c>: <see cref="ZsrConst.AdapterWarp"/>, <see cref="ZsrConst.AdapterDefault"/> or an index.</summary>
+    public int Adapter { get; }
+
+    /// <summary>The waterfall renderer, set by <c>WaterfallView</c> once it exists (Task 13). Disposed by <see cref="ShutdownAsync"/>.</summary>
+    public RendererHost? Renderer { get; set; }
+
+    /// <summary>The startup task (<see cref="StartAsync"/>'s), which the waterfall view awaits before creating the renderer.</summary>
+    public Task<StartupResult> Startup => startup.Task;
+
+    /// <summary>Picks files and folders for the settings and the import (the WinUI pickers come with Task 14).</summary>
+    public IFilePicker? FilePicker
+    {
+        get => picker.Target;
+        set => picker.Target = value;
+    }
+
+    /// <summary>Opens the SDR++ import dialog (set by the window in Task 15).</summary>
+    public Func<Task>? ShowImport { get; set; }
+
+    /// <summary>Opens the About dialog (set by the window in Task 15).</summary>
+    public Func<Task>? ShowAbout { get; set; }
+
+    /// <summary>Reads the window's placement to save at shutdown (set by the window).</summary>
+    public Func<WindowPlacementData>? CapturePlacement { get; set; }
+
+    /// <summary>The main window.</summary>
+    public Window Window => window;
+
+    /// <summary>True once <see cref="StartAsync"/> succeeded, until shutdown begins.</summary>
+    public bool IsReady => ready;
+
+    /// <summary>The shipped band plans' folder: <c>&lt;exe&gt;\bandplans</c>.</summary>
+    public static string ShippedBandPlansDir => Path.Combine(AppContext.BaseDirectory, "bandplans");
+
+    /// <summary>The engine's modules folder: <c>&lt;exe&gt;\modules</c>.</summary>
+    public static string ModulesDir => Path.Combine(AppContext.BaseDirectory, "modules");
+
+    /// <summary>The names of the shipped band plans (read at startup), for the import's targets.</summary>
+    public IReadOnlyList<string> ShippedBandPlanNames { get; private set; } = [];
+
+    public static ShellComposition Create(CommandLine cl, Window window, DispatcherQueue dq)
+    {
+        ArgumentNullException.ThrowIfNull(cl);
+        ArgumentNullException.ThrowIfNull(window);
+        ArgumentNullException.ThrowIfNull(dq);
+        return new ShellComposition(cl, window, dq);
+    }
+
+    /// <summary>Maps <c>--adapter</c> to the renderer's adapter number.</summary>
+    public static int AdapterIndex(string adapter) =>
+        adapter switch
+        {
+            "warp" => ZsrConst.AdapterWarp,
+            "default" => ZsrConst.AdapterDefault,
+            _ => int.TryParse(adapter, NumberStyles.None, CultureInfo.InvariantCulture, out int i) ? i : ZsrConst.AdapterDefault,
+        };
+
+    /// <summary>
+    /// Checks the command line and the ABI versions, reads the band plans and persisted palettes off the UI thread, then
+    /// starts the engine (<see cref="MainViewModel.InitializeAsync"/>) and applies <c>--mute</c>. Never throws: a failure
+    /// is a <see cref="StartupResult"/> for the startup error page. Later calls return the same task.
+    /// </summary>
+    public Task<StartupResult> StartAsync() => startTask ??= StartCoreAsync();
+
+    /// <summary>
+    /// Shuts down in order without blocking the UI thread: hides the window (the settings flush may take seconds on a
+    /// stalled disk), stops the renderer and detaches the waterfall, saves and stops the engine (20 s), disposes the
+    /// renderer only when the engine stopped cleanly, and logs "shutdown complete". If the engine did not stop in time
+    /// the process is terminated (exit code 4, or 3 under <c>--self-test</c>). Later calls return the same task.
+    /// </summary>
+    public Task<EngineResult> ShutdownAsync() => shutdownTask ??= ShutdownCoreAsync();
+
+    /// <summary>Call once the renderer is attached (Task 13): the display settings list its palettes, and it gets the display.</summary>
+    public void OnRendererAttached()
+    {
+        if (ready)
+        {
+            Main.RefreshDisplayOwner();
+            Main.ApplyDisplay();
+        }
+    }
+
+    private static string? ReadPalette(string path, Action<string> log)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            {
+                log($"palettes: skipped {Path.GetFileName(path)} (a link)");
+                return null;
+            }
+
+            return AtomicFile.ReadAllTextBounded(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            log($"palettes: skipped {Path.GetFileName(path)}: {e.Message}");
+            return null;
+        }
+    }
+
+    private async Task<StartupResult> StartCoreAsync()
+    {
+        StartupResult result;
+        try
+        {
+            result = await StartStepsAsync().ConfigureAwait(true);
+        }
+#pragma warning disable CA1031 // Any startup failure is shown on the error page, never a crash.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            result = new StartupResult(false, "ZeeSDR couldn't start", e.Message);
+        }
+
+        if (result.Ok)
+        {
+            Log.Info("startup complete");
+        }
+        else
+        {
+            Log.Error($"startup failed: {result.Title}: {result.Message}");
+        }
+
+        startup.TrySetResult(result);
+        return result;
+    }
+
+    private async Task<StartupResult> StartStepsAsync()
+    {
+        if (!argsOk)
+        {
+            var lines = new List<string>(cl.Errors);
+            if (pathError is not null)
+            {
+                lines.Add(pathError);
+            }
+
+            return new StartupResult(false, "ZeeSDR didn't understand how it was started", string.Join(Environment.NewLine, lines));
+        }
+
+        if (CheckAbi() is { } abiFailure)
+        {
+            return abiFailure;
+        }
+
+        // Disk work off the UI thread: the persisted palettes (up to 32 x 4 MiB), the shipped plans' names and the
+        // band-plan catalog (up to 32 MiB and 4096 file stats).
+        string palettesDir = Paths.PalettesDir;
+        Action<string> info = s => Log.Info(s);
+        (List<string> palettes, IReadOnlyList<string> shipped) = await Task.Run(() =>
+        {
+            var found = new List<string>();
+            try
+            {
+                if (Directory.Exists(palettesDir))
+                {
+                    foreach (string f in Directory.EnumerateFiles(palettesDir, "*.json").Take(MaxPersistedPalettes * 8)
+                                 .Order(StringComparer.OrdinalIgnoreCase).Take(MaxPersistedPalettes))
+                    {
+                        if (ReadPalette(f, info) is { } json)
+                        {
+                            found.Add(json);
+                        }
+                    }
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                info("palettes: could not list the palettes folder: " + e.Message);
+            }
+
+            IReadOnlyList<string> names = new BandPlanCatalog(ShippedBandPlansDir, Path.Combine(palettesDir, "-none-"), _ => { }).Names;
+            return (found, names);
+        }).ConfigureAwait(true);
+        ShippedBandPlanNames = shipped;
+        foreach (string json in palettes)
+        {
+            Waterfall.AddPersistedPalette(json);
+        }
+
+        await Bands.ReloadAsync().ConfigureAwait(true);
+
+        StartupResult r = await Main.InitializeAsync(new StartupOptions(Paths.EngineConfigDir, ModulesDir, cl.Source, cl.IqFile)).ConfigureAwait(true);
+        if (!r.Ok)
+        {
+            return r;
+        }
+
+        if (cl.Mute)
+        {
+            EngineResult mute = await Engine.SetValueAsync(MuteOwner, MuteKey, "\"None\"").ConfigureAwait(true);
+            if (!mute.Ok)
+            {
+                Log.Warn($"--mute: {mute.Status} {mute.Message}");
+            }
+        }
+
+        // A close during startup has begun shutting down: stay not-ready, so nothing reaches the disposed view-models.
+        ready = shutdownTask is null;
+        return r;
+    }
+
+    /// <summary>The engine and renderer DLLs must be present and of the ABI this app was built for.</summary>
+    private StartupResult? CheckAbi()
+    {
+        uint zse;
+        uint zsr;
+        try
+        {
+            if (cl.SimulateEngineFailure)
+            {
+                throw new DllNotFoundException("Simulated: zeesdr_core.dll could not be loaded (--simulate-engine-failure)");
+            }
+
+            zse = NativeVersions.EngineAbi();
+            zsr = NativeVersions.RendererAbi();
+        }
+        catch (DllNotFoundException e)
+        {
+            return new StartupResult(false, "ZeeSDR couldn't find its radio engine", e.Message.TrimEnd('.', ' ') + ". Reinstall ZeeSDR.");
+        }
+        catch (EntryPointNotFoundException e)
+        {
+            return new StartupResult(false, "ZeeSDR's files don't match", e.Message.TrimEnd('.', ' ') + ". Reinstall ZeeSDR.");
+        }
+
+        Log.Info($"engine ABI {zse}, renderer ABI {zsr}");
+        if (zse != EngineAbi || zsr != RendererAbi)
+        {
+            return new StartupResult(false, "ZeeSDR's files don't match",
+                $"Engine ABI {zse} (expected {EngineAbi}) / renderer ABI {zsr} (expected {RendererAbi}). Reinstall ZeeSDR.");
+        }
+
+        return null;
+    }
+
+    private async Task<EngineResult> ShutdownCoreAsync()
+    {
+        Log.Info("shutting down");
+        ready = false;
+        Bands.Changed -= OnBandPlansChanged;
+
+        // The placement is read while the window is still shown; the store saves it in the flush below.
+        if (argsOk && CapturePlacement is { } capture)
+        {
+            try
+            {
+                WindowPlacementData where = capture();
+                Store.Update(a => a.Window = where);
+            }
+#pragma warning disable CA1031 // Shutting down regardless.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                Log.Warn("shutdown: could not read the window placement: " + e.Message);
+            }
+        }
+
+        // The settings flush below runs on this thread and may take up to 10 s on a stalled disk: hide the window
+        // first, so it never looks hung.
+        try
+        {
+            window.AppWindow.Hide();
+        }
+#pragma warning disable CA1031 // Shutting down regardless.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Log.Warn("shutdown: could not hide the window: " + e.Message);
+        }
+
+        // 1. No more frames or renderer requests; the view-models stop forwarding to the renderer.
+        try
+        {
+            Renderer?.SetVisible(false);
+        }
+#pragma warning disable CA1031 // Shutting down regardless.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Log.Warn("shutdown: pausing the renderer failed: " + e.Message);
+        }
+
+        Waterfall.Detach();
+
+        // 2. Save, then stop the engine on its own threads.
+        EngineResult r = await Main.ShutdownAsync(EngineStopTimeout).ConfigureAwait(true);
+        if (r.Status == EngineStatus.Timeout)
+        {
+            // A zse_* call is stuck and holds the engine's lock: freeing anything (the renderer, whose taps the
+            // dispatcher thread may still call) or a normal exit could hang. Terminate (plan P5).
+            Log.Error($"engine did not stop within {EngineStopTimeout.TotalSeconds:0} s");
+            ProcessExit.Terminate(cl.SelfTestSeconds > 0 ? 3u : 4u);
+        }
+
+        // 3. The renderer goes only after the engine stopped cleanly (it removes its taps, then zsr_destroy).
+        if (r.Ok)
+        {
+            try
+            {
+                Renderer?.Dispose();
+                Renderer = null;
+            }
+#pragma warning disable CA1031 // Shutting down regardless.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                Log.Warn("shutdown: disposing the renderer failed: " + e.Message);
+            }
+        }
+        else
+        {
+            Log.Warn($"engine shutdown: {r.Status} {r.Message}; the renderer is left in place");
+        }
+
+        Power.Dispose();
+        Main.Dispose();
+        Panel.Dispose();
+        Sync.Dispose();
+        Store.Dispose();
+
+        // 4.
+        Log.Info("shutdown complete");
+        return r;
+    }
+
+    private void OnBandPlansChanged()
+    {
+        if (ready)
+        {
+            Main.RefreshDisplayOwner();
+            Main.ApplyDisplay();
+        }
+    }
+
+    private List<PaletteAction> BuildActions() =>
+    [
+        new("Start / Stop", "start stop play run", () => Main.StartStopCommand.ExecuteAsync(null)),
+        new("Show only the essential settings (Simple)", "simple basic tier view less", () => Main.SetTierAsync(Tier.Simple)),
+        new("Show all settings (Advanced)", "advanced expert tier view more", () => Main.SetTierAsync(Tier.Advanced)),
+        new("Import settings from SDR++…", "import sdr++ sdrpp migrate settings bookmarks", () => ShowImport is { } show ? show() : NotYet("The SDR++ import")),
+        new("Save a snapshot of the waterfall", "snapshot screenshot picture png save", SnapshotAsync),
+        new("Hide the spectrum", "spectrum hide waterfall only", () => SetSpectrumShown(false)),
+        new("Show the spectrum", "spectrum show", () => SetSpectrumShown(true)),
+        new("Zoom out to the whole band", "zoom out reset view whole band", () =>
+        {
+            Waterfall.ResetView();
+            return Task.CompletedTask;
+        }),
+        new("Add a bookmark here", "bookmark add save frequency favourite favorite", () =>
+        {
+            Main.Bookmarks.AddCurrentCommand.Execute(null);
+            return Task.CompletedTask;
+        }),
+        new("Open the settings folder", "settings folder files config explorer", () =>
+        {
+            OpenFolder(Paths.Root);
+            return Task.CompletedTask;
+        }),
+        new("About ZeeSDR", "about version credits licence license", () => ShowAbout is { } show ? show() : NotYet("The About window")),
+    ];
+
+    /// <summary>Writes the waterfall to <c>Pictures\ZeeSDR\ZeeSDR-YYYYMMDD-HHMMSS.png</c> (palette action and Ctrl+Shift+S).</summary>
+    public async Task SnapshotAsync()
+    {
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "ZeeSDR");
+        string file = Path.Combine(dir, "ZeeSDR-" + Time.GetLocalNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".png");
+        try
+        {
+            await Task.Run(() => Directory.CreateDirectory(dir)).ConfigureAwait(true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Main.Status.PostMessage("ZeeSDR couldn't save the snapshot: " + e.Message, StatusPriority.Warning, MessageTime);
+            return;
+        }
+
+        EngineResult r = await Waterfall.SnapshotAsync(file).ConfigureAwait(true);
+        Main.Status.PostMessage(r.Ok ? "Saved a snapshot to " + file : "ZeeSDR couldn't save the snapshot: " + r.Message,
+            r.Ok ? StatusPriority.Info : StatusPriority.Warning, MessageTime);
+    }
+
+    /// <summary>Opens a folder in Explorer, creating it first.</summary>
+    public void OpenFolder(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            using Process? p = Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { dir }, UseShellExecute = false });
+        }
+#pragma warning disable CA1031 // Opening a folder is a convenience: report and go on.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Log.Warn($"could not open {dir}: {e.Message}");
+            Main.Status.PostMessage("ZeeSDR couldn't open the folder: " + e.Message, StatusPriority.Warning, MessageTime);
+        }
+    }
+
+    private Task NotYet(string what)
+    {
+        Main.Status.PostMessage(what + " isn't available in this build yet.", StatusPriority.Info, MessageTime);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Hides the spectrum (height 0) or brings it back at its last height, through the display settings.</summary>
+    private Task SetSpectrumShown(bool shown)
+    {
+        double now = Store.Current.Display.SpectrumHeight;
+        if (!shown && now > 0)
+        {
+            lastSpectrumHeight = now;
+        }
+
+        double target = shown ? (now > 0 ? now : lastSpectrumHeight) : 0;
+        var id = new SettingId(AppDisplaySchema.Owner, "spectrumHeight");
+        DisplayBackend.Set(id, target.ToString("R", CultureInfo.InvariantCulture), r =>
+        {
+            if (!r.Ok)
+            {
+                Main.Status.PostMessage("ZeeSDR couldn't change the spectrum: " + r.Message, StatusPriority.Warning, MessageTime);
+            }
+        });
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Forwards to the real picker once the window has one (Task 14); until then every pick is cancelled.</summary>
+    private sealed class DeferredFilePicker : IFilePicker
+    {
+        public IFilePicker? Target { get; set; }
+
+        public Task<string?> PickFileAsync(IReadOnlyList<string> extensions) =>
+            Target?.PickFileAsync(extensions) ?? Task.FromResult<string?>(null);
+
+        public Task<string?> PickFolderAsync() => Target?.PickFolderAsync() ?? Task.FromResult<string?>(null);
+    }
+}
+

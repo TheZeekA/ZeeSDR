@@ -1,12 +1,166 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  The main window (§5.3): row 0 the custom title bar with the toolbar, row 1 the side panel and the waterfall area,
+  row 2 the status bar. The waterfall area stays Night in both themes (1b P21).
+-->
 <Window x:Class="ZeeSDR.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:ZeeSDR.App"
+        xmlns:views="using:ZeeSDR.App.Views"
         Title="ZeeSDR">
     <Window.SystemBackdrop>
         <MicaBackdrop />
     </Window.SystemBackdrop>
-    <!-- Night (#0B1020). -->
-    <Grid x:Name="RootGrid" Background="#FF0B1020" />
+    <Grid x:Name="RootGrid"
+          AutomationProperties.AutomationId="ZeeSDR.Main"
+          AutomationProperties.Name="ZeeSDR">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="28" />
+        </Grid.RowDefinitions>
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Modifiers="Control" Key="K" Invoked="OnPaletteAccelerator" />
+            <KeyboardAccelerator Modifiers="Control" Key="L" Invoked="OnFocusFrequencyAccelerator" />
+            <KeyboardAccelerator Key="F5" Invoked="OnStartStopAccelerator" />
+            <KeyboardAccelerator Modifiers="Control" Key="B" Invoked="OnSidePanelAccelerator" />
+            <KeyboardAccelerator Modifiers="Control,Shift" Key="S" Invoked="OnSnapshotAccelerator" />
+        </Grid.KeyboardAccelerators>
+
+        <!-- Row 0: the title bar. Only DragRegion drags the window; the controls stay clickable. -->
+        <Grid x:Name="TitleBar" Grid.Row="0" ColumnSpacing="8" Padding="4,0,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" MinWidth="32" />
+                <ColumnDefinition x:Name="CaptionColumn" Width="138" />
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="SidePanelToggle" Grid.Column="0" Width="40" Height="36" Padding="0"
+                    Background="Transparent" BorderThickness="0" Click="OnSidePanelToggle"
+                    ToolTipService.ToolTip="Show or hide the settings (Ctrl+B)"
+                    AutomationProperties.AutomationId="SidePanelToggle"
+                    AutomationProperties.Name="Settings panel">
+                <FontIcon Glyph="&#xE700;" FontSize="16" />
+            </Button>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,8,0">
+                <Image Width="20" Height="20" AutomationProperties.AccessibilityView="Raw">
+                    <Image.Source>
+                        <SvgImageSource UriSource="ms-appx:///Assets/zeesdr-glyph-small.svg" RasterizePixelWidth="40" RasterizePixelHeight="40" />
+                    </Image.Source>
+                </Image>
+                <TextBlock Text="ZeeSDR" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" />
+            </StackPanel>
+
+            <Button x:Name="StartButton" Grid.Column="2" MinWidth="104" Height="36"
+                    Command="{x:Bind Main.StartStopCommand}"
+                    Style="{StaticResource AccentButtonStyle}"
+                    ToolTipService.ToolTip="Start or stop the radio (F5)"
+                    AutomationProperties.AutomationId="StartButton">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon x:Name="StartGlyph" Glyph="&#xE768;" FontSize="14" />
+                    <ProgressRing x:Name="StartRing" Width="14" Height="14" IsActive="False" Visibility="Collapsed" />
+                    <TextBlock x:Name="StartText" Text="Start" />
+                </StackPanel>
+            </Button>
+
+            <ComboBox x:Name="SourcePicker" Grid.Column="3" MinWidth="120" VerticalAlignment="Center"
+                      PlaceholderText="Source"
+                      ItemsSource="{x:Bind Main.Sources}"
+                      SelectionChanged="OnSourceSelectionChanged"
+                      ToolTipService.ToolTip="Where the radio signal comes from"
+                      AutomationProperties.AutomationId="SourcePicker"
+                      AutomationProperties.Name="Source" />
+
+            <!-- Task 14 replaces this with the FrequencyBox control. -->
+            <TextBox x:Name="FrequencyBox" Grid.Column="4" Width="240" VerticalAlignment="Center"
+                     FontFamily="{StaticResource ZsMonoFont}" FontSize="20" TextAlignment="Right"
+                     Text="{x:Bind Main.TunedText, Mode=OneWay}"
+                     KeyDown="OnFrequencyKeyDown" LostFocus="OnFrequencyLostFocus"
+                     ToolTipService.ToolTip="Type a frequency like 100.3 or 7074k, then press Enter (Ctrl+L)"
+                     AutomationProperties.AutomationId="FrequencyBox"
+                     AutomationProperties.Name="Frequency" />
+
+            <ComboBox x:Name="ModePicker" Grid.Column="5" MinWidth="96" VerticalAlignment="Center"
+                      PlaceholderText="Mode"
+                      ItemsSource="{x:Bind Main.Mode.Options, Mode=OneWay}"
+                      SelectedItem="{x:Bind Main.Mode.SelectedOption, Mode=TwoWay}"
+                      DisplayMemberPath="Label"
+                      ToolTipService.ToolTip="How the signal is turned into sound"
+                      AutomationProperties.AutomationId="ModePicker"
+                      AutomationProperties.Name="Mode" />
+
+            <!-- 1d's preset picker ("What are you listening to?") goes here. -->
+            <ContentPresenter x:Name="PresetSlot" Grid.Column="6" VerticalAlignment="Center"
+                              AutomationProperties.AutomationId="PresetSlot" />
+
+            <RadioButtons x:Name="TierToggle" Grid.Column="7" MaxColumns="2" VerticalAlignment="Center"
+                          SelectionChanged="OnTierSelectionChanged"
+                          ToolTipService.ToolTip="Simple shows the essential settings; Advanced shows them all"
+                          AutomationProperties.AutomationId="TierToggle"
+                          AutomationProperties.Name="Settings shown">
+                <x:String>Simple</x:String>
+                <x:String>Advanced</x:String>
+            </RadioButtons>
+
+            <Button x:Name="PaletteButton" Grid.Column="8" Width="40" Height="36" Padding="0"
+                    Background="Transparent" BorderThickness="0" Click="OnPaletteButton"
+                    ToolTipService.ToolTip="Search (Ctrl+K)"
+                    AutomationProperties.AutomationId="PaletteButton"
+                    AutomationProperties.Name="Search">
+                <FontIcon Glyph="&#xE721;" FontSize="16" />
+            </Button>
+
+            <Border x:Name="DragRegion" Grid.Column="9" Background="Transparent" />
+        </Grid>
+
+        <!-- Row 1: the side panel, its resize thumb, and the waterfall area. -->
+        <Grid x:Name="Body" Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidePanelColumn" Width="320" />
+                <ColumnDefinition x:Name="ThumbColumn" Width="6" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Task 14 fills the side panel. -->
+            <Border x:Name="SidePanel" Grid.Column="0" Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    AutomationProperties.AutomationId="SidePanel"
+                    AutomationProperties.Name="Settings" />
+
+            <local:ResizeThumb x:Name="SidePanelThumb" Grid.Column="1" Background="Transparent"
+                               AutomationProperties.Name="Resize the settings panel" />
+
+            <Border x:Name="WaterfallArea" Grid.Column="2" Background="{StaticResource ZsNightBrush}">
+                <Grid>
+                    <!-- Task 13 puts the WaterfallView here. -->
+                    <Grid x:Name="WaterfallView" Background="Transparent"
+                          AutomationProperties.AutomationId="WaterfallView"
+                          AutomationProperties.Name="Waterfall" />
+                    <ItemsControl x:Name="NotificationArea" VerticalAlignment="Top" HorizontalAlignment="Center"
+                                  MaxWidth="640" Margin="12"
+                                  AutomationProperties.AutomationId="NotificationArea"
+                                  AutomationProperties.Name="Notifications">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="8" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Row 2: the status bar. -->
+        <views:StatusBar x:Name="StatusBarView" Grid.Row="2" />
+    </Grid>
 </Window>

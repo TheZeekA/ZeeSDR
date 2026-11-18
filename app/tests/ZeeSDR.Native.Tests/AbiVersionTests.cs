@@ -11,4 +11,11 @@ public class AbiVersionTests
 
     [TestMethod, Timeout(30000)]
     public void RendererIs1() => Assert.AreEqual(1u, ZsrApi.zsr_abi_version());
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void PublicAccessorsReportTheLoadedVersions()
+    {
+        Assert.AreEqual(2u, NativeVersions.EngineAbi());
+        Assert.AreEqual(1u, NativeVersions.RendererAbi());
+    }
 }

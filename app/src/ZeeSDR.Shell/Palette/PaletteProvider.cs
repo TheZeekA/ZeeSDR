@@ -21,7 +21,8 @@ public sealed record BandPlan(string Name, IReadOnlyList<Band> Bands);
 /// <summary>
 /// The band plans: the shipped ones (<c>bandplans\*.json</c> next to the app) and the imported ones. The files are untrusted:
 /// each is at most 4 MiB, parsed with a depth limit of 64, capped at 2048 bands, and a bad file or entry is skipped with a
-/// log line. Nothing here throws. UI thread only.
+/// log line. Nothing here throws. UI thread only, except the file reading of <see cref="ReloadAsync"/>, which runs on the
+/// thread pool and hands the result back through the UI dispatcher.
 /// </summary>
 public sealed class BandPlanCatalog
 {
@@ -42,14 +43,30 @@ public sealed class BandPlanCatalog
     private readonly string shippedDir;
     private readonly string importedDir;
     private readonly Action<string> log;
+    private readonly IUiDispatcher? ui;
     private Snapshot current = new([], new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase));
+    private int loadsStarted;
+    private int applied; // UI thread only
 
+    /// <summary>Reads both folders now, on the calling thread.</summary>
     public BandPlanCatalog(string shippedDir, string importedDir, Action<string> log)
     {
         this.shippedDir = shippedDir ?? throw new ArgumentNullException(nameof(shippedDir));
         this.importedDir = importedDir ?? throw new ArgumentNullException(nameof(importedDir));
         this.log = log ?? throw new ArgumentNullException(nameof(log));
         Reload(raise: false);
+    }
+
+    /// <summary>
+    /// Starts empty and reads nothing: call <see cref="ReloadAsync"/>, which reads the folders off the UI thread.
+    /// <paramref name="log"/> may then be called on a thread-pool thread, so it must be thread-safe.
+    /// </summary>
+    public BandPlanCatalog(string shippedDir, string importedDir, Action<string> log, IUiDispatcher ui)
+    {
+        this.shippedDir = shippedDir ?? throw new ArgumentNullException(nameof(shippedDir));
+        this.importedDir = importedDir ?? throw new ArgumentNullException(nameof(importedDir));
+        this.log = log ?? throw new ArgumentNullException(nameof(log));
+        this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
     }
 
     /// <summary>The plan list changed (after <see cref="Reload"/>). The app pushes the names to the display settings and the active plan to the renderer.</summary>
@@ -68,6 +85,73 @@ public sealed class BandPlanCatalog
 
     /// <summary>Reads both folders again (after an import) and raises <see cref="Changed"/>.</summary>
     public void Reload() => Reload(raise: true);
+
+    /// <summary>
+    /// Reads both folders again. With a dispatcher (the app) the files are read on the thread pool (up to 32 MiB and 4096
+    /// file stats), then the new plans replace the old ones and <see cref="Changed"/> is raised on the UI thread, where the
+    /// task completes. Without one it is <see cref="Reload()"/>. When reloads overlap, the one started last wins. If the
+    /// dispatcher has shut down the task completes and nothing changes. Never faults.
+    /// </summary>
+    public Task ReloadAsync()
+    {
+        if (ui is null)
+        {
+            Reload();
+            return Task.CompletedTask;
+        }
+
+        int seq = Interlocked.Increment(ref loadsStarted);
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = Task.Run(() =>
+        {
+            Snapshot loaded;
+            try
+            {
+                loaded = Load();
+            }
+#pragma warning disable CA1031 // Load catches per file; anything else leaves the plans as they are.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                log($"bandplans: reading the band-plan folders failed: {e.GetType().Name}: {Clip(e.Message, 200)}");
+                done.TrySetResult();
+                return;
+            }
+
+            bool posted;
+            try
+            {
+                posted = ui.Post(() =>
+                {
+                    try
+                    {
+                        if (seq > applied)
+                        {
+                            applied = seq;
+                            current = loaded;
+                            Changed?.Invoke();
+                        }
+                    }
+                    finally
+                    {
+                        done.TrySetResult();
+                    }
+                });
+            }
+#pragma warning disable CA1031 // A dispatcher that has gone away: nothing to update.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                posted = false;
+            }
+
+            if (!posted)
+            {
+                done.TrySetResult();
+            }
+        });
+        return done.Task;
+    }
 
     /// <summary>
     /// The folder's <c>*.json</c> files in load order. Shipped plans load by name (a later file replaces an earlier plan of
@@ -172,6 +256,17 @@ public sealed class BandPlanCatalog
 
     private void Reload(bool raise)
     {
+        applied = Interlocked.Increment(ref loadsStarted); // a slower ReloadAsync started earlier must not overwrite this
+        current = Load();
+        if (raise)
+        {
+            Changed?.Invoke();
+        }
+    }
+
+    /// <summary>Reads both folders into a new snapshot. Touches no state, so it may run on any thread.</summary>
+    private Snapshot Load()
+    {
         var plans = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
         bool exhausted = false;
@@ -210,11 +305,7 @@ public sealed class BandPlanCatalog
         }
 
         string[] names = [.. plans.Keys.Order(StringComparer.OrdinalIgnoreCase)];
-        current = new Snapshot(names, plans);
-        if (raise)
-        {
-            Changed?.Invoke();
-        }
+        return new Snapshot(names, plans);
     }
 
 #pragma warning disable CA1031 // A band-plan file is untrusted: whatever is wrong with it, skip the file.

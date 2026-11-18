@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using FlaUI.Core.AutomationElements;
+using FlaUI.UIA3;
+using ZeeSDR.Tests.Shared;
+
+namespace ZeeSDR.App.Tests;
+
+/// <summary>
+/// One running <c>ZeeSDR.exe</c> driven through UI Automation (FlaUI UIA3). It starts with a throwaway config root, the
+/// WARP adapter, <c>--mute</c> and a generated I/Q recording. <see cref="Dispose"/> closes the window, waits up to 30 s
+/// and kills the process if it is still running, so a test never leaves ZeeSDR behind.
+/// </summary>
+internal sealed class UiSession : IDisposable
+{
+    public const string WavName = "zeesdr-ui_100000000Hz.wav";
+
+    private static readonly TimeSpan WindowTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(30);
+    private static readonly Lazy<string> Wav = new(MakeWav, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    private readonly CancellationToken ct;
+    private UIA3Automation? automation;
+    private bool disposed;
+
+    private UiSession(Process process, string configRoot, CancellationToken ct)
+    {
+        Process = process;
+        ConfigRoot = configRoot;
+        this.ct = ct;
+    }
+
+    public Process Process { get; }
+
+    public string ConfigRoot { get; }
+
+    /// <summary>The top-level window of the app.</summary>
+    public Window Window { get; private set; } = null!;
+
+    /// <summary>The test recording every session plays (written once per test run).</summary>
+    public static string WavPath => Wav.Value;
+
+    /// <summary>
+    /// Fails the test as Inconclusive ("no interactive desktop") when there is no input desktop to drive (P18): the only
+    /// allowed skip. The self-test still gates.
+    /// </summary>
+    public static void RequireDesktop()
+    {
+        nint desk = OpenInputDesktop(0, false, DesktopReadObjects);
+        if (desk == 0)
+        {
+            Assert.Inconclusive("no interactive desktop");
+        }
+
+        CloseDesktop(desk);
+    }
+
+    /// <summary>
+    /// Launches ZeeSDR with <c>--config-root &lt;temp&gt; --adapter warp --mute --iq-file &lt;temp wav&gt;</c> plus
+    /// <paramref name="extraArgs"/> and waits up to 60 s for the element <c>ZeeSDR.Main</c>.
+    /// <paramref name="configRoot"/> reuses a config root (a restart).
+    /// </summary>
+    public static UiSession Start(string extraArgs, CancellationToken ct, string? configRoot = null)
+    {
+        string root = configRoot ?? TestPaths.NewTempDir("ui");
+        var psi = new ProcessStartInfo(TestPaths.AppExe)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(TestPaths.AppExe)!,
+            Arguments = $"--config-root \"{root}\" --adapter warp --mute --iq-file \"{WavPath}\" {extraArgs}",
+        };
+
+        Process p = Process.Start(psi) ?? throw new AssertFailedException("Process.Start returned null");
+        var session = new UiSession(p, root, ct);
+        try
+        {
+            session.Attach();
+            return session;
+        }
+        catch
+        {
+            session.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Waits (bounded) for the element with <paramref name="automationId"/> anywhere in the window.</summary>
+    public AutomationElement Find(string automationId, TimeSpan timeout)
+    {
+        AutomationElement? found = null;
+        Bounded.Wait(() =>
+        {
+            ThrowIfExited();
+            found = Window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
+            return found is not null;
+        }, timeout, $"the element '{automationId}'", ct);
+        return found!;
+    }
+
+    /// <summary>Waits (bounded) until <paramref name="cond"/> holds, failing early if the app exits.</summary>
+    public void WaitUntil(Func<bool> cond, TimeSpan timeout, string what) =>
+        Bounded.Wait(() =>
+        {
+            ThrowIfExited();
+            return cond();
+        }, timeout, what, ct);
+
+    /// <summary>Closes the window and waits for a clean exit; returns the exit code (or -1 when it had to be killed).</summary>
+    public int Close()
+    {
+        if (!Process.HasExited)
+        {
+            try
+            {
+                Process.CloseMainWindow();
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            try
+            {
+                Bounded.Wait(() => Process.HasExited, CloseTimeout, "ZeeSDR to exit after closing its window", ct);
+            }
+            catch (AssertFailedException)
+            {
+                Kill(Process);
+                throw;
+            }
+        }
+
+        return Process.ExitCode;
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        try
+        {
+            if (!Process.HasExited)
+            {
+                try
+                {
+                    Process.CloseMainWindow();
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                var sw = Stopwatch.StartNew();
+                while (!Process.HasExited && sw.Elapsed < CloseTimeout)
+                {
+                    Thread.Sleep(50);
+                }
+            }
+        }
+        finally
+        {
+            Kill(Process);
+            automation?.Dispose();
+            Process.Dispose();
+        }
+    }
+
+    /// <summary>Kills <paramref name="p"/> (and its children) if it still runs. Never throws.</summary>
+    public static void Kill(Process p)
+    {
+        ArgumentNullException.ThrowIfNull(p);
+        try
+        {
+            if (!p.HasExited)
+            {
+                p.Kill(entireProcessTree: true);
+                p.WaitForExit(10000);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // Already exited.
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Could not be killed (for example, access denied while it is exiting).
+        }
+        catch (NotSupportedException)
+        {
+        }
+    }
+
+    private static string MakeWav()
+    {
+        string dir = TestPaths.NewTempDir("ui-wav");
+        string wav = Path.Combine(dir, WavName);
+        IqWavWriter.Write(wav, 1_024_000, 2.0, 200_000, 0.4f, 0.013f, 0x2E5DA7);
+        return wav;
+    }
+
+    private void Attach()
+    {
+        automation = new UIA3Automation();
+        Bounded.Wait(() =>
+        {
+            ThrowIfExited();
+            Process.Refresh();
+            return Process.MainWindowHandle != 0;
+        }, WindowTimeout, "the ZeeSDR window", ct);
+        Window = automation.FromHandle(Process.MainWindowHandle).AsWindow();
+        Find(AutomationIds.MainWindow, WindowTimeout);
+    }
+
+    private void ThrowIfExited()
+    {
+        if (Process.HasExited)
+        {
+            throw new AssertFailedException($"ZeeSDR exited early with code {Process.ExitCode}");
+        }
+    }
+
+    private const uint DesktopReadObjects = 0x0001;
+
+    // DllImport, not LibraryImport: the generated marshalling would need AllowUnsafeBlocks, which only Native has.
+    [DllImport("user32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern nint OpenInputDesktop(uint flags, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint desiredAccess);
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseDesktop(nint desktop);
+}

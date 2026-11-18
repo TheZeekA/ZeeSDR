@@ -1,13 +1,557 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.UI;
+using Microsoft.UI.Input;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
+using ZeeSDR.App.Composition;
+using ZeeSDR.App.SelfTest;
+using ZeeSDR.App.Services;
+using ZeeSDR.App.Views;
+using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Storage;
+using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App;
 
-/// <summary>The main window: empty for now, Night background over a Mica backdrop.</summary>
+/// <summary>
+/// The main window: the title-bar toolbar, the side panel and waterfall area, the status bar, the keyboard shortcuts,
+/// window placement, the startup error page and the orderly close (the first close is cancelled, the composition shuts
+/// down, then the window really closes).
+/// </summary>
 public sealed partial class MainWindow : Window
 {
-    public MainWindow()
+    private static readonly TimeSpan FrequencyMessageTime = TimeSpan.FromSeconds(4);
+
+    private readonly CommandLine cl;
+    private readonly WindowPlacement placement;
+    private readonly nint hwnd;
+    private bool closeAllowed;
+    private bool closing;
+    private bool updatingTier;
+    private bool updatingSource;
+    private bool resizing;
+    private bool radioReady;
+    private double resizeStartX;
+    private double resizeStartWidth;
+
+    public MainWindow(CommandLine cl)
     {
+        this.cl = cl ?? throw new ArgumentNullException(nameof(cl));
+        Composition = ShellComposition.Create(cl, this, DispatcherQueue);
         InitializeComponent();
+
+        // The title stays "ZeeSDR" for the taskbar, Alt+Tab and UI Automation while the title bar is custom.
+        Title = "ZeeSDR";
+        AppWindow.Title = "ZeeSDR";
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(DragRegion);
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+
+        hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        placement = new WindowPlacement(AppWindow, hwnd);
+        placement.Restore(Composition.Store.Current.Window);
+        Composition.CapturePlacement = placement.Capture;
+
+        StatusBarView.ViewModel = Main.Status;
+        Main.PropertyChanged += OnMainChanged;
+        Main.Sources.CollectionChanged += OnSourcesChanged;
+        Main.Notifications.Visible.CollectionChanged += OnNotificationsChanged;
+        Composition.Catalog.Changed += OnCatalogChanged;
+        RootGrid.ActualThemeChanged += (_, _) => OnActualTheme();
+        RootGrid.Loaded += (_, _) => UpdateCaptionInset();
+        AppWindow.Changed += (_, a) =>
+        {
+            if (a.DidSizeChange)
+            {
+                UpdateCaptionInset();
+            }
+        };
+        AppWindow.Closing += OnClosing;
+
+        SidePanelThumb.PointerPressed += OnThumbPressed;
+        SidePanelThumb.PointerMoved += OnThumbMoved;
+        SidePanelThumb.PointerReleased += OnThumbReleased;
+        SidePanelThumb.PointerCaptureLost += OnThumbCaptureLost;
+
+        ApplyTheme();
+        ApplySidePanel();
+        UpdateStartButton();
+        SyncTier();
+        SyncSources();
+        SetRadioControlsEnabled(false); // until the engine has started
+    }
+
+    public ShellComposition Composition { get; }
+
+    public MainViewModel Main => Composition.Main;
+
+    /// <summary>
+    /// Starts the composition, shows the startup error page if it fails, then runs the self-test when asked. Called once
+    /// after the window is activated.
+    /// </summary>
+    public async void Begin()
+    {
+        try
+        {
+            StartupResult r = await Composition.StartAsync().ConfigureAwait(true);
+            if (!r.Ok)
+            {
+                ShowStartupError(r);
+            }
+            else
+            {
+                SetRadioControlsEnabled(true);
+                SyncTier();
+                SyncSources();
+                UpdateStartButton();
+            }
+
+            if (cl.SelfTestSeconds > 0)
+            {
+                int code = await new SelfTestRunner(Composition, cl).RunAsync().ConfigureAwait(true);
+                Program.ExitCode = code;
+                await CloseAsync().ConfigureAwait(true);
+            }
+        }
+#pragma warning disable CA1031 // The window must never crash on startup; the log has the reason.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Composition.Log.Error("window startup failed: " + e);
+            if (cl.SelfTestSeconds > 0)
+            {
+                Program.ExitCode = 1;
+                await CloseAsync().ConfigureAwait(true);
+            }
+        }
+    }
+
+    /// <summary>Brings the window to the front (a second launch was redirected here).</summary>
+    public void BringToFront()
+    {
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p)
+        {
+            p.Restore();
+        }
+
+        Activate();
+        SetForegroundWindow(hwnd);
+    }
+
+    /// <summary>Shuts the composition down (at most once), then closes the window for real, which ends the app.</summary>
+    public async Task CloseAsync()
+    {
+        if (closing)
+        {
+            return;
+        }
+
+        closing = true;
+        try
+        {
+            await Composition.ShutdownAsync().ConfigureAwait(true);
+        }
+#pragma warning disable CA1031 // Close regardless.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Composition.Log.Error("shutdown failed: " + e);
+        }
+
+        closeAllowed = true;
+        Close();
+    }
+
+    private static string StartLabel(RunState s) => s switch
+    {
+        RunState.Starting => "Starting…",
+        RunState.Running => "Stop",
+        RunState.Stopping => "Stopping…",
+        _ => "Start",
+    };
+
+    /// <summary>The toolbar's radio controls work only once the engine has started (a Start before that would fail).</summary>
+    private void SetRadioControlsEnabled(bool on)
+    {
+        radioReady = on;
+        StartButton.IsEnabled = on;
+        FrequencyBox.IsEnabled = on;
+        ModePicker.IsEnabled = on;
+        TierToggle.IsEnabled = on;
+        SyncSources();
+    }
+
+    private void ShowStartupError(StartupResult r)
+    {
+        ExtendsContentIntoTitleBar = false; // the normal title bar, with its close button, over the page
+        var page = new StartupErrorPage(r, Composition.Paths.LogsDir, () => _ = CloseAsync())
+        {
+            RequestedTheme = RootGrid.RequestedTheme,
+        };
+        Content = page;
+    }
+
+    private void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
+    {
+        if (closeAllowed)
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        _ = CloseAsync();
+    }
+
+    private void OnMainChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(MainViewModel.RunState):
+                UpdateStartButton();
+                break;
+            case nameof(MainViewModel.Tier):
+                SyncTier();
+                break;
+            case nameof(MainViewModel.SelectedSource):
+            case nameof(MainViewModel.IsSourceSwitching):
+                SyncSources();
+                break;
+        }
+    }
+
+    private void UpdateStartButton()
+    {
+        RunState s = Main.RunState;
+        bool busy = s is RunState.Starting or RunState.Stopping;
+        StartGlyph.Glyph = s == RunState.Running ? "" : "";
+        StartGlyph.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        StartRing.IsActive = busy;
+        StartRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        string label = StartLabel(s);
+        StartText.Text = label;
+        AutomationProperties.SetName(StartButton, label);
+    }
+
+    private void SyncTier()
+    {
+        updatingTier = true;
+        try
+        {
+            TierToggle.SelectedIndex = Main.Tier == Tier.Advanced ? 1 : 0;
+        }
+        finally
+        {
+            updatingTier = false;
+        }
+    }
+
+    private void OnTierSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (updatingTier || TierToggle.SelectedIndex < 0)
+        {
+            return;
+        }
+
+        Tier wanted = TierToggle.SelectedIndex == 1 ? Tier.Advanced : Tier.Simple;
+        if (wanted != Main.Tier)
+        {
+            _ = Main.SetTierAsync(wanted); // MainViewModel is the tier's only writer
+        }
+    }
+
+    private void OnSourcesChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncSources();
+
+    private void SyncSources()
+    {
+        updatingSource = true;
+        try
+        {
+            SourcePicker.SelectedItem = Main.SelectedSource is { } s && Main.Sources.Contains(s) ? s : null;
+            SourcePicker.IsEnabled = radioReady && !Main.IsSourceSwitching;
+        }
+        finally
+        {
+            updatingSource = false;
+        }
+    }
+
+    private void OnSourceSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (updatingSource || SourcePicker.SelectedItem is not string name || name == Main.SelectedSource)
+        {
+            return;
+        }
+
+        _ = SelectSourceAsync(name);
+    }
+
+    private async Task SelectSourceAsync(string name)
+    {
+        try
+        {
+            await Main.SelectSourceAsync(name).ConfigureAwait(true);
+        }
+#pragma warning disable CA1031 // A failed switch is reported by the view-model; this only guards the UI.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Composition.Log.Warn("source switch failed: " + ex.Message);
+        }
+
+        SyncSources();
+    }
+
+    private void OnFrequencyKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            _ = SubmitFrequencyAsync(FrequencyBox.Text);
+        }
+        else if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            FrequencyBox.Text = Main.TunedText;
+        }
+    }
+
+    private void OnFrequencyLostFocus(object sender, RoutedEventArgs e) => FrequencyBox.Text = Main.TunedText;
+
+    private async Task SubmitFrequencyAsync(string text)
+    {
+        try
+        {
+            string? problem = await Main.SubmitFrequencyAsync(text).ConfigureAwait(true);
+            if (problem is not null)
+            {
+                Main.Status.PostMessage(problem, StatusPriority.Warning, FrequencyMessageTime);
+            }
+        }
+#pragma warning disable CA1031 // A failed tune is reported in the status bar.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Composition.Log.Warn("tune failed: " + ex.Message);
+        }
+
+        FrequencyBox.Text = Main.TunedText;
+    }
+
+    private void OnNotificationsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        var bars = new List<InfoBar>();
+        foreach (ShellNotification n in Main.Notifications.Visible)
+        {
+            var bar = new InfoBar
+            {
+                Title = n.Title,
+                Message = n.Message,
+                IsOpen = true,
+                Severity = n.Severity switch
+                {
+                    NotificationSeverity.Success => InfoBarSeverity.Success,
+                    NotificationSeverity.Warning => InfoBarSeverity.Warning,
+                    NotificationSeverity.Error => InfoBarSeverity.Error,
+                    _ => InfoBarSeverity.Informational,
+                },
+            };
+            AutomationProperties.SetName(bar, n.Title);
+            if (n.Actions.Count > 0)
+            {
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
+                foreach (NotificationAction a in n.Actions)
+                {
+                    var button = new Button { Content = a.Label };
+                    NotificationAction action = a;
+                    button.Click += async (_, _) =>
+                    {
+                        try
+                        {
+                            await action.Execute().ConfigureAwait(true);
+                        }
+#pragma warning disable CA1031 // A notification action must not take the window down.
+                        catch (Exception ex)
+#pragma warning restore CA1031
+                        {
+                            Composition.Log.Warn($"notification action '{action.Label}' failed: {ex.Message}");
+                        }
+                    };
+                    actions.Children.Add(button);
+                }
+
+                bar.Content = actions;
+            }
+
+            string id = n.Id;
+            bar.Closed += (_, _) => Main.Notifications.Dismiss(id);
+            bars.Add(bar);
+        }
+
+        NotificationArea.ItemsSource = bars;
+    }
+
+    private void OnCatalogChanged(SettingsCatalogChange change)
+    {
+        if (change.Owner == AppDisplaySchema.Owner && (change.Kind == SettingsChangeKind.OwnerReplaced || change.Keys.Contains("theme")))
+        {
+            ApplyTheme();
+        }
+    }
+
+    /// <summary>Follows <c>app.display/theme</c> (System, Dark, Light) on the window's content (P22).</summary>
+    private void ApplyTheme()
+    {
+        ElementTheme theme = Composition.Store.Current.Display.Theme switch
+        {
+            "dark" => ElementTheme.Dark,
+            "light" => ElementTheme.Light,
+            _ => ElementTheme.Default,
+        };
+        if (Content is FrameworkElement root && root.RequestedTheme != theme)
+        {
+            root.RequestedTheme = theme;
+        }
+
+        OnActualTheme();
+    }
+
+    /// <summary>The renderer's theme and the caption buttons follow the theme actually shown.</summary>
+    private void OnActualTheme()
+    {
+        bool light = (Content as FrameworkElement)?.ActualTheme == ElementTheme.Light;
+        Main.IsLightTheme = light;
+        AppWindowTitleBar bar = AppWindow.TitleBar;
+        bar.ButtonBackgroundColor = Colors.Transparent;
+        bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        bar.ButtonForegroundColor = light ? Colors.Black : Colors.White;
+        bar.ButtonInactiveForegroundColor = light ? Colors.DimGray : Colors.Gray;
+    }
+
+    private void UpdateCaptionInset()
+    {
+        double scale = RootGrid.XamlRoot?.RasterizationScale ?? placement.Scale;
+        double inset = AppWindow.TitleBar.RightInset / (scale > 0 ? scale : 1);
+        CaptionColumn.Width = new GridLength(Math.Max(0, inset));
+    }
+
+    private void ApplySidePanel()
+    {
+        AppSettings s = Composition.Store.Current;
+        bool open = s.SidePanelOpen;
+        SidePanelColumn.Width = new GridLength(open ? s.SidePanelWidth : 0);
+        ThumbColumn.Width = new GridLength(open ? 6 : 0);
+        SidePanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        SidePanelThumb.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ToggleSidePanel()
+    {
+        Composition.Store.Update(a => a.SidePanelOpen = !a.SidePanelOpen);
+        ApplySidePanel();
+    }
+
+    private void OnSidePanelToggle(object sender, RoutedEventArgs e) => ToggleSidePanel();
+
+    private void OnThumbPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (SidePanelThumb.CapturePointer(e.Pointer))
+        {
+            resizing = true;
+            resizeStartX = e.GetCurrentPoint(Body).Position.X;
+            resizeStartWidth = SidePanelColumn.ActualWidth;
+            e.Handled = true;
+        }
+    }
+
+    private void OnThumbMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!resizing)
+        {
+            return;
+        }
+
+        double x = e.GetCurrentPoint(Body).Position.X;
+        double width = Math.Clamp(resizeStartWidth + (x - resizeStartX), AppSettings.MinSidePanelWidth, AppSettings.MaxSidePanelWidth);
+        SidePanelColumn.Width = new GridLength(width);
+        e.Handled = true;
+    }
+
+    private void OnThumbReleased(object sender, PointerRoutedEventArgs e)
+    {
+        SidePanelThumb.ReleasePointerCapture(e.Pointer);
+        EndResize();
+        e.Handled = true;
+    }
+
+    private void OnThumbCaptureLost(object sender, PointerRoutedEventArgs e) => EndResize();
+
+    /// <summary>The width is saved when the drag ends.</summary>
+    private void EndResize()
+    {
+        if (!resizing)
+        {
+            return;
+        }
+
+        resizing = false;
+        double width = SidePanelColumn.Width.Value;
+        Composition.Store.Update(a => a.SidePanelWidth = width);
+    }
+
+    private void OnPaletteButton(object sender, RoutedEventArgs e) => Composition.Palette.Open();
+
+    private void OnPaletteAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        Composition.Palette.Open();
+    }
+
+    private void OnFocusFrequencyAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        FrequencyBox.Focus(FocusState.Keyboard);
+        FrequencyBox.SelectAll();
+    }
+
+    private void OnStartStopAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (radioReady && Main.StartStopCommand.CanExecute(null))
+        {
+            Main.StartStopCommand.Execute(null);
+        }
+    }
+
+    private void OnSidePanelAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        ToggleSidePanel();
+    }
+
+    private void OnSnapshotAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        _ = Composition.SnapshotAsync();
+    }
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(nint hwnd);
+}
+
+/// <summary>The side panel's 6 DIP resize grip: shows the left-right resize cursor.</summary>
+public sealed partial class ResizeThumb : Grid
+{
+    public ResizeThumb()
+    {
+        ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
     }
 }
