@@ -827,7 +827,7 @@ public sealed class PaletteProvider
 
     private void AddBookmarks(FuzzyQuery q, List<(PaletteItem, int, double)> hits)
     {
-        foreach (Bookmark b in main.Bookmarks.Items)
+        foreach (Bookmark b in main.Bookmarks.All) // every list, as the side panel shows them
         {
             string title = "Tune to " + b.Name;
             string search = title + " " + b.List + " " + (b.Mode ?? "");

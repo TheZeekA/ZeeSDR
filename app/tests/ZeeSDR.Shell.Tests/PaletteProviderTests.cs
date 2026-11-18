@@ -6,6 +6,7 @@ using System.Text.Json;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.Waterfall;
 using ZeeSDR.Tests.Shared;
@@ -212,6 +213,16 @@ public class PaletteProviderTests
         Assert.AreEqual("Tune to Local jazz", b.Title);
         Assert.AreEqual("99.5 MHz", b.Subtitle);
         Assert.AreEqual(5, b.KindRank);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void BookmarksOfHiddenListsAppear()
+    {
+        using var rig = new PaletteRig(TestContext);
+        rig.Main.Bookmarks.MergeImported([new BookmarkList("Airband", false, [new Bookmark("Tower", 118_300_000, 8_330, "AM", "Airband")])]);
+        PaletteItem? b = rig.Provider.Search("tower").FirstOrDefault(i => i.Kind == PaletteItemKind.Bookmark);
+        Assert.IsNotNull(b, "a list hidden on the waterfall is still searchable, as in the side panel");
+        Assert.AreEqual("Tune to Tower", b.Title);
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

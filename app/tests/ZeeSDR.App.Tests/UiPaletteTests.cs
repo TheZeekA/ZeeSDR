@@ -50,9 +50,17 @@ public sealed class UiPaletteTests
         using UiSession s = UiSession.Start("", TestContext.CancellationToken);
         UiSettingsTests.WaitReady(s);
 
-        Open(s);
+        // The focus goes back where it was: start in the frequency box.
+        AutomationElement freq = s.Find(AutomationIds.FrequencyBox, FindTimeout);
+        s.WaitUntil(() => freq.IsEnabled, FindTimeout, "the frequency box to be enabled");
+        s.Window.Focus();
+        freq.Focus();
+        s.WaitUntil(() => freq.Properties.HasKeyboardFocus.ValueOrDefault, ReactTimeout, "the frequency box to have the focus");
+
+        Open(s, focusWindow: false);
         Keyboard.Type(VirtualKeyShort.ESCAPE);
         WaitClosed(s);
+        s.WaitUntil(() => freq.Properties.HasKeyboardFocus.ValueOrDefault, ReactTimeout, "the focus to return to the frequency box");
 
         // The toolbar button opens it too.
         AutomationElement button = s.Find(AutomationIds.PaletteButton, FindTimeout);
@@ -60,6 +68,48 @@ public sealed class UiPaletteTests
         s.Find(AutomationIds.PaletteBox, ReactTimeout);
         Keyboard.Type(VirtualKeyShort.ESCAPE);
         WaitClosed(s);
+    }
+
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void ClickOutsideCloses()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiSettingsTests.WaitReady(s);
+
+        Open(s);
+        // Low on the waterfall, well away from the card at the top centre.
+        System.Drawing.Rectangle r = s.Find(AutomationIds.WaterfallView, FindTimeout).BoundingRectangle;
+        Mouse.Click(new System.Drawing.Point(r.Left + (r.Width * 3 / 4), r.Bottom - 40));
+        WaitClosed(s);
+    }
+
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void ArrowKeysAnnounceTheSelection()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiSettingsTests.WaitReady(s);
+
+        AutomationElement box = Open(s);
+        AutomationElement[] controlled = box.Properties.ControllerFor.ValueOrDefault ?? [];
+        Assert.IsTrue(controlled.Any(e => e.Properties.AutomationId.ValueOrDefault == AutomationIds.PaletteResults),
+            "the search box tells screen readers it controls the results list");
+
+        var heard = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var handler = s.Window.RegisterNotificationEvent(TreeScope.Subtree, (_, _, _, text, _) => heard.Enqueue(text ?? ""));
+        Keyboard.Type("mode");
+        s.WaitUntil(() => box.Patterns.Value.Pattern.Value.ValueOrDefault == "mode", ReactTimeout, "the typed query");
+        AutomationElement list = s.Find(AutomationIds.PaletteResults, FindTimeout);
+        AutomationElement[] rows = [];
+        s.WaitUntil(() => heard.Any(h => h.Contains(" results. ", StringComparison.Ordinal)), ReactTimeout, $"the result count to be announced (heard: {string.Join(" | ", heard)})");
+        s.WaitUntil(() => (rows = list.FindAllChildren(cf => cf.ByControlType(ControlType.ListItem))).Length >= 2, ReactTimeout, "two results for mode");
+        string second = rows[1].Name;
+
+        Keyboard.Type(VirtualKeyShort.DOWN);
+        s.WaitUntil(() => heard.Contains(second), ReactTimeout, $"Narrator to hear '{second}' (heard: {string.Join(" | ", heard)})");
     }
 
     [TestMethod]
@@ -110,14 +160,37 @@ public sealed class UiPaletteTests
     }
 
     /// <summary>Ctrl+K, then waits for the palette's search box to have the focus.</summary>
-    internal static AutomationElement Open(UiSession s)
+    /// <remarks>
+    /// Ctrl+K is sent again every 3 s while the palette is not there (a hosted runner can lose a key press while the
+    /// window comes to the foreground), at most five times: a 15 s bound in all.
+    /// </remarks>
+    internal static AutomationElement Open(UiSession s, bool focusWindow = true)
     {
-        s.Window.Focus();
-        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_K);
+        if (focusWindow)
+        {
+            s.Window.Focus();
+        }
+
         AutomationElement? box = null;
-        s.WaitUntil(() => (box = s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.PaletteBox))) is not null
-            && box.Properties.HasKeyboardFocus.ValueOrDefault, ReactTimeout, "Ctrl+K to open the palette with the focus in its box");
-        return box!;
+        bool Ready() => (box = s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.PaletteBox))) is not null
+            && box.Properties.HasKeyboardFocus.ValueOrDefault;
+        for (int attempt = 1; ; attempt++)
+        {
+            if (box is null)
+            {
+                Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_K);
+            }
+
+            try
+            {
+                s.WaitUntil(Ready, TimeSpan.FromSeconds(3), "Ctrl+K to open the palette with the focus in its box");
+                return box!;
+            }
+            catch (AssertFailedException) when (attempt < 5)
+            {
+                // Try again.
+            }
+        }
     }
 
     /// <summary>Waits until the first result's text starts with <paramref name="title"/> (the search has caught up with the typing).</summary>

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
@@ -25,19 +26,20 @@ public sealed partial class ImportDialog : ContentDialog
 {
     private readonly ImportViewModel vm;
     private readonly Func<bool> waterfallAttached;
-    private readonly Func<int> bookmarkCount;
     private ImportReport? shownReport;
+    private string shownError = "";
     private bool syncing;
+    private bool detached;
+    private string? unexpected;
 
     /// <param name="vm">The import view-model (shared; reset here unless a report is shown).</param>
     /// <param name="report">A report to show (the notification's "Show details"), or null to start afresh.</param>
     /// <param name="waterfallAttached">Whether the renderer is attached (new colour schemes are checked only then).</param>
-    /// <param name="bookmarkCount">How many bookmarks there are now (to count the ones an import adds).</param>
-    public ImportDialog(ImportViewModel vm, ImportReport? report, Func<bool> waterfallAttached, Func<int> bookmarkCount)
+    /// <remarks>Create it only when it will be shown, and call <see cref="Detach"/> once it is closed (or couldn't open).</remarks>
+    public ImportDialog(ImportViewModel vm, ImportReport? report, Func<bool> waterfallAttached)
     {
         this.vm = vm ?? throw new ArgumentNullException(nameof(vm));
         this.waterfallAttached = waterfallAttached ?? throw new ArgumentNullException(nameof(waterfallAttached));
-        this.bookmarkCount = bookmarkCount ?? throw new ArgumentNullException(nameof(bookmarkCount));
         InitializeComponent();
         shownReport = report;
         if (report is null)
@@ -49,12 +51,22 @@ public sealed partial class ImportDialog : ContentDialog
         FolderBox.Text = vm.FolderPath;
         syncing = false;
         vm.PropertyChanged += OnVmChanged;
-        Closed += (_, _) => vm.PropertyChanged -= OnVmChanged;
+        Closed += (_, _) => Detach();
         Update();
     }
 
-    /// <summary>An import finished: its report and how many bookmarks it added.</summary>
-    public event Action<ImportReport, int>? Imported;
+    /// <summary>An import finished: its report.</summary>
+    public event Action<ImportReport>? Imported;
+
+    /// <summary>Stops following the shared view-model. Safe to call more than once.</summary>
+    public void Detach()
+    {
+        if (!detached)
+        {
+            detached = true;
+            vm.PropertyChanged -= OnVmChanged;
+        }
+    }
 
     protected override void OnApplyTemplate()
     {
@@ -77,11 +89,15 @@ public sealed partial class ImportDialog : ContentDialog
         n.ToString(CultureInfo.InvariantCulture) + " " + what + (n == 1 ? "" : "s");
 
     /// <summary>The notification's title: "Imported 23 settings and 34 bookmarks from SDR++".</summary>
-    public static string ResultTitle(ImportReport r, int bookmarksAdded)
+    /// <remarks>Colour schemes and band plans are counted on their own, not as settings; they're named when there are any.</remarks>
+    public static string ResultTitle(ImportReport r)
     {
         ArgumentNullException.ThrowIfNull(r);
-        int settings = Math.Max(0, r.Applied - bookmarksAdded);
-        return $"Imported {Plural(settings, "setting")} and {Plural(bookmarksAdded, "bookmark")} from SDR++";
+        string extra = r.ColourSchemes + r.BandPlans == 0 ? ""
+            : r.ColourSchemes == 0 ? $", plus {Plural(r.BandPlans, "band plan")}"
+            : r.BandPlans == 0 ? $", plus {Plural(r.ColourSchemes, "colour scheme")}"
+            : $", plus {Plural(r.ColourSchemes, "colour scheme")} and {Plural(r.BandPlans, "band plan")}";
+        return $"Imported {Plural(r.Settings, "setting")} and {Plural(r.Bookmarks, "bookmark")} from SDR++{extra}";
     }
 
     private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
@@ -112,8 +128,7 @@ public sealed partial class ImportDialog : ContentDialog
         PreviewButton.IsEnabled = !busy;
         Busy.IsActive = busy && !choose;
         Busy.Visibility = Busy.IsActive ? Visibility.Visible : Visibility.Collapsed;
-        FolderError.Text = vm.FolderError ?? "";
-        FolderError.Visibility = string.IsNullOrEmpty(vm.FolderError) ? Visibility.Collapsed : Visibility.Visible;
+        ShowError(unexpected ?? vm.FolderError ?? "");
 
         ProgressText.Text = vm.ProgressText;
         ProgressPanel.Visibility = busy && choose ? Visibility.Visible : Visibility.Collapsed;
@@ -144,6 +159,14 @@ public sealed partial class ImportDialog : ContentDialog
         DisplaySummary.Text = vm.DisplaySummary + (vm.Plan is { Palettes.Count: > 0 } p ? $", {Plural(p.Palettes.Count, "colour scheme")}" : "");
         BookmarksSummary.Text = vm.BookmarksSummary;
         BandPlansSummary.Text = vm.BandPlansSummary;
+
+        // A checkbox's name is its category; screen readers read the summary as its description.
+        AutomationProperties.SetFullDescription(RadioBox, RadioSummary.Text);
+        AutomationProperties.SetFullDescription(SourceBox, SourceSummary.Text);
+        AutomationProperties.SetFullDescription(AudioBox, AudioSummary.Text);
+        AutomationProperties.SetFullDescription(DisplayBox, DisplaySummary.Text);
+        AutomationProperties.SetFullDescription(BookmarksBox, BookmarksSummary.Text);
+        AutomationProperties.SetFullDescription(BandPlansBox, BandPlansSummary.Text);
 
         IReadOnlyList<string> warnings = vm.Warnings;
         if (!ReferenceEquals(WarningsList.ItemsSource, warnings))
@@ -229,19 +252,19 @@ public sealed partial class ImportDialog : ContentDialog
 
     private async Task ApplyAsync()
     {
-        int before = bookmarkCount();
         await RunAsync(vm.ApplyCommand.ExecuteAsync(null)).ConfigureAwait(true);
         if (vm.Report is { } r)
         {
             shownReport = r;
             Update();
-            Imported?.Invoke(r, Math.Max(0, bookmarkCount() - before));
+            Imported?.Invoke(r);
         }
     }
 
     /// <summary>The view-model reports its own failures; this only keeps an unexpected one from crashing the window.</summary>
     private async Task RunAsync(Task t)
     {
+        unexpected = null;
         try
         {
             await t.ConfigureAwait(true);
@@ -250,11 +273,23 @@ public sealed partial class ImportDialog : ContentDialog
         catch (Exception e)
 #pragma warning restore CA1031
         {
-            FolderError.Text = "ZeeSDR couldn't do that: " + e.Message;
-            FolderError.Visibility = Visibility.Visible;
+            unexpected = "ZeeSDR couldn't do that: " + e.Message;
         }
 
         Update();
+    }
+
+    /// <summary>Shows the folder's error under the box; a new one is announced to screen readers (a live region).</summary>
+    private void ShowError(string text)
+    {
+        FolderError.Text = text;
+        FolderError.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (text.Length > 0 && text != shownError)
+        {
+            FrameworkElementAutomationPeer.CreatePeerForElement(FolderError)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
+
+        shownError = text;
     }
 
     /// <summary>The dialog stays open while the folder is read or the import runs.</summary>

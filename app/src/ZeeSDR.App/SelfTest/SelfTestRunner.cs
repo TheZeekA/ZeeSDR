@@ -659,7 +659,8 @@ public sealed class SelfTestRunner
 
     /// <summary>
     /// Previews and applies the whole SDR++ folder through the import view-model (as the dialog does), then checks the
-    /// wiring after it: the display settings list the imported palette and band plan (AfterApply and the band-plan reload).
+    /// wiring after it: AfterApply resynced the window (source and run state at once), and the display settings list the
+    /// imported palette and band plan (the band-plan reload).
     /// </summary>
     private async Task<string?> ImportAsync(string folder)
     {
@@ -672,11 +673,29 @@ public sealed class SelfTestRunner
             return "the preview found nothing: " + (vm.FolderError ?? "no error");
         }
 
+        if (c.Applier.AfterApply is null)
+        {
+            return "the import applier has no AfterApply: the window would not resync after an import";
+        }
+
+        string? source = vm.Plan.Source;
+        if (source is null || source == Main.SelectedSource || Main.RunState != RunState.Running)
+        {
+            return $"the test folder must switch the source of a running radio (plan source {source ?? "none"}, now {Main.SelectedSource}, {Main.RunState})";
+        }
+
         vm.IncludeRadio = vm.IncludeSource = vm.IncludeAudio = vm.IncludeDisplay = vm.IncludeBookmarks = vm.IncludeBandPlans = true;
         await vm.ApplyCommand.ExecuteAsync(null).ConfigureAwait(true);
         if (vm.Report is not { } r)
         {
             return "the import gave no report";
+        }
+
+        // AfterApply (MainViewModel.RefreshAfterImportAsync) runs before the apply returns. Only its resync brings the
+        // main view-model's source and run state up to date at once: checked now, with no wait.
+        if (Main.SelectedSource != source || Main.RunState != RunState.Stopped)
+        {
+            return $"right after the import the window shows source {Main.SelectedSource} and {Main.RunState}, not {source} and Stopped: AfterApply did not resync";
         }
 
         Write($"INFO import applied={r.Applied} skipped={r.Skipped}");

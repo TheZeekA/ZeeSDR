@@ -3,6 +3,9 @@ using System.Collections.Specialized;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.System;
 using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.ViewModels;
 using ZeeSDR.Shell.Waterfall;
@@ -105,18 +108,77 @@ public sealed partial class BookmarksSection : UserControl
     }
 #pragma warning restore CA1822
 
-    private void OnMenuOpening(object? sender, object e)
+    /// <summary>A bookmark was removed: the window offers Undo (re-adding this bookmark).</summary>
+    public event Action<Bookmark>? Removed;
+
+    /// <summary>Delete on a focused row removes that bookmark.</summary>
+    private void OnRowsKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        menuItem = sender is MenuFlyout { Target: FrameworkElement { DataContext: Bookmark b } } ? b : null;
+        if (e.Key == VirtualKey.Delete && BookmarkOf(e.OriginalSource) is { } b)
+        {
+            e.Handled = true;
+            Remove(b);
+        }
+    }
+
+    /// <summary>Right-click, Shift+F10 or the Menu key on a row (raised on the row's container, bubbling here): the row's menu.</summary>
+    private void OnRowsContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (ContainerOf(args.OriginalSource) is not { } container || Rows.ItemFromContainer(container) is not Bookmark b)
+        {
+            return;
+        }
+
+        args.Handled = true;
+        menuItem = b;
+        var menu = (MenuFlyout)Resources["RowMenu"];
+        if (args.TryGetPosition(container, out Windows.Foundation.Point at))
+        {
+            menu.ShowAt(container, at);
+        }
+        else
+        {
+            menu.ShowAt(container);
+        }
     }
 
     private void OnRemoveClick(object sender, RoutedEventArgs e)
     {
         if (menuItem is { } b)
         {
-            vm?.RemoveCommand.Execute(b);
+            Remove(b);
         }
 
         menuItem = null;
+    }
+
+    private void Remove(Bookmark b)
+    {
+        int index = vm?.All.IndexOf(b) ?? -1;
+        vm?.RemoveCommand.Execute(b);
+        Removed?.Invoke(b);
+
+        // The focus stays in the list, on the row that took the removed one's place.
+        if (vm is { All.Count: > 0 } && index >= 0 && Rows.ContainerFromIndex(Math.Min(index, vm.All.Count - 1)) is ListViewItem next)
+        {
+            next.Focus(FocusState.Keyboard);
+        }
+    }
+
+    private Bookmark? BookmarkOf(object? source) =>
+        ContainerOf(source) is { } c ? Rows.ItemFromContainer(c) as Bookmark : null;
+
+    /// <summary>The row container that holds <paramref name="source"/> (or is it).</summary>
+    private ListViewItem? ContainerOf(object? source)
+    {
+        for (DependencyObject? d = source as DependencyObject; d is not null && !ReferenceEquals(d, Rows); d = VisualTreeHelper.GetParent(d))
+        {
+            if (d is ListViewItem item)
+            {
+                return item;
+            }
+        }
+
+        return null;
     }
 }

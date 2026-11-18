@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -31,6 +32,10 @@ public sealed partial class CommandPalette : UserControl
     {
         InitializeComponent();
         PreviewKeyDown += OnPreviewKeyDown;
+
+        // Focus stays in the box while Up/Down move through the results: screen readers learn that the box controls the
+        // list, and each move is announced (as AutoSuggestBox does).
+        AutomationProperties.GetControlledPeers(PaletteBox).Add(PaletteResults);
     }
 
     /// <summary>A failed command is logged here.</summary>
@@ -213,6 +218,7 @@ public sealed partial class CommandPalette : UserControl
         {
             vm.Query = PaletteBox.Text;
             SyncSelection();
+            AnnounceResults();
         }
     }
 
@@ -245,10 +251,43 @@ public sealed partial class CommandPalette : UserControl
     {
         if (args.Item is PaletteItem item)
         {
-            AutomationProperties.SetName(args.ItemContainer, item.Subtitle.Length > 0 ? item.Title + ", " + item.Subtitle : item.Title);
+            AutomationProperties.SetName(args.ItemContainer, SpokenName(item));
         }
     }
 #pragma warning restore CA1822
+
+    /// <summary>What a row is called for screen readers: its title, then its subtitle.</summary>
+    public static string SpokenName(PaletteItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return item.Subtitle.Length > 0 ? item.Title + ", " + item.Subtitle : item.Title;
+    }
+
+    /// <summary>Up/Down: the highlighted row is read out (the focus stays in the box).</summary>
+    private void AnnounceSelection()
+    {
+        if (vm is { SelectedIndex: >= 0 } v && v.SelectedIndex < v.Results.Count)
+        {
+            Announce(SpokenName(v.Results[v.SelectedIndex]));
+        }
+    }
+
+    /// <summary>After typing: how many results there are and the first one, or that nothing matches.</summary>
+    private void AnnounceResults()
+    {
+        if (vm is not { IsOpen: true } v || v.Query.Trim().Length == 0)
+        {
+            return;
+        }
+
+        Announce(v.Results.Count == 0
+            ? NoResults.Text
+            : (v.Results.Count == 1 ? "1 result. " : v.Results.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " results. ") + SpokenName(v.Results[0]));
+    }
+
+    private void Announce(string text) =>
+        FrameworkElementAutomationPeer.CreatePeerForElement(PaletteBox)?.RaiseNotificationEvent(AutomationNotificationKind.ActionCompleted,
+            AutomationNotificationProcessing.ImportantMostRecent, text, "palette-selection");
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -261,10 +300,12 @@ public sealed partial class CommandPalette : UserControl
         {
             case VirtualKey.Down:
                 vm.MoveSelection(1);
+                AnnounceSelection();
                 e.Handled = true;
                 break;
             case VirtualKey.Up:
                 vm.MoveSelection(-1);
+                AnnounceSelection();
                 e.Handled = true;
                 break;
             case VirtualKey.Enter:

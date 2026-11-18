@@ -22,7 +22,7 @@
                         <SvgImageSource UriSource="ms-appx:///Assets/zeesdr-glyph-small.svg" RasterizePixelWidth="128" RasterizePixelHeight="128" />
                     </Image.Source>
                 </Image>
-                <StackPanel VerticalAlignment="Center" AutomationProperties.Name="ZeeSDR">
+                <StackPanel VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock x:Name="Zee" Text="Zee" FontSize="40" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" CharacterSpacing="-20" />
                         <TextBlock Text="SDR" FontSize="40" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" CharacterSpacing="-20">
