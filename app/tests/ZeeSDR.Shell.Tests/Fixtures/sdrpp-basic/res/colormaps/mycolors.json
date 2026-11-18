@@ -1,0 +1,5 @@
+{
+  "name": "MyColors",
+  "author": "Test",
+  "map": ["#000020", "#0000FF", "#00FFFF", "#00FF00", "#FFFF00", "#FF0000", "#FFFFFF"]
+}

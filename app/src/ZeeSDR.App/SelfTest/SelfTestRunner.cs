@@ -1,0 +1,1069 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Text;
+using Microsoft.UI.Windowing;
+using Windows.Graphics;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using ZeeSDR.App.Composition;
+using ZeeSDR.App.Controls;
+using ZeeSDR.App.Views;
+using ZeeSDR.Native.Interop;
+using ZeeSDR.Native.Render;
+using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Text;
+using ZeeSDR.Shell.ViewModels;
+
+namespace ZeeSDR.App.SelfTest;
+
+/// <summary>
+/// The in-process scenario runner (P18, <c>--self-test &lt;seconds&gt;</c>). It runs on the UI thread after startup and
+/// drives the real view-models. Each step has its own timeout and writes <c>PASS &lt;step&gt;</c> or
+/// <c>FAIL &lt;step&gt;: &lt;reason&gt;</c> to <c>--self-test-out</c>, then a final <c>self-test: PASS|FAIL</c>.
+/// Exit codes: 0 PASS, 1 FAIL, 2 its own deadline passed (the process is terminated), 3 the engine did not stop (the
+/// composition terminates the process).
+/// </summary>
+public sealed class SelfTestRunner
+{
+    public const int ExitPass = 0;
+    public const int ExitFail = 1;
+    public const int ExitDeadline = 2;
+
+    private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>The shutdown step's bound: up to 10 s of settings flush plus the 20 s engine stop, with room to spare.</summary>
+    private static readonly TimeSpan ShutdownStepTimeout = TimeSpan.FromSeconds(40);
+    private static readonly string[] RequiredSources = ["File", "RTL-SDR"];
+    private static readonly UTF8Encoding Utf8 = new(false);
+
+    private readonly ShellComposition c;
+    private readonly CommandLine cl;
+    private readonly object gate = new();
+    private bool failed;
+    private bool finished;
+
+    public SelfTestRunner(ShellComposition c, CommandLine cl)
+    {
+        this.c = c ?? throw new ArgumentNullException(nameof(c));
+        this.cl = cl ?? throw new ArgumentNullException(nameof(cl));
+    }
+
+    private MainViewModel Main => c.Main;
+
+    /// <summary>Runs every step and returns the exit code (0 or 1). The deadline ends the process with code 2.</summary>
+    public async Task<int> RunAsync()
+    {
+        if (cl.SelfTestOut is { } path)
+        {
+            try
+            {
+                File.WriteAllText(path, "", Utf8);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                c.Log.Error("self-test: can't write " + path + ": " + e.Message);
+            }
+        }
+
+        using var deadline = new Timer(_ => OnDeadline(), null, TimeSpan.FromSeconds(cl.SelfTestSeconds), Timeout.InfiniteTimeSpan);
+        StartupResult r = await c.Startup.ConfigureAwait(true);
+        if (r.Ok)
+        {
+            await Step("startup", TimeSpan.FromSeconds(1), () => Task.FromResult<string?>(null)).ConfigureAwait(true);
+            StartLook look = RecordLook();
+            await Step("waterfall-attached", TimeSpan.FromSeconds(11), AttachedAsync).ConfigureAwait(true);
+            WriteDisplayInfo();
+            await Step("sources", TimeSpan.FromSeconds(5), SourcesAsync).ConfigureAwait(true);
+            await Step("settings-untouched", TimeSpan.FromSeconds(20), SettingsUntouchedAsync).ConfigureAwait(true);
+            await Step("start", TimeSpan.FromSeconds(10), StartAsync).ConfigureAwait(true);
+            await Step("tune", TimeSpan.FromSeconds(5), TuneAsync).ConfigureAwait(true);
+            await Step("mode-picker", TimeSpan.FromSeconds(8), ModePickerAsync).ConfigureAwait(true);
+            await Step("palette", TimeSpan.FromSeconds(6), PaletteAsync).ConfigureAwait(true);
+            await Step("palette-search", TimeSpan.FromSeconds(3), PaletteSearchAsync).ConfigureAwait(true);
+            await Step("tier", TimeSpan.FromSeconds(10), TierAsync).ConfigureAwait(true);
+            await Step("waterfall-frames", TimeSpan.FromSeconds(11), FramesAsync).ConfigureAwait(true);
+            await Step("waterfall-resize", TimeSpan.FromSeconds(12), ResizeAsync).ConfigureAwait(true);
+            await Step("waterfall-minimise", TimeSpan.FromSeconds(10), MinimiseAsync).ConfigureAwait(true);
+            await Step("waterfall-snapshot", TimeSpan.FromSeconds(10), SnapshotAsync).ConfigureAwait(true);
+            await Step("settings-render", TimeSpan.FromSeconds(12), SettingsRenderAsync).ConfigureAwait(true);
+            await Step("settings-controls", TimeSpan.FromSeconds(8), SettingsControlsAsync).ConfigureAwait(true);
+            await Step("settings-reorder", TimeSpan.FromSeconds(5), SettingsReorderAsync).ConfigureAwait(true);
+            await Step("frequency-box", TimeSpan.FromSeconds(8), FrequencyBoxAsync).ConfigureAwait(true);
+            await Step("bookmark", TimeSpan.FromSeconds(5), BookmarkAsync).ConfigureAwait(true);
+            await Step("toolbar-narrow", TimeSpan.FromSeconds(15), ToolbarNarrowAsync).ConfigureAwait(true);
+            if (cl.SelfTestImport is { } folder)
+            {
+                await Step("import", TimeSpan.FromSeconds(60), () => ImportAsync(folder)).ConfigureAwait(true);
+                await Step("palette-persist", TimeSpan.FromSeconds(10), PalettePersistAsync).ConfigureAwait(true);
+            }
+
+            if (cl.Screenshot is { } shot)
+            {
+                await Step("screenshot", TimeSpan.FromSeconds(60), () => ScreenshotAsync(shot, look)).ConfigureAwait(true);
+            }
+        }
+        else
+        {
+            Write($"INFO startup failed: {r.Title}: {OneLine(r.Message)}");
+            await Step("startup-error-page", TimeSpan.FromSeconds(10), ErrorPageAsync).ConfigureAwait(true);
+        }
+
+        await Step("shutdown", ShutdownStepTimeout, ShutdownAsync).ConfigureAwait(true);
+        QueueUiWorkForClose();
+
+        lock (gate)
+        {
+            if (finished)
+            {
+                return ExitDeadline; // the deadline wrote the result (and is terminating the process)
+            }
+
+            WriteLocked(failed ? "self-test: FAIL" : "self-test: PASS");
+            finished = true;
+            return failed ? ExitFail : ExitPass;
+        }
+    }
+
+    private static string OneLine(string s) => s.ReplaceLineEndings(" | ");
+
+    private int ShownRows() =>
+        c.Panel.Sections.Where(s => s.IsShown).SelectMany(s => s.Groups).SelectMany(g => g.Settings).Count(r => r.IsShown);
+
+    /// <summary>Polls <paramref name="cond"/> on the UI thread until it holds or <paramref name="timeout"/> passes.</summary>
+    private static async Task<bool> WaitFor(Func<bool> cond, TimeSpan timeout)
+    {
+        DateTime end = DateTime.UtcNow + timeout;
+        while (!cond())
+        {
+            if (DateTime.UtcNow >= end)
+            {
+                return false;
+            }
+
+            await Task.Delay(Poll).ConfigureAwait(true);
+        }
+
+        return true;
+    }
+
+    private async Task Step(string name, TimeSpan timeout, Func<Task<string?>> body)
+    {
+        string? problem;
+        try
+        {
+            Task<string?> run = body();
+            Task first = await Task.WhenAny(run, Task.Delay(timeout)).ConfigureAwait(true);
+            problem = first == run ? await run.ConfigureAwait(true) : $"timed out after {timeout.TotalSeconds:0.#} s";
+        }
+#pragma warning disable CA1031 // A throwing step is a failed step.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            problem = $"{e.GetType().Name}: {e.Message}";
+        }
+
+        lock (gate)
+        {
+            if (problem is null)
+            {
+                WriteLocked("PASS " + name);
+            }
+            else
+            {
+                failed = true;
+                WriteLocked($"FAIL {name}: {OneLine(problem)}");
+            }
+        }
+    }
+
+    private Task<string?> SourcesAsync()
+    {
+        string[] missing = [.. RequiredSources.Where(s => !Main.Sources.Contains(s))];
+        return Task.FromResult(missing.Length == 0 ? null : $"missing {string.Join(", ", missing)} (have {string.Join(", ", Main.Sources)})");
+    }
+
+    private async Task<string?> StartAsync()
+    {
+        if (Main.RunState != RunState.Stopped)
+        {
+            return $"expected Stopped before start, was {Main.RunState}";
+        }
+
+        _ = Main.StartStopCommand.ExecuteAsync(null);
+        return await WaitFor(() => Main.RunState == RunState.Running, TimeSpan.FromSeconds(10)).ConfigureAwait(true)
+            ? null
+            : $"run state is {Main.RunState}";
+    }
+
+    private async Task<string?> TuneAsync()
+    {
+        string before = Main.TunedText;
+        double centre = Main.TunedHz - (Main.SelectedVfo?.OffsetHz ?? 0);
+        EngineResult r = await Main.TuneAsync(centre + 200_000).ConfigureAwait(true);
+        if (!r.Ok)
+        {
+            return $"tune refused: {r.Status} {r.Message}";
+        }
+
+        return await WaitFor(() => Main.TunedText != before, TimeSpan.FromSeconds(5)).ConfigureAwait(true)
+            ? null
+            : $"the frequency stayed {before}";
+    }
+
+    /// <summary>
+    /// The toolbar mode picker (bound one way since the fix for sends on creation) still sends the user's choice: a
+    /// different mode picked in the list reaches the engine, and picking the first one again restores it.
+    /// </summary>
+    private async Task<string?> ModePickerAsync()
+    {
+        if (c.Window is not MainWindow { ToolbarModePicker: { } picker })
+        {
+            return "the window has no mode picker";
+        }
+
+        if (Main.Mode is not { SelectedOption: { } first } mode || mode.Options.FirstOrDefault(o => !ReferenceEquals(o, first)) is not { } other)
+        {
+            return "no mode setting with two options";
+        }
+
+        foreach (OptionViewModel want in new[] { other, first })
+        {
+            picker.SelectedItem = want; // as the user's choice in the list
+            string wanted = "\"" + want.Value + "\"";
+            if (!await WaitFor(() => Main.Mode is { } m && m.EngineValue.GetRawText() == wanted && ReferenceEquals(picker.SelectedItem, m.SelectedOption), TimeSpan.FromSeconds(3))
+                .ConfigureAwait(true))
+            {
+                return $"picked {want.Label}, the engine has {Main.Mode?.EngineValue.GetRawText()} and the list shows {(picker.SelectedItem as OptionViewModel)?.Label ?? "nothing"}";
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<string?> TierAsync()
+    {
+        if (Main.Tier != Tier.Simple)
+        {
+            await Main.SetTierAsync(Tier.Simple).ConfigureAwait(true);
+        }
+
+        int simple = ShownRows();
+        await Main.SetTierAsync(Tier.Advanced).ConfigureAwait(true);
+        int advanced = 0;
+        if (!await WaitFor(() => (advanced = ShownRows()) > simple, TimeSpan.FromSeconds(4)).ConfigureAwait(true))
+        {
+            return $"Advanced shows {advanced} settings, Simple {simple}";
+        }
+
+        await Main.SetTierAsync(Tier.Simple).ConfigureAwait(true);
+        return await WaitFor(() => Main.Tier == Tier.Simple && ShownRows() == simple, TimeSpan.FromSeconds(4)).ConfigureAwait(true)
+            ? null
+            : $"back in Simple the tier is {Main.Tier} with {ShownRows()} settings (was {simple})";
+    }
+
+    /// <summary>The renderer's statistics, or null while there is no live renderer.</summary>
+    private ZsrStats? Stats()
+    {
+        try
+        {
+            return c.Renderer?.Stats();
+        }
+        catch (Exception e) when (e is RendererException or ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    private static string Describe(ZsrStats? s) =>
+        s is { } v ? $"frames {v.FramesRendered}, ingested {v.FftFramesIngested}, history {v.HistoryWidth} x {v.HistoryRows}" : "no renderer";
+
+    private async Task<string?> AttachedAsync() =>
+        await WaitFor(() => c.Waterfall.IsAttached, TimeSpan.FromSeconds(10)).ConfigureAwait(true)
+            ? null
+            : $"the waterfall is not attached ({(c.Renderer is null ? "no renderer" : "renderer created")})";
+
+    private async Task<string?> FramesAsync() =>
+        await WaitFor(() => Stats() is { FftFramesIngested: > 0, FramesRendered: > 0 }, TimeSpan.FromSeconds(10)).ConfigureAwait(true)
+            ? null
+            : Describe(Stats());
+
+    /// <summary>Frames keep coming: the count rises above <paramref name="from"/> within <paramref name="timeout"/>.</summary>
+    private Task<bool> FramesRiseAsync(ulong from, TimeSpan timeout) =>
+        WaitFor(() => Stats() is { } s && s.FramesRendered > from, timeout);
+
+    private async Task<string?> ResizeAsync()
+    {
+        if (c.Window is not MainWindow { WaterfallView: { } view })
+        {
+            return "the window has no waterfall view";
+        }
+
+        (int W, int H, float Scale)? before = view.SentSize;
+        // A size the window doesn't have yet: a restart with the same config root restores the size saved last time.
+        if (c.Window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } max)
+        {
+            max.Restore();
+        }
+
+        SizeInt32 now = c.Window.AppWindow.ClientSize;
+        // Shrinking stops at the window's minimum size, which a restart (the saved, smallest size) may already be at: then grow.
+        SizeInt32 target = now.Width > 1400 ? new SizeInt32(900, 600) : new SizeInt32(now.Width + 160, now.Height + 100);
+        Write($"INFO waterfall-resize client {now.Width}x{now.Height} -> {target.Width}x{target.Height}, view {before}");
+        c.Window.AppWindow.ResizeClient(target);
+        ulong from = Stats()?.FramesRendered ?? 0;
+
+        // The new panel size reached the renderer (zsr_resize), not only the window.
+        if (!await WaitFor(() => view.SentSize is { W: > 0, H: > 0 } now && now != before, TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+        {
+            return $"the renderer was not resized (still {before}): " + Describe(Stats());
+        }
+
+        if (Stats() is not { HistoryWidth: > 0 })
+        {
+            return "no waterfall history after the resize: " + Describe(Stats());
+        }
+
+        return await FramesRiseAsync(from, TimeSpan.FromSeconds(6)).ConfigureAwait(true)
+            ? null
+            : "no new frames after the resize: " + Describe(Stats());
+    }
+
+    /// <summary>
+    /// At the 800 DIP minimum width every toolbar control stays left of the drag area and the caption buttons, and what
+    /// has no room is in the "More" menu (A-I1). The window size is put back afterwards, and the full-width toolbar is
+    /// checked again.
+    /// </summary>
+    private async Task<string?> ToolbarNarrowAsync()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        if (w.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } max)
+        {
+            max.Restore();
+        }
+
+        SizeInt32 before = w.AppWindow.Size;
+        double scale = w.Content?.XamlRoot?.RasterizationScale ?? 1;
+        var narrow = new SizeInt32((int)Math.Ceiling(Services.WindowPlacement.MinWidthDip * scale), before.Height);
+        w.AppWindow.Resize(narrow);
+        string? problem = "not checked";
+        try
+        {
+            bool fits = await WaitFor(() => w.AppWindow.Size.Width <= narrow.Width + 2 && (problem = w.ToolbarProblem()) is null, TimeSpan.FromSeconds(5))
+                .ConfigureAwait(true);
+            Write($"INFO toolbar-narrow window {w.AppWindow.Size.Width} px at {scale:0.##}, step {w.ToolbarStep}");
+            if (!fits)
+            {
+                return $"at {w.AppWindow.Size.Width} px: {problem}";
+            }
+
+            if (w.ToolbarStep == 0)
+            {
+                return "an 800 DIP window shows the full toolbar, which needs about 1100 DIP";
+            }
+        }
+        finally
+        {
+            w.AppWindow.Resize(before);
+        }
+
+        return await WaitFor(() => Math.Abs(w.AppWindow.Size.Width - before.Width) <= 2 && (problem = w.ToolbarProblem()) is null, TimeSpan.FromSeconds(5))
+            .ConfigureAwait(true)
+            ? null
+            : $"back at {w.AppWindow.Size.Width} px: {problem}";
+    }
+
+    private async Task<string?> MinimiseAsync()
+    {
+        if (c.Window.AppWindow.Presenter is not OverlappedPresenter p)
+        {
+            return "the window has no overlapped presenter";
+        }
+
+        p.Minimize();
+
+        // Minimised, the waterfall pauses: the frame count stops (two samples 300 ms apart agree).
+        bool paused = false;
+        DateTime end = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+        while (!paused && DateTime.UtcNow < end)
+        {
+            ulong a = Stats()?.FramesRendered ?? 0;
+            await Task.Delay(TimeSpan.FromMilliseconds(300)).ConfigureAwait(true);
+            paused = (Stats()?.FramesRendered ?? 0) == a;
+        }
+
+        p.Restore();
+        if (!paused)
+        {
+            return "the waterfall kept drawing while minimised: " + Describe(Stats());
+        }
+
+        ulong from = Stats()?.FramesRendered ?? 0;
+        return await FramesRiseAsync(from, TimeSpan.FromSeconds(3)).ConfigureAwait(true)
+            ? null
+            : "no frames within 3 s of restoring the window: " + Describe(Stats());
+    }
+
+    private async Task<string?> SnapshotAsync()
+    {
+        string path = Path.Combine(c.Paths.Root, "snap ζ.png");
+        EngineResult r = await c.Waterfall.SnapshotAsync(path).ConfigureAwait(true);
+        if (!r.Ok)
+        {
+            return $"snapshot failed: {r.Status} {r.Message}";
+        }
+
+        byte[] head = new byte[8];
+        int read;
+        using (FileStream f = File.OpenRead(path))
+        {
+            read = f.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+        }
+
+        return read == 8 && head.AsSpan().SequenceEqual(PngSignature) ? null : $"{path} is not a PNG";
+    }
+
+    private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+    private IEnumerable<SettingViewModel> AllSettings() => c.Panel.Sections.SelectMany(s => s.Groups).SelectMany(g => g.Settings);
+
+    private IEnumerable<SettingViewModel> ShownSettings() =>
+        c.Panel.Sections.Where(s => s.IsShown).SelectMany(s => s.Groups).Where(g => g.IsShown).SelectMany(g => g.Settings).Where(v => v.IsShown);
+
+    /// <summary>
+    /// In Advanced with every section open, each shown setting has a realised row showing its kind's template (the
+    /// template root's tag, and the selector counted that kind), and no setting of the real schema lacks a control.
+    /// </summary>
+    private async Task<string?> SettingsRenderAsync()
+    {
+        if (c.Window is not MainWindow { SidePanelView: { } view })
+        {
+            return "the window has no side panel";
+        }
+
+        string[] unsupported = [.. AllSettings().Where(v => v.Kind == ControlKind.Unsupported).Select(v => v.Id.ToString())];
+        if (unsupported.Length > 0)
+        {
+            return $"{unsupported.Length} setting(s) have no control: {string.Join(", ", unsupported)}";
+        }
+
+        await Main.SetTierAsync(Tier.Advanced).ConfigureAwait(true);
+        foreach (SectionViewModel s in c.Panel.Sections.Where(s => s.IsShown))
+        {
+            s.IsExpanded = true;
+        }
+
+        string? problem = "not checked";
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        bool ok = await WaitFor(() => (problem = CheckRows(view)) is null, TimeSpan.FromSeconds(10)).ConfigureAwait(true);
+        Write($"INFO settings-render rows={view.RealisedRows().Count} shown={ShownSettings().Count()} ms={sw.ElapsedMilliseconds}");
+        return ok ? null : problem;
+    }
+
+    /// <summary>
+    /// Showing the settings sends nothing: with Advanced on and every section open, once each shown setting has its
+    /// control (and a little longer, for late control events), no control has sent a value since startup, and the
+    /// engine's spectrum rate is what it was. (Regression: a new slider whose minimum is above 0 moved its own value up
+    /// to that minimum and sent it, which set <c>core/fft.rate</c> to 1 fps for good.)
+    /// </summary>
+    private async Task<string?> SettingsUntouchedAsync()
+    {
+        if (c.Window is not MainWindow { SidePanelView: { } view })
+        {
+            return "the window has no side panel";
+        }
+
+        var fftRate = new SettingId("core", "fft.rate");
+        string rateBefore = c.Catalog.ValueOf(fftRate).GetRawText();
+        Tier startTier = Main.Tier;
+        (SectionViewModel Section, bool Open)[] expanded = [.. c.Panel.Sections.Select(s => (s, s.IsExpanded))];
+        string? problem = "not checked";
+        try
+        {
+            if (startTier != Tier.Advanced)
+            {
+                await Main.SetTierAsync(Tier.Advanced).ConfigureAwait(true); // the tier is not a control's send
+            }
+
+            foreach (SectionViewModel s in c.Panel.Sections.Where(s => s.IsShown))
+            {
+                s.IsExpanded = true;
+            }
+
+            if (!await WaitFor(() => (problem = CheckRows(view)) is null, TimeSpan.FromSeconds(10)).ConfigureAwait(true))
+            {
+                return problem;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(1.5)).ConfigureAwait(true);
+        }
+        finally
+        {
+            foreach ((SectionViewModel section, bool open) in expanded)
+            {
+                section.IsExpanded = open;
+            }
+
+            if (startTier != Tier.Advanced)
+            {
+                await Main.SetTierAsync(startTier).ConfigureAwait(true);
+            }
+        }
+
+        string rateAfter = c.Catalog.ValueOf(fftRate).GetRawText();
+        Write($"INFO settings-untouched tier={startTier} rows={view.RealisedRows().Count} sent={c.SettingsSent.Count} fft.rate={rateBefore}->{rateAfter}");
+        if (c.SettingsSent.Count > 0)
+        {
+            return $"controls sent {string.Join(", ", c.SettingsSent.Distinct())} with no user input";
+        }
+
+        return rateAfter == rateBefore ? null : $"core/fft.rate changed from {rateBefore} to {rateAfter}";
+    }
+
+    private string? CheckRows(SidePanel view)
+    {
+        if (Main.Tier != Tier.Advanced)
+        {
+            return $"the tier is {Main.Tier}";
+        }
+
+        var rows = new Dictionary<SettingViewModel, SettingRow>();
+        foreach (SettingRow r in view.RealisedRows())
+        {
+            rows.TryAdd(r.Setting!, r);
+        }
+
+        int checkedRows = 0;
+        foreach (SettingViewModel v in ShownSettings())
+        {
+            if (!rows.TryGetValue(v, out SettingRow? row))
+            {
+                return $"{v.Id} ({v.Kind}) has no realised row ({rows.Count} rows realised)";
+            }
+
+            if (row.Visibility != Visibility.Visible || row.TemplateKind != v.Kind || row.RealisedKind != v.Kind.ToString())
+            {
+                return $"{v.Id}: a {v.Kind} row shows {row.RealisedKind ?? "no template"} (visible: {row.Visibility == Visibility.Visible})";
+            }
+
+            // The counts are cumulative since startup, so this only shows the selector chose the kind at some point;
+            // the realised template's Tag above is the real proof.
+            if (SettingTemplateSelector.LastSelections.GetValueOrDefault(v.Kind) == 0)
+            {
+                return $"{v.Id}: the selector never chose the {v.Kind} template";
+            }
+
+            checkedRows++;
+        }
+
+        return checkedRows > 0 ? null : "no setting is shown";
+    }
+
+    /// <summary>
+    /// The real controls follow the view-model: a row re-templates when its kind changes (a list becomes segments and
+    /// back), and a value the view-model changes back within the same change (int rounding) is what the box shows.
+    /// </summary>
+    private async Task<string?> SettingsControlsAsync()
+    {
+        if (c.Window is not MainWindow { SidePanelView: { } view })
+        {
+            return "the window has no side panel";
+        }
+
+        // 1. Kind change: an enum's options change between many (a list) and a few short ones (segments).
+        SettingViewModel? list = c.Panel.Find(new SettingId(AppDisplaySchema.Owner, "palette")) is { Kind: ControlKind.Choice or ControlKind.Segmented } p
+            ? p
+            : ShownSettings().FirstOrDefault(v => v.Kind is ControlKind.Choice or ControlKind.Segmented);
+        if (list is null)
+        {
+            return "no list setting is shown";
+        }
+
+        SettingDescriptor original = list.Descriptor;
+        ControlKind before = list.Kind;
+        SettingOption[] options = before == ControlKind.Choice
+            ? [new("a", "A", ""), new("b", "B", "")]
+            : [.. Enumerable.Range(1, 6).Select(i => new SettingOption("o" + i, "Option " + i, ""))];
+        try
+        {
+            list.UpdateDescriptor(original with { Options = options });
+            string want = list.Kind.ToString();
+            if (list.Kind == before)
+            {
+                return $"{list.Id}: the new options did not change its kind ({before})";
+            }
+
+            if (!await WaitFor(() => view.RowOf(list)?.RealisedKind == want, TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+            {
+                return $"{list.Id}: changed to {want}, but its row shows {view.RowOf(list)?.RealisedKind ?? "nothing"}";
+            }
+        }
+        finally
+        {
+            list.UpdateDescriptor(original);
+        }
+
+        if (!await WaitFor(() => view.RowOf(list)?.RealisedKind == before.ToString(), TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+        {
+            return $"{list.Id}: back to {before}, but its row shows {view.RowOf(list)?.RealisedKind ?? "nothing"}";
+        }
+
+        // 2. Same-tick snap-back: a whole-number setting given a fraction rounds it at once; the box must show that.
+        SettingViewModel? snap = c.Panel.Find(new SettingId("Radio", "snapInterval"));
+        if (snap is not { Kind: ControlKind.Number } || snap.Descriptor.Type != SettingType.Int)
+        {
+            return "Radio/snapInterval is not a whole-number box";
+        }
+
+        if (view.RowOf(snap) is not { } row || SettingRow.FindControl<NumberBox>(row) is not { } box)
+        {
+            return "Radio/snapInterval has no number box";
+        }
+
+        double start = snap.NumberValue;
+        double typed = start + 0.4; // rounds back to the value it had: the control must show the snap-back
+        double expect = Math.Round(typed, MidpointRounding.AwayFromZero);
+        box.Value = typed; // as if typed and committed
+        bool shown = await WaitFor(() => box.Value == expect && snap.NumberValue == expect, TimeSpan.FromSeconds(2)).ConfigureAwait(true);
+        string seen = $"the box shows {box.Value} and the setting {snap.NumberValue} after {typed}";
+        box.Value = start;
+        if (!shown)
+        {
+            return seen + $" (expected {expect})";
+        }
+
+        // 3. A number measured in Hz reads as a frequency ("100 kHz", not "100000").
+        string hzText = FrequencyText.Short(start);
+        if (!await WaitFor(() => box.Text == hzText, TimeSpan.FromSeconds(2)).ConfigureAwait(true))
+        {
+            return $"Radio/snapInterval reads '{box.Text}', not '{hzText}'";
+        }
+
+        // 4. A File row's path is trimmed in the middle to fit its box, never also clipped at the end.
+        if (ShownSettings().FirstOrDefault(v => v.Kind == ControlKind.File && v.TextValue.Length > 0) is not { } file)
+        {
+            Write("INFO settings-controls: no File row with a path is shown");
+            return null;
+        }
+
+        if (view.RowOf(file) is not { } fileRow || SettingRow.FindControl<TextBox>(fileRow) is not { } pathBox)
+        {
+            return $"{file.Id} has no path box";
+        }
+
+        bool fits = await WaitFor(
+            () => SettingTemplates.PathArea(pathBox) > 0
+                && SettingTemplates.TextWidth(pathBox, pathBox.Text) <= SettingTemplates.PathArea(pathBox)
+                && (pathBox.Text == file.TextValue || pathBox.Text.Contains('…', StringComparison.Ordinal)),
+            TimeSpan.FromSeconds(2)).ConfigureAwait(true);
+        string shownPath = $"'{pathBox.Text}' ({SettingTemplates.TextWidth(pathBox, pathBox.Text):0} px of {SettingTemplates.PathArea(pathBox):0} px)";
+        Write($"INFO settings-controls path box shows {shownPath}");
+        return fits ? null : $"{file.Id}'s path doesn't fit its box: {shownPath}";
+    }
+
+    /// <summary>
+    /// Sections reorder through the view-model, which saves the order: by keyboard ("Move up"/"Move down") and after a
+    /// drag (the list moves the item itself; the panel then applies it).
+    /// </summary>
+    private Task<string?> SettingsReorderAsync()
+    {
+        if (c.Window is not MainWindow { SidePanelView: { } view })
+        {
+            return Task.FromResult<string?>("the window has no side panel");
+        }
+
+        var shown = c.Panel.Sections.Where(s => s.IsShown).ToList();
+        if (shown.Count < 3)
+        {
+            return Task.FromResult<string?>($"only {shown.Count} sections are shown");
+        }
+
+        // Keyboard: the second shown section moves above the first.
+        SectionViewModel second = shown[1];
+        if (!view.MoveSectionBy(second, -1))
+        {
+            return Task.FromResult<string?>($"Move up on {second.Title} did nothing");
+        }
+
+        string? problem = CheckOrder(second, shown[0], "Move up");
+        if (problem is not null)
+        {
+            return Task.FromResult<string?>(problem);
+        }
+
+        // Drag: the list has already moved the third shown section to the top; the panel applies and saves it.
+        SectionViewModel third = shown[2];
+        int from = c.Panel.Sections.IndexOf(third);
+        c.Panel.Sections.Move(from, 0);
+        view.ApplyReorder(third, from);
+        return Task.FromResult(CheckOrder(third, second, "a drag"));
+    }
+
+    /// <summary>Null when <paramref name="a"/> is now before <paramref name="b"/>, both in the list and in the saved order.</summary>
+    private string? CheckOrder(SectionViewModel a, SectionViewModel b, string how)
+    {
+        int ia = c.Panel.Sections.IndexOf(a), ib = c.Panel.Sections.IndexOf(b);
+        if (ia < 0 || ib < 0 || ia > ib)
+        {
+            return $"after {how}, {a.Title} is at {ia} and {b.Title} at {ib}";
+        }
+
+        List<string> saved = c.Store.Current.SectionOrder;
+        int sa = saved.IndexOf(a.Id), sb = saved.IndexOf(b.Id);
+        return sa >= 0 && sb >= 0 && sa < sb ? null : $"after {how}, the saved order is {string.Join(",", saved)}";
+    }
+
+    /// <summary>
+    /// The toolbar frequency box: quick steps add up from the box's own pending value and a late echo doesn't move it
+    /// (a standalone box, no engine round trip), and a real tune while the user's text is half-typed leaves the text.
+    /// </summary>
+    private async Task<string?> FrequencyBoxAsync()
+    {
+        if (c.Window is not MainWindow { ToolbarFrequencyBox: { } toolbar })
+        {
+            return "the window has no frequency box";
+        }
+
+        // 1. Five steps with no dispatcher turn in between, then a late echo of the first one.
+        const double start = 100_000_000, step = 1_000;
+        var box = new FrequencyBox { IsToolbar = true, Value = start };
+        var commits = new List<double>();
+        box.Committed += (_, hz) => commits.Add(hz);
+        for (int i = 0; i < 5; i++)
+        {
+            box.StepForTest(1, step);
+        }
+
+        double[] want = [.. Enumerable.Range(1, 5).Select(i => start + (i * step))];
+        if (!commits.SequenceEqual(want))
+        {
+            return $"five quick steps committed {string.Join(", ", commits)}";
+        }
+
+        box.Value = start + step; // the echo of the first step arrives late
+        if (box.Text != Shell.Text.FrequencyText.Toolbar(start + (5 * step)))
+        {
+            return $"a late echo moved the stepping box to {box.Text}";
+        }
+
+        box.Value = start + (5 * step);
+        if (!await WaitFor(() => box.Text == Shell.Text.FrequencyText.Toolbar(start + (5 * step)), TimeSpan.FromSeconds(2)).ConfigureAwait(true))
+        {
+            return $"after the last echo the box shows {box.Text}";
+        }
+
+        // 2. Half-typed text survives a real tune.
+        c.Log.Info("self-test: toolbar frequency box geometry: " + toolbar.DescribeGeometry());
+        toolbar.TypeForTest("7074");
+        if (!await WaitFor(() => toolbar.HintText == "→ 7.074 GHz", TimeSpan.FromSeconds(2)).ConfigureAwait(true))
+        {
+            return $"typing 7074 previews '{toolbar.HintText}'";
+        }
+
+        double before = Main.TunedHz;
+        EngineResult r = await Main.TuneAsync(before - 100_000).ConfigureAwait(true);
+        if (!r.Ok)
+        {
+            return $"tune refused: {r.Status} {r.Message}";
+        }
+
+        if (!await WaitFor(() => Main.TunedHz != before && toolbar.Value == Main.TunedHz, TimeSpan.FromSeconds(4)).ConfigureAwait(true))
+        {
+            return $"the tune did not reach the box (tuned {Main.TunedHz}, box value {toolbar.Value})";
+        }
+
+        if (toolbar.Text != "7074" || toolbar.HintText != "→ 7.074 GHz")
+        {
+            return $"a tune replaced the half-typed text: '{toolbar.Text}', hint '{toolbar.HintText}'";
+        }
+
+        toolbar.Revert();
+        return await WaitFor(() => toolbar.Text == Shell.Text.FrequencyText.Toolbar(Main.TunedHz), TimeSpan.FromSeconds(2)).ConfigureAwait(true)
+            ? null
+            : $"Escape shows '{toolbar.Text}', not the tuned {Main.TunedHz}";
+    }
+
+    /// <summary>The palette's own frequency result tunes: the earlier tune step left 100.200, so a no-op fails.</summary>
+    private async Task<string?> PaletteAsync()
+    {
+        string before = Main.TunedText;
+        c.Palette.Open();
+        c.Palette.Query = "100.1";
+        if (c.Palette.Results.Count == 0 || c.Palette.Results[0].Kind != Shell.Palette.PaletteItemKind.Frequency)
+        {
+            c.Palette.Close();
+            return $"\"100.1\" gives {c.Palette.Results.Count} results, the first not a frequency";
+        }
+
+        await c.Palette.ExecuteSelectedAsync().ConfigureAwait(true);
+        if (c.Palette.IsOpen)
+        {
+            return "the palette stayed open after running a result";
+        }
+
+        return await WaitFor(() => Main.TunedText.StartsWith("100.100", StringComparison.Ordinal) && Main.TunedText != before, TimeSpan.FromSeconds(5)).ConfigureAwait(true)
+            ? null
+            : $"the frequency is {Main.TunedText} (was {before})";
+    }
+
+    private Task<string?> PaletteSearchAsync()
+    {
+        c.Palette.Open();
+        c.Palette.Query = "squelch";
+        int n = c.Palette.Results.Count;
+        c.Palette.Close();
+        return Task.FromResult(n >= 1 ? null : "\"squelch\" found nothing");
+    }
+
+    /// <summary>Bookmarks the current frequency (one more in the list), then removes it again.</summary>
+    private async Task<string?> BookmarkAsync()
+    {
+        BookmarksViewModel b = Main.Bookmarks;
+        Shell.Waterfall.Bookmark[] before = [.. b.All];
+        b.AddCurrentCommand.Execute(null);
+        if (!await WaitFor(() => b.All.Count == before.Length + 1, TimeSpan.FromSeconds(2)).ConfigureAwait(true))
+        {
+            return $"adding the current frequency left {b.All.Count} bookmarks (had {before.Length})";
+        }
+
+        Shell.Waterfall.Bookmark added = b.All.First(x => !before.Contains(x));
+        b.RemoveCommand.Execute(added);
+        return await WaitFor(() => b.All.Count == before.Length && !b.All.Contains(added), TimeSpan.FromSeconds(2)).ConfigureAwait(true)
+            ? null
+            : $"removing {added.Name} left {b.All.Count} bookmarks";
+    }
+
+    /// <summary>
+    /// Previews and applies the whole SDR++ folder through the import view-model (as the dialog does), then checks the
+    /// wiring after it: AfterApply resynced the window (source and run state at once), and the display settings list the
+    /// imported palette and band plan (the band-plan reload).
+    /// </summary>
+    private async Task<string?> ImportAsync(string folder)
+    {
+        ImportViewModel vm = c.Import;
+        vm.Reset();
+        vm.FolderPath = folder;
+        await vm.PreviewCommand.ExecuteAsync(null).ConfigureAwait(true);
+        if (vm.Plan is null)
+        {
+            return "the preview found nothing: " + (vm.FolderError ?? "no error");
+        }
+
+        if (c.Applier.AfterApply is null)
+        {
+            return "the import applier has no AfterApply: the window would not resync after an import";
+        }
+
+        string? source = vm.Plan.Source;
+        if (source is null || source == Main.SelectedSource || Main.RunState != RunState.Running)
+        {
+            return $"the test folder must switch the source of a running radio (plan source {source ?? "none"}, now {Main.SelectedSource}, {Main.RunState})";
+        }
+
+        vm.IncludeRadio = vm.IncludeSource = vm.IncludeAudio = vm.IncludeDisplay = vm.IncludeBookmarks = vm.IncludeBandPlans = true;
+        await vm.ApplyCommand.ExecuteAsync(null).ConfigureAwait(true);
+        if (vm.Report is not { } r)
+        {
+            return "the import gave no report";
+        }
+
+        // AfterApply (MainViewModel.RefreshAfterImportAsync) runs before the apply returns. Only its resync brings the
+        // main view-model's source and run state up to date at once: checked now, with no wait.
+        if (Main.SelectedSource != source || Main.RunState != RunState.Stopped)
+        {
+            return $"right after the import the window shows source {Main.SelectedSource} and {Main.RunState}, not {source} and Stopped: AfterApply did not resync";
+        }
+
+        Write($"INFO import applied={r.Applied} skipped={r.Skipped}");
+        foreach (string line in r.Lines)
+        {
+            Write("INFO import: " + OneLine(line));
+        }
+
+        if (r.Applied <= 0)
+        {
+            return "nothing was applied";
+        }
+
+        string? file = r.Lines.FirstOrDefault(l => l.Contains("source.File", StringComparison.Ordinal)
+            || l.Contains("file_source", StringComparison.OrdinalIgnoreCase) || l.Contains("File/path", StringComparison.Ordinal));
+        if (file is not null)
+        {
+            return "the report mentions a File setting: " + file;
+        }
+
+        bool Lists(string key, string value) =>
+            c.Catalog.TryGet(new SettingId(AppDisplaySchema.Owner, key), out SettingDescriptor d) && d.Options.Any(o => o.Value == value);
+        return await WaitFor(() => c.Bands.Names.Contains("MyPlan") && Lists("bandPlan", "MyPlan") && Lists("palette", "MyColors"), TimeSpan.FromSeconds(10)).ConfigureAwait(true)
+            ? null
+            : $"after the import the display settings don't list MyPlan/MyColors (band plans: {string.Join(", ", c.Bands.Names)})";
+    }
+
+    /// <summary>The imported palette is listed by the waterfall and saved as a file for the next start.</summary>
+    private async Task<string?> PalettePersistAsync()
+    {
+        if (!c.Waterfall.PaletteNames.Contains("MyColors"))
+        {
+            return $"MyColors is not listed ({string.Join(", ", c.Waterfall.PaletteNames)})";
+        }
+
+        string dir = c.Paths.PalettesDir;
+        bool saved = await Task.Run(() => Directory.Exists(dir) && Directory.GetFiles(dir, "*.json")
+            .Any(f => new FileInfo(f).Length < (1 << 20) && File.ReadAllText(f).Contains("\"MyColors\"", StringComparison.Ordinal))).ConfigureAwait(true);
+        return saved ? null : $"no .json file for MyColors in {dir}";
+    }
+
+    /// <summary>The selected palette and whether the waterfall lists it (a restart after an import checks it).</summary>
+    private void WriteDisplayInfo()
+    {
+        string palette = c.Store.Current.Display.Palette;
+        bool listed = c.Waterfall.PaletteNames.Contains(palette);
+        Write($"INFO display palette={palette} listed={(listed ? "yes" : "no")}");
+    }
+
+    /// <summary>How the window looked when the self-test began: what <see cref="ScreenshotAsync"/> puts back.</summary>
+    private sealed record StartLook(SizeInt32 ClientSize, SectionViewModel[] Order, (SectionViewModel Section, bool Open)[] Expanded);
+
+    private StartLook RecordLook() =>
+        new(c.Window.AppWindow.ClientSize, [.. c.Panel.Sections], [.. c.Panel.Sections.Select(s => (s, s.IsExpanded))]);
+
+    /// <summary>
+    /// <c>--screenshot</c>: puts the window back as it started (client size, section order and which sections are open,
+    /// which the earlier steps changed), then captures it in Simple. When the file name contains <c>{tier}</c>, it captures
+    /// Simple and then Advanced, with <c>{tier}</c> replaced by <c>simple</c> or <c>advanced</c>.
+    /// </summary>
+    private async Task<string?> ScreenshotAsync(string path, StartLook look)
+    {
+        if (c.Window.AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored } p)
+        {
+            p.Restore();
+        }
+
+        c.Window.AppWindow.ResizeClient(look.ClientSize);
+        for (int i = 0; i < look.Order.Length; i++)
+        {
+            int from = c.Panel.Sections.IndexOf(look.Order[i]);
+            if (from >= 0 && from != i)
+            {
+                c.Panel.MoveSection(from, i);
+            }
+        }
+
+        foreach ((SectionViewModel section, bool open) in look.Expanded)
+        {
+            section.IsExpanded = open;
+        }
+
+        bool both = path.Contains("{tier}", StringComparison.Ordinal);
+        Tier[] tiers = both ? [Tier.Simple, Tier.Advanced] : [Tier.Simple];
+        nint hwnd = WinRT.Interop.WindowNative.GetWindowHandle(c.Window);
+        foreach (Tier t in tiers)
+        {
+            await Main.SetTierAsync(t).ConfigureAwait(true);
+            if (!await WaitFor(() => Main.Tier == t, TimeSpan.FromSeconds(4)).ConfigureAwait(true))
+            {
+                return $"the tier stayed {Main.Tier}, not {t}";
+            }
+
+            // The panel lays out, and the waterfall draws a few seconds of history at the restored size.
+            ulong from = Stats()?.FramesRendered ?? 0;
+            await Task.Delay(TimeSpan.FromSeconds(8)).ConfigureAwait(true);
+            if (!await FramesRiseAsync(from, TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+            {
+                return "no new frames before the screenshot: " + Describe(Stats());
+            }
+
+            string file = both ? path.Replace("{tier}", t == Tier.Advanced ? "advanced" : "simple", StringComparison.Ordinal) : path;
+            (int w, int h) = await Task.Run(() => WindowCapture.SavePngAsync(hwnd, file)).ConfigureAwait(true);
+            Write($"INFO screenshot {t} {w}x{h} -> {file} ({Describe(Stats())})");
+        }
+
+        return null;
+    }
+
+    private async Task<string?> ErrorPageAsync() =>
+        await WaitFor(() => c.Window.Content is StartupErrorPage, TimeSpan.FromSeconds(8)).ConfigureAwait(true)
+            ? null
+            : $"the window shows {c.Window.Content?.GetType().Name ?? "nothing"}";
+
+    private async Task<string?> ShutdownAsync()
+    {
+        EngineResult r = await c.ShutdownAsync().ConfigureAwait(true);
+        return r.Ok ? null : $"{r.Status} {r.Message}";
+    }
+
+    /// <summary>
+    /// Leaves UI work due as the window closes, as a user who steps the frequency and closes the window straight away
+    /// does: frequency boxes whose pending-edit timers fire over the first 160 ms after the close. The window closes with
+    /// no dispatcher turn in between, and WinUI tears the window's XAML down a few tens of ms later while the dispatcher
+    /// still runs, so some of these ticks come after that. They must not touch the window then (the exit crash
+    /// 0xC000027B, which the process exit code shows).
+    /// </summary>
+    private void QueueUiWorkForClose()
+    {
+        int[] dueMs = [0, 5, 10, 20, 30, 40, 60, 80, 120, 160];
+        foreach (int ms in dueMs)
+        {
+            var box = new FrequencyBox { IsToolbar = true, Value = 100_000_000 };
+            box.StepForTest(1, 1_000);
+            box.ExpirePendingForTest(TimeSpan.FromMilliseconds(ms));
+        }
+
+        Write($"INFO pending edits due at close: {dueMs.Length}");
+    }
+
+    /// <summary>The runner's own deadline (a timer thread): record it and end the process with code 2.</summary>
+    private void OnDeadline()
+    {
+        lock (gate)
+        {
+            if (finished)
+            {
+                return;
+            }
+
+            finished = true;
+            WriteLocked(c.Startup.IsCompleted
+                ? $"FAIL deadline: the self-test did not finish within {cl.SelfTestSeconds} s"
+                : $"FAIL startup: ZeeSDR did not finish starting within the {cl.SelfTestSeconds} s self-test deadline");
+            WriteLocked("self-test: FAIL");
+        }
+
+        c.Log.Error("self-test deadline passed; terminating");
+        ProcessExit.Terminate(ExitDeadline);
+    }
+
+    private void Write(string line)
+    {
+        lock (gate)
+        {
+            WriteLocked(line);
+        }
+    }
+
+    private void WriteLocked(string line)
+    {
+        if (finished && !line.StartsWith("self-test:", StringComparison.Ordinal) && !line.StartsWith("FAIL deadline", StringComparison.Ordinal) && !line.StartsWith("FAIL startup", StringComparison.Ordinal))
+        {
+            return; // the deadline has already written the result
+        }
+
+        c.Log.Info("self-test: " + line);
+        if (cl.SelfTestOut is not { } path)
+        {
+            return;
+        }
+
+        try
+        {
+            File.AppendAllText(path, line + Environment.NewLine, Utf8);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            c.Log.Error("self-test: can't write " + path + ": " + e.Message);
+        }
+    }
+}

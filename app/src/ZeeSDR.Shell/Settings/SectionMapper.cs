@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Collections.Frozen;
+
+namespace ZeeSDR.Shell.Settings;
+
+/// <summary>The ids of the settings panel's sections.</summary>
+public static class SectionIds
+{
+    public const string Radio = "radio";
+    public const string Source = "source";
+    public const string Audio = "audio";
+    public const string Display = "display";
+    public const string Bookmarks = "bookmarks";
+    public const string General = "general";
+    public const string OwnerPrefix = "owner:";
+
+    /// <summary>The default section order.</summary>
+    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, General];
+}
+
+/// <summary>What the mapper needs to know about the running session.</summary>
+public sealed record SectionContext(string? SelectedSource, IReadOnlySet<string> RadioInstances);
+
+/// <summary>Maps a descriptor to the section it appears in (or none). The first matching rule wins.</summary>
+public static class SectionMapper
+{
+    private static readonly FrozenSet<string> RadioHidden = new[] { "mode", "signalDbfs", "snrDb" }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>The section id of <paramref name="d"/>, or null when it is not in the panel.</summary>
+    public static string? Map(SettingDescriptor d, SectionContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(d);
+        ArgumentNullException.ThrowIfNull(ctx);
+        string owner = d.Id.Owner;
+        string key = d.Id.Key;
+
+        if (owner == "core")
+        {
+            if (key == "ui.tier")
+            {
+                return null;
+            }
+
+            if (key.StartsWith("stream.", StringComparison.Ordinal) && key.EndsWith(".volume", StringComparison.Ordinal)
+                && key.Length > "stream..volume".Length)
+            {
+                string inst = key["stream.".Length..^".volume".Length];
+                if (ctx.RadioInstances.Contains(inst))
+                {
+                    return null;
+                }
+            }
+
+            return d.Group switch
+            {
+                "Spectrum" => SectionIds.Display,
+                "Audio" => SectionIds.Audio,
+                _ => SectionIds.General,
+            };
+        }
+
+        if (owner.StartsWith("source.", StringComparison.Ordinal))
+        {
+            string name = owner["source.".Length..];
+            return name != ctx.SelectedSource || key == "overloadFraction" ? null : SectionIds.Source;
+        }
+
+        if (owner.StartsWith("sink.", StringComparison.Ordinal))
+        {
+            return SectionIds.Audio;
+        }
+
+        if (owner == AppDisplaySchema.Owner)
+        {
+            return SectionIds.Display;
+        }
+
+        if (ctx.RadioInstances.Contains(owner))
+        {
+            return RadioHidden.Contains(key) ? null : SectionIds.Radio;
+        }
+
+        return SectionIds.OwnerPrefix + owner;
+    }
+
+    /// <summary>The section's heading.</summary>
+    public static string TitleOf(string sectionId)
+    {
+        ArgumentNullException.ThrowIfNull(sectionId);
+        return sectionId switch
+        {
+            SectionIds.Radio => "Radio",
+            SectionIds.Source => "Source",
+            SectionIds.Audio => "Audio",
+            SectionIds.Display => "Display",
+            SectionIds.Bookmarks => "Bookmarks",
+            SectionIds.General => "General",
+            _ when sectionId.StartsWith(SectionIds.OwnerPrefix, StringComparison.Ordinal) => sectionId[SectionIds.OwnerPrefix.Length..],
+            _ => sectionId,
+        };
+    }
+}

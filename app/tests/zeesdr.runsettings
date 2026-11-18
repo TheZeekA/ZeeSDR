@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Timeouts are backstops: every test also has its own [Timeout] and bounds its waits with Bounded. -->
+<RunSettings>
+  <RunConfiguration>
+    <TestSessionTimeout>1800000</TestSessionTimeout>
+  </RunConfiguration>
+  <MSTest>
+    <TestTimeout>30000</TestTimeout>
+    <AssemblyInitializeTimeout>90000</AssemblyInitializeTimeout>
+    <AssemblyCleanupTimeout>60000</AssemblyCleanupTimeout>
+  </MSTest>
+</RunSettings>

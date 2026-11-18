@@ -7,7 +7,7 @@ A modern, native Windows software-defined-radio receiver built on the
 feature, a GPU-rendered waterfall, and an interface that explains itself
 to beginners.
 
-**Status:** the headless engine (Phase 0), its C ABI (Phase 1a, see [the handoff](docs/superpowers/phase1a-handoff.md)) and the D3D11 waterfall renderer (Phase 1b, see [the handoff](docs/superpowers/phase1b-handoff.md)) are done; the shell comes next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
+**Status:** the headless engine (Phase 0), its C ABI (Phase 1a, see [the handoff](docs/superpowers/phase1a-handoff.md)), the D3D11 waterfall renderer (Phase 1b, see [the handoff](docs/superpowers/phase1b-handoff.md)) and the WinUI 3 shell with its settings UI (Phase 1c, see [the handoff](docs/superpowers/phase1c-handoff.md)) are done; the beginner experience comes next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
 
 ## License
 GPLv3. Built on SDR++ by Alexandre Rouma and contributors.
@@ -33,6 +33,46 @@ The repo-root superbuild (`cmake --preset all-x64-debug`, then `build/all-x64-de
 
 The command-line receiver lands at `build/windows-x64-debug/bin/zeesdr-cli.exe`, next to `zeesdr_core.dll` and the
 `modules/` directory.
+
+### Shell (the ZeeSDR app)
+
+`app/ZeeSDR.sln` is the WinUI 3 app, `ZeeSDR.exe`. It is unpackaged, with the Windows App SDK copied next to the exe, so
+it runs from its build folder without admin rights. It needs the .NET 10 runtime (the SDK from `scripts/bootstrap.ps1`
+includes it).
+
+```powershell
+. scripts/devshell.ps1
+scripts/build-app.ps1 -Configuration Release   # builds build/all-x64-release first, then the app (-NoNative skips the native build)
+scripts/test-app.ps1 -Configuration Release    # Shell, Native and App tests; add -Filter <expr> to pick some
+app\src\ZeeSDR.App\bin\x64\Release\net10.0-windows10.0.26100.0\win-x64\ZeeSDR.exe
+```
+
+Use `-Configuration Debug` for a Debug build (the exe is then under `bin\x64\Debug\…`). The app tests start `ZeeSDR.exe`
+with a throwaway settings folder, WARP and no sound; they never need hardware.
+
+`ZeeSDR.exe` options:
+- `--config-root <dir>`: use `<dir>` instead of `%APPDATA%\ZeeSDR` (for a portable copy or tests).
+- `--adapter default|warp|<n>`: the graphics adapter for the waterfall.
+- `--source <name>`: the source to select at startup, for example `RTL-SDR`.
+- `--iq-file <path>`: a recording for the File source. Its name must contain the centre frequency, for example
+  `rec_100000000Hz.wav`.
+- `--self-test <seconds>` (0 to 600) with `--self-test-out <file>`: runs the built-in check of the window and engine,
+  writes `PASS`/`FAIL` lines and exits (0 pass, 1 fail, 2 deadline, 3 engine stuck).
+- `--self-test-import <SDR++ folder>`: adds an SDR++ import to the self-test.
+- `--screenshot <file.png>` (debug, with `--self-test`): saves a window screenshot at the end of the self-test; a
+  `{tier}` in the name captures Simple and Advanced.
+- Test only: `--mute`, `--simulate-engine-failure`, `--test-startup-delay <ms>`, `--test-shutdown-delay <ms>`.
+
+Where it keeps things:
+- `%APPDATA%\ZeeSDR\shell.json`: window, side panel, pins and display settings.
+- `%APPDATA%\ZeeSDR\bookmarks.json`: bookmarks.
+- `%APPDATA%\ZeeSDR\palettes\` and `bandplans\`: imported colour schemes and band plans.
+- `%APPDATA%\ZeeSDR\engine\`: the radio engine's settings.
+- `%LOCALAPPDATA%\ZeeSDR\logs\zeesdr-YYYYMMDD.log`: the logs (7 days are kept). With `--config-root <dir>`, all of these
+  go under `<dir>` and the logs under `<dir>\logs`.
+
+See [the Phase 1c handoff](docs/superpowers/phase1c-handoff.md) for the design decisions, the screenshots and the
+owner hardware checklist.
 
 ### Waterfall renderer and demo
 

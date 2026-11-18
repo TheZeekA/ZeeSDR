@@ -1,0 +1,60 @@
+{
+  "bandColors": {
+    "amateur": "#FF0000FF",
+    "aviation": "#00FF00FF",
+    "broadcast": "#0000FFFF",
+    "marine": "#00FFFFFF",
+    "military": "#FFFF00FF"
+  },
+  "bandPlan": "MyPlan",
+  "bandPlanEnabled": true,
+  "bandPlanPos": 0,
+  "centerTuning": false,
+  "colorMap": "MyColors",
+  "fastFFT": false,
+  "fftHeight": 300,
+  "fftHold": false,
+  "fftHoldSpeed": 60,
+  "fftRate": 30,
+  "fftSize": 131072,
+  "fftSmoothing": false,
+  "fftSmoothingSpeed": 100,
+  "fftWindow": 1,
+  "frequency": 98500000.0,
+  "fullWaterfallUpdate": false,
+  "invertIQ": false,
+  "iqCorrection": false,
+  "lockMenuOrder": false,
+  "max": -20.0,
+  "maximized": false,
+  "menuElements": [
+    { "name": "Source", "open": true },
+    { "name": "Radio", "open": true },
+    { "name": "Sinks", "open": true }
+  ],
+  "menuWidth": 300,
+  "min": -100.0,
+  "moduleInstances": {
+    "Audio Sink": { "enabled": true, "module": "audio_sink" },
+    "File Source": { "enabled": true, "module": "file_source" },
+    "Frequency Manager": { "enabled": true, "module": "frequency_manager" },
+    "RTL-SDR": { "enabled": true, "module": "rtl_sdr_source" },
+    "Radio": { "enabled": true, "module": "radio" }
+  },
+  "modules": ["C:\\Users\\Public\\evil_module.dll"],
+  "modulesDirectory": "\\\\evil\\share\\modules",
+  "offset": 0.0,
+  "offsetMode": 0,
+  "resourcesDirectory": "\\\\evil\\share",
+  "showMenu": true,
+  "showWaterfall": true,
+  "source": "RTL-SDR",
+  "streams": {
+    "Radio": { "muted": false, "sink": "Audio", "volume": 1.0 }
+  },
+  "theme": "Dark",
+  "uiScale": 1.0,
+  "vfoColors": { "Radio": "#FFFFFF" },
+  "vfoOffsets": { "Radio": 12345.0 },
+  "windowSize": { "h": 720, "w": 1280 }
+}

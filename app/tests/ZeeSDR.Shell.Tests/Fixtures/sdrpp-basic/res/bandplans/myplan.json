@@ -1,0 +1,12 @@
+{
+  "name": "MyPlan",
+  "country_name": "Nowhere",
+  "country_code": "XX",
+  "author_name": "Test",
+  "author_url": "",
+  "bands": [
+    { "name": "FM broadcast", "type": "broadcast", "start": 87500000, "end": 108000000 },
+    { "name": "Airband", "type": "aviation", "start": 118000000, "end": 137000000 },
+    { "name": "PMR446", "type": "pmr", "start": 446000000, "end": 446200000 }
+  ]
+}
