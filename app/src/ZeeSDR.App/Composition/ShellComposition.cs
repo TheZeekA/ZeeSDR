@@ -48,6 +48,9 @@ public sealed class ShellComposition
     /// <summary>How long a shutdown waits for a startup still under way.</summary>
     private static readonly TimeSpan StartupWaitAtShutdown = TimeSpan.FromSeconds(30);
 
+    /// <summary>How long a shutdown waits for an SDR++ import still being applied.</summary>
+    private static readonly TimeSpan ImportWaitAtShutdown = TimeSpan.FromSeconds(15);
+
     /// <summary>The most entries <see cref="SettingsSent"/> keeps.</summary>
     public const int MaxSentRecorded = 4096;
 
@@ -432,6 +435,17 @@ public sealed class ShellComposition
             if (first != starting)
             {
                 Log.Warn($"shutdown: startup still running after {StartupWaitAtShutdown.TotalSeconds:0} s; shutting down anyway");
+            }
+        }
+
+        // A close during an SDR++ import (the dialog can't be closed, but the window can): let the import finish first
+        // (bounded), so what it changes reaches the settings and bookmark flushes below instead of a disposed store.
+        if (Import.ApplyCommand.ExecutionTask is { IsCompleted: false } importing)
+        {
+            Task first = await Task.WhenAny(importing, Task.Delay(ImportWaitAtShutdown)).ConfigureAwait(true);
+            if (first != importing)
+            {
+                Log.Warn($"shutdown: the import is still running after {ImportWaitAtShutdown.TotalSeconds:0} s; shutting down anyway");
             }
         }
 
