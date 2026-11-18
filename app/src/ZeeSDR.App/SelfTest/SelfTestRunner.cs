@@ -69,6 +69,7 @@ public sealed class SelfTestRunner
         if (r.Ok)
         {
             await Step("startup", TimeSpan.FromSeconds(1), () => Task.FromResult<string?>(null)).ConfigureAwait(true);
+            StartLook look = RecordLook();
             await Step("waterfall-attached", TimeSpan.FromSeconds(11), AttachedAsync).ConfigureAwait(true);
             WriteDisplayInfo();
             await Step("sources", TimeSpan.FromSeconds(5), SourcesAsync).ConfigureAwait(true);
@@ -90,6 +91,11 @@ public sealed class SelfTestRunner
             {
                 await Step("import", TimeSpan.FromSeconds(60), () => ImportAsync(folder)).ConfigureAwait(true);
                 await Step("palette-persist", TimeSpan.FromSeconds(10), PalettePersistAsync).ConfigureAwait(true);
+            }
+
+            if (cl.Screenshot is { } shot)
+            {
+                await Step("screenshot", TimeSpan.FromSeconds(60), () => ScreenshotAsync(shot, look)).ConfigureAwait(true);
             }
         }
         else
@@ -743,6 +749,66 @@ public sealed class SelfTestRunner
         string palette = c.Store.Current.Display.Palette;
         bool listed = c.Waterfall.PaletteNames.Contains(palette);
         Write($"INFO display palette={palette} listed={(listed ? "yes" : "no")}");
+    }
+
+    /// <summary>How the window looked when the self-test began: what <see cref="ScreenshotAsync"/> puts back.</summary>
+    private sealed record StartLook(SizeInt32 ClientSize, SectionViewModel[] Order, (SectionViewModel Section, bool Open)[] Expanded);
+
+    private StartLook RecordLook() =>
+        new(c.Window.AppWindow.ClientSize, [.. c.Panel.Sections], [.. c.Panel.Sections.Select(s => (s, s.IsExpanded))]);
+
+    /// <summary>
+    /// <c>--screenshot</c>: puts the window back as it started (client size, section order and which sections are open,
+    /// which the earlier steps changed), then captures it in Simple. When the file name contains <c>{tier}</c>, it captures
+    /// Simple and then Advanced, with <c>{tier}</c> replaced by <c>simple</c> or <c>advanced</c>.
+    /// </summary>
+    private async Task<string?> ScreenshotAsync(string path, StartLook look)
+    {
+        if (c.Window.AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored } p)
+        {
+            p.Restore();
+        }
+
+        c.Window.AppWindow.ResizeClient(look.ClientSize);
+        for (int i = 0; i < look.Order.Length; i++)
+        {
+            int from = c.Panel.Sections.IndexOf(look.Order[i]);
+            if (from >= 0 && from != i)
+            {
+                c.Panel.MoveSection(from, i);
+            }
+        }
+
+        foreach ((SectionViewModel section, bool open) in look.Expanded)
+        {
+            section.IsExpanded = open;
+        }
+
+        bool both = path.Contains("{tier}", StringComparison.Ordinal);
+        Tier[] tiers = both ? [Tier.Simple, Tier.Advanced] : [Tier.Simple];
+        nint hwnd = WinRT.Interop.WindowNative.GetWindowHandle(c.Window);
+        foreach (Tier t in tiers)
+        {
+            await Main.SetTierAsync(t).ConfigureAwait(true);
+            if (!await WaitFor(() => Main.Tier == t, TimeSpan.FromSeconds(4)).ConfigureAwait(true))
+            {
+                return $"the tier stayed {Main.Tier}, not {t}";
+            }
+
+            // The panel lays out, and the waterfall draws a few seconds of history at the restored size.
+            ulong from = Stats()?.FramesRendered ?? 0;
+            await Task.Delay(TimeSpan.FromSeconds(8)).ConfigureAwait(true);
+            if (!await FramesRiseAsync(from, TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+            {
+                return "no new frames before the screenshot: " + Describe(Stats());
+            }
+
+            string file = both ? path.Replace("{tier}", t == Tier.Advanced ? "advanced" : "simple", StringComparison.Ordinal) : path;
+            (int w, int h) = await Task.Run(() => WindowCapture.SavePngAsync(hwnd, file)).ConfigureAwait(true);
+            Write($"INFO screenshot {t} {w}x{h} -> {file} ({Describe(Stats())})");
+        }
+
+        return null;
     }
 
     private async Task<string?> ErrorPageAsync() =>
