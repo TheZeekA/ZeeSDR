@@ -85,6 +85,10 @@ public sealed partial class MainWindow : Window
         Composition.Catalog.Changed += OnCatalogChanged;
         RootGrid.ActualThemeChanged += (_, _) => OnActualTheme();
         RootGrid.Loaded += (_, _) => UpdateCaptionInset();
+        RootGrid.SizeChanged += (_, _) => FitToolbar();
+        SourcePicker.SizeChanged += OnToolbarItemSizeChanged; // the selected source's name sets its width
+        ModePicker.SizeChanged += OnToolbarItemSizeChanged;
+        StartButton.SizeChanged += OnToolbarItemSizeChanged; // "Starting…" is wider than "Start"
         AppWindow.Changed += (_, a) =>
         {
             if (a.DidSizeChange)
@@ -229,6 +233,8 @@ public sealed partial class MainWindow : Window
         FrequencyBox.IsEnabled = on;
         ModePicker.IsEnabled = on;
         TierToggle.IsEnabled = on;
+        OverflowSimple.IsEnabled = on;
+        OverflowAdvanced.IsEnabled = on;
         SyncSources();
     }
 
@@ -289,12 +295,30 @@ public sealed partial class MainWindow : Window
         try
         {
             TierToggle.SelectedIndex = Main.Tier == Tier.Advanced ? 1 : 0;
+            OverflowSimple.IsChecked = Main.Tier != Tier.Advanced;
+            OverflowAdvanced.IsChecked = Main.Tier == Tier.Advanced;
         }
         finally
         {
             updatingTier = false;
         }
     }
+
+    /// <summary>The "More" menu's tier choice (a narrow window has no room for the toggle).</summary>
+    private void OnOverflowTier(object sender, RoutedEventArgs e)
+    {
+        Tier wanted = ReferenceEquals(sender, OverflowAdvanced) ? Tier.Advanced : Tier.Simple;
+        if (wanted != Main.Tier)
+        {
+            _ = SetTierAsync(wanted);
+        }
+        else
+        {
+            SyncTier();
+        }
+    }
+
+    private void OnOverflowOpening(object? sender, object e) => SyncTier();
 
     private void OnTierSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -508,7 +532,173 @@ public sealed partial class MainWindow : Window
     {
         double scale = RootGrid.XamlRoot?.RasterizationScale ?? placement.Scale;
         double inset = AppWindow.TitleBar.RightInset / (scale > 0 ? scale : 1);
+        if (inset <= 0 && CaptionColumn.Width.Value > 0)
+        {
+            // During a resize the caption buttons can report no inset for a moment, and no size change follows when
+            // they come back: keep the last inset and read it again once the resize has settled.
+            Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (!UiLifetime.IsClosed && !closing && AppWindow.TitleBar.RightInset > 0)
+                {
+                    UpdateCaptionInset();
+                }
+            });
+            FitToolbar();
+            return;
+        }
+
         CaptionColumn.Width = new GridLength(Math.Max(0, inset));
+        FitToolbar();
+    }
+
+    /// <summary>The most compact toolbar step (see <see cref="ApplyToolbarStep"/>).</summary>
+    private const int MostCompactToolbar = 4;
+
+    /// <summary>The drag area the title bar always keeps (its column's MinWidth).</summary>
+    private const double MinDragWidth = 32;
+
+    private bool fittingToolbar;
+
+    /// <summary>How compact the toolbar is now: 0 shows everything, <see cref="MostCompactToolbar"/> is the narrowest.</summary>
+    public int ToolbarStep { get; private set; }
+
+    private void OnToolbarItemSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 0.5)
+        {
+            FitToolbar();
+        }
+    }
+
+    /// <summary>
+    /// Picks the least compact toolbar step whose controls fit left of the drag area and the caption buttons
+    /// (<c>AppWindow.TitleBar.RightInset</c>, kept in <c>CaptionColumn</c>). Auto columns never shrink, so without this a
+    /// window narrower than the full toolbar (about 1200 DIP) slid the right-hand controls under the caption buttons.
+    /// </summary>
+    private void FitToolbar()
+    {
+        if (fittingToolbar || UiLifetime.IsClosed || RootGrid.ActualWidth <= 0)
+        {
+            return;
+        }
+
+        fittingToolbar = true;
+        try
+        {
+            // The window's width, not the title bar's: a toolbar wider than the window makes the title-bar grid wider too.
+            double room = RootGrid.ActualWidth - TitleBar.Padding.Left - CaptionColumn.Width.Value - MinDragWidth;
+            int step = 0;
+            for (; step < MostCompactToolbar; step++)
+            {
+                ApplyToolbarStep(step);
+                if (ToolbarDesiredWidth() <= room)
+                {
+                    break;
+                }
+            }
+
+            ApplyToolbarStep(step);
+            ToolbarStep = step;
+        }
+        finally
+        {
+            fittingToolbar = false;
+        }
+    }
+
+    /// <summary>
+    /// 0 everything; 1 without the "ZeeSDR" name; 2 the Simple|Advanced toggle moves into the "More" menu; 3 the search
+    /// button moves there too and the source and mode pickers narrow; 4 Start shows only its icon (its name and tooltip
+    /// still say Start or Stop) and the frequency box narrows to what its longest text needs. An 800 DIP window needs 4.
+    /// </summary>
+    private void ApplyToolbarStep(int step)
+    {
+        Brand.Visibility = step >= 1 ? Visibility.Collapsed : Visibility.Visible;
+        TierToggle.Visibility = step >= 2 ? Visibility.Collapsed : Visibility.Visible;
+        PaletteButton.Visibility = step >= 3 ? Visibility.Collapsed : Visibility.Visible;
+        StartText.Visibility = step >= 4 ? Visibility.Collapsed : Visibility.Visible;
+        StartButton.MinWidth = step >= 4 ? 48 : 104;
+        ToolbarOverflow.Visibility = step >= 2 ? Visibility.Visible : Visibility.Collapsed;
+        OverflowSearch.Visibility = step >= 3 ? Visibility.Visible : Visibility.Collapsed;
+        OverflowSeparator.Visibility = OverflowSearch.Visibility;
+        FrequencyBox.Width = step >= 4 ? 220 : 240;
+        SourcePicker.MinWidth = step >= 3 ? 96 : 120;
+        ModePicker.MinWidth = step >= 3 ? 80 : 96;
+    }
+
+    /// <summary>The toolbar controls, left to right (the self-test checks their bounds).</summary>
+    private IEnumerable<(FrameworkElement Element, string Name)> ToolbarParts() =>
+    [
+        (SidePanelToggle, "the settings-panel button"), (Brand, "the ZeeSDR name"), (StartButton, "the Start button"),
+        (SourcePicker, "the source picker"), (FrequencyBox, "the frequency box"), (ModePicker, "the mode picker"),
+        (PresetSlot, "the preset slot"), (TierToggle, "the Simple|Advanced toggle"), (PaletteButton, "the search button"),
+        (ToolbarOverflow, "the More button"),
+    ];
+
+    private double ToolbarDesiredWidth()
+    {
+        double sum = 0;
+        var unbounded = new Windows.Foundation.Size(double.PositiveInfinity, TitleBar.ActualHeight > 0 ? TitleBar.ActualHeight : 48);
+        foreach ((FrameworkElement e, _) in ToolbarParts())
+        {
+            if (e.Visibility == Visibility.Visible)
+            {
+                e.Measure(unbounded);
+                sum += e.DesiredSize.Width;
+            }
+        }
+
+        return sum;
+    }
+
+    /// <summary>
+    /// For the self-test: null when every shown toolbar control ends left of the drag area and the caption buttons
+    /// (<c>RightInset</c>), the radio controls are all shown, and the tier and search are reachable (on the toolbar or in
+    /// the "More" menu); otherwise what is wrong.
+    /// </summary>
+    public string? ToolbarProblem()
+    {
+        double scale = RootGrid.XamlRoot?.RasterizationScale ?? placement.Scale;
+        double inset = AppWindow.TitleBar.RightInset / (scale > 0 ? scale : 1);
+        double limit = RootGrid.ActualWidth - inset - MinDragWidth;
+        foreach ((FrameworkElement e, string name) in ToolbarParts())
+        {
+            if (e.Visibility != Visibility.Visible || e.ActualWidth <= 0)
+            {
+                continue;
+            }
+
+            Windows.Foundation.Rect b = e.TransformToVisual(RootGrid).TransformBounds(new Windows.Foundation.Rect(0, 0, e.ActualWidth, e.ActualHeight));
+            if (b.Right > limit + 0.5)
+            {
+                return $"{name} ends at {b.Right:0.#} DIP, past {limit:0.#} (window {RootGrid.ActualWidth:0.#}, caption buttons {inset:0.#}, step {ToolbarStep})";
+            }
+        }
+
+        foreach ((FrameworkElement e, string name) in new (FrameworkElement, string)[]
+        {
+            (SidePanelToggle, "the settings-panel button"), (StartButton, "the Start button"), (SourcePicker, "the source picker"),
+            (FrequencyBox, "the frequency box"), (ModePicker, "the mode picker"),
+        })
+        {
+            if (e.Visibility != Visibility.Visible || e.ActualWidth <= 0)
+            {
+                return $"{name} is not shown (step {ToolbarStep})";
+            }
+        }
+
+        bool more = ToolbarOverflow.Visibility == Visibility.Visible && ToolbarOverflow.ActualWidth > 0;
+        if (TierToggle.Visibility != Visibility.Visible && !(more && OverflowAdvanced.Visibility == Visibility.Visible && OverflowSimple.Visibility == Visibility.Visible))
+        {
+            return $"the Simple|Advanced choice is neither on the toolbar nor in the More menu (step {ToolbarStep})";
+        }
+
+        if (PaletteButton.Visibility != Visibility.Visible && !(more && OverflowSearch.Visibility == Visibility.Visible))
+        {
+            return $"search is neither on the toolbar nor in the More menu (step {ToolbarStep})";
+        }
+
+        return null;
     }
 
     private void ApplySidePanel()
