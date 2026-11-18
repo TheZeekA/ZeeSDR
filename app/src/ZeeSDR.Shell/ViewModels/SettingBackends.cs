@@ -44,6 +44,30 @@ public sealed class EngineSettingBackend : ISettingBackend
 }
 
 /// <summary>
+/// Passes every change on to another backend and first tells <c>sent</c> which setting it was. The self-test uses it
+/// to prove that showing the settings sends nothing the user did not edit.
+/// </summary>
+public sealed class ObservedSettingBackend : ISettingBackend
+{
+    private readonly ISettingBackend inner;
+    private readonly Action<SettingId> sent;
+
+    public ObservedSettingBackend(ISettingBackend inner, Action<SettingId> sent)
+    {
+        this.inner = inner ?? throw new ArgumentNullException(nameof(inner));
+        this.sent = sent ?? throw new ArgumentNullException(nameof(sent));
+    }
+
+    public void Set(SettingId id, string json, Action<EngineResult> done)
+    {
+        sent(id);
+        inner.Set(id, json, done);
+    }
+
+    public Task<EngineResult> InvokeAsync(SettingId id) => inner.InvokeAsync(id);
+}
+
+/// <summary>
 /// The <c>app.display</c> settings: writes <see cref="AppSettings.Display"/>, then brings the catalog's values and
 /// visibility up to date (<c>minDb</c>/<c>maxDb</c> show only while <c>autoLevels</c> is off), then calls
 /// <c>applyToWaterfall</c>. Checks the value like the engine would: wrong type, unknown choice or out of range is refused

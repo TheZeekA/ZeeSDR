@@ -27,6 +27,8 @@ public class ValueTextTests
         Assert.AreEqual("12.5 kHz", ValueText.Format(TierFilterTests.Get("Radio", "bandwidth"), J("12500")));
         Assert.AreEqual("100.1 MHz", ValueText.Format(TierFilterTests.Get("Radio", "bandwidth"), J("100100000")));
         Assert.AreEqual("50 Hz", ValueText.Format(TierFilterTests.Get("Radio", "bandwidth"), J("50")));
+        Assert.AreEqual("100 kHz", ValueText.Format(TierFilterTests.Get("Radio", "snapInterval"), J("100000")), "a whole-Hz setting reads as a frequency");
+        Assert.AreEqual("800 Hz", ValueText.Format(TierFilterTests.Get("Radio", "cwTone"), J("800")));
         Assert.AreEqual("−2 ppm", ValueText.Format(TierFilterTests.Get("source.RTL-SDR", "ppm"), J("-2")));
         Assert.AreEqual("0.0 dB", ValueText.Format(TierFilterTests.Get("Radio", "squelchLevel"), J("-0.001")));
     }

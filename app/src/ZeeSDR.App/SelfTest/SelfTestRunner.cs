@@ -11,6 +11,7 @@ using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App.SelfTest;
@@ -73,8 +74,10 @@ public sealed class SelfTestRunner
             await Step("waterfall-attached", TimeSpan.FromSeconds(11), AttachedAsync).ConfigureAwait(true);
             WriteDisplayInfo();
             await Step("sources", TimeSpan.FromSeconds(5), SourcesAsync).ConfigureAwait(true);
+            await Step("settings-untouched", TimeSpan.FromSeconds(20), SettingsUntouchedAsync).ConfigureAwait(true);
             await Step("start", TimeSpan.FromSeconds(10), StartAsync).ConfigureAwait(true);
             await Step("tune", TimeSpan.FromSeconds(5), TuneAsync).ConfigureAwait(true);
+            await Step("mode-picker", TimeSpan.FromSeconds(8), ModePickerAsync).ConfigureAwait(true);
             await Step("palette", TimeSpan.FromSeconds(6), PaletteAsync).ConfigureAwait(true);
             await Step("palette-search", TimeSpan.FromSeconds(3), PaletteSearchAsync).ConfigureAwait(true);
             await Step("tier", TimeSpan.FromSeconds(10), TierAsync).ConfigureAwait(true);
@@ -204,6 +207,36 @@ public sealed class SelfTestRunner
         return await WaitFor(() => Main.TunedText != before, TimeSpan.FromSeconds(5)).ConfigureAwait(true)
             ? null
             : $"the frequency stayed {before}";
+    }
+
+    /// <summary>
+    /// The toolbar mode picker (bound one way since the fix for sends on creation) still sends the user's choice: a
+    /// different mode picked in the list reaches the engine, and picking the first one again restores it.
+    /// </summary>
+    private async Task<string?> ModePickerAsync()
+    {
+        if (c.Window is not MainWindow { ToolbarModePicker: { } picker })
+        {
+            return "the window has no mode picker";
+        }
+
+        if (Main.Mode is not { SelectedOption: { } first } mode || mode.Options.FirstOrDefault(o => !ReferenceEquals(o, first)) is not { } other)
+        {
+            return "no mode setting with two options";
+        }
+
+        foreach (OptionViewModel want in new[] { other, first })
+        {
+            picker.SelectedItem = want; // as the user's choice in the list
+            string wanted = "\"" + want.Value + "\"";
+            if (!await WaitFor(() => Main.Mode is { } m && m.EngineValue.GetRawText() == wanted && ReferenceEquals(picker.SelectedItem, m.SelectedOption), TimeSpan.FromSeconds(3))
+                .ConfigureAwait(true))
+            {
+                return $"picked {want.Label}, the engine has {Main.Mode?.EngineValue.GetRawText()} and the list shows {(picker.SelectedItem as OptionViewModel)?.Label ?? "nothing"}";
+            }
+        }
+
+        return null;
     }
 
     private async Task<string?> TierAsync()
@@ -381,6 +414,66 @@ public sealed class SelfTestRunner
         return ok ? null : problem;
     }
 
+    /// <summary>
+    /// Showing the settings sends nothing: with Advanced on and every section open, once each shown setting has its
+    /// control (and a little longer, for late control events), no control has sent a value since startup, and the
+    /// engine's spectrum rate is what it was. (Regression: a new slider whose minimum is above 0 moved its own value up
+    /// to that minimum and sent it, which set <c>core/fft.rate</c> to 1 fps for good.)
+    /// </summary>
+    private async Task<string?> SettingsUntouchedAsync()
+    {
+        if (c.Window is not MainWindow { SidePanelView: { } view })
+        {
+            return "the window has no side panel";
+        }
+
+        var fftRate = new SettingId("core", "fft.rate");
+        string rateBefore = c.Catalog.ValueOf(fftRate).GetRawText();
+        Tier startTier = Main.Tier;
+        (SectionViewModel Section, bool Open)[] expanded = [.. c.Panel.Sections.Select(s => (s, s.IsExpanded))];
+        string? problem = "not checked";
+        try
+        {
+            if (startTier != Tier.Advanced)
+            {
+                await Main.SetTierAsync(Tier.Advanced).ConfigureAwait(true); // the tier is not a control's send
+            }
+
+            foreach (SectionViewModel s in c.Panel.Sections.Where(s => s.IsShown))
+            {
+                s.IsExpanded = true;
+            }
+
+            if (!await WaitFor(() => (problem = CheckRows(view)) is null, TimeSpan.FromSeconds(10)).ConfigureAwait(true))
+            {
+                return problem;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(1.5)).ConfigureAwait(true);
+        }
+        finally
+        {
+            foreach ((SectionViewModel section, bool open) in expanded)
+            {
+                section.IsExpanded = open;
+            }
+
+            if (startTier != Tier.Advanced)
+            {
+                await Main.SetTierAsync(startTier).ConfigureAwait(true);
+            }
+        }
+
+        string rateAfter = c.Catalog.ValueOf(fftRate).GetRawText();
+        Write($"INFO settings-untouched tier={startTier} rows={view.RealisedRows().Count} sent={c.SettingsSent.Count} fft.rate={rateBefore}->{rateAfter}");
+        if (c.SettingsSent.Count > 0)
+        {
+            return $"controls sent {string.Join(", ", c.SettingsSent.Distinct())} with no user input";
+        }
+
+        return rateAfter == rateBefore ? null : $"core/fft.rate changed from {rateBefore} to {rateAfter}";
+    }
+
     private string? CheckRows(SidePanel view)
     {
         if (Main.Tier != Tier.Advanced)
@@ -488,7 +581,38 @@ public sealed class SelfTestRunner
         bool shown = await WaitFor(() => box.Value == expect && snap.NumberValue == expect, TimeSpan.FromSeconds(2)).ConfigureAwait(true);
         string seen = $"the box shows {box.Value} and the setting {snap.NumberValue} after {typed}";
         box.Value = start;
-        return shown ? null : seen + $" (expected {expect})";
+        if (!shown)
+        {
+            return seen + $" (expected {expect})";
+        }
+
+        // 3. A number measured in Hz reads as a frequency ("100 kHz", not "100000").
+        string hzText = FrequencyText.Short(start);
+        if (!await WaitFor(() => box.Text == hzText, TimeSpan.FromSeconds(2)).ConfigureAwait(true))
+        {
+            return $"Radio/snapInterval reads '{box.Text}', not '{hzText}'";
+        }
+
+        // 4. A File row's path is trimmed in the middle to fit its box, never also clipped at the end.
+        if (ShownSettings().FirstOrDefault(v => v.Kind == ControlKind.File && v.TextValue.Length > 0) is not { } file)
+        {
+            Write("INFO settings-controls: no File row with a path is shown");
+            return null;
+        }
+
+        if (view.RowOf(file) is not { } fileRow || SettingRow.FindControl<TextBox>(fileRow) is not { } pathBox)
+        {
+            return $"{file.Id} has no path box";
+        }
+
+        bool fits = await WaitFor(
+            () => SettingTemplates.PathArea(pathBox) > 0
+                && SettingTemplates.TextWidth(pathBox, pathBox.Text) <= SettingTemplates.PathArea(pathBox)
+                && (pathBox.Text == file.TextValue || pathBox.Text.Contains('…', StringComparison.Ordinal)),
+            TimeSpan.FromSeconds(2)).ConfigureAwait(true);
+        string shownPath = $"'{pathBox.Text}' ({SettingTemplates.TextWidth(pathBox, pathBox.Text):0} px of {SettingTemplates.PathArea(pathBox):0} px)";
+        Write($"INFO settings-controls path box shows {shownPath}");
+        return fits ? null : $"{file.Id}'s path doesn't fit its box: {shownPath}";
     }
 
     /// <summary>

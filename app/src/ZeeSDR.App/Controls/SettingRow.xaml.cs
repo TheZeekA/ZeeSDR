@@ -32,7 +32,14 @@ public sealed partial class SettingRow : UserControl
     /// <summary>How long the reveal flash lasts.</summary>
     public static readonly TimeSpan FlashTime = TimeSpan.FromMilliseconds(600);
 
+    /// <summary>On a row's control: the row's <see cref="armToken"/> once the control may report the user's edits.</summary>
+    private static readonly DependencyProperty ArmedForProperty = DependencyProperty.RegisterAttached(
+        "ArmedFor", typeof(object), typeof(SettingRow), new PropertyMetadata(null));
+
     private static SettingTemplateSelector? selector;
+
+    /// <summary>Replaced whenever the row's control is replaced, so a control armed for an earlier setting or template stays unarmed.</summary>
+    private object armToken = new();
 
     private SettingViewModel? attached;
     private bool subscribed;
@@ -186,6 +193,7 @@ public sealed partial class SettingRow : UserControl
         Unsubscribe();
         attached = vm;
         templateKind = null;
+        armToken = new object();
         if (vm is null)
         {
             // Recycled by the panel: show nothing until it gets a setting again.
@@ -292,6 +300,7 @@ public sealed partial class SettingRow : UserControl
         }
 
         templateKind = vm.Kind;
+        armToken = new object(); // the new control takes edits only once it has loaded and shows the value
         ControlHost.Content = null;
         ControlHost.ContentTemplate = Selector.Select(vm.Kind);
         ControlHost.Content = vm;
@@ -415,25 +424,25 @@ public sealed partial class SettingRow : UserControl
             return;
         }
 
+        FrameworkElement? control = InputControl(kind);
         Syncing = true;
         try
         {
-            switch (kind)
+            switch (control)
             {
-                case ControlKind.Toggle when FindControl<ToggleSwitch>(ControlHost) is { } t && t.IsOn != vm.BoolValue:
+                case ToggleSwitch t when t.IsOn != vm.BoolValue:
                     t.IsOn = vm.BoolValue;
                     break;
-                case ControlKind.Number when FindControl<NumberBox>(ControlHost) is { } n && !n.Value.Equals(vm.NumberValue):
+                case NumberBox n when !n.Value.Equals(vm.NumberValue):
                     n.Value = vm.NumberValue;
                     break;
-                case ControlKind.Slider or ControlKind.Percent when FindControl<Slider>(ControlHost) is { } s
-                    && !s.Value.Equals(vm.NumberValue) && vm.NumberValue >= s.Minimum && vm.NumberValue <= s.Maximum:
+                case Slider s when !s.Value.Equals(vm.NumberValue) && vm.NumberValue >= s.Minimum && vm.NumberValue <= s.Maximum:
                     s.Value = vm.NumberValue;
                     break;
-                case ControlKind.Choice when FindControl<ComboBox>(ControlHost) is { } c && !ReferenceEquals(c.SelectedItem, vm.SelectedOption):
+                case ComboBox c when !ReferenceEquals(c.SelectedItem, vm.SelectedOption):
                     c.SelectedItem = vm.SelectedOption;
                     break;
-                case ControlKind.Segmented when FindControl<RadioButtons>(ControlHost) is { } r:
+                case RadioButtons r:
                     int index = vm.SelectedOption is { } o ? IndexOf(vm.Options, o) : -1;
                     if (r.SelectedIndex != index)
                     {
@@ -441,14 +450,14 @@ public sealed partial class SettingRow : UserControl
                     }
 
                     break;
-                case ControlKind.Frequency when FindControl<FrequencyBox>(ControlHost) is { } f && !f.Value.Equals(vm.FrequencyHz):
+                case FrequencyBox f when !f.Value.Equals(vm.FrequencyHz):
                     f.Value = vm.FrequencyHz;
                     break;
-                case ControlKind.Text or ControlKind.File when FindControl<TextBox>(ControlHost) is { } box:
+                case TextBox box:
                     bool editing = box.FocusState != FocusState.Unfocused;
                     if (force || !editing)
                     {
-                        string text = kind == ControlKind.File && !editing ? SettingTemplates.TrimMiddle(vm.TextValue) : vm.TextValue;
+                        string text = kind == ControlKind.File && !editing ? SettingTemplates.FitPath(box, vm.TextValue) : vm.TextValue;
                         if (box.Text != text)
                         {
                             box.Text = text;
@@ -462,7 +471,40 @@ public sealed partial class SettingRow : UserControl
         {
             Syncing = false;
         }
+
+        // From now on the control's own value events may be the user's edits (see AcceptsInput). Until it has loaded,
+        // its bindings may still be settling; its Loaded event asks for another resync (SettingTemplates.OnControlLoaded).
+        if (control is { IsLoaded: true })
+        {
+            control.SetValue(ArmedForProperty, armToken);
+        }
     }
+
+    /// <summary>The control of a <paramref name="kind"/> template that takes the user's edits, or null (none, or not realised yet).</summary>
+    private FrameworkElement? InputControl(ControlKind kind) => kind switch
+    {
+        ControlKind.Toggle => FindControl<ToggleSwitch>(ControlHost),
+        ControlKind.Number => FindControl<NumberBox>(ControlHost),
+        ControlKind.Slider or ControlKind.Percent => FindControl<Slider>(ControlHost),
+        ControlKind.Choice => FindControl<ComboBox>(ControlHost),
+        ControlKind.Segmented => FindControl<RadioButtons>(ControlHost),
+        ControlKind.Frequency => FindControl<FrequencyBox>(ControlHost),
+        ControlKind.Text or ControlKind.File => FindControl<TextBox>(ControlHost),
+        _ => null,
+    };
+
+    /// <summary>
+    /// True when <paramref name="sender"/>, a row's control, may be reporting the user's edit: it has loaded, its row
+    /// has written the setting's value into it since it was created (<see cref="Resync"/>), and no row is writing a
+    /// value into a control now. A control that is being created or re-templated moves its own value as its bindings
+    /// arrive (a slider whose minimum is above 0 clamps its initial 0 up to it); those events must never reach the owner.
+    /// </summary>
+    internal static bool AcceptsInput(object sender) =>
+        !Syncing
+        && sender is FrameworkElement { IsLoaded: true } fe
+        && Of(fe) is { attached: { } vm } row
+        && ReferenceEquals(fe.DataContext, vm)
+        && ReferenceEquals(fe.GetValue(ArmedForProperty), row.armToken);
 
     private static int IndexOf(IReadOnlyList<OptionViewModel> options, OptionViewModel o)
     {

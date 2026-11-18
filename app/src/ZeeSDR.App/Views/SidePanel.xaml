@@ -95,9 +95,9 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:SettingGroupViewModel">
                                             <StackPanel Visibility="{x:Bind IsShown, Mode=OneWay}">
-                                                <TextBlock Margin="12,10,12,2" Text="{x:Bind Title}"
+                                                <TextBlock Margin="12,10,12,2" Text="{x:Bind Header, Mode=OneWay}"
                                                            Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                           Visibility="{x:Bind views:SidePanel.WhenText(Title)}"
+                                                           Visibility="{x:Bind views:SidePanel.WhenText(Header), Mode=OneWay}"
                                                            AutomationProperties.HeadingLevel="Level3" />
                                                 <ItemsRepeater ItemsSource="{x:Bind Settings}" VerticalCacheLength="64"
                                                                ElementPrepared="OnRowPrepared" ElementClearing="OnRowClearing">

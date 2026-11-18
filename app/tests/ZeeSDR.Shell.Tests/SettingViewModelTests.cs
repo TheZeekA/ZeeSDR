@@ -576,4 +576,50 @@ public class SettingViewModelTests
         Assert.AreEqual(1, rig.Engine.CountCalls("SetValueCoalesced"));
         CollectionAssert.Contains(rig.Engine.Calls.ToArray(), "SetValueCoalesced(source.File, path, \"C:\\\\b.wav\")");
     }
+
+    /// <summary>
+    /// A control that moves its own value while the view-model announces a new range or option list (a slider clamping
+    /// into its new minimum, a list clearing its selection) writes that value back during the notification. It is not
+    /// the user's edit: nothing is sent, and the owner's value is shown again.
+    /// </summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ControlWritesDuringDescriptorUpdateAreNotSent()
+    {
+        using var rig = new Rig(TestContext);
+        using SettingViewModel vm = rig.Make("source.RTL-SDR", "gain");
+        double owner = vm.NumberValue;
+        SettingDescriptor d = vm.Descriptor;
+        double newMin = owner + 1; // above the owner's value: a slider clamps up to it
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SettingViewModel.Minimum))
+            {
+                vm.NumberValue = vm.Minimum; // as a bound slider's ValueChanged handler would
+            }
+        };
+
+        vm.UpdateDescriptor(d with { Min = newMin, Max = Math.Max(d.Max, newMin + 10) });
+        rig.Ui.RunAll();
+
+        Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"), string.Join("\n", rig.Engine.Calls));
+        Assert.AreEqual(owner, vm.NumberValue, "the owner's value is shown");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ObservedBackendReportsThenForwards()
+    {
+        using var rig = new Rig(TestContext);
+        var seen = new List<string>();
+        var observed = new ObservedSettingBackend(rig.Backend, id => seen.Add($"{id.Owner}/{id.Key} sent={rig.Engine.CountCalls("SetValueCoalesced")}"));
+        using SettingViewModel vm = rig.Make("Radio", "stereo", observed);
+
+        vm.OnEngineValue(Json("true")); // an owner value is never a send
+        Assert.IsEmpty(seen);
+
+        vm.BoolValue = false;
+
+        Assert.HasCount(1, seen);
+        Assert.AreEqual("Radio/stereo sent=0", seen[0], "reported before it is forwarded");
+        Assert.AreEqual(1, rig.Engine.CountCalls("SetValueCoalesced"));
+    }
 }

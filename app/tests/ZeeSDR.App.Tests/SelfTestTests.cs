@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using ZeeSDR.Tests.Shared;
 
 namespace ZeeSDR.App.Tests;
@@ -28,7 +29,7 @@ public sealed class SelfTestTests
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
         foreach (string step in new[]
         {
-            "startup", "waterfall-attached", "sources", "start", "tune", "palette", "palette-search", "tier", "waterfall-frames",
+            "startup", "waterfall-attached", "sources", "settings-untouched", "start", "tune", "mode-picker", "palette", "palette-search", "tier", "waterfall-frames",
             "waterfall-resize", "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "settings-reorder",
             "frequency-box", "bookmark", "import", "palette-persist", "shutdown",
         })
@@ -76,6 +77,33 @@ public sealed class SelfTestTests
         (code, lines, diag) = Run("--self-test 80", root, TimeSpan.FromSeconds(85));
         Assert.AreEqual(0, code, $"second run exit 0x{code:X8}\n{diag}");
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
+    }
+
+    /// <summary>
+    /// Regression (Task 16): starting in Advanced on a fresh config root sends nothing to the engine for settings the
+    /// user didn't touch. The new "Spectrum update rate" slider (1–200) used to move its own value up to its minimum and
+    /// send it, so the engine saved <c>fftRate: 1.0</c> and the waterfall crawled at 1 row/s from then on.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void StartInAdvancedSendsNothingUntouched()
+    {
+        string root = TestPaths.NewTempDir("selftest-advanced");
+        string engineDir = Path.Combine(root, "engine");
+        Directory.CreateDirectory(engineDir);
+        string config = Path.Combine(engineDir, "config.json");
+        File.WriteAllText(config, "{\"uiTier\":\"advanced\"}"); // the engine fills in every other key with its default
+
+        (int code, string[] lines, string diag) = Run("--self-test 120", root, TimeSpan.FromSeconds(125));
+
+        Assert.IsTrue(lines.Any(l => l.StartsWith("INFO settings-untouched tier=Advanced ", StringComparison.Ordinal)), "it started in Advanced\n" + diag);
+        CollectionAssert.Contains(lines, "PASS settings-untouched", diag);
+        Assert.AreEqual(0, code, diag);
+        Assert.AreEqual("self-test: PASS", lines[^1], diag);
+
+        // No later step edits the spectrum rate, so the saved value is still the engine's default.
+        using JsonDocument saved = JsonDocument.Parse(File.ReadAllText(config));
+        Assert.AreEqual(20.0, saved.RootElement.GetProperty("fftRate").GetDouble(), "the engine saved the default spectrum rate\n" + diag);
     }
 
     /// <summary>A fresh copy of the SDR++ test folder (<c>sdrpp-basic</c>) in a temporary directory with a non-ASCII name.</summary>

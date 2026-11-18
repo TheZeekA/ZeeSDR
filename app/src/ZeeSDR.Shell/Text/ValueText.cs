@@ -12,6 +12,10 @@ public static class ValueText
     private const char Minus = '−';
     private const double MaxPlain = 1e15;
 
+    /// <summary>True for a number setting measured in Hz, which reads as a frequency (<see cref="FrequencyText.Short"/>).</summary>
+    public static bool IsHz(SettingDescriptor d) =>
+        d is not null && d.Type is SettingType.Int or SettingType.Float && string.Equals(d.Unit, "Hz", StringComparison.Ordinal);
+
     public static string Format(SettingDescriptor d, JsonElement v)
     {
         ArgumentNullException.ThrowIfNull(d);
@@ -51,8 +55,9 @@ public static class ValueText
             return Dash;
         }
 
-        if (d.Type == SettingType.Frequency)
+        if (d.Type == SettingType.Frequency || IsHz(d))
         {
+            // A frequency, or a number measured in Hz (a snap interval): "100 kHz", not "100000 Hz".
             return FrequencyText.Short(x);
         }
 

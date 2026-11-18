@@ -305,6 +305,34 @@ public class SettingsPanelViewModelTests
         CollectionAssert.AreEqual(RadioGroups, radio.Groups.Select(g => g.Title).ToArray());
     }
 
+    /// <summary>
+    /// A group named like its first setting shows no header ("Squelch" above a toggle labelled "Squelch" said it twice).
+    /// The group keeps its title (it still names the group); only the header goes, and it comes back when another
+    /// setting leads the group.
+    /// </summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void GroupNamedLikeItsFirstSettingHasNoHeader()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        SectionViewModel radio = Section(p, SectionIds.Radio);
+        SettingGroupViewModel squelch = radio.Groups.Single(g => g.Title == "Squelch");
+        Assert.AreEqual("Squelch", squelch.Settings[0].Label, "the fixture's first squelch setting is the toggle");
+
+        Assert.AreEqual("", squelch.Header, "no second \"Squelch\" above the toggle");
+        Assert.AreEqual("Audio", radio.Groups.Single(g => g.Title == "Audio").Header, "other groups keep their header");
+        Assert.AreEqual("", radio.Groups[0].Header, "a group named like its section still has none");
+
+        int changes = 0;
+        squelch.PropertyChanged += (_, e) => changes += e.PropertyName == nameof(SettingGroupViewModel.Header) ? 1 : 0;
+        SettingViewModel toggle = squelch.Settings[0];
+        squelch.Settings.Remove(toggle);
+        Assert.AreEqual("Squelch", squelch.Header, "led by another setting, the group needs its header");
+        Assert.AreEqual(1, changes, "the header change is announced");
+        squelch.Settings.Insert(0, toggle);
+        Assert.AreEqual("", squelch.Header);
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SectionOrderPersisted()
     {
