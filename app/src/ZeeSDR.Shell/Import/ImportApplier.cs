@@ -12,7 +12,8 @@ namespace ZeeSDR.Shell.Import;
 
 /// <summary>
 /// Applies an <see cref="ImportPlan"/> in a fixed order: the source (stopping the radio first, never restarting it), core
-/// and source settings, each demodulator's radio settings (the mode switched to it first), the selected mode, audio, the
+/// and source settings, each demodulator's radio settings (the mode switched to it first), the selected mode (or the user's
+/// own mode put back when SDR++ named none or it was refused), audio, the
 /// centre frequency, the palette and band-plan files, then the display settings and bookmarks. A failure costs only that
 /// item and becomes a report line; nothing is thrown. Runs on the UI thread (engine results come back there); files are
 /// written on the thread pool, and never over an existing file.
@@ -124,11 +125,31 @@ public sealed class ImportApplier
         if (sel.Radio)
         {
             // 3. Each demodulator's settings, with the radio switched to that demodulator first.
+            // The radio always ends in the demodulator SDR++ had selected or, failing that, in the user's own mode (read
+            // first): never in whichever demodulator happened to be applied last. Without the user's mode to go back to,
+            // the per-demodulator settings are skipped.
             progress?.Report("Applying radio settings…");
-            foreach (IGrouping<string, ImportOp> group in p.Ops.Where(o => o.Category == ImportCategory.Radio && o.Demod is not null).GroupBy(o => o.Demod!))
+            List<IGrouping<string, ImportOp>> groups = [.. p.Ops.Where(o => o.Category == ImportCategory.Radio && o.Demod is not null).GroupBy(o => o.Demod!)];
+            string? userMode = null;
+            if (groups.Count > 0)
             {
-                string owner = group.First().Target.Owner;
-                EngineResult m = await engine.SetValueAsync(owner, "mode", MainViewModel.JsonString(group.Key)).ConfigureAwait(true);
+                EngineResult<string> now = await engine.GetValueJsonAsync(RadioOwner, "mode").ConfigureAwait(true);
+                userMode = now.Ok && ModeName(now.Value) is not null ? now.Value : null;
+                if (userMode is null)
+                {
+                    foreach (ImportOp op in groups.SelectMany(g => g))
+                    {
+                        run.Skip($"Couldn't import {op.From}: ZeeSDR couldn't read the current radio mode to put it back afterwards ({(now.Ok ? "no mode" : Why(now))}).");
+                    }
+
+                    groups.Clear();
+                }
+            }
+
+            bool switched = false;
+            foreach (IGrouping<string, ImportOp> group in groups)
+            {
+                EngineResult m = await engine.SetValueAsync(RadioOwner, "mode", MainViewModel.JsonString(group.Key)).ConfigureAwait(true);
                 if (!m.Ok)
                 {
                     foreach (ImportOp op in group)
@@ -139,17 +160,33 @@ public sealed class ImportApplier
                     continue;
                 }
 
+                switched = true;
                 foreach (ImportOp op in group)
                 {
                     await SetAsync(op, run).ConfigureAwait(true);
                 }
             }
 
-            // 4. The demodulator SDR++ had selected.
+            // 4. The demodulator SDR++ had selected; otherwise the user's own mode back.
+            bool intended = false;
             if (p.RadioMode.Length > 0)
             {
-                Count(await engine.SetValueAsync(RadioOwner, "mode", MainViewModel.JsonString(p.RadioMode)).ConfigureAwait(true), run,
-                    $"the radio mode {p.RadioMode}");
+                EngineResult r = await engine.SetValueAsync(RadioOwner, "mode", MainViewModel.JsonString(p.RadioMode)).ConfigureAwait(true);
+                Count(r, run, $"the radio mode {p.RadioMode}");
+                intended = r.Ok;
+            }
+
+            if (!intended && switched && userMode is not null)
+            {
+                EngineResult back = await engine.SetValueAsync(RadioOwner, "mode", userMode).ConfigureAwait(true);
+                if (back.Ok)
+                {
+                    run.Lines.Add($"The radio mode was put back to {ModeName(userMode)}.");
+                }
+                else
+                {
+                    run.Skip($"Couldn't put the radio mode back to {ModeName(userMode)}: {Why(back)}");
+                }
             }
         }
 
@@ -223,6 +260,27 @@ public sealed class ImportApplier
         n.ToString(CultureInfo.InvariantCulture) + " " + what + (n == 1 ? "" : "s");
 
     private static string Why(EngineResult r) => string.IsNullOrEmpty(r.Message) ? r.Status.ToString() : r.Message;
+
+    private static string Why<T>(EngineResult<T> r) => string.IsNullOrEmpty(r.Message) ? r.Status.ToString() : r.Message;
+
+    /// <summary>The mode named by a JSON string value (<c>"WFM"</c>), or null when it isn't a non-empty JSON string.</summary>
+    private static string? ModeName(string? json)
+    {
+        if (string.IsNullOrEmpty(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.String && doc.RootElement.GetString() is { Length: > 0 } s ? s : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 
     private static void Count(EngineResult r, Run run, string what)
     {
