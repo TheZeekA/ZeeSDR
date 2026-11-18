@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using Windows.UI;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App.Controls;
@@ -24,6 +25,12 @@ public sealed partial class SettingTemplates : ResourceDictionary
 
     /// <summary>A Frequency row's Up/Down step when its descriptor has none (1 kHz).</summary>
     public const double DefaultFrequencyStep = 1000;
+
+    /// <summary>Room left beside a fitted path (px): the caret and rounding.</summary>
+    private const double PathFitSlack = 4;
+
+    /// <summary>Measures path text for <see cref="FitPath"/> (UI thread only).</summary>
+    private static TextBlock? measurer;
 
     public SettingTemplates()
     {
@@ -50,18 +57,38 @@ public sealed partial class SettingTemplates : ResourceDictionary
 
     public static object? NullIfEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;
 
-    /// <summary>A long path with its middle replaced by "…", keeping the drive and the file name.</summary>
-    public static string TrimMiddle(string? path)
-    {
-        path ??= "";
-        if (path.Length <= PathDisplayLength)
-        {
-            return path;
-        }
+    /// <summary>A long path with its middle replaced by "…", keeping the drive and the file name (before the box has a width).</summary>
+    public static string TrimMiddle(string? path) => PathText.TrimMiddle(path, PathDisplayLength);
 
-        int tail = (PathDisplayLength * 2) / 3;
-        int head = PathDisplayLength - tail - 1;
-        return path[..head] + "…" + path[^tail..];
+    /// <summary>
+    /// The path a File box shows while it is not being edited: trimmed in the middle just enough to fit the box's text
+    /// area, so it is never also clipped at the end. The full path is the box's tooltip and what an edit starts from.
+    /// </summary>
+    public static string FitPath(TextBox box, string? path)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        double available = PathArea(box);
+        return available > 0
+            ? PathText.Fit(path, available, s => TextWidth(box, s))
+            : TrimMiddle(path); // not laid out yet: its SizeChanged fits it
+    }
+
+    /// <summary>The width a File box has for its text (px), less a little room for the caret.</summary>
+    internal static double PathArea(TextBox box) =>
+        box.ActualWidth - box.Padding.Left - box.Padding.Right - box.BorderThickness.Left - box.BorderThickness.Right - PathFitSlack;
+
+    /// <summary>How wide <paramref name="text"/> is in <paramref name="box"/>'s font (px).</summary>
+    internal static double TextWidth(TextBox box, string text)
+    {
+        measurer ??= new TextBlock();
+        measurer.FontFamily = box.FontFamily;
+        measurer.FontSize = box.FontSize;
+        measurer.FontWeight = box.FontWeight;
+        measurer.FontStyle = box.FontStyle;
+        measurer.FontStretch = box.FontStretch;
+        measurer.Text = text;
+        measurer.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        return measurer.DesiredSize.Width;
     }
 
     /// <summary>A colour swatch for <c>#RRGGBB</c> or <c>#RRGGBBAA</c> (transparent when unreadable).</summary>
@@ -89,10 +116,14 @@ public sealed partial class SettingTemplates : ResourceDictionary
 
     private static SettingViewModel? Vm(object sender) => (sender as FrameworkElement)?.DataContext as SettingViewModel;
 
-    /// <summary>Sends a change and has the row show the view-model's value afterwards (it may have snapped back).</summary>
+    /// <summary>
+    /// Sends a change and has the row show the view-model's value afterwards (it may have snapped back). Only a control
+    /// that may be reporting the user's edit sends (<see cref="SettingRow.AcceptsInput"/>): a control being created or
+    /// re-templated, or one its row is writing into, never does.
+    /// </summary>
     private static void Push(object sender, Action<SettingViewModel> change)
     {
-        if (SettingRow.Syncing || Vm(sender) is not { } vm)
+        if (!SettingRow.AcceptsInput(sender) || Vm(sender) is not { } vm)
         {
             return;
         }
@@ -103,6 +134,21 @@ public sealed partial class SettingTemplates : ResourceDictionary
 
     // XAML hooks these handlers up on this dictionary instance, so they stay instance methods.
 #pragma warning disable CA1822
+
+    /// <summary>
+    /// A row's control has loaded: its row writes the setting's value into it, which also lets it send the user's edits.
+    /// A number box of a setting measured in Hz reads as a frequency (<see cref="HzNumberFormatter"/>).
+    /// </summary>
+    private void OnControlLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is NumberBox box && Vm(sender) is { } vm && ValueText.IsHz(vm.Descriptor) && box.NumberFormatter is not HzNumberFormatter)
+        {
+            box.NumberFormatter = HzNumberFormatter.Instance;
+        }
+
+        SettingRow.Of(sender as DependencyObject)?.ScheduleResync(force: false);
+    }
+
     private void OnToggled(object sender, RoutedEventArgs e) =>
         Push(sender, vm =>
         {
@@ -128,7 +174,8 @@ public sealed partial class SettingTemplates : ResourceDictionary
         {
             var slider = (Slider)sender;
 
-            // The slider moved by itself, not by the user, so nothing goes back to the owner (P21):
+            // A slider being created never gets here (Push: it is not armed yet). Once armed, it can still move by itself,
+            // not by the user, so nothing goes back to the owner (P21):
             // - it clamped the owner's value into its range (a narrowed range while focused, or a value set before its
             //   range was): the new value is exactly that clamp;
             // - unfocused, it snapped the owner's value onto its step grid (less than one step away).
@@ -190,6 +237,19 @@ public sealed partial class SettingTemplates : ResourceDictionary
 
     private void OnTextLostFocus(object sender, RoutedEventArgs e) => CommitText((TextBox)sender);
 
+    /// <summary>A File row's path is fitted again to the box's new width while it is not being edited.</summary>
+    private void OnFileSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is TextBox { FocusState: FocusState.Unfocused } box && Vm(sender) is { } vm)
+        {
+            string text = FitPath(box, vm.TextValue);
+            if (box.Text != text)
+            {
+                box.Text = text;
+            }
+        }
+    }
+
     /// <summary>A File row shows the whole path while it is being edited.</summary>
     private void OnFileGotFocus(object sender, RoutedEventArgs e)
     {
@@ -204,7 +264,7 @@ public sealed partial class SettingTemplates : ResourceDictionary
 
     private static void CommitText(TextBox box)
     {
-        if (SettingRow.Syncing || Vm(box) is not { } vm)
+        if (!SettingRow.AcceptsInput(box) || Vm(box) is not { } vm)
         {
             return;
         }

@@ -117,6 +117,9 @@ public sealed partial class MainWindow : Window
     /// <summary>The toolbar's frequency box (the self-test drives it).</summary>
     public Controls.FrequencyBox ToolbarFrequencyBox => FrequencyBox;
 
+    /// <summary>The toolbar's mode picker (the self-test drives it).</summary>
+    public ComboBox ToolbarModePicker => ModePicker;
+
     /// <summary>The waterfall view (the self-test reads the size it sent to the renderer).</summary>
     public Controls.WaterfallView WaterfallView => Waterfall;
 
@@ -349,6 +352,22 @@ public sealed partial class MainWindow : Window
         }
 
         _ = SelectSourceAsync(name);
+    }
+
+    /// <summary>
+    /// The user picked a mode. The list is bound one way: while it is created, or when its options are replaced (a new
+    /// mode setting), it moves its own selection, to nothing or to an option of the old list. Only a loaded list's
+    /// choice of one of the current setting's own options that differs from the shown one is sent.
+    /// </summary>
+    private void OnModeSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ModePicker.IsLoaded || Main.Mode is not { } mode || ModePicker.SelectedItem is not OptionViewModel o
+            || ReferenceEquals(o, mode.SelectedOption) || !mode.Options.Contains(o))
+        {
+            return;
+        }
+
+        mode.SelectedOption = o;
     }
 
     private async Task SelectSourceAsync(string name)

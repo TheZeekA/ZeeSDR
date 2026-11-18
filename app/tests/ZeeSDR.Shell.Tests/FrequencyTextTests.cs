@@ -57,6 +57,23 @@ public class FrequencyTextTests
         Assert.IsFalse(FrequencyText.TryParse(new string('1', 10_000), out _));
     }
 
+    /// <summary>A Hz setting's box (snap interval, CW tone): a bare number is Hz, suffixes work as usual.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [DataRow("100", 100d)]
+    [DataRow("800", 800d)]
+    [DataRow("100000", 100_000d)]
+    [DataRow("100 kHz", 100_000d)]
+    [DataRow("12.5k", 12_500d)]
+    [DataRow("1 MHz", 1_000_000d)]
+    [DataRow("2,5", 2.5d)]
+    public void ParsesHz(string text, double hz)
+    {
+        Assert.IsTrue(FrequencyText.TryParseHz(text, out double got), text);
+        Assert.AreEqual(hz, got, 1e-6, text);
+        Assert.IsFalse(FrequencyText.TryParseHz("-5", out _));
+        Assert.IsFalse(FrequencyText.TryParseHz("abc", out _));
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void Toolbar()
     {

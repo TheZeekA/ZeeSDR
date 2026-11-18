@@ -364,24 +364,33 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         }
 
         SettingDescriptor old = descriptor;
+        string? chosen = selectedOption?.Value; // the user's choice, before a list control can clear it below
         descriptor = d;
         Kind = ControlKindMapper.Map(d);
-        if (!old.Options.SequenceEqual(d.Options))
-        {
-            Options = BuildOptions(d);
-            OnPropertyChanged(nameof(Options));
-        }
 
-        OnPropertyChanged(nameof(Descriptor));
-        OnPropertyChanged(nameof(Kind));
-        OnPropertyChanged(nameof(Label));
-        OnPropertyChanged(nameof(Unit));
-        OnPropertyChanged(nameof(Help));
-        OnPropertyChanged(nameof(Minimum));
-        OnPropertyChanged(nameof(Maximum));
-        OnPropertyChanged(nameof(Step));
-        OnPropertyChanged(nameof(CanPin));
-        OnPropertyChanged(nameof(EmptyStateText));
+        // A bound control may move its own value while these are announced (a slider clamping into a new range, a list
+        // losing its selection) and write it back from inside the notification. That is not the user's edit, so it is
+        // shown at most, never sent; the owner's value is shown again below.
+        Apply(() =>
+        {
+            if (!old.Options.SequenceEqual(d.Options))
+            {
+                Options = BuildOptions(d);
+                OnPropertyChanged(nameof(Options));
+            }
+
+            OnPropertyChanged(nameof(Descriptor));
+            OnPropertyChanged(nameof(Kind));
+            OnPropertyChanged(nameof(Label));
+            OnPropertyChanged(nameof(Unit));
+            OnPropertyChanged(nameof(Help));
+            OnPropertyChanged(nameof(Minimum));
+            OnPropertyChanged(nameof(Maximum));
+            OnPropertyChanged(nameof(Step));
+            OnPropertyChanged(nameof(CanPin));
+            OnPropertyChanged(nameof(EmptyStateText));
+        });
+
         if (Kind == ControlKind.Readout)
         {
             Show(Telemetry);
@@ -393,7 +402,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         else
         {
             // Keep the user's value, but select it from the new option list.
-            Apply(() => SelectedOption = Find(Options, selectedOption?.Value));
+            Apply(() => SelectedOption = Find(Options, chosen));
         }
     }
 

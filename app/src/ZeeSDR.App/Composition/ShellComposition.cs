@@ -48,6 +48,9 @@ public sealed class ShellComposition
     /// <summary>How long a shutdown waits for a startup still under way.</summary>
     private static readonly TimeSpan StartupWaitAtShutdown = TimeSpan.FromSeconds(30);
 
+    /// <summary>The most entries <see cref="SettingsSent"/> keeps.</summary>
+    public const int MaxSentRecorded = 4096;
+
     private const string PaletteSetAsideId = "palette-set-aside";
     private const string MuteOwner = "core";
     private const string MuteKey = "stream.Radio.sink";
@@ -59,6 +62,7 @@ public sealed class ShellComposition
     private readonly string? pathError;
     private readonly bool argsOk;
     private readonly DeferredFilePicker picker = new();
+    private readonly List<SettingId> settingsSent = [];
     private Task<StartupResult>? startTask;
     private Task<EngineResult>? shutdownTask;
     private bool ready;
@@ -106,14 +110,15 @@ public sealed class ShellComposition
         // 3. Catalog, sync, backends, panel, main window view-model.
         Catalog = new SettingsCatalog { Log = s => Log.Warn("catalog: " + s) };
         Sync = new SettingsSync(Engine, Catalog) { Log = s => Log.Warn("sync: " + s) };
-        var engineBackend = new EngineSettingBackend(Engine);
+        ISettingBackend engineBackend = Observed(new EngineSettingBackend(Engine));
         MainViewModel? main = null; // the display backend applies through the main view-model, built below
         DisplayBackend = new AppDisplayBackend(Store, Catalog, () => main?.ApplyDisplay());
-        Panel = new SettingsPanelViewModel(Catalog, Sync, Store, Engine, engineBackend, DisplayBackend, picker, Ui, Time);
+        Panel = new SettingsPanelViewModel(Catalog, Sync, Store, Engine, engineBackend, Observed(DisplayBackend), picker, Ui, Time);
         Main = new MainViewModel(Engine, Catalog, Sync, Panel, Store, Bookmarks, Waterfall, () => Bands.Names, Ui, Time)
         {
             Log = s => Log.Info(s),
             BandPlanJson = Bands.RawJson,
+            ModeBackend = Observed(new EngineSettingBackend(Engine)),
         };
         main = Main;
         Bands.Changed += OnBandPlansChanged;
@@ -167,6 +172,12 @@ public sealed class ShellComposition
 
     public PaletteViewModel Palette { get; }
 
+    /// <summary>
+    /// Under <c>--self-test</c>, every setting a control has sent a value for since startup, in order (at most
+    /// <see cref="MaxSentRecorded"/>); empty otherwise. UI thread only.
+    /// </summary>
+    public IReadOnlyList<SettingId> SettingsSent => settingsSent;
+
     /// <summary>The renderer adapter from <c>--adapter</c>: <see cref="ZsrConst.AdapterWarp"/>, <see cref="ZsrConst.AdapterDefault"/> or an index.</summary>
     public int Adapter { get; }
 
@@ -214,6 +225,18 @@ public sealed class ShellComposition
         ArgumentNullException.ThrowIfNull(dq);
         return new ShellComposition(cl, window, dq);
     }
+
+    /// <summary>Under <c>--self-test</c>, <paramref name="backend"/> with its sends recorded in <see cref="SettingsSent"/>.</summary>
+    private ISettingBackend Observed(ISettingBackend backend) =>
+        cl.SelfTestSeconds > 0
+            ? new ObservedSettingBackend(backend, id =>
+            {
+                if (settingsSent.Count < MaxSentRecorded)
+                {
+                    settingsSent.Add(id);
+                }
+            })
+            : backend;
 
     /// <summary>Maps <c>--adapter</c> to the renderer's adapter number.</summary>
     public static int AdapterIndex(string adapter) =>

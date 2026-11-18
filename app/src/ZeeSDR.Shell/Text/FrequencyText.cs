@@ -27,7 +27,15 @@ public static class FrequencyText
     /// decimal separator when it is the only separator, otherwise a thousands separator. A bare number below 10 000 is
     /// MHz, otherwise Hz. Negative, non-finite, exponent and out-of-range (above 1 THz) input is refused.
     /// </summary>
-    public static bool TryParse(string text, out double hz)
+    public static bool TryParse(string text, out double hz) => Parse(text, BareMhzBelow, out hz);
+
+    /// <summary>
+    /// Reads a typed value of a setting measured in Hz (a snap interval, a CW tone): like <see cref="TryParse"/>, but a
+    /// bare number is always Hz.
+    /// </summary>
+    public static bool TryParseHz(string text, out double hz) => Parse(text, 0m, out hz);
+
+    private static bool Parse(string text, decimal bareMhzBelow, out double hz)
     {
         hz = 0;
         if (text is null || text.Length > MaxInputLength)
@@ -93,7 +101,7 @@ public static class FrequencyText
             return false;
         }
 
-        decimal factorUsed = scale ?? (number < BareMhzBelow ? 1e6m : 1m);
+        decimal factorUsed = scale ?? (number < bareMhzBelow ? 1e6m : 1m);
         decimal result;
         try
         {

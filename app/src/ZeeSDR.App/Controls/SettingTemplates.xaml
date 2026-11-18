@@ -18,6 +18,7 @@
             <ToggleSwitch MinWidth="0" OnContent="" OffContent="" Margin="0,0,-12,0"
                           IsOn="{x:Bind BoolValue, Mode=OneWay}"
                           Toggled="OnToggled"
+                          Loaded="OnControlLoaded"
                           AutomationProperties.AutomationId="SettingControl"
                           AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
                           AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
@@ -33,6 +34,7 @@
                        PlaceholderText="{x:Bind controls:SettingTemplates.RangeText(Minimum, Maximum), Mode=OneWay}"
                        Value="{x:Bind NumberValue, Mode=OneWay}"
                        ValueChanged="OnNumberChanged"
+                       Loaded="OnControlLoaded"
                        AutomationProperties.AutomationId="SettingControl"
                        AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
                        AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
@@ -51,6 +53,7 @@
                     SmallChange="{x:Bind Step, Mode=OneWay}"
                     Value="{x:Bind NumberValue, Mode=OneWay}"
                     ValueChanged="OnSliderChanged"
+                    Loaded="OnControlLoaded"
                     IsThumbToolTipEnabled="False"
                     AutomationProperties.AutomationId="SettingControl"
                     AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
@@ -71,6 +74,7 @@
             <Slider Minimum="0" Maximum="100" StepFrequency="1" SmallChange="1"
                     Value="{x:Bind NumberValue, Mode=OneWay}"
                     ValueChanged="OnSliderChanged"
+                    Loaded="OnControlLoaded"
                     IsThumbToolTipEnabled="False"
                     AutomationProperties.AutomationId="SettingControl"
                     AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
@@ -89,6 +93,7 @@
                       SelectedItem="{x:Bind SelectedOption, Mode=OneWay}"
                       DisplayMemberPath="Label"
                       SelectionChanged="OnChoiceChanged"
+                      Loaded="OnControlLoaded"
                       Visibility="{x:Bind controls:SettingTemplates.WhenEmpty(EmptyStateText, x:False), Mode=OneWay}"
                       AutomationProperties.AutomationId="SettingControl"
                       AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
@@ -106,6 +111,7 @@
                           MaxColumns="{x:Bind controls:SettingTemplates.Columns(Options), Mode=OneWay}"
                           SelectedItem="{x:Bind SelectedOption, Mode=OneWay}"
                           SelectionChanged="OnSegmentChanged"
+                          Loaded="OnControlLoaded"
                           AutomationProperties.AutomationId="SettingControl"
                           AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
                           AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}">
@@ -132,6 +138,7 @@
                                    Maximum="{x:Bind Maximum, Mode=OneWay}"
                                    Step="{x:Bind controls:SettingTemplates.FrequencyStep(Descriptor), Mode=OneWay}"
                                    Committed="OnFrequencyCommitted"
+                                   Loaded="OnControlLoaded"
                                    BoxAutomationId="SettingControl"
                                    BoxName="{x:Bind Label, Mode=OneWay}"
                                    BoxHelpText="{x:Bind Help.Short, Mode=OneWay}" />
@@ -144,6 +151,7 @@
                      IsSpellCheckEnabled="False"
                      KeyDown="OnTextKeyDown"
                      LostFocus="OnTextLostFocus"
+                     Loaded="OnControlLoaded"
                      AutomationProperties.AutomationId="SettingControl"
                      AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
                      AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
@@ -156,14 +164,17 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <!-- The path, middle-trimmed while not editing. It also takes a typed path (the picker can't open when elevated). -->
+            <!-- The path, middle-trimmed to the box's width while not editing (the full path is the tooltip). It also takes
+                 a typed path (the picker can't open when elevated). -->
             <TextBox Text="{x:Bind controls:SettingTemplates.TrimMiddle(TextValue), Mode=OneTime}"
                      IsSpellCheckEnabled="False"
                      PlaceholderText="Type a path or choose Browse…"
                      ToolTipService.ToolTip="{x:Bind controls:SettingTemplates.NullIfEmpty(TextValue), Mode=OneWay}"
                      GotFocus="OnFileGotFocus"
+                     SizeChanged="OnFileSizeChanged"
                      KeyDown="OnTextKeyDown"
                      LostFocus="OnTextLostFocus"
+                     Loaded="OnControlLoaded"
                      AutomationProperties.AutomationId="SettingControl"
                      AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
                      AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />

@@ -204,6 +204,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref mode, value);
     }
 
+    /// <summary>Where <see cref="Mode"/>'s changes go: the engine unless set (the self-test observes them).</summary>
+    public ISettingBackend ModeBackend
+    {
+        get => engineBackend;
+        init => engineBackend = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
     /// <summary>The selected VFO, or null.</summary>
     public VfoState? SelectedVfo => vfos.Selected;
 
