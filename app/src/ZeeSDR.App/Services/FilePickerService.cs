@@ -11,8 +11,8 @@ namespace ZeeSDR.App.Services;
 /// (<c>InitializeWithWindow</c>). Null when the user cancels. UI thread only.
 /// </summary>
 /// <remarks>
-/// These pickers fail when the process runs elevated (as administrator). A <see cref="COMException"/> from them is
-/// caught: the pick returns null and the status bar says to type the path instead (every path field accepts typed
+/// These pickers fail when the process runs elevated (as administrator). Any exception from them (CsWinRT maps
+/// their HRESULTs to <see cref="COMException"/>, <see cref="UnauthorizedAccessException"/>, <see cref="ArgumentException"/>…) is caught: the pick returns null and the status bar says to type the path instead (every path field accepts typed
 /// text). Known limitation: Windows App SDK's <c>Microsoft.Windows.Storage.Pickers</c> can replace this later.
 /// </remarks>
 public sealed class FilePickerService : IFilePicker
@@ -49,7 +49,9 @@ public sealed class FilePickerService : IFilePicker
             StorageFile? file = await picker.PickSingleFileAsync();
             return file?.Path;
         }
-        catch (COMException e)
+#pragma warning disable CA1031 // CsWinRT maps picker HRESULTs to several exception types; none may crash a command.
+        catch (Exception e) when (e is not OutOfMemoryException)
+#pragma warning restore CA1031
         {
             Unavailable(e);
             return null;
@@ -66,7 +68,9 @@ public sealed class FilePickerService : IFilePicker
             StorageFolder? folder = await picker.PickSingleFolderAsync();
             return folder?.Path;
         }
-        catch (COMException e)
+#pragma warning disable CA1031 // CsWinRT maps picker HRESULTs to several exception types; none may crash a command.
+        catch (Exception e) when (e is not OutOfMemoryException)
+#pragma warning restore CA1031
         {
             Unavailable(e);
             return null;
@@ -104,9 +108,9 @@ public sealed class FilePickerService : IFilePicker
         return list.Count == 0 ? ["*"] : list;
     }
 
-    private void Unavailable(COMException e)
+    private void Unavailable(Exception e)
     {
-        log?.Invoke($"file picker unavailable: 0x{e.HResult:X8} {e.Message}");
+        log?.Invoke($"file picker unavailable: {e.GetType().Name} 0x{e.HResult:X8} {e.Message}");
         status.PostMessage(UnavailableMessage, StatusPriority.Warning, MessageTime);
     }
 }

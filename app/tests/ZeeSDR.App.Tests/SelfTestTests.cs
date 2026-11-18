@@ -12,8 +12,8 @@ namespace ZeeSDR.App.Tests;
 [TestClass]
 public sealed class SelfTestTests
 {
-    /// <summary>Above the longest self-test deadline used here (150 s), below the 180 s test timeout.</summary>
-    private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(165);
+    /// <summary>Above the longest self-test deadline used here (160 s), below the 180 s test timeout.</summary>
+    private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(170);
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -21,15 +21,15 @@ public sealed class SelfTestTests
     [Timeout(180000, CooperativeCancellation = true)]
     public void PassesWithFileSource()
     {
-        // The deadline covers the sum of the step bounds (145 s), so a slow step fails with its own message.
-        (int code, string[] lines, string diag) = Run("--self-test 150");
+        // The deadline covers the sum of the step bounds (158 s), so a slow step fails with its own message.
+        (int code, string[] lines, string diag) = Run("--self-test 160");
 
         Assert.AreEqual(0, code, diag);
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
         foreach (string step in new[]
         {
             "startup", "waterfall-attached", "sources", "start", "tune", "tier", "waterfall-frames", "waterfall-resize",
-            "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "shutdown",
+            "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "settings-reorder", "frequency-box", "shutdown",
         })
         {
             CollectionAssert.Contains(lines, "PASS " + step, diag);

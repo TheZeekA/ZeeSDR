@@ -16,8 +16,8 @@ namespace ZeeSDR.App.Views;
 /// </summary>
 public sealed partial class SidePanel : UserControl
 {
-    /// <summary>A reveal polls this often, this many times, for its row to be realised and laid out.</summary>
-    private const int RevealAttempts = 40;
+    /// <summary>A reveal polls this often, this many times (about 3 s: a cold panel on WARP lays out slowly), for its row.</summary>
+    private const int RevealAttempts = 120;
     private static readonly TimeSpan RevealPoll = TimeSpan.FromMilliseconds(25);
 
     private SettingsPanelViewModel panel = null!;
@@ -25,11 +25,15 @@ public sealed partial class SidePanel : UserControl
     private UIElement? bookmarksContent;
     private TextBlock? bookmarksPlaceholder;
     private int dragFrom = -1;
+    private SectionViewModel? menuSection;
 
     public SidePanel()
     {
         InitializeComponent();
     }
+
+    /// <summary>A reveal could not show its setting; the text tells the user where to find it.</summary>
+    public event Action<string>? RevealFailed;
 
     public SettingsPanelViewModel Panel
     {
@@ -167,13 +171,21 @@ public sealed partial class SidePanel : UserControl
     {
         int from = dragFrom;
         dragFrom = -1;
-        if (from < 0 || args.Items.Count != 1 || args.Items[0] is not SectionViewModel s)
+        if (from >= 0 && args.Items.Count == 1 && args.Items[0] is SectionViewModel s)
         {
-            return;
+            ApplyReorder(s, from);
         }
+    }
 
+    /// <summary>
+    /// The list has moved <paramref name="s"/> from <paramref name="from"/> in the collection itself: put it back and move
+    /// it through the view-model, which saves the order.
+    /// </summary>
+    public void ApplyReorder(SectionViewModel s, int from)
+    {
+        ArgumentNullException.ThrowIfNull(s);
         int to = panel.Sections.IndexOf(s);
-        if (to < 0 || to == from)
+        if (from < 0 || from >= panel.Sections.Count || to < 0 || to == from)
         {
             return;
         }
@@ -182,9 +194,69 @@ public sealed partial class SidePanel : UserControl
         panel.MoveSection(from, to);
     }
 
+    /// <summary>Keyboard reordering: moves <paramref name="s"/> above (-1) or below (+1) the next shown section. False when it can't move.</summary>
+    public bool MoveSectionBy(SectionViewModel s, int direction)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        int i = panel.Sections.IndexOf(s);
+        int j = TargetIndex(s, direction);
+        if (i < 0 || j < 0)
+        {
+            return false;
+        }
+
+        panel.MoveSection(i, j);
+        return true;
+    }
+
+    /// <summary>Where <paramref name="s"/> goes when moved past the next shown section in <paramref name="direction"/>; -1 when it can't.</summary>
+    private int TargetIndex(SectionViewModel s, int direction)
+    {
+        int i = panel.Sections.IndexOf(s);
+        if (i < 0 || direction == 0)
+        {
+            return -1;
+        }
+
+        int step = Math.Sign(direction);
+        int j = i + step;
+        while (j >= 0 && j < panel.Sections.Count && !panel.Sections[j].IsShown)
+        {
+            j += step;
+        }
+
+        return j >= 0 && j < panel.Sections.Count ? j : -1;
+    }
+
+    private void OnSectionMenuOpening(object? sender, object e)
+    {
+        if (sender is MenuFlyout { Target: FrameworkElement { DataContext: SectionViewModel s } } menu)
+        {
+            menuSection = s;
+            foreach (MenuFlyoutItemBase item in menu.Items)
+            {
+                if (item is MenuFlyoutItem { Tag: string dir })
+                {
+                    item.IsEnabled = TargetIndex(s, dir == "up" ? -1 : 1) >= 0;
+                }
+            }
+        }
+    }
+
+    private void OnMoveSectionClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem { Tag: string dir } && menuSection is { } s)
+        {
+            MoveSectionBy(s, dir == "up" ? -1 : 1);
+        }
+    }
+
     private void OnRevealRequested(SettingViewModel vm) => _ = RevealAsync(vm);
 
-    /// <summary>Waits (up to about 1 s) for the row to be realised and laid out after its section expanded, then reveals it.</summary>
+    /// <summary>
+    /// Waits (up to about 3 s) for the row to be realised and laid out after its section expanded, then reveals it.
+    /// When it can't (the setting is hidden, or the panel never laid it out), <see cref="RevealFailed"/> says where it is.
+    /// </summary>
     private async Task RevealAsync(SettingViewModel vm)
     {
         for (int i = 0; i < RevealAttempts; i++)
@@ -199,5 +271,21 @@ public sealed partial class SidePanel : UserControl
 
             await Task.Delay(RevealPoll).ConfigureAwait(true);
         }
+
+        RevealFailed?.Invoke(RevealFailedText(vm));
+    }
+
+    /// <summary>The plain message when <paramref name="vm"/> could not be shown.</summary>
+    private string RevealFailedText(SettingViewModel vm)
+    {
+        string? section = panel.Sections.FirstOrDefault(s => s.Groups.Any(g => g.Settings.Contains(vm)))?.Title;
+        if (!vm.IsShown)
+        {
+            return $"\"{vm.Label}\" isn't shown right now. Switch to Advanced, or check the settings it depends on.";
+        }
+
+        return section is null
+            ? $"ZeeSDR couldn't show \"{vm.Label}\". Open the settings panel to find it."
+            : $"ZeeSDR couldn't show \"{vm.Label}\". Open the settings panel and look under {section}.";
     }
 }

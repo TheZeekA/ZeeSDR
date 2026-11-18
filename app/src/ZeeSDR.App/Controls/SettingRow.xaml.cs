@@ -35,6 +35,7 @@ public sealed partial class SettingRow : UserControl
     private static SettingTemplateSelector? selector;
 
     private SettingViewModel? attached;
+    private bool subscribed;
     private ControlKind? templateKind;
     private bool advanced;
     private bool resyncPending;
@@ -46,6 +47,8 @@ public sealed partial class SettingRow : UserControl
     {
         InitializeComponent();
         KeyDown += OnKeyDown;
+        Loaded += (_, _) => Subscribe();
+        Unloaded += OnUnloaded;
     }
 
     /// <summary>True while a row writes view-model values into its control (the handlers must not send them back).</summary>
@@ -175,11 +178,7 @@ public sealed partial class SettingRow : UserControl
             return;
         }
 
-        if (attached is not null)
-        {
-            attached.PropertyChanged -= OnSettingChanged;
-        }
-
+        Unsubscribe();
         attached = vm;
         templateKind = null;
         if (vm is null)
@@ -191,14 +190,49 @@ public sealed partial class SettingRow : UserControl
             return;
         }
 
-        vm.PropertyChanged += OnSettingChanged;
         AutomationProperties.SetAutomationId(this, AutomationIds.Setting(vm.Id.Owner, vm.Id.Key));
+        Subscribe();
+    }
+
+    /// <summary>Follows the setting again and catches up with what changed while it did not.</summary>
+    private void Subscribe()
+    {
+        if (attached is not { } vm || subscribed)
+        {
+            return;
+        }
+
+        vm.PropertyChanged += OnSettingChanged;
+        subscribed = true;
         ApplyTemplateForKind();
         UpdateLabel();
         UpdateError();
         UpdatePin();
         UpdateShown();
         ScheduleResync(force: true);
+    }
+
+    private void Unsubscribe()
+    {
+        if (attached is not null && subscribed)
+        {
+            attached.PropertyChanged -= OnSettingChanged;
+        }
+
+        subscribed = false;
+    }
+
+    /// <summary>
+    /// A row taken out of the tree (its section's container discarded) stops following its setting, so the long-lived
+    /// view-model doesn't keep it and its controls alive. WinUI may raise Unloaded late, after a re-parented row has
+    /// already loaded again, so a row that is loaded stays subscribed.
+    /// </summary>
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded)
+        {
+            Unsubscribe();
+        }
     }
 
     private void OnSettingChanged(object? sender, PropertyChangedEventArgs e)

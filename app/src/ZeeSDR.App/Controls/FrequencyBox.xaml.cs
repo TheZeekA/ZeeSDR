@@ -37,6 +37,12 @@ public sealed partial class FrequencyBox : UserControl
     /// <summary>How long a message stays under the toolbar box.</summary>
     public static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(4);
 
+    /// <summary>How long after a commit the display ignores <see cref="Value"/> echoes (P21's edit window).</summary>
+    public static readonly TimeSpan EditWindow = Shell.ViewModels.SettingViewModel.EditWindow;
+
+    /// <summary>The longest the display waits for an unanswered request before showing <see cref="Value"/> again.</summary>
+    public static readonly TimeSpan MaxPending = TimeSpan.FromSeconds(5);
+
     public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
         nameof(Value), typeof(double), typeof(FrequencyBox), new PropertyMetadata(0.0, (d, _) => ((FrequencyBox)d).OnValueChanged()));
 
@@ -54,6 +60,10 @@ public sealed partial class FrequencyBox : UserControl
     private string shown = "";
     private string handled = "";
     private DispatcherQueueTimer? hintTimer;
+    private DispatcherQueueTimer? pendingTimer;
+    private double? pendingHz;
+    private DateTime pendingSince;
+    private int inFlight;
 
     public FrequencyBox()
     {
@@ -134,6 +144,30 @@ public sealed partial class FrequencyBox : UserControl
     /// <summary>The text the box shows now (for tests and the window).</summary>
     public string Text => Box.Text;
 
+    /// <summary>The preview or message shown under the box now ("" when none).</summary>
+    public string HintText => isToolbar ? (HintPopup.IsOpen ? PopupHint.Text : "") : InlineHint.Text;
+
+    /// <summary>Self-test hook: the user typed <paramref name="text"/>.</summary>
+    internal void TypeForTest(string text) => Box.Text = text;
+
+    /// <summary>Self-test hook: one Up/Down step (or wheel notch) of <paramref name="place"/> Hz.</summary>
+    internal void StepForTest(int direction, double place) => StepBy(direction, place);
+
+    /// <summary>Self-test hook: where the box measures its characters (for the wheel's digit hit test).</summary>
+    internal string DescribeGeometry()
+    {
+        string text = Box.Text;
+        if (text.Length == 0)
+        {
+            return "empty";
+        }
+
+        Rect first = Box.GetRectFromCharacterIndex(0, false);
+        Rect last = Box.GetRectFromCharacterIndex(text.Length - 1, true);
+        return FormattableString.Invariant(
+            $"box {Box.ActualWidth:0.#} wide, padding {Box.Padding.Left:0.#}, border {Box.BorderThickness.Left:0.#}, char0 x {first.X:0.#}, last right {last.X:0.#}");
+    }
+
     /// <summary>Focuses the box and selects its text (Ctrl+L).</summary>
     public void FocusAndSelectAll()
     {
@@ -144,6 +178,7 @@ public sealed partial class FrequencyBox : UserControl
     /// <summary>Shows <see cref="Value"/> again, dropping the user's text and any message.</summary>
     public void Revert()
     {
+        EndPending();
         ShowValue(keepCaret: false);
         ClearInvalid();
         HideHint();
@@ -166,11 +201,61 @@ public sealed partial class FrequencyBox : UserControl
 
     private void OnValueChanged()
     {
-        if (!Dirty)
+        // While a commit is pending, echoes (often of an earlier step) don't move the display (P21).
+        if (pendingHz is null && !Dirty)
         {
             ShowValue(keepCaret: true);
         }
     }
+
+    /// <summary>
+    /// The box committed <paramref name="hz"/>: steps continue from it, and <see cref="Value"/> changes are held back
+    /// until <see cref="EditWindow"/> has passed with no request in flight (<see cref="RequestStarted"/>).
+    /// </summary>
+    private void BeginPending(double hz)
+    {
+        pendingHz = hz;
+        pendingSince = DateTime.UtcNow;
+        pendingTimer ??= CreatePendingTimer();
+        pendingTimer.Stop();
+        pendingTimer.Interval = EditWindow;
+        pendingTimer.Start();
+    }
+
+    private DispatcherQueueTimer CreatePendingTimer()
+    {
+        DispatcherQueueTimer t = DispatcherQueue.CreateTimer();
+        t.IsRepeating = false;
+        t.Tick += (s, _) =>
+        {
+            s.Stop();
+            if (inFlight > 0 && DateTime.UtcNow - pendingSince < MaxPending)
+            {
+                s.Interval = EditWindow; // the tune hasn't answered yet: keep holding (bounded)
+                s.Start();
+                return;
+            }
+
+            EndPending();
+            if (!Dirty)
+            {
+                ShowValue(keepCaret: true); // the engine's value, whatever it settled on
+            }
+        };
+        return t;
+    }
+
+    private void EndPending()
+    {
+        pendingHz = null;
+        pendingTimer?.Stop();
+    }
+
+    /// <summary>The owner started sending a committed value (the toolbar's tune); held echoes wait for it.</summary>
+    public void RequestStarted() => inFlight++;
+
+    /// <summary>The send started by <see cref="RequestStarted"/> finished.</summary>
+    public void RequestEnded() => inFlight = Math.Max(0, inFlight - 1);
 
     private void ShowValue(bool keepCaret) => SetText(Format(Value), keepCaret);
 
@@ -245,9 +330,20 @@ public sealed partial class FrequencyBox : UserControl
 
     private void OnLostFocus(object sender, RoutedEventArgs e)
     {
-        if (Dirty)
+        if (!Dirty)
         {
-            Revert(); // a half-typed frequency is dropped, never sent
+            return;
+        }
+
+        // A setting row commits readable text on leaving, like the other setting boxes. The toolbar drops it: a
+        // half-typed frequency there must never tune the radio by accident.
+        if (!isToolbar && FrequencyText.TryParse(Box.Text, out _))
+        {
+            Commit();
+        }
+        else
+        {
+            Revert();
         }
     }
 
@@ -270,21 +366,24 @@ public sealed partial class FrequencyBox : UserControl
         // Shown before the event: a handler that refuses it at once puts the old value back through Value.
         SetText(Format(hz), keepCaret: false);
         HideHint();
+        BeginPending(hz);
         Committed?.Invoke(this, hz);
     }
 
     /// <summary>Steps the value by <paramref name="place"/> Hz (or <see cref="Step"/>) and commits it.</summary>
     private void StepBy(int direction, double? place)
     {
+        // Quick steps (a held key, a fast wheel) add up on the value last committed, not on a Value still on its way.
+        double from = pendingHz ?? Value;
         double step = place ?? Step;
-        if (!(step > 0) || !double.IsFinite(Value))
+        if (!(step > 0) || !double.IsFinite(from))
         {
             return;
         }
 
         double max = Maximum > Minimum ? Maximum : FrequencyText.MaxHz;
-        double hz = Math.Clamp(Value + (direction * step), Math.Max(0, Minimum), max);
-        if (hz == Value)
+        double hz = Math.Clamp(from + (direction * step), Math.Max(0, Minimum), max);
+        if (hz == from)
         {
             return;
         }
@@ -292,6 +391,7 @@ public sealed partial class FrequencyBox : UserControl
         SetText(Format(hz), keepCaret: true);
         ClearInvalid();
         HideHint();
+        BeginPending(hz);
         Committed?.Invoke(this, hz);
     }
 
