@@ -93,6 +93,9 @@ public sealed partial class MainWindow : Window
 
     public MainViewModel Main => Composition.Main;
 
+    /// <summary>The waterfall view (the self-test reads the size it sent to the renderer).</summary>
+    public Controls.WaterfallView WaterfallView => Waterfall;
+
     /// <summary>
     /// Starts the composition, shows the startup error page if it fails, then runs the self-test when asked. Called once
     /// after the window is activated.

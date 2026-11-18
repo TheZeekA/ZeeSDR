@@ -48,6 +48,7 @@ public sealed class ShellComposition
     /// <summary>How long a shutdown waits for a startup still under way.</summary>
     private static readonly TimeSpan StartupWaitAtShutdown = TimeSpan.FromSeconds(30);
 
+    private const string PaletteSetAsideId = "palette-set-aside";
     private const string MuteOwner = "core";
     private const string MuteKey = "stream.Radio.sink";
     private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(8);
@@ -61,6 +62,7 @@ public sealed class ShellComposition
     private Task<StartupResult>? startTask;
     private Task<EngineResult>? shutdownTask;
     private bool ready;
+    private bool paletteNoticeShown;
     private double lastSpectrumHeight = DisplayPrefs.Default.SpectrumHeight;
 
     private ShellComposition(CommandLine cl, Window window, DispatcherQueue dq)
@@ -477,7 +479,18 @@ public sealed class ShellComposition
     /// </summary>
     private void OnPaletteRefused(string json)
     {
-        Log.Warn("the display refused a saved colour scheme; it is not listed");
+        string name = PaletteName(json);
+        Log.Warn($"the display refused the saved colour scheme \"{name}\"; it is not listed");
+        if (!paletteNoticeShown)
+        {
+            // Once per run: several refused palettes are one problem for the user.
+            paletteNoticeShown = true;
+            Main.Notifications.Show(new ShellNotification(PaletteSetAsideId, NotificationSeverity.Informational,
+                "A saved colour scheme was set aside",
+                $"ZeeSDR couldn't use the colour scheme \"{name}\", so it was set aside and isn't in the list. The other colour schemes are fine.",
+                []));
+        }
+
         string dir = Paths.PalettesDir;
         Action<string> warn = s => Log.Warn(s);
         _ = Task.Run(() =>
@@ -493,6 +506,24 @@ public sealed class ShellComposition
                 warn("palettes: marking a refused palette failed: " + e.Message);
             }
         });
+    }
+
+    /// <summary>A palette's <c>"name"</c> for messages ("unnamed" when it has none).</summary>
+    private static string PaletteName(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json, new System.Text.Json.JsonDocumentOptions { MaxDepth = 64 });
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("name", out System.Text.Json.JsonElement n)
+                && n.ValueKind == System.Text.Json.JsonValueKind.String && n.GetString() is { Length: > 0 } s
+                ? s
+                : "unnamed";
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return "unnamed";
+        }
     }
 
     private void OnBandPlansChanged()

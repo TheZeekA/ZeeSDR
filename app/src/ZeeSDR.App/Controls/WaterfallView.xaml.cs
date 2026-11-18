@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Globalization;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -13,7 +12,6 @@ using WinRT;
 using ZeeSDR.App.Composition;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
-using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.ViewModels;
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
@@ -29,14 +27,17 @@ namespace ZeeSDR.App.Controls;
 /// </summary>
 public sealed partial class WaterfallView : UserControl
 {
-    /// <summary>The notification shown when the GPU device could not be recovered.</summary>
+    /// <summary>The notification shown when the waterfall can't start or the GPU device could not be recovered.</summary>
     public const string RenderDeviceNotificationId = "render-device";
+
+    /// <summary>The plain words shown when the renderer can't be created (the renderer's own message goes to the log).</summary>
+    public const string CreateFailedMessage = "Your graphics driver couldn't start the waterfall. Updating the graphics driver may help.";
 
     /// <summary>The retries after the first failed recovery: 1, 2 and 4 s later.</summary>
     private static readonly TimeSpan[] RecoveryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
     private static readonly TimeSpan StatsInterval = TimeSpan.FromSeconds(1);
 
-    private readonly HashSet<uint> pressed = [];
+    private readonly PointerTracker tracker = new();
     private RendererHost? renderer;
     private DispatcherQueueTimer? statsTimer;
     private DispatcherQueueTimer? recoveryTimer;
@@ -44,15 +45,22 @@ public sealed partial class WaterfallView : UserControl
     private AppWindow? watchedWindow;
     private int recoveryRetries;
     private bool loading;
-    private bool manipulating;
     private bool? lastVisible;
+    private bool sizePending;
+    private (int W, int H, float Scale)? lastSent;
+    private double scaleX;
+    private double scaleY;
 
     public WaterfallView()
     {
         InitializeComponent();
         Loaded += OnLoaded;
-        SwapPanel.SizeChanged += (_, _) => ApplySize();
-        SwapPanel.CompositionScaleChanged += (_, _) => ApplySize();
+        SwapPanel.SizeChanged += (_, _) => RequestSize();
+        SwapPanel.CompositionScaleChanged += (_, _) =>
+        {
+            UpdateScale();
+            RequestSize();
+        };
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => UpdateVisible());
 
         SwapPanel.PointerPressed += OnPointerPressed;
@@ -62,16 +70,17 @@ public sealed partial class WaterfallView : UserControl
         SwapPanel.PointerWheelChanged += OnPointerWheelChanged;
         SwapPanel.PointerCaptureLost += OnPointerEnded;
         SwapPanel.PointerCanceled += OnPointerEnded;
-        SwapPanel.ManipulationStarted += OnManipulationStarted;
         SwapPanel.ManipulationDelta += OnManipulationDelta;
-        SwapPanel.ManipulationCompleted += OnManipulationCompleted;
         KeyDown += (_, e) => OnKey(e, true);
         KeyUp += (_, e) => OnKey(e, false);
-        LostFocus += (_, _) => CancelPresses();
+        LostFocus += (_, _) => CancelPresses(touchOnly: false);
     }
 
     /// <summary>The window's composition; set by the window before the view is loaded.</summary>
     public ShellComposition? Composition { get; set; }
+
+    /// <summary>The last size sent to the renderer (physical pixels and scale), or null before the renderer exists.</summary>
+    public (int W, int H, float Scale)? SentSize => lastSent;
 
     /// <summary>The renderer this view created and drives, while the composition still holds it.</summary>
     private RendererHost? Live =>
@@ -79,6 +88,7 @@ public sealed partial class WaterfallView : UserControl
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        UpdateScale();
         WatchHost();
         if (Composition is not { } c)
         {
@@ -88,7 +98,7 @@ public sealed partial class WaterfallView : UserControl
         // A second Loaded (re-templating, moved in the tree) reuses the renderer.
         if (renderer is not null || loading)
         {
-            ApplySize();
+            RequestSize();
             UpdateVisible();
             return;
         }
@@ -102,6 +112,7 @@ public sealed partial class WaterfallView : UserControl
                 return; // the error page is shown, or the window is closing
             }
 
+            UpdateScale();
             (int w, int h, float scale) = PhysicalSize();
             RendererHost host;
             try
@@ -113,7 +124,7 @@ public sealed partial class WaterfallView : UserControl
             {
                 c.Log.Error($"the waterfall couldn't start: {ex.Status} {ex.Message}");
                 c.Main.Notifications.Show(new ShellNotification(RenderDeviceNotificationId, NotificationSeverity.Error,
-                    "The waterfall couldn't start", ex.Message, []));
+                    "The waterfall couldn't start", CreateFailedMessage, []));
                 return;
             }
 
@@ -123,6 +134,7 @@ public sealed partial class WaterfallView : UserControl
             host.DeviceLost += OnDeviceLost;
             renderer = host;
             c.Renderer = host;
+            lastSent = (w, h, scale);
             lastVisible = null;
             UpdateVisible();
             StartStats();
@@ -149,36 +161,68 @@ public sealed partial class WaterfallView : UserControl
         }
     }
 
-    /// <summary>The panel's size in physical pixels and its composition scale (the raster scale before the first layout).</summary>
-    private (int W, int H, float Scale) PhysicalSize()
+    // ---- Size and scale. ----
+
+    /// <summary>Caches the panel's composition scale (the raster scale until the first layout gives one).</summary>
+    private void UpdateScale()
     {
+        double fallback = XamlRoot?.RasterizationScale ?? 1;
+        if (!(fallback > 0) || !double.IsFinite(fallback))
+        {
+            fallback = 1;
+        }
+
         double sx = SwapPanel.CompositionScaleX;
         double sy = SwapPanel.CompositionScaleY;
-        double fallback = XamlRoot?.RasterizationScale ?? 1;
-        if (!(sx > 0) || !double.IsFinite(sx))
-        {
-            sx = fallback > 0 ? fallback : 1;
-        }
-
-        if (!(sy > 0) || !double.IsFinite(sy))
-        {
-            sy = sx;
-        }
-
-        int w = (int)Math.Round(Math.Max(0, SwapPanel.ActualWidth) * sx);
-        int h = (int)Math.Round(Math.Max(0, SwapPanel.ActualHeight) * sy);
-        return (w, h, (float)sx);
+        scaleX = sx > 0 && double.IsFinite(sx) ? sx : fallback;
+        scaleY = sy > 0 && double.IsFinite(sy) ? sy : scaleX;
     }
 
-    private void ApplySize()
+    /// <summary>The panel's size in physical pixels and the cached composition scale.</summary>
+    private (int W, int H, float Scale) PhysicalSize()
+    {
+        int w = (int)Math.Round(Math.Max(0, SwapPanel.ActualWidth) * scaleX);
+        int h = (int)Math.Round(Math.Max(0, SwapPanel.ActualHeight) * scaleY);
+        return (w, h, (float)scaleX);
+    }
+
+    /// <summary>
+    /// One resize per dispatcher turn: a DPI change raises both SizeChanged and CompositionScaleChanged, and each
+    /// <c>zsr_resize</c> may wait for a present, so they are coalesced, and a size equal to the last one sent is skipped.
+    /// </summary>
+    private void RequestSize()
+    {
+        if (sizePending || Live is null)
+        {
+            return;
+        }
+
+        sizePending = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            sizePending = false;
+            ApplySizeNow();
+        }))
+        {
+            sizePending = false;
+        }
+    }
+
+    private void ApplySizeNow()
     {
         if (Live is not { } r)
         {
             return;
         }
 
-        (int w, int h, float scale) = PhysicalSize();
-        r.Resize(w, h, scale);
+        (int W, int H, float Scale) now = PhysicalSize();
+        if (lastSent == now)
+        {
+            return;
+        }
+
+        lastSent = now;
+        r.Resize(now.W, now.H, now.Scale);
     }
 
     // ---- Visibility: the view, the XAML host and the window's minimised state. ----
@@ -230,7 +274,7 @@ public sealed partial class WaterfallView : UserControl
         r.SetVisible(shown);
         if (shown)
         {
-            ApplySize();
+            RequestSize(); // skipped when the size did not change while hidden
         }
     }
 
@@ -292,7 +336,9 @@ public sealed partial class WaterfallView : UserControl
             c.Main.Notifications.Dismiss(RenderDeviceNotificationId);
             c.Log.Info("the waterfall recovered");
             lastVisible = null;
+            lastSent = null;
             UpdateVisible();
+            RequestSize();
             return;
         }
 
@@ -324,7 +370,7 @@ public sealed partial class WaterfallView : UserControl
         return t;
     }
 
-    // ---- Statistics for the UI tests (AutomationIds.Stats). ----
+    // ---- Statistics for the UI tests (AutomationIds.Stats, in the UIA Raw view only). ----
 
     private void StartStats()
     {
@@ -371,18 +417,32 @@ public sealed partial class WaterfallView : UserControl
     {
         PointerPoint p = e.GetCurrentPoint(SwapPanel);
         PointerDeviceKind device = Device(e.Pointer.PointerDeviceType);
+        uint id = e.Pointer.PointerId;
 
-        // Touch pinches and two-finger pans go through the manipulation; the mouse and the pen never do.
+        // Pinches and two-finger pans go through the manipulation; the mouse and the pen never start one.
         SwapPanel.ManipulationMode = device is PointerDeviceKind.Touch
             ? ManipulationModes.Scale | ManipulationModes.TranslateX
             : ManipulationModes.None;
         Focus(FocusState.Pointer);
-        if (manipulating && device == PointerDeviceKind.Touch)
+        if (device == PointerDeviceKind.Touch)
         {
-            return;
+            if (tracker.TouchDown(id))
+            {
+                CancelPresses(touchOnly: true); // the second finger: the gesture takes over
+            }
+
+            if (!tracker.ForwardsTouchPointer)
+            {
+                e.Handled = true;
+                return;
+            }
         }
 
-        int button = Button(p.Properties.PointerUpdateKind);
+        Press(e, p, device, Button(p.Properties.PointerUpdateKind));
+    }
+
+    private void Press(PointerRoutedEventArgs e, PointerPoint p, PointerDeviceKind device, int button)
+    {
         if (button < 0)
         {
             return;
@@ -390,49 +450,93 @@ public sealed partial class WaterfallView : UserControl
 
         if (button == 0 && SwapPanel.CapturePointer(e.Pointer))
         {
-            pressed.Add(e.Pointer.PointerId);
+            tracker.NotePress(e.Pointer.PointerId, device);
         }
 
         Send(PointerKind.Down, e, p, button);
         e.Handled = true;
     }
 
+    /// <summary>A button change while another button is held arrives as a move: forward it as the press or release it is.</summary>
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (manipulating && e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
+        PointerDeviceKind device = Device(e.Pointer.PointerDeviceType);
+        if (device == PointerDeviceKind.Touch && !tracker.ForwardsTouchPointer)
         {
             return;
         }
 
-        Send(PointerKind.Move, e, e.GetCurrentPoint(SwapPanel), 0);
+        PointerPoint p = e.GetCurrentPoint(SwapPanel);
+        PointerUpdateKind kind = p.Properties.PointerUpdateKind;
+        int button = Button(kind);
+        if (button >= 0 && IsPress(kind))
+        {
+            Press(e, p, device, button);
+        }
+        else if (button >= 0)
+        {
+            Release(e, p, button);
+        }
+        else
+        {
+            Send(PointerKind.Move, e, p, 0);
+        }
     }
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
         PointerPoint p = e.GetCurrentPoint(SwapPanel);
-        int button = Button(p.Properties.PointerUpdateKind);
-        bool wasPressed = button == 0 && pressed.Remove(e.Pointer.PointerId);
-        if (button >= 0 && !(manipulating && e.Pointer.PointerDeviceType == PointerDeviceType.Touch))
+        bool touch = e.Pointer.PointerDeviceType == PointerDeviceType.Touch;
+        if (!touch || tracker.ForwardsTouchPointer)
         {
-            Send(PointerKind.Up, e, p, button);
-            e.Handled = true;
+            Release(e, p, Button(p.Properties.PointerUpdateKind));
         }
 
-        if (wasPressed)
+        if (touch)
         {
-            SwapPanel.ReleasePointerCapture(e.Pointer);
+            tracker.TouchUp(e.Pointer.PointerId);
         }
+
+        SwapPanel.ReleasePointerCapture(e.Pointer);
     }
 
-    private void OnPointerExited(object sender, PointerRoutedEventArgs e) =>
+    private void Release(PointerRoutedEventArgs e, PointerPoint p, int button)
+    {
+        if (button < 0)
+        {
+            return;
+        }
+
+        if (button == 0)
+        {
+            tracker.EndPress(e.Pointer.PointerId);
+        }
+
+        Send(PointerKind.Up, e, p, button);
+        e.Handled = true;
+    }
+
+    private void OnPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch && !tracker.ForwardsTouchPointer)
+        {
+            return;
+        }
+
         Send(PointerKind.Leave, e, e.GetCurrentPoint(SwapPanel), 0);
+    }
 
     /// <summary>Capture lost or the pointer cancelled: a press still open must be cancelled (header contract).</summary>
     private void OnPointerEnded(object sender, PointerRoutedEventArgs e)
     {
-        if (pressed.Remove(e.Pointer.PointerId))
+        if (tracker.EndPress(e.Pointer.PointerId))
         {
             Send(PointerKind.Cancel, e, e.GetCurrentPoint(SwapPanel), 0);
+        }
+
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
+        {
+            tracker.TouchUp(e.Pointer.PointerId);
         }
     }
 
@@ -443,31 +547,25 @@ public sealed partial class WaterfallView : UserControl
         e.Handled = true;
     }
 
-    /// <summary>Focus went elsewhere during a press: cancel it.</summary>
-    private void CancelPresses()
+    /// <summary>Cancels the open presses (focus went elsewhere, or a second finger started a gesture), with their own devices.</summary>
+    private void CancelPresses(bool touchOnly)
     {
-        if (pressed.Count == 0)
+        IReadOnlyList<(uint Id, PointerDeviceKind Device)> open = tracker.TakeOpenPresses(touchOnly);
+        if (open.Count == 0 || Live is not { } r)
         {
             return;
         }
 
-        uint[] ids = [.. pressed];
-        pressed.Clear();
-        if (Live is not { } r)
+        foreach ((uint id, PointerDeviceKind device) in open)
         {
-            return;
-        }
-
-        float scale = PhysicalSize().Scale;
-        foreach (uint id in ids)
-        {
-            r.Pointer(PointerMapping.ToNative(PointerKind.Cancel, PointerDeviceKind.Mouse, id, 0, 0, scale, 0, false, false, false,
-                0, false, Now()));
+            r.Pointer(PointerMapping.ToNative(PointerKind.Cancel, device, id, 0, 0, scaleX, 0, false, false, false, 0, false,
+                tracker.SyntheticTimestamp()));
         }
     }
 
     private void Send(PointerKind kind, PointerRoutedEventArgs e, PointerPoint p, int button, int wheel = 0, bool horizontal = false)
     {
+        ulong time = tracker.Stamp(p.Timestamp);
         if (Live is not { } r)
         {
             return;
@@ -475,46 +573,26 @@ public sealed partial class WaterfallView : UserControl
 
         VirtualKeyModifiers m = e.KeyModifiers;
         r.Pointer(PointerMapping.ToNative(kind, Device(e.Pointer.PointerDeviceType), e.Pointer.PointerId, p.Position.X, p.Position.Y,
-            PhysicalSize().Scale, button, m.HasFlag(VirtualKeyModifiers.Shift), m.HasFlag(VirtualKeyModifiers.Control),
-            m.HasFlag(VirtualKeyModifiers.Menu), wheel, horizontal, p.Timestamp));
+            scaleX, button, m.HasFlag(VirtualKeyModifiers.Shift), m.HasFlag(VirtualKeyModifiers.Control),
+            m.HasFlag(VirtualKeyModifiers.Menu), wheel, horizontal, time));
     }
 
-    private void OnManipulationStarted(object sender, ManipulationStartedRoutedEventArgs e)
-    {
-        if (e.PointerDeviceType != PointerDeviceType.Touch)
-        {
-            return;
-        }
-
-        // The fingers now drive the manipulation: end their pointer presses without inertia or a final request.
-        manipulating = true;
-        CancelPresses();
-    }
-
+    /// <summary>Two or more fingers: pinch zoom and two-finger pan. One finger stays on the pointer path.</summary>
     private void OnManipulationDelta(object sender, ManipulationDeltaRoutedEventArgs e)
     {
-        if (e.PointerDeviceType != PointerDeviceType.Touch || Live is not { } r)
+        if (e.PointerDeviceType != PointerDeviceType.Touch || !tracker.ForwardManipulation || Live is not { } r)
         {
             return;
         }
 
-        float scale = PhysicalSize().Scale;
         float zoom = e.Delta.Scale;
         if (!(zoom > 0) || !float.IsFinite(zoom))
         {
             zoom = 1;
         }
 
-        r.Manipulation(zoom, (float)(e.Delta.Translation.X * scale), (float)(e.Position.X * scale), (float)(e.Position.Y * scale));
+        r.Manipulation(zoom, (float)(e.Delta.Translation.X * scaleX), (float)(e.Position.X * scaleX), (float)(e.Position.Y * scaleY));
         e.Handled = true;
-    }
-
-    private void OnManipulationCompleted(object sender, ManipulationCompletedRoutedEventArgs e)
-    {
-        if (e.PointerDeviceType == PointerDeviceType.Touch)
-        {
-            manipulating = false;
-        }
     }
 
     private void OnKey(KeyRoutedEventArgs e, bool down)
@@ -542,8 +620,6 @@ public sealed partial class WaterfallView : UserControl
     private static bool IsDown(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
-    private static ulong Now() => (ulong)(System.Diagnostics.Stopwatch.GetTimestamp() / (System.Diagnostics.Stopwatch.Frequency / 1_000_000.0));
-
     private static PointerDeviceKind Device(PointerDeviceType t) => t switch
     {
         PointerDeviceType.Touch => PointerDeviceKind.Touch,
@@ -552,7 +628,10 @@ public sealed partial class WaterfallView : UserControl
         _ => PointerDeviceKind.Mouse,
     };
 
-    /// <summary>0 left (and touch and pen contact), 1 right, 2 middle; -1 for other buttons (X1/X2), which are ignored.</summary>
+    private static bool IsPress(PointerUpdateKind k) =>
+        k is PointerUpdateKind.LeftButtonPressed or PointerUpdateKind.RightButtonPressed or PointerUpdateKind.MiddleButtonPressed;
+
+    /// <summary>0 left (and touch and pen contact), 1 right, 2 middle; -1 for other buttons (X1/X2) and plain moves.</summary>
     private static int Button(PointerUpdateKind k) => k switch
     {
         PointerUpdateKind.LeftButtonPressed or PointerUpdateKind.LeftButtonReleased => 0,

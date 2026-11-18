@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Conditions;
+using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 using ZeeSDR.Tests.Shared;
 
@@ -96,6 +99,39 @@ internal sealed class UiSession : IDisposable
             return found is not null;
         }, timeout, $"the element '{automationId}'", ct);
         return found!;
+    }
+
+    /// <summary>
+    /// As <see cref="Find"/>, but in the UIA Raw view, for elements hidden from screen readers
+    /// (<c>AccessibilityView="Raw"</c>). The element's Name is read when found (cached): find it again for a fresh value.
+    /// </summary>
+    public AutomationElement FindRaw(string automationId, TimeSpan timeout)
+    {
+        AutomationElement? found = null;
+        Bounded.Wait(() =>
+        {
+            ThrowIfExited();
+            found = TryFindRaw(automationId);
+            return found is not null;
+        }, timeout, $"the element '{automationId}' (raw view)", ct);
+        return found!;
+    }
+
+    /// <summary>One Raw-view search (null when absent), with the element's Name cached.</summary>
+    public AutomationElement? TryFindRaw(string automationId)
+    {
+        var request = new CacheRequest
+        {
+            TreeScope = TreeScope.Element,
+            TreeFilter = TrueCondition.Default,
+            AutomationElementMode = AutomationElementMode.Full,
+        };
+        request.Add(automation!.PropertyLibrary.Element.Name);
+        request.Add(automation.PropertyLibrary.Element.AutomationId);
+        using (request.Activate())
+        {
+            return Window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
+        }
     }
 
     /// <summary>Waits (bounded) until <paramref name="cond"/> holds, failing early if the app exits.</summary>
