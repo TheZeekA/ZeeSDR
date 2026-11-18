@@ -66,6 +66,7 @@ public sealed class AppOutputTests
         psi.ArgumentList.Add(configRoot);
         psi.ArgumentList.Add("--adapter");
         psi.ArgumentList.Add("warp");
+        psi.ArgumentList.Add("--mute");
 
         Process? p = null;
         try

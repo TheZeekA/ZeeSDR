@@ -398,8 +398,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Saves the shell's files, then shuts the engine down.</summary>
-    public async Task ShutdownAsync(TimeSpan timeout)
+    /// <summary>
+    /// Saves the shell's files, then shuts the engine down, and returns the engine's shutdown result (a
+    /// <see cref="EngineStatus.Timeout"/> means a call is stuck: the app must terminate rather than free anything).
+    /// The settings flush runs on the calling (UI) thread and can take up to 10 s on a stalled disk, so the app hides
+    /// the window before calling this.
+    /// </summary>
+    public async Task<EngineResult> ShutdownAsync(TimeSpan timeout)
     {
         Flush("settings", store.Flush);
         try
@@ -419,6 +424,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             Log?.Invoke($"main: engine shutdown: {r.Status} {r.Message}");
         }
+
+        return r;
     }
 
     /// <summary>

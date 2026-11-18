@@ -380,7 +380,8 @@ public sealed class ImportApplier
 
         if (any)
         {
-            bands.Reload();
+            // Off the UI thread in the app (up to 32 MiB of reads); the new plans are in place when this resumes.
+            await bands.ReloadAsync().ConfigureAwait(true);
         }
     }
 

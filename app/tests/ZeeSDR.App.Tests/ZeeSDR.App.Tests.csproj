@@ -1,6 +1,7 @@
 ﻿<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Tests against the built ZeeSDR.exe (payload checks, launch, self-test, FlaUI). It does not reference the app
-     project; it finds the exe through TestPaths.AppExe. -->
+     project; it finds the exe through TestPaths.AppExe. The app's pure files (command line, automation ids) are
+     compiled in. -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
@@ -8,11 +9,20 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="MSTest" />
+    <PackageReference Include="FlaUI.UIA3" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- FlaUI.Core 4.0.0 pulls System.Drawing.Common 5.0.2, whose advisory (GHSA-rxg9-xrhp-64gj) concerns parsing
+         untrusted images on non-Windows hosts. It is a test-only dependency that never ships, and adding a newer
+         System.Drawing.Common package would add a package outside the plan's list, so only this advisory is muted. -->
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-rxg9-xrhp-64gj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
     <AssemblyAttribute Include="Microsoft.VisualStudio.TestTools.UnitTesting.DoNotParallelizeAttribute" />
     <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
+    <Compile Include="..\..\src\ZeeSDR.App\CommandLine.cs" Link="Linked\CommandLine.cs" />
+    <Compile Include="..\..\src\ZeeSDR.App\AutomationIds.cs" Link="Linked\AutomationIds.cs" />
   </ItemGroup>
   <Import Project="..\..\NativeBinaries.targets" />
 </Project>

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using ZeeSDR.Shell.Palette;
+using ZeeSDR.Shell.Tests.Fakes;
 using ZeeSDR.Tests.Shared;
 
 namespace ZeeSDR.Shell.Tests;
@@ -10,6 +12,8 @@ namespace ZeeSDR.Shell.Tests;
 public class BandPlanCatalogTests
 {
     private static readonly string[] Expected = ["ok", "ok2"];
+
+    public TestContext TestContext { get; set; } = null!;
 
     private static BandPlanCatalog Make(string imported, List<string> log) =>
         new(PaletteProviderTests.ShippedDir, imported, log.Add);
@@ -87,6 +91,70 @@ public class BandPlanCatalogTests
         Assert.IsNull(c.Get("Late"));
         File.WriteAllText(Path.Combine(dir, "late.json"), "{\"name\":\"Late\",\"bands\":[{\"name\":\"a\",\"type\":\"x\",\"start\":1,\"end\":2}]}");
         c.Reload();
+        Assert.IsNotNull(c.Get("Late"));
+        Assert.AreEqual(1, changed);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ReloadAsyncReadsOffTheUiThreadAndSwapsOnIt()
+    {
+        CancellationToken ct = TestContext.CancellationToken;
+        string dir = TestPaths.NewTempDir("bp-async");
+        File.WriteAllText(Path.Combine(dir, "broken.json"), "{ not json");
+        File.WriteAllText(Path.Combine(dir, "late.json"), "{\"name\":\"Late\",\"bands\":[{\"name\":\"a\",\"type\":\"x\",\"start\":1,\"end\":2}]}");
+        var ui = new QueueDispatcher();
+        int uiThread = Environment.CurrentManagedThreadId;
+        var logThreads = new ConcurrentBag<int>();
+        var c = new BandPlanCatalog(PaletteProviderTests.ShippedDir, dir, _ => logThreads.Add(Environment.CurrentManagedThreadId), ui);
+        int changed = 0;
+        int changedOn = -1;
+        c.Changed += () =>
+        {
+            changed++;
+            changedOn = Environment.CurrentManagedThreadId;
+        };
+
+        Assert.IsEmpty(c.Names, "the dispatcher-bound catalog reads nothing in its constructor");
+        Assert.IsEmpty(logThreads);
+
+        Task reload = c.ReloadAsync();
+        Bounded.Wait(() => ui.PendingCount > 0, TimeSpan.FromSeconds(5), "the loaded snapshot to be posted", ct);
+        Assert.IsEmpty(c.Names, "the snapshot is swapped only on the UI thread");
+        Assert.AreEqual(0, changed);
+        Assert.IsFalse(reload.IsCompleted);
+
+        ui.RunAll();
+        Bounded.Wait(() => reload.IsCompleted, TimeSpan.FromSeconds(5), "ReloadAsync to complete", ct);
+
+        CollectionAssert.Contains(c.Names.ToArray(), "General");
+        Assert.IsNotNull(c.Get("Late"));
+        Assert.AreEqual(1, changed);
+        Assert.AreEqual(uiThread, changedOn, "Changed is raised on the UI thread");
+        Assert.IsNotEmpty(logThreads, "the broken file was logged");
+        Assert.IsFalse(logThreads.Contains(uiThread), "the files were read off the UI thread");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ReloadAsyncWithAClosedDispatcherCompletesWithoutSwapping()
+    {
+        CancellationToken ct = TestContext.CancellationToken;
+        var ui = new QueueDispatcher { Closed = true };
+        var c = new BandPlanCatalog(PaletteProviderTests.ShippedDir, TestPaths.NewTempDir("bp-closed"), _ => { }, ui);
+        Task reload = c.ReloadAsync();
+        Bounded.Wait(() => reload.IsCompleted, TimeSpan.FromSeconds(5), "ReloadAsync to complete", ct);
+        Assert.IsEmpty(c.Names);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ReloadAsyncWithoutADispatcherIsSynchronous()
+    {
+        string dir = TestPaths.NewTempDir("bp-sync");
+        BandPlanCatalog c = Make(dir, []);
+        int changed = 0;
+        c.Changed += () => changed++;
+        File.WriteAllText(Path.Combine(dir, "late.json"), "{\"name\":\"Late\",\"bands\":[{\"name\":\"a\",\"type\":\"x\",\"start\":1,\"end\":2}]}");
+        Task reload = c.ReloadAsync();
+        Assert.IsTrue(reload.IsCompleted);
         Assert.IsNotNull(c.Get("Late"));
         Assert.AreEqual(1, changed);
     }
