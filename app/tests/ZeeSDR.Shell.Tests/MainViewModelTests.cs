@@ -6,6 +6,7 @@ using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.Tests.Fakes;
 using ZeeSDR.Shell.ViewModels;
+using ZeeSDR.Shell.Waterfall;
 using ZeeSDR.Tests.Shared;
 
 namespace ZeeSDR.Shell.Tests;
@@ -29,15 +30,18 @@ public class MainViewModelTests
         private static readonly TimeSpan Wait = Bounded.Io;
         private readonly CancellationToken ct;
 
-        public MainRig(TestContext tc, Action<FakeEngine>? setup = null)
+        /// <param name="storesShareFolder">The settings store also lives in <see cref="Paths"/> (not loaded: the test loads it).</param>
+        public MainRig(TestContext tc, Action<FakeEngine>? setup = null, bool storesShareFolder = false)
         {
             ct = tc.CancellationToken;
             Engine = new FakeEngine(Time);
             setup?.Invoke(Engine);
             Sync = new SettingsSync(Engine, Catalog);
-            Panel = SettingsPanelViewModelTests.NewPanel(Engine, Catalog, Sync, Ui, Time, out AppSettingsStore store, applyToWaterfall: () => Main?.ApplyDisplay());
-            Store = store;
             Paths = new AppPaths(TestPaths.NewTempDir("main"));
+            AppSettingsStore? existing = storesShareFolder ? new AppSettingsStore(Paths, Ui, Time, _ => { }) : null;
+            Panel = SettingsPanelViewModelTests.NewPanel(Engine, Catalog, Sync, Ui, Time, out AppSettingsStore store, existing: existing,
+                applyToWaterfall: () => Main?.ApplyDisplay());
+            Store = store;
             Bookmarks = new BookmarkStore(Paths, _ => { });
             Main = new MainViewModel(Engine, Catalog, Sync, Panel, Store, Bookmarks, Waterfall, () => ["General", "Amateur"], Ui, Time);
         }
@@ -178,6 +182,53 @@ public class MainViewModelTests
         Assert.AreEqual(1, rig.Engine.CountCalls("StartAsync"));
         Assert.AreEqual(1, rig.Engine.CountCalls("StopAsync"));
         Assert.IsTrue(m.StartStopCommand.CanExecute(null), "Start can be pressed again");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void SaveFailuresReachTheUserOncePerEpisode()
+    {
+        using var rig = new MainRig(TestContext, storesShareFolder: true);
+        Directory.CreateDirectory(rig.Paths.Root);
+        File.WriteAllText(rig.Paths.ShellJson, "{}");
+        File.WriteAllText(rig.Paths.BookmarksJson, "{\"version\":1,\"lists\":[]}");
+        rig.Store.Load();
+        rig.Init();
+        rig.Ui.RunAll();
+        int shown = 0;
+        rig.Main.Notifications.Visible.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Add)
+            {
+                shown++;
+            }
+        };
+
+        using (new FileStream(rig.Paths.ShellJson, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (new FileStream(rig.Paths.BookmarksJson, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                bool first = i == 0;
+                rig.Store.Update(a => a.FirstRunCompleted = first);
+                rig.Store.Flush();
+                rig.Bookmarks.Add(new Bookmark("b" + i, 7e6 + i, null, null, "L"));
+                rig.Bookmarks.Flush();
+            }
+
+            // The bookmark store raises its failure on a thread-pool thread: nothing UI-side happens until the UI thread runs.
+            Assert.IsFalse(rig.Main.Notifications.Visible.Any(n => n.Id.Contains("save", StringComparison.Ordinal)),
+                "the failures are marshalled to the UI thread");
+            Bounded.Wait(() => rig.Ui.PendingCount > 0, Bounded.Io, "the failure posts", TestContext.CancellationToken);
+            rig.Ui.RunAll();
+        }
+
+        string[] ids = [.. rig.Main.Notifications.Visible.Select(n => n.Id)];
+        CollectionAssert.Contains(ids, "settings-save-failed");
+        CollectionAssert.Contains(ids, "bookmarks-save-failed");
+        Assert.AreEqual(2, shown, "one notification per store for the whole failure episode");
+        ShellNotification bm = rig.Main.Notifications.Visible.Single(n => n.Id == "bookmarks-save-failed");
+        StringAssert.Contains(bm.Message, "bookmarks");
+        Assert.AreEqual(NotificationSeverity.Warning, bm.Severity);
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
