@@ -81,6 +81,37 @@ public class ImportViewModelTests
         }
     }
 
+    /// <summary>A folder read that doesn't return until released (an offline mapped drive).</summary>
+    private sealed class HangingImporter : SdrppImporter, IDisposable
+    {
+        public ManualResetEventSlim Release { get; } = new();
+
+        public override ImportPlan Read(string folder, ImportTargets targets)
+        {
+            Release.Wait(TimeSpan.FromSeconds(20));
+            return new ImportPlan { IsSdrppFolder = true };
+        }
+
+        public void Dispose() => Release.Dispose();
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void PreviewThatNeverAnswersGivesUp()
+    {
+        // Final review M4: a folder on a share that went offline must not keep the dialog busy (and unclosable) for minutes.
+        using var stub = new HangingImporter();
+        var rig = new Rig(TestContext, stub);
+        rig.Vm.PreviewTimeout = TimeSpan.FromMilliseconds(300);
+        rig.Vm.FolderPath = @"C:\SDR++";
+
+        rig.Run(rig.Vm.PreviewCommand.ExecuteAsync(null));
+
+        Assert.IsFalse(rig.Vm.IsBusy);
+        Assert.IsNull(rig.Vm.Plan);
+        StringAssert.Contains(rig.Vm.FolderError, "didn't answer");
+        stub.Release.Set();
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void PreviewRunsOffUiThread()
     {

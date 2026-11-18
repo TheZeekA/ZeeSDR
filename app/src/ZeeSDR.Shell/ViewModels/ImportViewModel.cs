@@ -67,6 +67,9 @@ public sealed class ImportViewModel : ObservableObject
     /// <summary>Reads <see cref="FolderPath"/> on the thread pool and shows what it holds.</summary>
     public IAsyncRelayCommand PreviewCommand => preview;
 
+    /// <summary>How long a preview waits for the folder to be read before it gives up (a share that went offline).</summary>
+    public TimeSpan PreviewTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
     /// <summary>Applies the chosen parts of <see cref="Plan"/>.</summary>
     public IAsyncRelayCommand ApplyCommand => apply;
 
@@ -264,7 +267,16 @@ public sealed class ImportViewModel : ObservableObject
         try
         {
             ImportTargets t = targets();
-            ImportPlan p = await Task.Run(() => importer.Read(folder, t)).ConfigureAwait(true);
+            Task<ImportPlan> read = Task.Run(() => importer.Read(folder, t));
+            if (await Task.WhenAny(read, Task.Delay(PreviewTimeout)).ConfigureAwait(true) != read)
+            {
+                // An offline mapped drive can stall each file access for minutes: give up, and drop the late result.
+                _ = read.ContinueWith(r => _ = r.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                Show(null, $"The folder didn't answer within {PreviewTimeout.TotalSeconds:0} seconds. If it's on a network or removable drive, copy it to this PC and try again.");
+                return;
+            }
+
+            ImportPlan p = await read.ConfigureAwait(true);
             if (p.IsSdrppFolder)
             {
                 Show(p, null);

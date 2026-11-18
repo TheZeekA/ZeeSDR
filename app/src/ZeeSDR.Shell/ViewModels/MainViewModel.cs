@@ -339,16 +339,26 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                if (RunState == RunState.Running)
+                // Opening a device can take seconds; the picker is disabled meanwhile, so say what is happening.
+                string progress = $"Switching to {name}…";
+                Status.PostMessage(progress, StatusPriority.Info, null);
+                try
                 {
-                    await StopCoreAsync().ConfigureAwait(true);
-                    if (RunState != RunState.Stopped)
+                    if (RunState == RunState.Running)
                     {
-                        return; // the stop failed and was reported; stay on this source
+                        await StopCoreAsync().ConfigureAwait(true);
+                        if (RunState != RunState.Stopped)
+                        {
+                            return; // the stop failed and was reported; stay on this source
+                        }
                     }
-                }
 
-                await SelectCoreAsync(name).ConfigureAwait(true);
+                    await SelectCoreAsync(name).ConfigureAwait(true);
+                }
+                finally
+                {
+                    Status.ClearMessage(progress);
+                }
             }
             finally
             {
