@@ -31,7 +31,7 @@ public sealed class SelfTestTests
         {
             "startup", "waterfall-attached", "sources", "settings-untouched", "start", "tune", "mode-picker", "palette", "palette-search", "tier", "waterfall-frames",
             "waterfall-resize", "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "settings-reorder",
-            "frequency-box", "bookmark", "import", "palette-persist", "shutdown",
+            "frequency-box", "bookmark", "toolbar-narrow", "import", "palette-persist", "shutdown",
         })
         {
             CollectionAssert.Contains(lines, "PASS " + step, diag);

@@ -90,6 +90,7 @@ public sealed class SelfTestRunner
             await Step("settings-reorder", TimeSpan.FromSeconds(5), SettingsReorderAsync).ConfigureAwait(true);
             await Step("frequency-box", TimeSpan.FromSeconds(8), FrequencyBoxAsync).ConfigureAwait(true);
             await Step("bookmark", TimeSpan.FromSeconds(5), BookmarkAsync).ConfigureAwait(true);
+            await Step("toolbar-narrow", TimeSpan.FromSeconds(15), ToolbarNarrowAsync).ConfigureAwait(true);
             if (cl.SelfTestImport is { } folder)
             {
                 await Step("import", TimeSpan.FromSeconds(60), () => ImportAsync(folder)).ConfigureAwait(true);
@@ -325,6 +326,54 @@ public sealed class SelfTestRunner
         return await FramesRiseAsync(from, TimeSpan.FromSeconds(6)).ConfigureAwait(true)
             ? null
             : "no new frames after the resize: " + Describe(Stats());
+    }
+
+    /// <summary>
+    /// At the 800 DIP minimum width every toolbar control stays left of the drag area and the caption buttons, and what
+    /// has no room is in the "More" menu (A-I1). The window size is put back afterwards, and the full-width toolbar is
+    /// checked again.
+    /// </summary>
+    private async Task<string?> ToolbarNarrowAsync()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        if (w.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } max)
+        {
+            max.Restore();
+        }
+
+        SizeInt32 before = w.AppWindow.Size;
+        double scale = w.Content?.XamlRoot?.RasterizationScale ?? 1;
+        var narrow = new SizeInt32((int)Math.Ceiling(Services.WindowPlacement.MinWidthDip * scale), before.Height);
+        w.AppWindow.Resize(narrow);
+        string? problem = "not checked";
+        try
+        {
+            bool fits = await WaitFor(() => w.AppWindow.Size.Width <= narrow.Width + 2 && (problem = w.ToolbarProblem()) is null, TimeSpan.FromSeconds(5))
+                .ConfigureAwait(true);
+            Write($"INFO toolbar-narrow window {w.AppWindow.Size.Width} px at {scale:0.##}, step {w.ToolbarStep}");
+            if (!fits)
+            {
+                return $"at {w.AppWindow.Size.Width} px: {problem}";
+            }
+
+            if (w.ToolbarStep == 0)
+            {
+                return "an 800 DIP window shows the full toolbar, which needs about 1100 DIP";
+            }
+        }
+        finally
+        {
+            w.AppWindow.Resize(before);
+        }
+
+        return await WaitFor(() => Math.Abs(w.AppWindow.Size.Width - before.Width) <= 2 && (problem = w.ToolbarProblem()) is null, TimeSpan.FromSeconds(5))
+            .ConfigureAwait(true)
+            ? null
+            : $"back at {w.AppWindow.Size.Width} px: {problem}";
     }
 
     private async Task<string?> MinimiseAsync()
