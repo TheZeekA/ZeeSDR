@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Text.Json;
+using Microsoft.Extensions.Time.Testing;
+using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Storage;
+using ZeeSDR.Shell.Tests.Fakes;
+using ZeeSDR.Shell.ViewModels;
+using ZeeSDR.Tests.Shared;
+
+namespace ZeeSDR.Shell.Tests;
+
+[TestClass]
+public class SettingsPanelViewModelTests
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+    private static readonly string[] SourceGroups = ["Device", "Gain"];
+    private static readonly string[] RadioGroups = ["", "Squelch", "Audio", "Noise reduction", "Demodulator", "Signal"];
+
+    public TestContext TestContext { get; set; } = null!;
+
+    /// <summary>
+    /// A panel over the fixture: catalog loaded, a store that is never loaded (so it never touches the disk), the real
+    /// backends. <paramref name="store"/> is new unless one is passed in (a "restart" with the same store).
+    /// </summary>
+    internal static SettingsPanelViewModel NewPanel(FakeEngine engine, SettingsCatalog catalog, SettingsSync sync, QueueDispatcher ui,
+        FakeTimeProvider time, out AppSettingsStore store, AppSettingsStore? existing = null, Action? applyToWaterfall = null)
+    {
+        store = existing ?? new AppSettingsStore(new AppPaths(TestPaths.NewTempDir("panel")), ui, time, _ => { });
+        var app = new AppDisplayBackend(store, catalog, applyToWaterfall ?? (() => { }));
+        return new SettingsPanelViewModel(catalog, sync, store, engine, new EngineSettingBackend(engine), app,
+            new SettingViewModelTests.FakePicker(), ui, time);
+    }
+
+    private sealed class Rig : IDisposable
+    {
+        public Rig(TestContext tc, bool withDisplay = false)
+        {
+            Engine = new FakeEngine(Time);
+            Sync = new SettingsSync(Engine, Catalog);
+            Bounded.RunAsync(async () => { await Sync.LoadAllAsync().ConfigureAwait(false); return 0; }, Wait, "load", tc.CancellationToken)
+                .GetAwaiter().GetResult();
+            if (withDisplay)
+            {
+                LoadDisplay(DisplayPrefs.Default);
+            }
+
+            Engine.ClearCalls();
+            Panel = NewPanel(Engine, Catalog, Sync, Ui, Time, out AppSettingsStore store, applyToWaterfall: () => Applied++);
+            Store = store;
+        }
+
+        public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 11, 17, 8, 0, 0, TimeSpan.Zero));
+
+        public QueueDispatcher Ui { get; } = new();
+
+        public FakeEngine Engine { get; }
+
+        public SettingsCatalog Catalog { get; } = new();
+
+        public SettingsSync Sync { get; }
+
+        public SettingsPanelViewModel Panel { get; private set; }
+
+        public AppSettingsStore Store { get; }
+
+        public int Applied { get; private set; }
+
+        public void LoadDisplay(DisplayPrefs prefs)
+        {
+            (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppDisplaySchema.Build(["Aurora", "Classic"], ["General"], prefs);
+            Catalog.ReplaceOwner(AppDisplaySchema.Owner, s, v);
+        }
+
+        public SettingsPanelViewModel Restart()
+        {
+            Panel.Dispose();
+            Panel = NewPanel(Engine, Catalog, Sync, Ui, Time, out _, Store);
+            return Panel;
+        }
+
+        public void Dispose()
+        {
+            Panel.Dispose();
+            Store.Dispose();
+            Sync.Dispose();
+        }
+    }
+
+    private static IEnumerable<SettingViewModel> Rows(SettingsPanelViewModel p) =>
+        p.Sections.SelectMany(s => s.Groups).SelectMany(g => g.Settings);
+
+    private static IEnumerable<SettingViewModel> ShownRows(SettingsPanelViewModel p) =>
+        p.Sections.Where(s => s.IsShown).SelectMany(s => s.Groups).Where(g => g.IsShown).SelectMany(g => g.Settings).Where(r => r.IsShown);
+
+    private static SectionViewModel Section(SettingsPanelViewModel p, string id) => p.Sections.Single(s => s.Id == id);
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SimpleShowsOnlySimpleSections()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        p.SelectedSource = "File";
+        Assert.AreEqual(Tier.Simple, p.Tier, "the tier follows core/ui.tier");
+
+        string[] shownSections = p.Sections.Where(s => s.IsShown && s.Id != SectionIds.Bookmarks).Select(s => s.Id).ToArray();
+        CollectionAssert.AreEquivalent(new[] { SectionIds.Radio, SectionIds.Source, SectionIds.Audio }, shownSections);
+        Assert.IsFalse(Section(p, SectionIds.General).IsShown, "General holds only advanced settings");
+        Assert.IsFalse(Section(p, SectionIds.Display).IsShown, "nothing in Display until app.display is loaded");
+
+        SettingViewModel[] shown = ShownRows(p).ToArray();
+        Assert.IsNotEmpty(shown);
+        foreach (SettingViewModel r in shown)
+        {
+            Assert.AreEqual(Tier.Simple, r.Descriptor.Tier, $"{r.Id} is advanced but shown in Simple");
+            Assert.IsTrue(r.Descriptor.Visible, $"{r.Id} is engine-invisible but shown");
+        }
+
+        CollectionAssert.Contains(shown.Select(r => r.Id).ToArray(), new SettingId("source.File", "path"));
+        Assert.IsNull(p.Find(new SettingId("Radio", "mode")), "the toolbar owns the mode");
+        Assert.IsNull(p.Find(new SettingId("core", "ui.tier")));
+        Assert.IsNull(p.Find(new SettingId("source.RTL-SDR", "gainMode")), "only the selected source");
+
+        // Every shown section has a shown group with a shown row; a hidden one has none.
+        foreach (SectionViewModel s in p.Sections.Where(s => s.Id != SectionIds.Bookmarks))
+        {
+            Assert.AreEqual(s.Groups.Any(g => g.IsShown && g.Settings.Any(r => r.IsShown)), s.IsShown, s.Id);
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AdvancedShowsMore()
+    {
+        using var rig = new Rig(TestContext, withDisplay: true);
+        SettingsPanelViewModel p = rig.Panel;
+        p.SelectedSource = "RTL-SDR";
+        int simple = ShownRows(p).Count();
+        SettingViewModel fft = p.Find(new SettingId("core", "fft.size"))!;
+        Assert.IsNotNull(fft);
+        Assert.IsFalse(fft.IsShown);
+
+        p.Tier = Tier.Advanced;
+
+        Assert.IsGreaterThan(simple, ShownRows(p).Count());
+        Assert.IsTrue(fft.IsShown);
+        Assert.IsTrue(Section(p, SectionIds.General).IsShown);
+        Assert.IsTrue(ShownRows(p).Any(r => r.Id == fft.Id));
+
+        p.Tier = Tier.Simple;
+        Assert.AreEqual(simple, ShownRows(p).Count());
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void VisibilityFlipTogglesRowInPlace()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        p.SelectedSource = "RTL-SDR";
+        SettingViewModel gain = p.Find(new SettingId("source.RTL-SDR", "gain"))!;
+        Assert.IsNotNull(gain);
+        Assert.IsFalse(gain.IsShown, "gain is engine-invisible while the gain mode is auto");
+        SectionViewModel source = Section(p, SectionIds.Source);
+        SettingGroupViewModel group = source.Groups.Single(g => g.Settings.Contains(gain));
+        int collectionChanges = 0;
+        group.Settings.CollectionChanged += (_, _) => collectionChanges++;
+        source.Groups.CollectionChanged += (_, _) => collectionChanges++;
+        p.Sections.CollectionChanged += (_, _) => collectionChanges++;
+
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VisibilityChanged, "source.RTL-SDR", "{\"visible\":{\"gain\":true}}"));
+
+        Assert.AreSame(gain, p.Find(gain.Id));
+        Assert.IsTrue(gain.IsShown);
+        Assert.AreEqual(0, collectionChanges, "a visibility flip changes no collection");
+
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VisibilityChanged, "source.RTL-SDR", "{\"visible\":{\"gain\":false}}"));
+        Assert.AreSame(gain, p.Find(gain.Id));
+        Assert.IsFalse(gain.IsShown);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ValuesAndTelemetryUpdateInPlace()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        SettingViewModel volume = p.Find(new SettingId("Radio", "volume"))!;
+        SettingViewModel squelchOpen = p.Find(new SettingId("Radio", "squelchOpen"))!;
+        int changes = 0;
+        foreach (SectionViewModel s in p.Sections)
+        {
+            s.Groups.CollectionChanged += (_, _) => changes++;
+            foreach (SettingGroupViewModel g in s.Groups)
+            {
+                g.Settings.CollectionChanged += (_, _) => changes++;
+            }
+        }
+
+        rig.Engine.Emit(new EngineEvent(EngineEventType.SettingChanged, "Radio", "{\"key\":\"volume\",\"value\":0.5}"));
+        rig.Engine.Emit(new EngineEvent(EngineEventType.Telemetry, "Radio", "{\"key\":\"squelchOpen\",\"value\":true}"));
+
+        Assert.AreEqual(50, volume.NumberValue);
+        Assert.AreEqual("On", squelchOpen.ValueText);
+        Assert.AreSame(volume, p.Find(volume.Id));
+        Assert.AreEqual(0, changes);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CatalogEchoNeverResends()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        SettingViewModel volume = p.Find(new SettingId("Radio", "volume"))!;
+
+        volume.NumberValue = 40; // the fake echoes SETTING_CHANGED through sync → catalog → panel
+        Assert.AreEqual(0.4, rig.Catalog.ValueOf(volume.Id).GetDouble());
+        rig.Time.Advance(TimeSpan.FromMilliseconds(400));
+        rig.Ui.RunAll();
+        rig.Engine.Emit(new EngineEvent(EngineEventType.SettingChanged, "Radio", "{\"key\":\"volume\",\"value\":0.4}"));
+        rig.Engine.Emit(new EngineEvent(EngineEventType.SettingChanged, "Radio", "{\"key\":\"volume\",\"value\":0.6}"));
+
+        Assert.AreEqual(60, volume.NumberValue);
+        Assert.AreEqual(1, rig.Engine.CountCalls("SetValueCoalesced"), "only the local edit sends");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void PinShowsAdvancedRowInSimple()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        p.Tier = Tier.Advanced;
+        SettingViewModel stereo = p.Find(new SettingId("Radio", "stereo"))!;
+        Assert.IsTrue(stereo.CanPin);
+        Assert.IsFalse(stereo.IsPinned);
+
+        stereo.TogglePinCommand.Execute(null);
+        Assert.IsTrue(stereo.IsPinned);
+        Assert.IsTrue(rig.Store.IsPinned(stereo.Id));
+
+        p.Tier = Tier.Simple;
+        Assert.IsTrue(stereo.IsShown, "a pinned advanced row shows in Simple");
+        SettingViewModel rds = p.Find(new SettingId("Radio", "rds"))!;
+        Assert.IsFalse(rds.IsShown, "an unpinned advanced row stays hidden");
+
+        SettingsPanelViewModel again = rig.Restart();
+        again.Tier = Tier.Simple;
+        SettingViewModel stereo2 = again.Find(stereo.Id)!;
+        Assert.IsTrue(stereo2.IsPinned);
+        Assert.IsTrue(stereo2.IsShown, "the pin survives a restart with the same store");
+
+        // A simple-tier setting can't be pinned, even if something asks the panel.
+        SettingViewModel volume = again.Find(new SettingId("Radio", "volume"))!;
+        volume.TogglePinCommand.Execute(null);
+        Assert.IsFalse(rig.Store.IsPinned(volume.Id));
+
+        // Unpinning hides it again.
+        stereo2.TogglePinCommand.Execute(null);
+        Assert.IsFalse(stereo2.IsPinned);
+        Assert.IsFalse(stereo2.IsShown);
+        Assert.IsFalse(rig.Store.IsPinned(stereo.Id));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SourceSwitchSwapsSourceRows()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        p.SelectedSource = "File";
+        SectionViewModel source = Section(p, SectionIds.Source);
+        Assert.IsNotNull(p.Find(new SettingId("source.File", "path")));
+        Assert.IsNull(p.Find(new SettingId("source.RTL-SDR", "gainMode")));
+        Assert.IsTrue(source.Groups.SelectMany(g => g.Settings).All(r => r.Id.Owner == "source.File"));
+
+        p.SelectedSource = "RTL-SDR";
+
+        Assert.IsNull(p.Find(new SettingId("source.File", "path")));
+        SettingViewModel gainMode = p.Find(new SettingId("source.RTL-SDR", "gainMode"))!;
+        Assert.IsNotNull(gainMode);
+        Assert.IsTrue(gainMode.IsShown);
+        Assert.IsTrue(source.Groups.SelectMany(g => g.Settings).All(r => r.Id.Owner == "source.RTL-SDR"));
+        Assert.IsNull(p.Find(new SettingId("source.RTL-SDR", "overloadFraction")), "the status bar shows overload");
+        CollectionAssert.AreEqual(SourceGroups, source.Groups.Select(g => g.Title).ToArray(), "groups in descriptor order");
+        Assert.IsTrue(source.IsShown);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void EmptySectionHidden()
+    {
+        using var rig = new Rig(TestContext, withDisplay: true);
+        SettingsPanelViewModel p = rig.Panel;
+        Assert.AreEqual(Tier.Simple, p.Tier);
+        Assert.IsFalse(Section(p, SectionIds.General).IsShown);
+        Assert.IsTrue(Section(p, SectionIds.Display).IsShown, "palette and automatic brightness are simple");
+
+        p.Tier = Tier.Advanced;
+        Assert.IsTrue(Section(p, SectionIds.General).IsShown);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void GroupNamedLikeSectionHasNoHeader()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        SectionViewModel radio = Section(p, SectionIds.Radio);
+        Assert.AreEqual("", radio.Groups[0].Title, "the Radio group in Radio has no header");
+        Assert.IsTrue(radio.Groups[0].Settings.Any(r => r.Id.Key == "bandwidth"));
+        CollectionAssert.AreEqual(RadioGroups, radio.Groups.Select(g => g.Title).ToArray());
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SectionOrderPersisted()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        CollectionAssert.AreEqual(SectionIds.DefaultOrder.ToArray(), p.Sections.Select(s => s.Id).ToArray());
+        Assert.AreEqual("", Section(p, SectionIds.Radio).Glyph);
+        Assert.AreEqual("Radio", Section(p, SectionIds.Radio).Title);
+
+        p.MoveSection(0, 2); // Radio after Audio
+
+        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.General];
+        CollectionAssert.AreEqual(moved, p.Sections.Select(s => s.Id).ToArray());
+        CollectionAssert.AreEqual(moved, rig.Store.Current.SectionOrder.Take(moved.Length).ToArray());
+
+        Section(p, SectionIds.Audio).IsExpanded = false;
+        Assert.IsFalse(rig.Store.Current.SectionExpanded[SectionIds.Audio]);
+
+        SettingsPanelViewModel again = rig.Restart();
+        CollectionAssert.AreEqual(moved, again.Sections.Select(s => s.Id).ToArray());
+        Assert.IsFalse(Section(again, SectionIds.Audio).IsExpanded);
+        Assert.IsTrue(Section(again, SectionIds.Radio).IsExpanded);
+
+        // Reveal expands the section and asks the view to scroll.
+        SettingViewModel? revealed = null;
+        again.RevealRequested += r => revealed = r;
+        var id = new SettingId("sink.Radio.Audio", "device");
+        again.Reveal(id);
+        Assert.AreSame(again.Find(id), revealed);
+        Assert.IsTrue(Section(again, SectionIds.Audio).IsExpanded);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void UnknownOwnerSectionAppears()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        rig.Engine.SetSchema("Recorder",
+            "{\"owner\":\"Recorder\",\"settings\":[{\"key\":\"folder\",\"type\":\"string\",\"label\":\"Folder\",\"group\":\"Recorder\"," +
+            "\"tier\":\"simple\",\"value\":\"rec\",\"help\":{\"short\":\"Where recordings go.\"}}]}");
+
+        rig.Engine.Emit(new EngineEvent(EngineEventType.ModulesChanged, "", "{}"));
+        Bounded.Wait(() => p.Sections.Any(s => s.Title == "Recorder"), Wait, "Recorder section", TestContext.CancellationToken);
+
+        SectionViewModel rec = p.Sections.Single(s => s.Title == "Recorder");
+        Assert.AreEqual(SectionIds.OwnerPrefix + "Recorder", rec.Id);
+        Assert.AreEqual("", rec.Glyph);
+        Assert.AreEqual(p.Sections.Count - 1, p.Sections.IndexOf(rec), "unknown ids are appended");
+        Assert.IsTrue(rec.IsShown);
+        Assert.AreEqual("", rec.Groups.Single().Title);
+        Assert.AreEqual("rec", p.Find(new SettingId("Recorder", "folder"))!.TextValue);
+
+        rig.Engine.Owners.Remove("Recorder");
+        rig.Engine.Emit(new EngineEvent(EngineEventType.ModulesChanged, "", "{}"));
+        Bounded.Wait(() => !p.Sections.Any(s => s.Title == "Recorder"), Wait, "Recorder section removed", TestContext.CancellationToken);
+        Assert.IsNull(p.Find(new SettingId("Recorder", "folder")));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AutoLevelsFlipsMinMaxVisibility()
+    {
+        using var rig = new Rig(TestContext, withDisplay: true);
+        SettingsPanelViewModel p = rig.Panel;
+        p.Tier = Tier.Advanced;
+        SettingViewModel auto = p.Find(new SettingId(AppDisplaySchema.Owner, "autoLevels"))!;
+        SettingViewModel minDb = p.Find(new SettingId(AppDisplaySchema.Owner, "minDb"))!;
+        SettingViewModel maxDb = p.Find(new SettingId(AppDisplaySchema.Owner, "maxDb"))!;
+        Assert.IsFalse(minDb.IsShown);
+        Assert.IsFalse(maxDb.IsShown);
+
+        auto.BoolValue = false;
+
+        Assert.IsFalse(rig.Store.Current.Display.AutoLevels, "written to DisplayPrefs");
+        Assert.IsTrue(minDb.IsShown);
+        Assert.IsTrue(maxDb.IsShown);
+        Assert.AreSame(minDb, p.Find(minDb.Id), "flipped in place");
+        Assert.AreEqual(1, rig.Applied, "the waterfall gets the new settings");
+        Assert.IsFalse(rig.Catalog.ValueOf(auto.Id).GetBoolean());
+        Assert.AreEqual(0, rig.Engine.CountCalls("SetValueCoalesced"), "app.display never goes to the engine");
+
+        minDb.NumberValue = -90;
+        Assert.AreEqual(-90, rig.Store.Current.Display.MinDb);
+        Assert.AreEqual(2, rig.Applied);
+
+        minDb.NumberValue = -20; // not below maxDb (−30): refused, nothing stored
+        Assert.AreEqual(-90, rig.Store.Current.Display.MinDb);
+        Assert.IsNotNull(minDb.Error);
+        Assert.AreEqual(-90, minDb.NumberValue);
+
+        auto.BoolValue = true;
+        Assert.IsFalse(minDb.IsShown);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public async Task RadioRowsMoveOnceModulesAreKnown()
+    {
+        // The panel exists before the first load: owners arrive before the module list says which are radios.
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 17, 8, 0, 0, TimeSpan.Zero));
+        var ui = new QueueDispatcher();
+        var engine = new FakeEngine(time);
+        var catalog = new SettingsCatalog();
+        using var sync = new SettingsSync(engine, catalog);
+        using SettingsPanelViewModel p = NewPanel(engine, catalog, sync, ui, time, out AppSettingsStore store);
+        using (store)
+        {
+            await Bounded.RunAsync(async () => { await sync.LoadAllAsync().ConfigureAwait(false); return 0; }, Wait, "load", TestContext.CancellationToken);
+
+            SettingViewModel volume = p.Find(new SettingId("Radio", "volume"))!;
+            Assert.IsNotNull(volume);
+            Assert.IsTrue(Section(p, SectionIds.Radio).Groups.SelectMany(g => g.Settings).Contains(volume));
+            Assert.IsFalse(p.Sections.Any(s => s.Id == SectionIds.OwnerPrefix + "Radio"), "no stray owner section for the radio");
+            Assert.IsNull(p.Find(new SettingId("Radio", "mode")));
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AdvancedRevealRaisesEvent()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        SettingViewModel? got = null;
+        p.AdvancedRevealRequested += r => got = r;
+        var id = new SettingId("Radio", "stereo");
+        p.RevealAdvanced(id);
+        Assert.AreSame(p.Find(id), got);
+    }
+}
