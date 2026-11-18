@@ -323,6 +323,69 @@ public class ImportApplierTests
         Assert.IsTrue(again.Lines.Any(l => l.Contains("MyPlan", StringComparison.Ordinal) && l.Contains("already", StringComparison.Ordinal)), string.Join("\n", again.Lines));
     }
 
+    /// <summary>The radio's mode as the engine holds it now.</summary>
+    private static string ModeNow(Rig rig) => rig.Complete(rig.Engine.GetValueJsonAsync("Radio", "mode")).Value ?? "";
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void MissingSelectedDemodRestoresTheUsersMode()
+    {
+        // B-I2: demodulator blocks but no usable selectedDemodId (an older SDR++, a hand edit): each block switches the
+        // mode to apply its settings, so the import must put the user's own mode back rather than end in the last one.
+        using var rig = new Rig(TestContext);
+        Assert.IsTrue(rig.Complete(rig.Engine.SetValueAsync("Radio", "mode", "\"USB\"")).Ok);
+        foreach (string? id in new[] { null, "\"two\"", "99" })
+        {
+            string folder = SdrppImporterTests.CopyFixture("sdrpp-basic");
+            string radio = Path.Combine(folder, "radio_config.json");
+            string text = File.ReadAllText(radio);
+            text = id is null ? text.Replace(",\n    \"selectedDemodId\": 0", "", StringComparison.Ordinal).Replace(",\r\n    \"selectedDemodId\": 0", "", StringComparison.Ordinal)
+                : text.Replace("\"selectedDemodId\": 0", "\"selectedDemodId\": " + id, StringComparison.Ordinal);
+            File.WriteAllText(radio, text);
+            ImportPlan p = rig.Read(folder);
+            Assert.AreEqual("", p.RadioMode, $"selectedDemodId {id ?? "missing"} gives no mode");
+            Assert.IsTrue(p.Ops.Any(o => o.Demod is not null), "the demodulator blocks are still imported");
+
+            ImportReport r = rig.Apply(p);
+
+            Assert.AreEqual("\"USB\"", ModeNow(rig), $"selectedDemodId {id ?? "missing"}:\n" + string.Join("\n", r.Lines));
+            Assert.AreEqual(0, r.Skipped, string.Join("\n", r.Lines));
+        }
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void RefusedSelectedModeRestoresTheUsersMode()
+    {
+        // The intended mode is refused: the radio goes back to the user's mode, never stays on the last demodulator.
+        using var rig = new Rig(TestContext);
+        Assert.IsTrue(rig.Complete(rig.Engine.SetValueAsync("Radio", "mode", "\"USB\"")).Ok);
+        ImportPlan read = rig.Read(SdrppImporterTests.Fixture("sdrpp-basic"));
+        var p = new ImportPlan { Ops = read.Ops, RadioMode = "NoSuchMode", IsSdrppFolder = true };
+
+        ImportReport r = rig.Apply(p);
+
+        Assert.AreEqual("\"USB\"", ModeNow(rig), string.Join("\n", r.Lines));
+        Assert.IsTrue(r.Lines.Any(l => l.Contains("NoSuchMode", StringComparison.Ordinal)), string.Join("\n", r.Lines));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void UnreadableModeSkipsDemodulatorSettings()
+    {
+        // Without the user's mode to go back to, the per-demodulator settings are skipped rather than leave the radio in one.
+        using var rig = new Rig(TestContext);
+        Assert.IsTrue(rig.Complete(rig.Engine.SetValueAsync("Radio", "mode", "\"USB\"")).Ok);
+        ImportPlan read = rig.Read(SdrppImporterTests.Fixture("sdrpp-basic"));
+        var p = new ImportPlan { Ops = read.Ops, IsSdrppFolder = true };
+        int demodOps = p.Ops.Count(o => o.Demod is not null);
+        rig.Engine.ClearCalls();
+        rig.Engine.FailNext("GetValueJsonAsync", EngineStatus.Unavailable, "busy");
+
+        ImportReport r = rig.Apply(p);
+
+        Assert.AreEqual("\"USB\"", ModeNow(rig), string.Join("\n", r.Lines));
+        Assert.AreEqual(demodOps, r.Skipped, string.Join("\n", r.Lines));
+        Assert.IsFalse(rig.Engine.Calls.Any(c => c.StartsWith("SetValueAsync(Radio, mode,", StringComparison.Ordinal)), string.Join("\n", rig.Engine.Calls));
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void DisplayPatchNamesAPlanThatWasNotImported()
     {
