@@ -48,13 +48,33 @@ public sealed partial class UiShellTests
         UiSession.RequireDesktop();
         using UiSession s = UiSession.Start("", TestContext.CancellationToken);
         AutomationElement start = s.Find(AutomationIds.StartButton, FindTimeout);
-        s.WaitUntil(() => start.Name.Contains("Start", StringComparison.Ordinal) && start.IsEnabled, FindTimeout, "the Start button to be ready");
 
+        // Exact labels ("Starting…" contains "Start"), and enabled: the product promises a labelled action works.
+        WaitForButton(s, start, "Start", FindTimeout);
         start.Patterns.Invoke.Pattern.Invoke();
-        s.WaitUntil(() => start.Name.Contains("Stop", StringComparison.Ordinal), TimeSpan.FromSeconds(15), "the button to read Stop");
+        WaitForButton(s, start, "Stop", TimeSpan.FromSeconds(15));
+        start.Patterns.Invoke.Pattern.Invoke();
+        WaitForButton(s, start, "Start", TimeSpan.FromSeconds(15));
+    }
 
-        start.Patterns.Invoke.Pattern.Invoke();
-        s.WaitUntil(() => start.Name.Contains("Start", StringComparison.Ordinal), TimeSpan.FromSeconds(15), "the button to read Start again");
+    /// <summary>Waits (bounded) until the button reads exactly <paramref name="label"/> and is enabled; the failure says what it showed.</summary>
+    private static void WaitForButton(UiSession s, AutomationElement button, string label, TimeSpan timeout)
+    {
+        string seen = "";
+        try
+        {
+            s.WaitUntil(() =>
+            {
+                string name = button.Name;
+                bool enabled = button.IsEnabled;
+                seen = $"'{name}' enabled={enabled}";
+                return name == label && enabled;
+            }, timeout, $"the button to read '{label}' and be enabled");
+        }
+        catch (AssertFailedException e)
+        {
+            throw new AssertFailedException($"{e.Message} (last seen: {seen})", e);
+        }
     }
 
     [TestMethod]
