@@ -204,6 +204,15 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             return 0;
         }), SafeLog);
 
+    /// <summary>
+    /// Shutdown step 1: renderer requests (view, tune, VFO drags, split, cursor, device lost) are dropped from now on.
+    /// The renderer keeps drawing and accepting calls until <see cref="Dispose"/>. Any thread; idempotent.
+    /// </summary>
+    public void StopRequests()
+    {
+        requestsOpen = false;
+    }
+
     /// <summary>Physical pixels; 0 x 0 pauses rendering.</summary>
     public void Resize(int w, int h, float scale) => Quick(r => ZsrApi.zsr_resize(r, w, h, scale), "zsr_resize");
 
@@ -1011,7 +1020,7 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
         {
             ui.Post(() =>
             {
-                T? h = handler();
+                T? h = requestsOpen ? handler() : null; // stopped (or disposed) since the post: drop it
                 if (h is null)
                 {
                     return;

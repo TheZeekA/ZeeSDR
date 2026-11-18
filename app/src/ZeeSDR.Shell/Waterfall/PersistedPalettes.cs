@@ -55,6 +55,56 @@ public static class PersistedPalettes
         return found;
     }
 
+    /// <summary>
+    /// Renames every palette file in <paramref name="dir"/> whose content is <paramref name="json"/> to
+    /// <c>&lt;name&gt;.json.bad</c>, so a palette the renderer refused is not loaded again (the file is kept for the user).
+    /// Returns how many were renamed. Blocking file I/O: call it off the UI thread. Never throws for the folder's content.
+    /// </summary>
+    public static int MarkBad(string dir, string json, Action<string> log)
+    {
+        ArgumentNullException.ThrowIfNull(dir);
+        ArgumentNullException.ThrowIfNull(json);
+        ArgumentNullException.ThrowIfNull(log);
+        string[] files;
+        try
+        {
+            if (!Directory.Exists(dir))
+            {
+                return 0;
+            }
+
+            files = [.. Directory.EnumerateFiles(dir, "*.json").Take(MaxListed)];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            log("palettes: could not list the palettes folder: " + e.Message);
+            return 0;
+        }
+
+        int marked = 0;
+        foreach (string f in files)
+        {
+            if (!string.Equals(Path.GetExtension(f), ".json", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(ReadOne(f, _ => { }), json, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            try
+            {
+                File.Move(f, f + ".bad", overwrite: true);
+                marked++;
+                log($"palettes: the display refused {Path.GetFileName(f)}; renamed it to {Path.GetFileName(f)}.bad so it is not loaded again");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                log($"palettes: the display refused {Path.GetFileName(f)}, and it could not be renamed: {e.Message}");
+            }
+        }
+
+        return marked;
+    }
+
     private static string? ReadOne(string path, Action<string> log)
     {
         try

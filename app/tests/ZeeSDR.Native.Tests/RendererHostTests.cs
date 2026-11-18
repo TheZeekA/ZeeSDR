@@ -296,6 +296,38 @@ public class RendererHostTests
         }
     }
 
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void StopRequestsRoutesNothingMore()
+    {
+        var ui = new PumpDispatcher();
+        RendererHost r = RendererHost.CreateOffscreen(Host, ui, Width, Height, ZsrConst.AdapterWarp);
+        var splits = new List<float>();
+        var cursors = new List<ZsrCursor>();
+        int lost = 0;
+        r.SplitRequested += splits.Add;
+        r.CursorRequested += cursors.Add;
+        r.DeviceLost += () => lost++;
+        try
+        {
+            r.InjectRequestForTest(Request(ZsrConst.ReqSplit, 0.4, 0, ""));
+            Assert.AreEqual(1, ui.RunAll(), "routed before the stop");
+
+            r.StopRequests();
+            r.InjectRequestForTest(Request(ZsrConst.ReqSplit, 0.5, 0, ""));
+            r.InjectRequestForTest(Request(ZsrConst.ReqCursor, ZsrConst.CursorHand, 0, ""));
+            r.InjectRequestForTest(Request(ZsrConst.ReqDeviceLost, 0, 0, ""));
+            Assert.AreEqual(0, ui.RunAll(), "nothing is posted after the stop");
+            Assert.HasCount(1, splits);
+            Assert.IsEmpty(cursors);
+            Assert.AreEqual(0, lost);
+            r.SetVisible(true); // the renderer itself still works
+        }
+        finally
+        {
+            r.Dispose();
+        }
+    }
+
     [TestMethod, Timeout(60000, CooperativeCancellation = true)]
     public void SnapshotWritesPngOffUiThread()
     {

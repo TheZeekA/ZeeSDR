@@ -99,6 +99,7 @@ public sealed class ShellComposition
         // 2. The engine and the deferred waterfall (persisted palettes are read in StartAsync, off the UI thread).
         Engine = new EngineHost(Ui, Time) { Log = s => Log.Warn("engine host: " + s) };
         Waterfall = new DeferredWaterfall();
+        Waterfall.PaletteRefused += OnPaletteRefused;
 
         // 3. Catalog, sync, backends, panel, main window view-model.
         Catalog = new SettingsCatalog { Log = s => Log.Warn("catalog: " + s) };
@@ -409,9 +410,10 @@ public sealed class ShellComposition
             }
         }
 
-        // 1. No more frames or renderer requests; the view-models stop forwarding to the renderer.
+        // 1. No more renderer requests or frames; the view-models stop forwarding to the renderer.
         try
         {
+            Renderer?.StopRequests();
             Renderer?.SetVisible(false);
         }
 #pragma warning disable CA1031 // Shutting down regardless.
@@ -467,6 +469,30 @@ public sealed class ShellComposition
         // 4.
         Log.Info("shutdown complete");
         return r;
+    }
+
+    /// <summary>
+    /// The renderer refused a palette it had not seen before (one imported or saved while the waterfall was detached):
+    /// it has been dropped from the list; its file is renamed to <c>.bad</c>, off the UI thread, so it is not loaded again.
+    /// </summary>
+    private void OnPaletteRefused(string json)
+    {
+        Log.Warn("the display refused a saved colour scheme; it is not listed");
+        string dir = Paths.PalettesDir;
+        Action<string> warn = s => Log.Warn(s);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                PersistedPalettes.MarkBad(dir, json, warn);
+            }
+#pragma warning disable CA1031 // Best effort: the palette is already dropped from the list.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                warn("palettes: marking a refused palette failed: " + e.Message);
+            }
+        });
     }
 
     private void OnBandPlansChanged()

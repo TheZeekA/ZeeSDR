@@ -24,7 +24,11 @@ public sealed class SelfTestTests
 
         Assert.AreEqual(0, code, diag);
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
-        foreach (string step in new[] { "startup", "sources", "start", "tune", "tier", "shutdown" })
+        foreach (string step in new[]
+        {
+            "startup", "waterfall-attached", "sources", "start", "tune", "tier", "waterfall-frames", "waterfall-resize",
+            "waterfall-minimise", "waterfall-snapshot", "shutdown",
+        })
         {
             CollectionAssert.Contains(lines, "PASS " + step, diag);
         }

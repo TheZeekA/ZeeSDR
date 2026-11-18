@@ -9,6 +9,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="using:ZeeSDR.App"
         xmlns:views="using:ZeeSDR.App.Views"
+        xmlns:controls="using:ZeeSDR.App.Controls"
         Title="ZeeSDR">
     <Window.SystemBackdrop>
         <MicaBackdrop />
@@ -142,10 +143,7 @@
 
             <Border x:Name="WaterfallArea" Grid.Column="2" Background="{StaticResource ZsNightBrush}">
                 <Grid>
-                    <!-- Task 13 puts the WaterfallView here. -->
-                    <Grid x:Name="WaterfallView" Background="Transparent"
-                          AutomationProperties.AutomationId="WaterfallView"
-                          AutomationProperties.Name="Waterfall" />
+                    <controls:WaterfallView x:Name="Waterfall" />
                     <ItemsControl x:Name="NotificationArea" VerticalAlignment="Top" HorizontalAlignment="Center"
                                   MaxWidth="640" Margin="12"
                                   AutomationProperties.AutomationId="NotificationArea"
