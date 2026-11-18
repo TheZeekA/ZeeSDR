@@ -56,7 +56,7 @@ public class ImportViewModelTests
 
         public void Run(Task t)
         {
-            Bounded.Wait(() => t.IsCompleted, TimeSpan.FromSeconds(5), "import task", ct);
+            Bounded.Wait(() => t.IsCompleted, Bounded.Io, "import task", ct);
             t.GetAwaiter().GetResult();
         }
     }
@@ -81,7 +81,7 @@ public class ImportViewModelTests
         }
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void PreviewRunsOffUiThread()
     {
         var plan = new ImportPlan { IsSdrppFolder = true };
@@ -101,7 +101,7 @@ public class ImportViewModelTests
             {
                 rig.Ui.RunAll();
                 return t.IsCompleted;
-            }, TimeSpan.FromSeconds(5), "preview", TestContext.CancellationToken);
+            }, Bounded.Io, "preview", TestContext.CancellationToken);
             t.GetAwaiter().GetResult();
         }
         finally
@@ -130,7 +130,7 @@ public class ImportViewModelTests
         public override SynchronizationContext CreateCopy() => this;
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SummariesCountItems()
     {
         var plan = new ImportPlan
@@ -174,7 +174,7 @@ public class ImportViewModelTests
         Assert.AreEqual("1 audio setting", real.Vm.AudioSummary);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ApplyUsesTheSelectionAndShowsTheReport()
     {
         var rig = new Rig(TestContext);

@@ -12,6 +12,14 @@ namespace ZeeSDR.Tests.Shared;
 /// </summary>
 internal static class Bounded
 {
+    /// <summary>
+    /// Bound for any wait whose condition depends on real file I/O or on thread-pool or background work. GitHub's hosted
+    /// Windows runners stall for several seconds (a 5 MB write took 8 s, small fsynced saves 16 s, thread-pool starvation
+    /// likewise), so a tight bound flakes. Passing waits return at once; only a real hang pays this. Tests that use it run
+    /// with a timeout of at least 45 s (this bound plus synchronous flushes and reads).
+    /// </summary>
+    public static readonly TimeSpan Io = TimeSpan.FromSeconds(25);
+
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(10);
 
     /// <summary>
