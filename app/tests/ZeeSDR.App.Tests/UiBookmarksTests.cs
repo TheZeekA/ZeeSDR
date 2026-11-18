@@ -57,7 +57,70 @@ public sealed class UiBookmarksTests
             $"clicking the bookmark to tune back to 100.2 MHz (shows '{now}')");
     }
 
-    private const string BookmarksEmptyText = "No bookmarks yet. Add one here, or import them from SDR++.";
+    /// <summary>Delete on a focused row removes it (with Undo), and Shift+F10 on the row opens "Remove".</summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void KeyboardRemovesWithUndo()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiSettingsTests.WaitReady(s);
+        AutomationElement add = s.Find(AutomationIds.BookmarkAdd, FindTimeout);
+        s.WaitUntil(() => add.IsEnabled, FindTimeout, "the add button");
+        add.Patterns.Invoke.Pattern.Invoke();
+
+        // Delete.
+        FocusFirstRow(s);
+        Keyboard.Type(VirtualKeyShort.DELETE);
+        s.WaitUntil(() => UiPaletteTests.FindAnywhere(s, BookmarksEmptyText) is not null, ReactTimeout, "Delete to remove the bookmark");
+
+        // Undo, from the notification.
+        AutomationElement area = s.Find(AutomationIds.NotificationArea, FindTimeout);
+        AutomationElement? undo = null;
+        s.WaitUntil(() => (undo = area.FindFirstDescendant(cf => cf.ByName("Undo").And(cf.ByControlType(ControlType.Button)))) is not null,
+            ReactTimeout, "an Undo button in the notifications");
+        undo!.Patterns.Invoke.Pattern.Invoke();
+
+        // Shift+F10 on the row itself, then Remove.
+        FocusFirstRow(s);
+        Keyboard.TypeSimultaneously(VirtualKeyShort.SHIFT, VirtualKeyShort.F10);
+        AutomationElement? remove = null;
+        s.WaitUntil(() => (remove = FindMenuItem(s, "Remove")) is not null, ReactTimeout, "the row's context menu with Remove");
+        remove!.Patterns.Invoke.Pattern.Invoke();
+        s.WaitUntil(() => UiPaletteTests.FindAnywhere(s, BookmarksEmptyText) is not null, ReactTimeout, "Remove to remove the bookmark");
+    }
+
+    /// <summary>Waits for a bookmark row (the list reappears after an undo) and gives it the keyboard focus.</summary>
+    private static void FocusFirstRow(UiSession s)
+    {
+        AutomationElement? row = null;
+        s.WaitUntil(() => (row = s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.BookmarkList))
+            ?.FindFirstChild(cf => cf.ByControlType(ControlType.ListItem))) is not null, ReactTimeout, "a bookmark row");
+        s.Window.Focus();
+        row!.Focus();
+        s.WaitUntil(() => row.Properties.HasKeyboardFocus.ValueOrDefault, ReactTimeout, "the bookmark row to take the focus");
+    }
+
+    private static AutomationElement? FindMenuItem(UiSession s, string name)
+    {
+        AutomationElement? e = s.Window.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.MenuItem)));
+        if (e is not null)
+        {
+            return e;
+        }
+
+        foreach (AutomationElement w in s.Window.Automation.GetDesktop().FindAllChildren(cf => cf.ByProcessId(s.Process.Id)))
+        {
+            if (w.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.MenuItem))) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private const string BookmarksEmptyText ="No bookmarks yet. Add one here, or import them from SDR++.";
 
     private static void TypeFrequency(UiSession s, AutomationElement box, string text)
     {

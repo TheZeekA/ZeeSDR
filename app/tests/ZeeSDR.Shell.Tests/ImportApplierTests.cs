@@ -349,4 +349,19 @@ public class ImportApplierTests
         Assert.AreEqual(0, second.Applied, "every bookmark was already there");
         Assert.IsTrue(second.Lines.Any(l => l.Contains("0 bookmarks", StringComparison.Ordinal)), string.Join("\n", second.Lines));
     }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ReportCountsEachKindSeparately()
+    {
+        using var rig = new Rig(TestContext);
+        ImportPlan p = rig.Read(SdrppImporterTests.Fixture("sdrpp-basic"));
+
+        ImportReport r = rig.Apply(p);
+
+        Assert.AreEqual(5, r.Bookmarks, string.Join("\n", r.Lines));
+        Assert.AreEqual(1, r.ColourSchemes, string.Join("\n", r.Lines));
+        Assert.AreEqual(1, r.BandPlans, string.Join("\n", r.Lines));
+        Assert.AreEqual(r.Applied - 7, r.Settings, "settings are what is left: no bookmarks, colour schemes or band plans");
+        Assert.IsGreaterThan(0, r.Settings);
+    }
 }

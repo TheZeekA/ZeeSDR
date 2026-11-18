@@ -70,7 +70,9 @@ public sealed partial class MainWindow : Window
         Composition.Panel.AdvancedRevealRequested += _ => OpenSidePanel(); // the pin/Advanced offer is in the panel
         SidePanel.ShowAdvanced = () => SetTierAsync(Tier.Advanced);
         SidePanel.ImportRequested += () => _ = ShowImportAsync(null);
-        SidePanel.BookmarksContent = new BookmarksSection { ViewModel = Main.Bookmarks, Log = s => Composition.Log.Warn(s) };
+        var bookmarks = new BookmarksSection { ViewModel = Main.Bookmarks, Log = s => Composition.Log.Warn(s) };
+        bookmarks.Removed += OnBookmarkRemoved;
+        SidePanel.BookmarksContent = bookmarks;
         Palette.ViewModel = Composition.Palette;
         Palette.Log = s => Composition.Log.Warn(s);
         Composition.ShowImport = () => ShowImportAsync(null);
@@ -574,19 +576,35 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new ImportDialog(Composition.Import, report, () => Composition.Waterfall.IsAttached,
-            () => Composition.Bookmarks.Lists.Sum(l => l.Bookmarks.Count));
+        // Checked before the dialog is built: building it resets the shared view-model and subscribes to it.
+        if (!CanShowDialog)
+        {
+            return;
+        }
+
+        var dialog = new ImportDialog(Composition.Import, report, () => Composition.Waterfall.IsAttached);
         dialog.Imported += OnImported;
-        await ShowDialogAsync(dialog).ConfigureAwait(true);
+        try
+        {
+            await ShowDialogAsync(dialog).ConfigureAwait(true);
+        }
+        finally
+        {
+            dialog.Imported -= OnImported;
+            dialog.Detach();
+        }
     }
 
     /// <summary>Opens the About dialog.</summary>
-    public Task ShowAboutAsync() => ShowDialogAsync(new AboutDialog());
+    public Task ShowAboutAsync() => CanShowDialog ? ShowDialogAsync(new AboutDialog()) : Task.CompletedTask;
+
+    /// <summary>True when a dialog may open now: none is open, the window isn't closing, and it has a XAML root.</summary>
+    private bool CanShowDialog => !dialogOpen && !closing && RootGrid.XamlRoot is not null;
 
     /// <summary>The import-result notification: Success, or Warning when something was skipped; "Show details" reopens the report.</summary>
-    private void OnImported(ImportReport r, int bookmarksAdded)
+    private void OnImported(ImportReport r)
     {
-        string title = ImportDialog.ResultTitle(r, bookmarksAdded);
+        string title = ImportDialog.ResultTitle(r);
         Composition.Log.Info($"import: {title}; skipped {r.Skipped}");
         string message = r.Skipped > 0
             ? $"{ImportDialog.Plural(r.Skipped, "item")} couldn't be imported. Choose Show details to see why."
@@ -597,10 +615,24 @@ public sealed partial class MainWindow : Window
 
     private const string ImportResultId = "import-result";
 
+    /// <summary>A removed bookmark can be put back: "Removed &lt;name&gt;" with Undo (there is no confirmation to click through).</summary>
+    private void OnBookmarkRemoved(ZeeSDR.Shell.Waterfall.Bookmark b)
+    {
+        Main.Notifications.Show(new ShellNotification(BookmarkRemovedId, NotificationSeverity.Informational, "Removed " + b.Name,
+            "The bookmark is gone. Choose Undo to put it back.", [new NotificationAction("Undo", () =>
+            {
+                Composition.Bookmarks.Add(b);
+                Main.Notifications.Dismiss(BookmarkRemovedId);
+                return Task.CompletedTask;
+            })]));
+    }
+
+    private const string BookmarkRemovedId = "bookmark-removed";
+
     /// <summary>Shows one dialog at a time (WinUI allows only one per window), in the window's theme.</summary>
     private async Task ShowDialogAsync(ContentDialog dialog)
     {
-        if (dialogOpen || closing || RootGrid.XamlRoot is null)
+        if (!CanShowDialog)
         {
             return;
         }
@@ -625,12 +657,21 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnPaletteButton(object sender, RoutedEventArgs e) => Composition.Palette.Open();
+    /// <summary>The palette opens only when no dialog is open (keyboard accelerators can still fire under one).</summary>
+    private void OpenPalette()
+    {
+        if (!dialogOpen)
+        {
+            Composition.Palette.Open();
+        }
+    }
+
+    private void OnPaletteButton(object sender, RoutedEventArgs e) => OpenPalette();
 
     private void OnPaletteAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        Composition.Palette.Open();
+        OpenPalette();
     }
 
     private void OnFocusFrequencyAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)

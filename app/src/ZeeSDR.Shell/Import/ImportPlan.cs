@@ -99,4 +99,17 @@ public sealed record ImportSelection(bool Radio, bool Source, bool Audio, bool D
 }
 
 /// <summary>The outcome of an import: how many items were applied and skipped, and one line per notable result.</summary>
-public sealed record ImportReport(int Applied, int Skipped, IReadOnlyList<string> Lines);
+public sealed record ImportReport(int Applied, int Skipped, IReadOnlyList<string> Lines)
+{
+    /// <summary>Of <see cref="Applied"/>: the bookmarks added.</summary>
+    public int Bookmarks { get; init; }
+
+    /// <summary>Of <see cref="Applied"/>: the colour schemes added.</summary>
+    public int ColourSchemes { get; init; }
+
+    /// <summary>Of <see cref="Applied"/>: the band plans added.</summary>
+    public int BandPlans { get; init; }
+
+    /// <summary>The rest of <see cref="Applied"/>: settings (including the source, the frequency and the waterfall settings).</summary>
+    public int Settings => Math.Max(0, Applied - Bookmarks - ColourSchemes - BandPlans);
+}

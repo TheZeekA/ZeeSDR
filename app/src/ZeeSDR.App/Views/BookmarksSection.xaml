@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!--
-  The Bookmarks section of the side panel: every bookmark (click one to tune to it; right-click or Shift+F10 to remove
-  it) and a button that bookmarks the tuned frequency.
+  The Bookmarks section of the side panel: every bookmark (click or Enter to tune to it; Delete, right-click, Shift+F10
+  or the Menu key to remove it, with Undo) and a button that bookmarks the tuned frequency.
+  The context menu belongs to the list, not to the row template: Shift+F10 on a focused row raises ContextRequested on
+  the row's container, which bubbles to the list but never down into the template.
 -->
 <UserControl x:Class="ZeeSDR.App.Views.BookmarksSection"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -10,6 +12,15 @@
              xmlns:views="using:ZeeSDR.App.Views"
              xmlns:wf="using:ZeeSDR.Shell.Waterfall"
              IsTabStop="False">
+    <UserControl.Resources>
+        <MenuFlyout x:Key="RowMenu">
+            <MenuFlyoutItem Text="Remove" Click="OnRemoveClick" KeyboardAcceleratorTextOverride="Delete">
+                <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="&#xE74D;" />
+                </MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+        </MenuFlyout>
+    </UserControl.Resources>
     <StackPanel Spacing="4" Padding="4,0,4,8">
         <TextBlock x:Name="EmptyText" Margin="8,4,8,4" TextWrapping="Wrap"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -19,6 +30,8 @@
                   SelectionMode="None"
                   IsItemClickEnabled="True"
                   ItemClick="OnItemClick"
+                  KeyDown="OnRowsKeyDown"
+                  ContextRequested="OnRowsContextRequested"
                   ContainerContentChanging="OnContainerContentChanging"
                   AutomationProperties.AutomationId="BookmarkList"
                   AutomationProperties.Name="Bookmarks">
@@ -32,20 +45,7 @@
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="wf:Bookmark">
                     <Grid ColumnSpacing="8" Background="Transparent"
-                          ToolTipService.ToolTip="Click to tune here. Right-click to remove.">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.ContextFlyout>
-                            <MenuFlyout Opening="OnMenuOpening">
-                                <MenuFlyoutItem Text="Remove" Click="OnRemoveClick">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE74D;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                            </MenuFlyout>
-                        </Grid.ContextFlyout>
+                          ToolTipService.ToolTip="Click to tune here. Right-click or press Delete to remove.">
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{x:Bind views:BookmarksSection.Detail(FrequencyHz, Mode, List)}"

@@ -192,6 +192,7 @@ public sealed class ImportApplier
         {
             int count = bookmarks.MergeImported(p.Bookmarks);
             run.Applied += count;
+            run.Bookmarks += count;
             run.Lines.Add($"Added {Plural(count, "bookmark")} in {Plural(p.Bookmarks.Count, "list")} (ones you already had were kept).");
         }
 
@@ -210,7 +211,12 @@ public sealed class ImportApplier
         }
 
         progress?.Report("Done");
-        return new ImportReport(run.Applied, run.Skipped, [.. run.Lines]);
+        return new ImportReport(run.Applied, run.Skipped, [.. run.Lines])
+        {
+            Bookmarks = run.Bookmarks,
+            ColourSchemes = run.ColourSchemes,
+            BandPlans = run.BandPlans,
+        };
     }
 
     internal static string Plural(int n, string what) =>
@@ -351,6 +357,7 @@ public sealed class ImportApplier
             }
 
             run.Applied++;
+            run.ColourSchemes++;
             run.Lines.Add($"Added the colour scheme {name}.");
         }
     }
@@ -375,6 +382,7 @@ public sealed class ImportApplier
 
             any = true;
             run.Applied++;
+            run.BandPlans++;
             run.Lines.Add($"Added the band plan {name}.");
         }
 
@@ -427,6 +435,12 @@ public sealed class ImportApplier
     private sealed class Run
     {
         public int Applied { get; set; }
+
+        public int Bookmarks { get; set; }
+
+        public int ColourSchemes { get; set; }
+
+        public int BandPlans { get; set; }
 
         public int Skipped { get; private set; }
 
