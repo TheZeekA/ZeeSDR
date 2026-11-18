@@ -85,28 +85,38 @@ public static class AtomicFile
 
         using (fs)
         {
-            if (fs.Length > maxBytes)
-            {
-                throw new InvalidDataException($"{Path.GetFileName(path)} is larger than {maxBytes} bytes.");
-            }
-
-            using var ms = new MemoryStream();
-            byte[] buf = new byte[81920];
-            int n;
-            while ((n = fs.Read(buf, 0, buf.Length)) > 0)
-            {
-                ms.Write(buf, 0, n);
-                if (ms.Length > maxBytes)
-                {
-                    throw new InvalidDataException($"{Path.GetFileName(path)} is larger than {maxBytes} bytes.");
-                }
-            }
-
-            byte[] all = ms.GetBuffer();
-            int len = (int)ms.Length;
-            int skip = len >= 3 && all[0] == 0xEF && all[1] == 0xBB && all[2] == 0xBF ? 3 : 0;
-            return Utf8.GetString(all, skip, len - skip);
+            return ReadAllTextBounded(fs, Path.GetFileName(path), maxBytes);
         }
+    }
+
+    /// <summary>
+    /// Reads an open stream as UTF-8 text (a BOM is skipped); throws <see cref="InvalidDataException"/> when it is larger than
+    /// <paramref name="maxBytes"/>. <paramref name="name"/> is used in the message only. The stream is not disposed.
+    /// </summary>
+    internal static string ReadAllTextBounded(Stream fs, string name, long maxBytes = MaxBytes)
+    {
+        ArgumentNullException.ThrowIfNull(fs);
+        if (fs.CanSeek && fs.Length > maxBytes)
+        {
+            throw new InvalidDataException($"{name} is larger than {maxBytes} bytes.");
+        }
+
+        using var ms = new MemoryStream();
+        byte[] buf = new byte[81920];
+        int n;
+        while ((n = fs.Read(buf, 0, buf.Length)) > 0)
+        {
+            ms.Write(buf, 0, n);
+            if (ms.Length > maxBytes)
+            {
+                throw new InvalidDataException($"{name} is larger than {maxBytes} bytes.");
+            }
+        }
+
+        byte[] all = ms.GetBuffer();
+        int len = (int)ms.Length;
+        int skip = len >= 3 && all[0] == 0xEF && all[1] == 0xBB && all[2] == 0xBF ? 3 : 0;
+        return Utf8.GetString(all, skip, len - skip);
     }
 }
 

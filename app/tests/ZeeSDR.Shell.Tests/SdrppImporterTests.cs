@@ -146,7 +146,7 @@ public class SdrppImporterTests
         Assert.IsEmpty(p.Ops, "every RTL-SDR value has the wrong type");
         int count = p.Bookmarks.Sum(l => l.Bookmarks.Count);
         Assert.IsGreaterThan(0, count);
-        Assert.IsLessThanOrEqualTo(BookmarkStore.MaxShown, count);
+        Assert.AreEqual(BookmarkStore.MaxShown, count, "the fixture has about 6 600 usable bookmarks: exactly the cap is kept");
         foreach (Waterfall.Bookmark b in p.Bookmarks.SelectMany(l => l.Bookmarks))
         {
             Assert.IsTrue(double.IsFinite(b.FrequencyHz) && b.FrequencyHz > 0 && b.FrequencyHz <= 1e12, b.FrequencyHz.ToString(CultureInfo.InvariantCulture));
@@ -217,6 +217,271 @@ public class SdrppImporterTests
         Assert.HasCount(1, p.Palettes);
         StringAssert.Contains(p.ReadPaths[0], "Zoë");
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SkipsLinksInsideRes()
+    {
+        string folder = CopyFixture("sdrpp-basic");
+        string outside = Path.Combine(TestPaths.NewTempDir("outside"), "res");
+        CopyDir(Path.Combine(Fixture("sdrpp-basic"), "res"), outside, true);
+        foreach (string sub in new[] { "bandplans", "colormaps" })
+        {
+            Directory.Delete(Path.Combine(folder, "res", sub), recursive: true);
+            MakeJunction(Path.Combine(folder, "res", sub), Path.Combine(outside, sub));
+        }
+
+        ImportPlan p = new SdrppImporter().Read(folder, Targets());
+
+        string all = string.Join("\n", p.Warnings);
+        Assert.IsTrue(p.Warnings.Contains(@"skipped a link: res\bandplans"), all);
+        Assert.IsTrue(p.Warnings.Contains(@"skipped a link: res\colormaps"), all);
+        Assert.IsEmpty(p.BandPlans);
+        Assert.IsEmpty(p.Palettes);
+        Assert.IsFalse(p.ReadPaths.Any(r => Path.GetFullPath(r).StartsWith(Path.GetFullPath(outside), StringComparison.OrdinalIgnoreCase)), string.Join("\n", p.ReadPaths));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SkipsFileLinkEntries()
+    {
+        string folder = CopyFixture("sdrpp-basic");
+        string outside = Path.Combine(TestPaths.NewTempDir("outside"), "plan.json");
+        File.WriteAllText(outside, "{\"name\":\"Outside\",\"bands\":[{\"name\":\"x\",\"start\":1,\"end\":2}]}");
+        if (!TryMakeFileLink(Path.Combine(folder, "res", "bandplans", "link.json"), outside))
+        {
+            Assert.Inconclusive("This account can't create symbolic links (Developer Mode is off).");
+        }
+
+        ImportPlan p = new SdrppImporter().Read(folder, Targets());
+
+        Assert.IsTrue(p.Warnings.Contains(@"skipped a link: res\bandplans\link.json"), string.Join("\n", p.Warnings));
+        Assert.IsFalse(p.BandPlans.Any(b => b.Name == "Outside"));
+        Assert.HasCount(1, p.BandPlans, "the real plan beside the link still imports");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OpeningThroughALinkIsRefusedAtTheHandle()
+    {
+        // What a link swapped in after the attribute check would look like: the path runs through a junction.
+        string root = TestPaths.NewTempDir("handle");
+        string outside = TestPaths.NewTempDir("handle-outside");
+        File.WriteAllText(Path.Combine(outside, "x.json"), "{}");
+        File.WriteAllText(Path.Combine(root, "a.json"), "{\"a\":1}");
+        MakeJunction(Path.Combine(root, "res"), outside);
+        string rootFinal = ContainedFile.DirectoryFinalPath(root)!;
+        Assert.IsNotNull(rootFinal);
+
+        using (FileStream? plain = ContainedFile.OpenRead(rootFinal, Path.Combine(root, "a.json"), "a.json"))
+        {
+            Assert.IsNotNull(plain, "a plain file inside the folder opens");
+        }
+
+        using (FileStream? linked = ContainedFile.OpenRead(rootFinal, Path.Combine(root, "res", "x.json"), @"res\x.json"))
+        {
+            Assert.IsNull(linked, "the handle resolves outside the folder");
+        }
+
+        Assert.IsFalse(ContainedFile.IsPlainDirectory(rootFinal, Path.Combine(root, "res"), "res"));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void DriveRootIsAFolderLikeAnyOther()
+    {
+        Assert.IsTrue(ContainedFile.IsInside(@"E:\", @"E:\config.json"));
+        Assert.IsTrue(ContainedFile.IsInside(@"E:\", @"E:\res\bandplans\x.json"));
+        Assert.IsTrue(ContainedFile.IsInside(@"C:\a", @"C:\a\b.json"));
+        Assert.IsFalse(ContainedFile.IsInside(@"C:\a", @"C:\ab\b.json"));
+        Assert.IsFalse(ContainedFile.IsInside(@"C:\a", @"C:\a"));
+        Assert.IsFalse(ContainedFile.IsInside(@"E:\", @"F:\config.json"));
+
+        // A real drive root: the basic fixture behind a subst drive letter (no admin rights needed).
+        string folder = CopyFixture("sdrpp-basic");
+        char? letter = FreeDriveLetter();
+        if (letter is null)
+        {
+            Assert.Inconclusive("No free drive letter for subst.");
+        }
+
+        string drive = letter + ":";
+        if (RunCmd("subst", drive, folder) != 0)
+        {
+            Assert.Inconclusive("subst is not available.");
+        }
+
+        try
+        {
+            ImportPlan p = new SdrppImporter().Read(drive + @"\", Targets());
+
+            Assert.IsTrue(p.IsSdrppFolder, string.Join("\n", p.Warnings));
+            Assert.AreEqual("\"131072\"", Value(p, "core", "fft.size"), string.Join("\n", p.Warnings));
+            Assert.HasCount(1, p.BandPlans, string.Join("\n", p.Warnings));
+            Assert.HasCount(1, p.Palettes);
+            Assert.IsFalse(p.Warnings.Any(w => w.Contains("outside", StringComparison.Ordinal)), string.Join("\n", p.Warnings));
+        }
+        finally
+        {
+            RunCmd("subst", drive, "/d");
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OtherRowsMap()
+    {
+        string folder = WriteFolder(new()
+        {
+            ["config.json"] = "{\"fftWindow\":2,\"centerTuning\":true,\"fftRate\":500,\"colorMap\":\"turbo\",\"min\":-200,\"max\":50,"
+                + "\"bandPlan\":\"general\",\"bandPlanEnabled\":false}",
+            ["radio_config.json"] = "{\"Radio\":{\"selectedDemodId\":5,"
+                + "\"NFM\":{\"FMIFNREnabled\":true,\"fmifnrPreset\":\"NOAA APT\",\"squelchMode\":\"ctcss_mute\",\"noiseBlankerEnabled\":true,\"noiseBlankerLevel\":5},"
+                + "\"CW\":{\"tone\":800.4,\"agcAttack\":50,\"agcDecay\":5},"
+                + "\"WFM\":{\"squelchMode\":\"bogus\",\"deempMode\":\"75us\",\"stereo\":true,\"rds\":true},"
+                + "\"AM\":{\"carrierAgc\":true}}}",
+            ["rtl_sdr_config.json"] = "{\"device\":\"Generic RTL2832U OEM [00000001]\",\"devices\":{\"Generic RTL2832U OEM [00000001]\":"
+                + "{\"biasT\":true,\"offsetTuning\":true,\"rtlAgc\":true,\"tunerAgc\":true,\"gain\":3,\"gainDb\":12.5,\"directSampling\":2,\"sampleRate\":1024000}}}",
+            ["audio_sink_config.json"] = "{\"Radio\":{\"device\":\"Speakers (Test)\",\"devices\":{\"Speakers (Test)\":{\"sampleRate\":44100}}}}",
+        });
+        ImportTargets t = Targets();
+        var schema = new Dictionary<SettingId, SettingDescriptor>(t.Schema);
+        var device = new SettingId("source.RTL-SDR", "device");
+        schema[device] = schema[device] with { Options = [new SettingOption("Generic RTL2832U OEM [00000001]", "RTL", "")] };
+
+        ImportPlan p = new SdrppImporter().Read(folder, t with { Schema = schema });
+
+        string all = string.Join("\n", p.Warnings);
+        Assert.AreEqual("\"nuttall\"", Value(p, "core", "fft.window"), all);
+        Assert.AreEqual("\"center\"", Value(p, "core", "tuning.mode"));
+        Assert.AreEqual("200", Value(p, "core", "fft.rate"), "clamped to the descriptor's maximum");
+        Assert.AreEqual("CW", p.RadioMode);
+        Assert.AreEqual("true", Value(p, "Radio", "ifNoiseReduction", "NFM"));
+        Assert.AreEqual("\"noaa_apt\"", Value(p, "Radio", "ifNoiseReductionPreset", "NFM"));
+        Assert.AreEqual("\"ctcss_mute\"", Value(p, "Radio", "squelchMode", "NFM"));
+        Assert.AreEqual("true", Value(p, "Radio", "noiseBlankerEnabled", "NFM"));
+        Assert.AreEqual("5", Value(p, "Radio", "noiseBlankerLevel", "NFM"));
+        Assert.AreEqual("800", Value(p, "Radio", "cwTone", "CW"), "an integer setting is rounded");
+        Assert.AreEqual("50", Value(p, "Radio", "agcAttack", "CW"));
+        Assert.AreEqual("5", Value(p, "Radio", "agcDecay", "CW"));
+        Assert.IsNull(Value(p, "Radio", "squelchMode", "WFM"));
+        Assert.IsTrue(p.Warnings.Any(w => w.Contains("bogus", StringComparison.Ordinal)), all);
+        Assert.AreEqual("\"75us\"", Value(p, "Radio", "deemphasis", "WFM"));
+        Assert.AreEqual("true", Value(p, "Radio", "stereo", "WFM"));
+        Assert.AreEqual("true", Value(p, "Radio", "rds", "WFM"));
+        Assert.AreEqual("true", Value(p, "Radio", "carrierAgc", "AM"));
+        Assert.AreEqual("\"Generic RTL2832U OEM [00000001]\"", Value(p, "source.RTL-SDR", "device"), "a device the engine lists is selected");
+        Assert.AreEqual("true", Value(p, "source.RTL-SDR", "biasT"));
+        Assert.AreEqual("true", Value(p, "source.RTL-SDR", "offsetTuning"));
+        Assert.AreEqual("true", Value(p, "source.RTL-SDR", "rtlAgc"));
+        Assert.AreEqual("\"auto\"", Value(p, "source.RTL-SDR", "gainMode"));
+        Assert.AreEqual("12.5", Value(p, "source.RTL-SDR", "gain"), "gainDb wins over the gain index");
+        Assert.AreEqual("\"Q\"", Value(p, "source.RTL-SDR", "directSampling"));
+        Assert.AreEqual("\"1024000\"", Value(p, "source.RTL-SDR", "sampleRate"));
+        Assert.AreEqual("\"Speakers (Test)\"", Value(p, "sink.Radio.Audio", "device"));
+        Assert.AreEqual("\"44100\"", Value(p, "sink.Radio.Audio", "sampleRate"));
+        Assert.IsNotNull(p.Display);
+        Assert.AreEqual("Turbo", p.Display.PaletteName, "a built-in palette matches whatever its case");
+        Assert.AreEqual(AppDisplaySchema.MinDbLowest, p.Display.MinDb, "clamped to the display's range");
+        Assert.AreEqual(AppDisplaySchema.MaxDbHighest, p.Display.MaxDb);
+        Assert.AreEqual("General", p.Display.BandPlan);
+        Assert.IsFalse(p.Display.BandStrip);
+        Assert.IsEmpty(p.Palettes, "a built-in palette is not imported");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OutOfRangeValuesWarn()
+    {
+        string folder = WriteFolder(new()
+        {
+            ["config.json"] = "{\"fftWindow\":7,\"frequency\":2e12,\"fftSize\":1000,\"min\":-20,\"max\":-100,\"colorMap\":\"Nope\"}",
+            ["radio_config.json"] = "{\"Radio\":{\"selectedDemodId\":9}}",
+            ["rtl_sdr_config.json"] = "{\"device\":\"d\",\"devices\":{\"d\":{\"gain\":29,\"directSampling\":5}}}",
+        });
+
+        ImportPlan p = new SdrppImporter().Read(folder, Targets());
+
+        string all = string.Join("\n", p.Warnings);
+        Assert.IsEmpty(p.Ops, all);
+        Assert.IsNull(p.CenterHz);
+        Assert.AreEqual("", p.RadioMode);
+        Assert.IsNull(p.Display, "no usable display value");
+        foreach (string key in new[] { "fftWindow", "frequency", "fftSize", "min and max", "selectedDemodId", "gain", "directSampling", "Nope" })
+        {
+            Assert.IsTrue(p.Warnings.Any(w => w.Contains(key, StringComparison.Ordinal)), $"no warning for {key}:\n{all}");
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ListedNamesAreCleanInWarnings()
+    {
+        string folder = CopyFixture("sdrpp-basic");
+        File.WriteAllText(Path.Combine(folder, "res", "bandplans", "bad\ud800.json"), "{ not json");
+
+        ImportPlan p = new SdrppImporter().Read(folder, Targets());
+
+        Assert.IsTrue(p.Warnings.Any(w => w.Contains("bad", StringComparison.Ordinal)), string.Join("\n", p.Warnings));
+        Assert.IsFalse(p.Warnings.Any(HasLoneSurrogate), "warnings are valid text");
+        Assert.HasCount(1, p.BandPlans);
+    }
+
+    private static string WriteFolder(Dictionary<string, string> files)
+    {
+        string folder = TestPaths.NewTempDir("sdrpp-rows");
+        foreach (KeyValuePair<string, string> f in files)
+        {
+            File.WriteAllText(Path.Combine(folder, f.Key), f.Value);
+        }
+
+        if (!files.ContainsKey("config.json"))
+        {
+            File.WriteAllText(Path.Combine(folder, "config.json"), "{}");
+        }
+
+        return folder;
+    }
+
+    private static char? FreeDriveLetter()
+    {
+        HashSet<char> used = [.. DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0]))];
+        for (char c = 'Z'; c >= 'M'; c--)
+        {
+            if (!used.Contains(c))
+            {
+                return c;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Runs <c>cmd /c</c> with the arguments, bounded to 5 s (killed on timeout); returns the exit code.</summary>
+    private int RunCmd(params string[] args)
+    {
+        var psi = new ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add("/c");
+        foreach (string a in args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        using Process proc = Process.Start(psi)!;
+        try
+        {
+            Bounded.Wait(() => proc.HasExited, TimeSpan.FromSeconds(5), string.Join(' ', args), TestContext.CancellationToken);
+            return proc.ExitCode;
+        }
+        finally
+        {
+            if (!proc.HasExited)
+            {
+                proc.Kill();
+            }
+        }
+    }
+
+    private bool TryMakeFileLink(string link, string target) => RunCmd("mklink", link, target) == 0 && File.Exists(link);
 
     internal static void WriteHostile(string folder)
     {

@@ -59,6 +59,7 @@ public class SdrppImporter
         private readonly List<(string Name, string Json)> bandPlans = [];
         private readonly List<(string Name, string Json)> palettes = [];
         private string root = "";
+        private string rootFinal = "";
         private string radioMode = "";
         private string? source;
         private double? centerHz;
@@ -81,6 +82,12 @@ public class SdrppImporter
                 }
 
                 root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+                rootFinal = ContainedFile.DirectoryFinalPath(root) ?? "";
+                if (rootFinal.Length == 0)
+                {
+                    return NotSdrpp();
+                }
+
                 if (Probe(Config, warnLink: true) == Kind.Missing)
                 {
                     return NotSdrpp();
@@ -179,6 +186,9 @@ public class SdrppImporter
 
         private static string Number(long x) => x.ToString(CultureInfo.InvariantCulture);
 
+        /// <summary>A path inside the folder as a warning shows it: names from a listing may hold lone surrogates or be long.</summary>
+        private static string Name(string rel) => FuzzyMatcher.Sanitize(FuzzyMatcher.Cut(rel, 160));
+
         private static string Clip(string s) => FuzzyMatcher.Cut(s.Trim(), MaxNameLength);
 
         private ImportPlan NotSdrpp() => new()
@@ -211,7 +221,7 @@ public class SdrppImporter
                 {
                     if (warnLink)
                     {
-                        Warn("skipped a link: " + rel);
+                        Warn("skipped a link: " + Name(rel));
                     }
 
                     return Kind.Link;
@@ -225,7 +235,7 @@ public class SdrppImporter
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                Warn($"{rel} couldn't be read ({e.GetType().Name}).");
+                Warn($"{Name(rel)} couldn't be read ({e.GetType().Name}).");
                 return Kind.Missing;
             }
         }
@@ -234,7 +244,7 @@ public class SdrppImporter
         private string? Open(string rel)
         {
             string full = Path.GetFullPath(Path.Combine(root, rel));
-            if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (!ContainedFile.IsInside(root, full))
             {
                 Warn($"skipped {Show(rel)}: it is outside the folder.");
                 return null;
@@ -255,7 +265,7 @@ public class SdrppImporter
 
             if (kind == Kind.Directory)
             {
-                Warn($"{rel} is a folder, not a file, so it was skipped.");
+                Warn($"{Name(rel)} is a folder, not a file, so it was skipped.");
                 return;
             }
 
@@ -267,7 +277,7 @@ public class SdrppImporter
 
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                Warn($"{rel} doesn't hold SDR++ settings, so it was skipped.");
+                Warn($"{Name(rel)} doesn't hold SDR++ settings, so it was skipped.");
                 return;
             }
 
@@ -279,7 +289,7 @@ public class SdrppImporter
             catch (Exception e)
 #pragma warning restore CA1031
             {
-                Warn($"{rel} couldn't be imported ({e.GetType().Name}).");
+                Warn($"{Name(rel)} couldn't be imported ({e.GetType().Name}).");
             }
         }
 
@@ -296,7 +306,7 @@ public class SdrppImporter
             }
             catch (JsonException)
             {
-                Warn($"{rel} isn't valid JSON (or is nested too deeply), so it was skipped.");
+                Warn($"{Name(rel)} isn't valid JSON (or is nested too deeply), so it was skipped.");
                 return null;
             }
         }
@@ -310,15 +320,22 @@ public class SdrppImporter
 
             try
             {
-                return AtomicFile.ReadAllTextBounded(full);
+                using FileStream? fs = ContainedFile.OpenRead(rootFinal, full, rel);
+                if (fs is null)
+                {
+                    Warn("skipped a link: " + Name(rel));
+                    return null;
+                }
+
+                return AtomicFile.ReadAllTextBounded(fs, Name(Path.GetFileName(rel)));
             }
             catch (InvalidDataException)
             {
-                Warn($"{rel} is larger than 4 MB, so it was skipped.");
+                Warn($"{Name(rel)} is larger than 4 MB, so it was skipped.");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
             {
-                Warn($"{rel} couldn't be read ({e.GetType().Name}).");
+                Warn($"{Name(rel)} couldn't be read ({e.GetType().Name}).");
             }
 
             return null;
@@ -510,10 +527,10 @@ public class SdrppImporter
             {
                 double? lo = hasMin ? Num(min) : null;
                 double? hi = hasMax ? Num(max) : null;
-                if (lo is double l && hi is double h && Math.Clamp(l, -160, 0) < Math.Clamp(h, -160, 20))
+                if (lo is double l && hi is double h && Math.Clamp(l, AppDisplaySchema.MinDbLowest, AppDisplaySchema.MinDbHighest) < Math.Clamp(h, AppDisplaySchema.MaxDbLowest, AppDisplaySchema.MaxDbHighest))
                 {
-                    minDb = Math.Clamp(l, -160, 0);
-                    maxDb = Math.Clamp(h, -160, 20);
+                    minDb = Math.Clamp(l, AppDisplaySchema.MinDbLowest, AppDisplaySchema.MinDbHighest);
+                    maxDb = Math.Clamp(h, AppDisplaySchema.MaxDbLowest, AppDisplaySchema.MaxDbHighest);
                 }
                 else
                 {
@@ -867,6 +884,12 @@ public class SdrppImporter
                 return [];
             }
 
+            if (!ContainedFile.IsPlainDirectory(rootFinal, dir, relDir))
+            {
+                Warn("skipped a link: " + Name(relDir));
+                return [];
+            }
+
             var found = new List<(string Name, FileAttributes Attributes)>();
             try
             {
@@ -885,14 +908,14 @@ public class SdrppImporter
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
-                Warn($"{relDir} couldn't be read ({e.GetType().Name}).");
+                Warn($"{Name(relDir)} couldn't be read ({e.GetType().Name}).");
                 return [];
             }
 
             found.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
             if (found.Count > max)
             {
-                Warn($"{relDir} has more than {max} {what}; only the first {max} were read.");
+                Warn($"{Name(relDir)} has more than {max} {what}; only the first {max} were read.");
             }
 
             var result = new List<string>();
@@ -901,7 +924,7 @@ public class SdrppImporter
                 string rel = Path.Combine(relDir, name);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                 {
-                    Warn("skipped a link: " + rel);
+                    Warn("skipped a link: " + Name(rel));
                 }
                 else
                 {
@@ -925,11 +948,11 @@ public class SdrppImporter
                 budget -= text.Length;
                 if (budget < 0)
                 {
-                    Warn($"{relDir} holds too much; the band plans from {Path.GetFileName(rel)} on were skipped.");
+                    Warn($"{Name(relDir)} holds too much; the band plans from {Name(Path.GetFileName(rel))} on were skipped.");
                     return;
                 }
 
-                if (!BandPlanCatalog.TryNormalize(text, rel, Warn, out BandPlan? plan, out string? json))
+                if (!BandPlanCatalog.TryNormalize(text, Name(rel), Warn, out BandPlan? plan, out string? json))
                 {
                     continue;
                 }
@@ -941,7 +964,7 @@ public class SdrppImporter
 
                 if (bandPlans.Any(p => p.Name.Equals(plan!.Name, StringComparison.OrdinalIgnoreCase)))
                 {
-                    Warn($"{rel}: another file already has a band plan called \"{Show(plan!.Name)}\", so it was skipped.");
+                    Warn($"{Name(rel)}: another file already has a band plan called \"{Show(plan!.Name)}\", so it was skipped.");
                     continue;
                 }
 
@@ -962,7 +985,7 @@ public class SdrppImporter
 
                 if (name.Length > MaxPaletteNameLength || name.Trim().Length == 0)
                 {
-                    Warn($"{rel}: the colour scheme's name is too long or empty, so it was skipped.");
+                    Warn($"{Name(rel)}: the colour scheme's name is too long or empty, so it was skipped.");
                     return;
                 }
 
