@@ -163,6 +163,15 @@ public sealed partial class SettingTemplates : ResourceDictionary
         Push(sender, vm =>
         {
             double v = sender.Value;
+
+            // The box re-reads its own text when it loses focus. A Hz box shows 3 decimals of the unit, so a value like
+            // 1 000 500 Hz reads back as 1 001 000 although the user typed nothing: that is the same text, not an edit (P21).
+            if (sender.NumberFormatter is HzNumberFormatter hz && !vm.NumberValue.Equals(v) && double.IsFinite(vm.NumberValue)
+                && hz.ParseDouble(hz.FormatDouble(vm.NumberValue)) is double shown && shown.Equals(v))
+            {
+                return;
+            }
+
             if (!vm.NumberValue.Equals(v))
             {
                 vm.NumberValue = v; // NaN (a cleared box) makes the view-model show the owner's value again
@@ -285,15 +294,22 @@ public sealed partial class SettingTemplates : ResourceDictionary
             string hex = vm.TextValue;
             picker.IsAlphaEnabled = hex.Length == 9;
             picker.Color = ParseColor(hex) ?? Colors.White;
+            picker.Tag = FormatColor(picker.Color, picker.IsAlphaEnabled); // what the picker showed when it opened
         }
     }
 
+    /// <summary>
+    /// Sends the picked colour only when the user changed it while the flyout was open (P21): an owner value the picker
+    /// can't show exactly (empty, <c>#RGB</c>) opens as white or rounded, and merely closing must not send that.
+    /// </summary>
     private void OnColorClosed(object? sender, object e)
     {
         if (sender is Flyout { Content: ColorPicker picker, Target: FrameworkElement { DataContext: SettingViewModel vm } target })
         {
             string hex = FormatColor(picker.Color, picker.IsAlphaEnabled);
-            if (!string.Equals(hex, vm.TextValue, StringComparison.OrdinalIgnoreCase))
+            bool changed = picker.Tag is not string opened || !string.Equals(hex, opened, StringComparison.OrdinalIgnoreCase);
+            picker.Tag = null;
+            if (changed && !string.Equals(hex, vm.TextValue, StringComparison.OrdinalIgnoreCase))
             {
                 vm.TextValue = hex;
                 SettingRow.Of(target)?.ScheduleResync(force: false);
