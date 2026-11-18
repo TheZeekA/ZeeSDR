@@ -56,6 +56,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private const string DeviceLostId = "device-lost";
     private const string StartFailedId = "start-failed";
     private const string AudioOutputId = "audio-output";
+    private const string SettingsSaveFailedId = "settings-save-failed";
+    private const string BookmarksSaveFailedId = "bookmarks-save-failed";
     private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(8);
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -130,6 +132,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         engine.BusyChanged += OnBusyChanged;
         catalog.Changed += OnCatalogChanged;
         bookmarks.Changed += OnBookmarksChanged;
+        store.SaveFailed += OnSettingsSaveFailed; // UI thread
+        bookmarks.SaveFailed += OnBookmarksSaveFailed; // thread pool
         UpdateTuned();
         UpdateStatusSource();
     }
@@ -498,6 +502,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         engine.BusyChanged -= OnBusyChanged;
         catalog.Changed -= OnCatalogChanged;
         bookmarks.Changed -= OnBookmarksChanged;
+        store.SaveFailed -= OnSettingsSaveFailed;
+        bookmarks.SaveFailed -= OnBookmarksSaveFailed;
         tierTimer?.Dispose();
         tierTimer = null;
         Mode?.Dispose();
@@ -1001,6 +1007,28 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             FollowTier();
         }
     }
+
+    private void OnSettingsSaveFailed(string message) => ShowSaveFailed(SettingsSaveFailedId, "Settings not saved", message);
+
+    private void OnBookmarksSaveFailed(string message) => ShowSaveFailed(BookmarksSaveFailedId, "Bookmarks not saved", message);
+
+    /// <summary>
+    /// A store couldn't write its file (full disk, a locked or read-only folder). The stores raise this once per failure
+    /// streak, the bookmark store on a thread-pool thread, so it is always marshalled to the UI thread. The notification
+    /// stays until dismissed (a status message would be gone in 8 s), and its fixed id keeps it to one per store.
+    /// </summary>
+    private void ShowSaveFailed(string id, string title, string message) =>
+        ui.Post(() =>
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            Notifications.Show(new ShellNotification(id, NotificationSeverity.Warning, title,
+                message + " Check that the disk isn't full and that no other program has the file open.", []));
+            Status.PostMessage(title + ": " + message, StatusPriority.Warning, MessageTime);
+        });
 
     private void OnBusyChanged(bool busy)
     {
