@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 using ZeeSDR.Shell.Settings;
@@ -15,12 +16,22 @@ public class AppSettingsStoreTests
 
     private sealed class Rig
     {
+        // Real file I/O budget for one rig (one test), shared by all its Settle calls. A background save is a real
+        // write (temp file, fsync, rename; 350 ms of rename retries when the file is locked) and on a loaded hosted CI
+        // runner one such write has taken over 5 s (CI run 44021409263: a 5 MB unflushed write took 8 s, three small
+        // flushed bookmark saves 16 s; both < 100 ms locally). A fixed per-Settle bound is either too tight for that
+        // or, summed over a test's Settles, too loose for the test timeout; each Settle instead waits on the real
+        // condition (the write chain is idle) until this deadline. Tests that Settle run with a 45 s timeout (the budget plus a synchronous Flush and file reads).
+        private static readonly TimeSpan IoBudget = TimeSpan.FromSeconds(25);
+        private readonly Stopwatch age = Stopwatch.StartNew();
+        private readonly List<string> logs = [];
+
         public Rig(string? root = null)
         {
             Paths = new AppPaths(root ?? TestPaths.NewTempDir("shell"));
             Ui = new QueueDispatcher();
             Time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 17, 8, 0, 0, TimeSpan.Zero));
-            Store = new AppSettingsStore(Paths, Ui, Time, Logs.Add);
+            Store = new AppSettingsStore(Paths, Ui, Time, AddLog);
         }
 
         public AppPaths Paths { get; }
@@ -31,7 +42,17 @@ public class AppSettingsStoreTests
 
         public AppSettingsStore Store { get; }
 
-        public List<string> Logs { get; } = [];
+        /// <summary>A snapshot of the store's log lines (the store logs from the thread pool too).</summary>
+        public string[] Logs
+        {
+            get
+            {
+                lock (logs)
+                {
+                    return [.. logs];
+                }
+            }
+        }
 
         public void Seed(string json)
         {
@@ -41,11 +62,32 @@ public class AppSettingsStoreTests
 
         public string[] Backups() => Directory.GetFiles(Paths.Root, "shell.json.corrupt-*");
 
+        /// <summary>Runs the UI posts (the timer's save), waits for the queued writes, then runs the posts they made.</summary>
         public void Settle(CancellationToken ct)
         {
             Ui.RunAll();
-            Bounded.Wait(() => Store.IdleTask.IsCompleted, TimeSpan.FromSeconds(5), "save to finish", ct);
+            TimeSpan left = IoBudget - age.Elapsed;
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                Bounded.Wait(() => Store.IdleTask.IsCompleted, left > TimeSpan.Zero ? left : TimeSpan.Zero, "save to finish", ct);
+            }
+            catch (AssertFailedException ex)
+            {
+                Assert.Fail($"{ex.Message} | waited {sw.ElapsedMilliseconds} ms, rig age {age.ElapsedMilliseconds} ms "
+                    + $"(budget {IoBudget.TotalSeconds:0} s), write attempts {Store.WriteAttempts}, write chain "
+                    + $"{Store.IdleTask.Status}, log: [{string.Join(" | ", Logs)}]");
+            }
+
             Ui.RunAll();
+        }
+
+        private void AddLog(string line)
+        {
+            lock (logs)
+            {
+                logs.Add(line);
+            }
         }
     }
 
@@ -152,7 +194,7 @@ public class AppSettingsStoreTests
         Assert.AreEqual(0, r.Backups().Length);
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TimerSaveRunsOnUiThread()
     {
         var r = new Rig();
@@ -166,7 +208,7 @@ public class AppSettingsStoreTests
         StringAssert.Contains(File.ReadAllText(r.Paths.ShellJson), "\"firstRunCompleted\": true");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SaveIsDebounced()
     {
         var r = new Rig();
@@ -221,7 +263,7 @@ public class AppSettingsStoreTests
         Assert.AreEqual(2, doc.RootElement.GetProperty("version").GetInt32(), "a newer version is not downgraded");
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void SaveFailureRaisesOnceAndKeepsRunning()
     {
         var r = new Rig();
@@ -363,7 +405,7 @@ public class AppSettingsStoreTests
         Assert.AreEqual(1, doc.RootElement.GetProperty("tipsSeen").GetArrayLength());
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void UpdateBeforeLoadNeverWrites()
     {
         var r = new Rig();
@@ -374,7 +416,7 @@ public class AppSettingsStoreTests
         Assert.IsFalse(File.Exists(r.Paths.ShellJson));
     }
 
-    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void FailedWriteIsRetriedByFinalFlush()
     {
         var r = new Rig();
