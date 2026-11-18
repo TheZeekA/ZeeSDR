@@ -94,4 +94,51 @@ public class DeferredWaterfallTests
         d.Attach(next);
         CollectionAssert.AreEqual(A("ImportPalette(" + P1 + ")"), next.Calls.Where(c => c.StartsWith("ImportPalette", StringComparison.Ordinal)).ToArray());
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void RefusedPaletteOnAttachKeepsDisplayIndexValid()
+    {
+        var d = new DeferredWaterfall();
+        d.AddPersistedPalette(P1); // "Mine": the renderer will refuse it
+        Assert.AreEqual(8, d.ImportPalette(P2)); // "Theirs"
+        d.ApplyDisplay(Display(8)); // the user picked "Theirs" while detached
+
+        var real = new FakeWaterfall();
+        real.Refuse.Add("Mine");
+        d.Attach(real);
+
+        Assert.AreEqual(7, real.Displays.Single().Palette, "the display follows the palette's name to its real index");
+        Assert.AreEqual("Theirs", real.PaletteNames[real.Displays.Single().Palette]);
+        CollectionAssert.DoesNotContain(d.PaletteNames.ToArray(), "Mine");
+
+        d.Detach();
+        CollectionAssert.DoesNotContain(d.PaletteNames.ToArray(), "Mine", "a refused palette is forgotten");
+        CollectionAssert.AreEqual(FakeWaterfall.BuiltIns.Concat(["Theirs"]).ToArray(), d.PaletteNames.ToArray());
+
+        var next = new FakeWaterfall();
+        d.Attach(next);
+        CollectionAssert.AreEqual(A("ImportPalette(" + P2 + ")"), next.Calls.Where(c => c.StartsWith("ImportPalette", StringComparison.Ordinal)).ToArray());
+        Assert.AreEqual(7, next.Displays.Single().Palette);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void DisplayOnARefusedPaletteFallsBackToTheFirst()
+    {
+        var d = new DeferredWaterfall();
+        d.AddPersistedPalette(P1);
+        d.ApplyDisplay(Display(7)); // "Mine"
+        var real = new FakeWaterfall();
+        real.Refuse.Add("Mine");
+
+        d.Attach(real);
+
+        Assert.AreEqual(0, real.Displays.Single().Palette, "never an index the renderer doesn't have");
+
+        // A built-in index is kept as it is.
+        d.Detach();
+        d.ApplyDisplay(Display(3));
+        var next = new FakeWaterfall();
+        d.Attach(next);
+        Assert.AreEqual(3, next.Displays.Single().Palette);
+    }
 }

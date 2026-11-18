@@ -25,6 +25,7 @@ public sealed class DeferredWaterfall : IWaterfall
     private readonly List<(string Json, string Name)> palettes = [];
     private IWaterfall? real;
     private DisplaySettings? display;
+    private string? displayPalette; // the name behind display.Palette when it was applied
     private IReadOnlyList<Bookmark>? bookmarks;
     private string? bandPlan;
     private bool bandPlanSet;
@@ -39,13 +40,21 @@ public sealed class DeferredWaterfall : IWaterfall
     {
         ArgumentNullException.ThrowIfNull(target);
         real = null;
-        foreach ((string json, _) in palettes)
-        {
-            target.ImportPalette(json);
-        }
+
+        // A palette the renderer refuses (bad stops, a damaged file in the palettes folder) is forgotten, so the
+        // names listed afterwards are the renderer's own and later palettes' indices shift down with it.
+        palettes.RemoveAll(p => target.ImportPalette(p.Json) < 0);
 
         if (display is not null)
         {
+            // The display's palette index was computed against the names in force when it was applied. Follow the
+            // name to its index here; a palette that is gone falls back to the first, so the renderer never gets an
+            // index it doesn't have (which would make it refuse every display setting at once).
+            IReadOnlyList<string> names = target.PaletteNames;
+            int index = displayPalette is null
+                ? (display.Palette >= 0 && display.Palette < names.Count ? display.Palette : -1) // applied before its palette was known
+                : IndexOf(names, displayPalette);
+            display = display with { Palette = index < 0 ? 0 : index };
             target.ApplyDisplay(display);
         }
 
@@ -84,8 +93,23 @@ public sealed class DeferredWaterfall : IWaterfall
     public void ApplyDisplay(DisplaySettings s)
     {
         ArgumentNullException.ThrowIfNull(s);
+        IReadOnlyList<string> names = PaletteNames;
         display = s;
+        displayPalette = s.Palette >= 0 && s.Palette < names.Count ? names[s.Palette] : null;
         real?.ApplyDisplay(s);
+    }
+
+    private static int IndexOf(IReadOnlyList<string> names, string name)
+    {
+        for (int i = 0; i < names.Count; i++)
+        {
+            if (string.Equals(names[i], name, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     public void SetBookmarks(IReadOnlyList<Bookmark> shown)

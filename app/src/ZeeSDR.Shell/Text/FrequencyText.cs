@@ -11,7 +11,7 @@ public static class FrequencyText
     public const double MaxHz = 1e12;
 
     private const string Dash = "—";
-    private const char Minus = '−';
+    private const char Minus = '\u2212';
     private const int MaxInputLength = 64;
     private const decimal BareMhzBelow = 10_000m;
     private const double MaxPlain = 1e15;
@@ -38,7 +38,7 @@ public static class FrequencyText
         var sb = new StringBuilder(text.Length);
         foreach (char c in text)
         {
-            if (c is not (' ' or '_' or '\'' or ' ' or ' ' or ' ' or '\t'))
+            if (c is not (' ' or '_' or '\'' or '\u2009' or '\u202F' or '\u00A0' or '\t'))
             {
                 sb.Append(char.ToLowerInvariant(c));
             }

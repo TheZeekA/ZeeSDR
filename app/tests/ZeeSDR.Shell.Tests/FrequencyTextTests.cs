@@ -22,7 +22,7 @@ public class FrequencyTextTests
     [DataRow("7074 kHz", 7_074_000d)]
     [DataRow("1.296 GHz", 1_296_000_000d)]
     [DataRow("100'300'000", 100_300_000d)]
-    [DataRow("100 300 000", 100_300_000d)]
+    [DataRow("100\u2009300\u202F000", 100_300_000d)]
     [DataRow("1,234.5k", 1_234_500d)]
     [DataRow("9999", 9_999_000_000d)]
     [DataRow("10000", 10_000d)]
@@ -65,7 +65,7 @@ public class FrequencyTextTests
         Assert.AreEqual("1296.000 000 MHz", FrequencyText.Toolbar(1_296_000_000));
         Assert.AreEqual("100.000 000 MHz", FrequencyText.Toolbar(100_000_000));
         Assert.AreEqual("0.012 500 MHz", FrequencyText.Toolbar(12_500));
-        Assert.AreEqual("−" + "0.012 500 MHz", FrequencyText.Toolbar(-12_500));
+        Assert.AreEqual("\u2212" + "0.012 500 MHz", FrequencyText.Toolbar(-12_500));
         Assert.AreEqual("—", FrequencyText.Toolbar(double.NaN));
         string s = FrequencyText.Toolbar(100_300_000);
         Assert.AreEqual(' ', s[7], "group separator is U+0020");
@@ -80,7 +80,7 @@ public class FrequencyTextTests
         Assert.AreEqual("150 kHz", FrequencyText.Short(150_000));
         Assert.AreEqual("950 Hz", FrequencyText.Short(950));
         Assert.AreEqual("1.42 GHz", FrequencyText.Short(1_420_000_000));
-        Assert.AreEqual("−100.1 MHz", FrequencyText.Short(-100_100_000));
+        Assert.AreEqual("\u2212100.1 MHz", FrequencyText.Short(-100_100_000));
         Assert.AreEqual("—", FrequencyText.Short(double.PositiveInfinity));
     }
 
