@@ -146,7 +146,7 @@ public class RendererHostTests
         Assert.AreEqual(before, Host.TapCountForTest, "Dispose removed every tap");
 
         // Events that the taps would have routed (VFO_CHANGED, VIEW_CHANGED) reach nothing freed.
-        // Bounded waits total 10 + 5 + 5 + 10 + 8 + 4 = 42 s, well under the 60 s test timeout.
+        // Bounded waits total 10 + 5 + 5 + 10 + 10 = 40 s, well under the 60 s test timeout.
         Await(EngineFixture.ResetVfoAsync(Ct), TimeSpan.FromSeconds(10), "ResetVfoAsync");
         int mark = EngineFixture.Events.Mark;
         EngineResult tune = Await(Host.TuneVfoAsync("Radio", 100_300_000), Wait, "tune Radio");
@@ -158,7 +158,7 @@ public class RendererHostTests
         try
         {
             Await(again.SyncFromEngineAsync(), TimeSpan.FromSeconds(10), "SyncFromEngineAsync");
-            RenderUntilIngested(again, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(4));
+            RenderUntilIngested(again);
         }
         finally
         {
@@ -486,11 +486,13 @@ public class RendererHostTests
     [TestMethod, Timeout(60000, CooperativeCancellation = true)]
     public void VfoEdgeDragSetsEngineBandwidth()
     {
+        // Bounded waits total 8 + 5 + 6 + 8 + 15 (edge search) + 5 + 5 (restore) = 52 s, plus 8 drag frames, under the
+        // 60 s test timeout.
         RendererHost r = Create();
         double bw = 0;
         try
         {
-            Await(EngineFixture.ResetVfoAsync(Ct), TimeSpan.FromSeconds(10), "ResetVfoAsync");
+            Await(EngineFixture.ResetVfoAsync(Ct), TimeSpan.FromSeconds(8), "ResetVfoAsync");
             Host.Worker.PostView(0, 1e9); // the whole band
             EngineResult<string> vfos = Await(Host.ListVfosJsonAsync(), Wait, "zse_list_vfos");
             Assert.IsTrue(vfos.Ok, vfos.Message);
@@ -500,27 +502,34 @@ public class RendererHostTests
                 Assert.Inconclusive("the Radio VFO's bandwidth is locked by its decoder");
             }
 
-            Await(r.SyncFromEngineAsync(), TimeSpan.FromSeconds(10), "SyncFromEngineAsync");
-            RenderUntilIngested(r, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(3));
+            Await(r.SyncFromEngineAsync(), TimeSpan.FromSeconds(6), "SyncFromEngineAsync");
+            RenderUntilIngested(r, TimeSpan.FromSeconds(8));
             var cursors = new List<ZsrCursor>();
             r.CursorRequested += cursors.Add;
 
-            // Hover rightwards from the middle of the spectrum until the renderer asks for SIZE_WE: the VFO's edge.
+            // Hover rightwards from the middle of the spectrum until the renderer asks for SIZE_WE: the VFO's edge. Each
+            // probe costs a frame (up to ~500 ms on WARP on a loaded CI runner), so it steps 8 px: the edge grab zone
+            // is +-6 px at scale 1 (passband.cpp hitTestVfo), 13 px wide, which an 8 px stride cannot skip.
             const float y = 40f;
+            const float stride = 8f;
             float? edge = null;
+            int probes = 0;
             var sw = Stopwatch.StartNew();
-            for (float x = (Width / 2f) + 1; x < Width - 2 && edge is null; x += 1f)
+            for (float x = (Width / 2f) + 1; x < Width - 2 && edge is null; x += stride)
             {
-                Assert.IsLessThan(10_000L, sw.ElapsedMilliseconds, "edge search took too long");
+                Assert.IsLessThan(15_000L, sw.ElapsedMilliseconds,
+                    $"edge search took too long: {probes} probes up to x={x} (Radio bandwidth {bw} Hz)");
                 Ptr(r, ZsrConst.PtrMove, x, y);
                 r.RenderFrameOffscreen(RendererHost.MonotonicNowNs());
+                probes++;
                 if (cursors.Count > 0 && cursors[^1] == ZsrCursor.SizeWe)
                 {
                     edge = x;
                 }
             }
 
-            Assert.IsNotNull(edge, "no VFO edge found in the spectrum");
+            Assert.IsNotNull(edge, $"no VFO edge found in the spectrum: {probes} probes, cursors [{string.Join(",", cursors)}], "
+                + $"Radio bandwidth {bw} Hz");
             int mark = EngineFixture.Events.Mark;
             float x0 = edge.Value;
             Ptr(r, ZsrConst.PtrDown, x0, y);
@@ -644,37 +653,55 @@ public class RendererHostTests
     private static RendererHost Create() =>
         RendererHost.CreateOffscreen(Host, new ImmediateDispatcher(), Width, Height, ZsrConst.AdapterWarp);
 
-    // Renders a frame every 20 ms until the renderer has ingested FFT frames (bounded 10 s), then a few more so the
-    // spectrum and some waterfall rows are drawn.
-    private void RenderUntilIngested(RendererHost r, TimeSpan? ingest = null, TimeSpan? more = null)
+    // FFT frames a test waits to see ingested: a drawn spectrum and several waterfall rows (one frame ingests every ring
+    // slot written since the previous frame, so this is normally reached by the first frame).
+    private const ulong MinIngested = 8;
+
+    // Renders frames until the renderer has ingested at least MinIngested FFT frames and drawn a frame with them (a
+    // frame ingests before it draws, in one zsr_render_frame call). It waits on the renderer's own counters, never on a
+    // frame count in a fixed time: a 640x360 WARP frame takes ~25 ms on a dev machine but 200-500 ms on a loaded
+    // 4-vCPU CI runner. Bounded (10 s by default); a timeout reports the counters, the frame times and the engine state.
+    private void RenderUntilIngested(RendererHost r, TimeSpan? timeout = null)
     {
         var sw = Stopwatch.StartNew();
-        TimeSpan next = TimeSpan.Zero;
-        Bounded.Wait(() =>
-        {
-            if (sw.Elapsed >= next)
-            {
-                next = sw.Elapsed + TimeSpan.FromMilliseconds(20);
-                ZsrStatus st = r.RenderFrameOffscreen(RendererHost.MonotonicNowNs());
-                Assert.AreEqual(ZsrStatus.Ok, st, "zsr_render_frame");
-            }
-
-            return r.Stats().FftFramesIngested > 0;
-        }, ingest ?? TimeSpan.FromSeconds(10), "FFT frames ingested", Ct);
-
         int frames = 0;
-        next = sw.Elapsed;
-        Bounded.Wait(() =>
+        double slowestMs = 0;
+        ZsrStatus last = ZsrStatus.Ok;
+        try
         {
-            if (sw.Elapsed >= next)
+            // The condition renders a frame, so it is not the cheap non-blocking poll Bounded.Wait asks for: the
+            // timeout is checked between frames and can overshoot by at most one frame (~500 ms on a loaded CI
+            // runner), which the 60 s test timeouts absorb.
+            Bounded.Wait(() =>
             {
-                next = sw.Elapsed + TimeSpan.FromMilliseconds(20);
-                r.RenderFrameOffscreen(RendererHost.MonotonicNowNs());
+                ulong renderedBefore = r.Stats().FramesRendered;
+                long t0 = Stopwatch.GetTimestamp();
+                last = r.RenderFrameOffscreen(RendererHost.MonotonicNowNs());
+                slowestMs = Math.Max(slowestMs, Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
                 frames++;
+                Assert.AreEqual(ZsrStatus.Ok, last, "zsr_render_frame");
+                ZsrStats s = r.Stats();
+                return s.FftFramesIngested >= MinIngested && s.FramesRendered > renderedBefore;
+            }, timeout ?? TimeSpan.FromSeconds(10), $"{MinIngested} FFT frames ingested and drawn", Ct);
+        }
+        catch (AssertFailedException ex)
+        {
+            ZsrStats s = r.Stats();
+            string engine;
+            try
+            {
+                EngineResult<bool> running = Await(Host.IsRunningAsync(), TimeSpan.FromSeconds(2), "zse_is_running");
+                engine = $"{running.Status} running={running.Value}";
+            }
+            catch (AssertFailedException probe)
+            {
+                engine = probe.Message;
             }
 
-            return frames >= 15;
-        }, more ?? TimeSpan.FromSeconds(10), "more frames rendered", Ct);
+            Assert.Fail($"{ex.Message} | ingested={s.FftFramesIngested} dropped={s.FftFramesDropped} "
+                + $"rendered={s.FramesRendered} frames={frames} in {sw.ElapsedMilliseconds} ms (slowest {slowestMs:0} ms, "
+                + $"gpu p50 {s.GpuMsP50:0.0} ms) last={last} warp={s.AdapterIsWarp} engine: {engine}");
+        }
     }
 
     // Waits for a task on the test thread (bounded), so the test never leaves its thread.
