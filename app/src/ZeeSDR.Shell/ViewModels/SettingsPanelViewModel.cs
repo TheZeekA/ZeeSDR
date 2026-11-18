@@ -312,37 +312,48 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         IReadOnlyList<SettingDescriptor> list = catalog.SettingsOf(owner);
         SectionContext ctx = Context();
         bool hasRefresh = list.Any(d => d.Id.Key == "refresh" && d.Type == SettingType.Action);
-        var keep = new HashSet<SettingId>();
+        var placed = new List<(SettingDescriptor D, string Section, string Group)>();
         foreach (SettingDescriptor d in list)
         {
-            string? sectionId = SectionMapper.Map(d, ctx);
-            if (sectionId is null)
+            if (SectionMapper.Map(d, ctx) is { } sectionId)
             {
+                placed.Add((d, sectionId, GroupTitle(sectionId, d.Group)));
+            }
+        }
+
+        // Rows that left the panel or moved go first, so the insertions below see only rows that stay.
+        var keep = new Dictionary<SettingId, (string Section, string Group)>();
+        foreach ((SettingDescriptor d, string sectionId, string title) in placed)
+        {
+            keep[d.Id] = (sectionId, title);
+        }
+
+        foreach (SettingId id in rows.Keys.Where(k => k.Owner == owner).ToArray())
+        {
+            Row r = rows[id];
+            if (!keep.TryGetValue(id, out (string Section, string Group) to) || to.Section != r.Section.Id || to.Group != r.Group.Title)
+            {
+                RemoveRow(id);
+            }
+        }
+
+        foreach ((SettingDescriptor d, string sectionId, string title) in placed)
+        {
+            if (rows.TryGetValue(d.Id, out Row? existing))
+            {
+                existing.Vm.UpdateDescriptor(d);
+                existing.Vm.OwnerHasRefresh = hasRefresh;
+                JsonElement value = catalog.ValueOf(d.Id);
+                if (!SameJson(existing.Vm.EngineValue, value))
+                {
+                    existing.Vm.OnEngineValue(value); // an unchanged value is no echo: it must not end an edit early
+                }
+
+                existing.Vm.OnTelemetry(catalog.TelemetryOf(d.Id));
                 continue;
             }
 
-            string title = GroupTitle(sectionId, d.Group);
-            keep.Add(d.Id);
-            if (rows.TryGetValue(d.Id, out Row? existing))
-            {
-                if (existing.Section.Id == sectionId && existing.Group.Title == title)
-                {
-                    existing.Vm.UpdateDescriptor(d);
-                    existing.Vm.OwnerHasRefresh = hasRefresh;
-                    existing.Vm.OnEngineValue(catalog.ValueOf(d.Id));
-                    existing.Vm.OnTelemetry(catalog.TelemetryOf(d.Id));
-                    continue;
-                }
-
-                RemoveRow(d.Id);
-            }
-
             AddRow(d, sectionId, title, hasRefresh);
-        }
-
-        foreach (SettingId id in rows.Keys.Where(k => k.Owner == owner && !keep.Contains(k)).ToArray())
-        {
-            RemoveRow(id);
         }
     }
 
@@ -357,27 +368,76 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         vm.OnTelemetry(catalog.TelemetryOf(d.Id));
         vm.PinToggled += OnPinToggled;
 
+        // Rows and groups go where a cold start would put them: catalog owner order, then schema order.
+        string[] owners = [.. catalog.Owners];
+        (int, int) key = OrderKey(owners, d.Id);
         SectionViewModel section = sections.TryGetValue(sectionId, out SectionViewModel? s) ? s : AddSection(sectionId);
         SettingGroupViewModel? group = section.Groups.FirstOrDefault(g => g.Title == groupTitle);
         if (group is null)
         {
             group = new SettingGroupViewModel(groupTitle);
-            section.Groups.Add(group);
+            int gAt = section.Groups.Count;
+            for (int i = 0; i < section.Groups.Count; i++)
+            {
+                if (FirstKey(owners, section.Groups[i]).CompareTo(key) > 0)
+                {
+                    gAt = i;
+                    break;
+                }
+            }
+
+            section.Groups.Insert(gAt, group);
         }
 
-        // After the owner's last row in the group, so an owner's rows stay together and in schema order.
         int at = group.Settings.Count;
-        for (int i = group.Settings.Count - 1; i >= 0; i--)
+        for (int i = 0; i < group.Settings.Count; i++)
         {
-            if (group.Settings[i].Id.Owner == d.Id.Owner)
+            if (OrderKey(owners, group.Settings[i].Id).CompareTo(key) > 0)
             {
-                at = i + 1;
+                at = i;
                 break;
             }
         }
 
         group.Settings.Insert(at, vm);
         rows[d.Id] = new Row(vm, section, group);
+    }
+
+    /// <summary>A row's cold-start position: its owner's place in the catalog, then its place in the owner's schema.</summary>
+    private (int Owner, int Index) OrderKey(string[] owners, SettingId id)
+    {
+        IReadOnlyList<SettingDescriptor> list = catalog.SettingsOf(id.Owner);
+        int index = list.Count;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].Id.Key == id.Key)
+            {
+                index = i;
+                break;
+            }
+        }
+
+        int owner = Array.IndexOf(owners, id.Owner);
+        return (owner < 0 ? int.MaxValue : owner, index);
+    }
+
+    private static bool SameJson(JsonElement a, JsonElement b) =>
+        a.ValueKind == b.ValueKind && (a.ValueKind == JsonValueKind.Undefined || JsonElement.DeepEquals(a, b));
+
+    /// <summary>A group's cold-start position: that of its earliest row.</summary>
+    private (int Owner, int Index) FirstKey(string[] owners, SettingGroupViewModel g)
+    {
+        (int, int) min = (int.MaxValue, int.MaxValue);
+        foreach (SettingViewModel r in g.Settings)
+        {
+            (int, int) k = OrderKey(owners, r.Id);
+            if (k.CompareTo(min) < 0)
+            {
+                min = k;
+            }
+        }
+
+        return min;
     }
 
     private void RemoveRow(SettingId id)

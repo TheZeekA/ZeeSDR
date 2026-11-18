@@ -311,7 +311,7 @@ public class SettingsPanelViewModelTests
         using var rig = new Rig(TestContext);
         SettingsPanelViewModel p = rig.Panel;
         CollectionAssert.AreEqual(SectionIds.DefaultOrder.ToArray(), p.Sections.Select(s => s.Id).ToArray());
-        Assert.AreEqual("", Section(p, SectionIds.Radio).Glyph);
+        Assert.AreEqual("\uE704", Section(p, SectionIds.Radio).Glyph);
         Assert.AreEqual("Radio", Section(p, SectionIds.Radio).Title);
 
         p.MoveSection(0, 2); // Radio after Audio
@@ -351,7 +351,7 @@ public class SettingsPanelViewModelTests
 
         SectionViewModel rec = p.Sections.Single(s => s.Title == "Recorder");
         Assert.AreEqual(SectionIds.OwnerPrefix + "Recorder", rec.Id);
-        Assert.AreEqual("", rec.Glyph);
+        Assert.AreEqual("\uE74C", rec.Glyph);
         Assert.AreEqual(p.Sections.Count - 1, p.Sections.IndexOf(rec), "unknown ids are appended");
         Assert.IsTrue(rec.IsShown);
         Assert.AreEqual("", rec.Groups.Single().Title);
@@ -430,5 +430,82 @@ public class SettingsPanelViewModelTests
         var id = new SettingId("Radio", "stereo");
         p.RevealAdvanced(id);
         Assert.AreSame(p.Find(id), got);
+    }
+
+    private static Dictionary<string, JsonElement> ValuesOf(SettingsCatalog c, string owner) =>
+        c.SettingsOf(owner)
+            .Select(d => (d.Id.Key, V: c.ValueOf(d.Id)))
+            .Where(x => x.V.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+            .ToDictionary(x => x.Key, x => x.V);
+
+    /// <summary>Every section, group and row id, in display order.</summary>
+    private static string[] Layout(SettingsPanelViewModel p) =>
+        p.Sections.SelectMany(s => s.Groups.SelectMany(g => g.Settings.Select(r => $"{s.Id}|{g.Title}|{r.Id}"))).ToArray();
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OwnerReplacedKeepsSurvivingRowsAndOtherOwners()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        p.SelectedSource = "RTL-SDR";
+        SettingViewModel gainMode = p.Find(new SettingId("source.RTL-SDR", "gainMode"))!;
+        SettingViewModel gain = p.Find(new SettingId("source.RTL-SDR", "gain"))!;
+        SettingViewModel volume = p.Find(new SettingId("Radio", "volume"))!;
+        SettingViewModel device = p.Find(new SettingId("sink.Radio.Audio", "device"))!;
+        Assert.IsNotNull(p.Find(new SettingId("source.RTL-SDR", "biasT")));
+        int otherChanges = 0;
+        foreach (SectionViewModel s in p.Sections.Where(s => s.Id != SectionIds.Source))
+        {
+            s.Groups.CollectionChanged += (_, _) => otherChanges++;
+            foreach (SettingGroupViewModel g in s.Groups)
+            {
+                g.Settings.CollectionChanged += (_, _) => otherChanges++;
+            }
+        }
+
+        // SCHEMA_CHANGED: one key added mid-schema (after gainMode), one removed.
+        List<SettingDescriptor> list = rig.Catalog.SettingsOf("source.RTL-SDR").Where(d => d.Id.Key != "biasT").ToList();
+        SettingDescriptor boost = list.Single(d => d.Id.Key == "gainMode") with { Id = new SettingId("source.RTL-SDR", "gainBoost"), Label = "Boost" };
+        list.Insert(list.FindIndex(d => d.Id.Key == "gainMode") + 1, boost);
+        Dictionary<string, JsonElement> values = ValuesOf(rig.Catalog, "source.RTL-SDR");
+        values.Remove("biasT");
+        rig.Catalog.ReplaceOwner("source.RTL-SDR", list, values);
+
+        Assert.AreSame(gainMode, p.Find(gainMode.Id), "a surviving row keeps its instance");
+        Assert.AreSame(gain, p.Find(gain.Id));
+        Assert.AreSame(volume, p.Find(volume.Id), "other owners' rows are untouched");
+        Assert.AreSame(device, p.Find(device.Id));
+        Assert.AreEqual(0, otherChanges, "no other section's collections change");
+        Assert.IsNull(p.Find(new SettingId("source.RTL-SDR", "biasT")));
+        SettingViewModel added = p.Find(boost.Id)!;
+        Assert.IsNotNull(added);
+        SettingGroupViewModel gainGroup = Section(p, SectionIds.Source).Groups.Single(g => g.Title == "Gain");
+        Assert.AreEqual(gainGroup.Settings.IndexOf(gainMode) + 1, gainGroup.Settings.IndexOf(added), "inserted at its schema position");
+
+        using SettingsPanelViewModel cold = NewPanel(rig.Engine, rig.Catalog, rig.Sync, rig.Ui, rig.Time, out AppSettingsStore coldStore);
+        using (coldStore)
+        {
+            cold.SelectedSource = "RTL-SDR";
+            CollectionAssert.AreEqual(Layout(cold), Layout(p), "the same layout as a cold start");
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void RecreatedGroupsKeepColdStartOrder()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        p.SelectedSource = "File";
+        string[] before = Layout(p);
+        string[] audioGroups = Section(p, SectionIds.Audio).Groups.Select(g => g.Title).ToArray();
+        Assert.HasCount(2, audioGroups);
+
+        SettingDescriptor[] core = rig.Catalog.SettingsOf("core").ToArray();
+        Dictionary<string, JsonElement> values = ValuesOf(rig.Catalog, "core");
+        rig.Catalog.RemoveOwner("core");
+        rig.Catalog.ReplaceOwner("core", core, values);
+
+        CollectionAssert.AreEqual(audioGroups, Section(p, SectionIds.Audio).Groups.Select(g => g.Title).ToArray(), "core's group goes back before the sink's");
+        CollectionAssert.AreEqual(before, Layout(p));
     }
 }
