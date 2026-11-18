@@ -201,6 +201,30 @@ public class AppSettingsStoreTests
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void PartialDisplayKeepsDefaultsAndIsNotLossy()
+    {
+        // A shell.json written before a display key existed must load that key's default, not zero or false (P15).
+        var r = new Rig();
+        r.Seed("{\"display\":{\"theme\":\"dark\"}}");
+        r.Store.Load();
+        Assert.AreEqual(DisplayPrefs.Default with { Theme = "dark" }, r.Store.Current.Display);
+        r.Store.Update(a => a.FirstRunCompleted = true);
+        r.Store.Flush();
+        r.Store.Update(a => a.FirstRunCompleted = false);
+        r.Store.Flush();
+        Assert.AreEqual(0, r.Backups().Length, "a partial display object is not damage");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void PartialDisplayKeepsDefaultsInFieldByFieldLoad()
+    {
+        var r = new Rig();
+        r.Seed("{\"sidePanelWidth\":\"wide\",\"display\":{\"autoLevels\":false,\"contrast\":2}}");
+        r.Store.Load();
+        Assert.AreEqual(DisplayPrefs.Default with { AutoLevels = false, Contrast = 2 }, r.Store.Current.Display);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TimerSaveRunsOnUiThread()
     {
         var r = new Rig();
