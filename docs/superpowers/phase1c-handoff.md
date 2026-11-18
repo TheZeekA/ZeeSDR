@@ -307,7 +307,8 @@ Added by the final review:
 23. **Narrow window:** drag the window to its narrowest (800 DIP), and if you have a laptop at 125 %, try it there
     too. No toolbar control may sit under the minimise/maximise/close buttons, the window must still drag by the empty
     title-bar strip, and Simple/Advanced and Search must work from the "⋯" (More) menu. Widen it again: the toolbar
-    comes back in full.
+    comes back in full. Then set Settings → Accessibility → Text size to about 150 % and repeat at 800 DIP: note
+    anything clipped or under the caption buttons (the compact steps end at Start-as-icon; see the deferred list).
 24. **Battery:** on a laptop, turn on bloom in the Display settings (Advanced), then unplug the charger. Bloom turns
     off while on battery and comes back on mains power (P22).
 25. **Audio device unplugged:** while playing through headphones or a USB audio device, unplug it. A "Can't play sound
@@ -459,6 +460,10 @@ From the build ledger (local, not committed):
   reports `DEVICE_LOST`. `--mute` and the None sink keep tests silent.
 - **The exit-crash class** (0xC000027B after `Window.Close`) shows only in the process exit code. Tests that close the
   app assert exit 0.
+- **The runner's screen is 1024×768**, so its window is about 1009 DIP and the toolbar is compact (Simple|Advanced in
+  the "More" menu). Every fresh `UiSession` is narrowed to 1024 DIP (`UiSession.TestWidthDip`) so local runs match CI,
+  and the UI tests reach the tier and search through `UiToolbar` (toolbar or "More" menu). A test that needs a
+  toolbar control must not assume the full-width layout.
 - **`SkipsFileLinkEntries`** is Inconclusive locally without the symlink privilege and runs on CI.
 - **Pushing cancels the run in progress** (`cancel-in-progress`), so push at batch points.
 
@@ -520,6 +525,14 @@ Items marked "final wave" go to the whole-branch review after Task 16.
     also change the startup-failure exit path. Revisit with the 1a owner before 1e.]
   - Seat 2 M11, part: repeated log lines are not rate-limited. [The 16 MiB daily cap bounds the disk and stops file
     I/O once reached.]
+  - Re-review N3: the compact steps end at step 4 (Start as an icon). With a large Windows text size, a long source
+    name or the 1d preset picker, an 800 DIP window can still overrun. [A further step means moving the source or mode
+    picker into the "More" menu as a submenu of options, which is 1d layout work together with the preset picker;
+    [HW] item 23 now checks a 150 % text size.]
+  - Re-review N2 (residual): a Hz number box ignores a value whose text equals the box's own display of the current
+    value (a read-back); typing the exact displayed text (`1.001 MHz` over 1 000 500 Hz) is therefore not sent, while
+    any other text for the same number (`1001000`) is. [Indistinguishable from a read-back; no Int Hz default is off
+    the 3-decimal grid.]
   - Seat 1 m8: the untracked `RESUME-HERE.md` in the worktree root is the controller's restart note; the controller
     deletes it at merge.
   - Seat 1 m9: CI on the head commit must be green before the PR is marked ready (the controller checks it).
@@ -568,3 +581,11 @@ can't drive reliably. M7, M9, M10 and the M11 rate limit are deferred (see "Left
 confirmation that the earlier deferred minors stay minor.
 
 Seat 1 judged every earlier deferred minor OK to defer except Task 16 open issue 2 (fixed above).
+
+A scoped re-review of the wave found every finding addressed and one new Important, **N1**: the CI runner's
+1024×768 screen gives the compact toolbar, so the UI tests that looked up `TierToggle` (about 20) would fail there.
+Fixed in the N1 round: fresh UI sessions run at 1024 DIP like CI, and the tests use the tier and search through the
+toolbar or the "More" menu (`UiToolbar`); readiness keys off the Start button. Its minors: N2 (the Hz box now compares
+the text, so a typed different text for the rounded number is sent; the exact displayed text stays a read-back), N3
+(no step after Start-as-icon: deferred, [HW] 23 checks a large text size) and N4 (the overflow ids are now in
+`AutomationIds.cs`).
