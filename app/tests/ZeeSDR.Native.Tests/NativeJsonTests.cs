@@ -7,7 +7,7 @@ namespace ZeeSDR.Native.Tests;
 [TestClass]
 public unsafe class NativeJsonTests
 {
-    [TestMethod, Timeout(10000)]
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void GrowsUntilFits()
     {
         int calls = 0;
@@ -29,7 +29,7 @@ public unsafe class NativeJsonTests
         Assert.AreEqual(2, calls);
     }
 
-    [TestMethod, Timeout(10000)]
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void GivesUpAfterEightAttempts()
     {
         int calls = 0;
@@ -44,7 +44,7 @@ public unsafe class NativeJsonTests
         Assert.AreEqual("", json);
     }
 
-    [TestMethod, Timeout(10000)]
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void StopsOnOtherErrors()
     {
         int calls = 0;
@@ -58,7 +58,7 @@ public unsafe class NativeJsonTests
         Assert.AreEqual(1, calls);
     }
 
-    [TestMethod, Timeout(30000)]
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
     public void RendererLastErrorIsCopied()
     {
         ZsrStatus st = ZsrApi.zsr_set_view(0, 0, 1, 0);

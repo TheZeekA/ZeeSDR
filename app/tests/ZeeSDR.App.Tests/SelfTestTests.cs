@@ -71,12 +71,14 @@ public sealed class SelfTestTests
         (int code, string[] lines, string diag) = Run("--self-test 80", root, TimeSpan.FromSeconds(85));
         Assert.AreEqual(0, code, $"first run exit 0x{code:X8}\n{diag}");
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
+        CollectionAssert.Contains(lines, "INFO pending edits due at close: 10", "the crash trigger was queued\n" + diag);
         string shell = File.ReadAllText(Path.Combine(root, "shell.json"));
         Assert.Contains("\"sectionOrder\"", shell, "the first run saves a section order\n" + shell);
 
         (code, lines, diag) = Run("--self-test 80", root, TimeSpan.FromSeconds(85));
         Assert.AreEqual(0, code, $"second run exit 0x{code:X8}\n{diag}");
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
+        CollectionAssert.Contains(lines, "INFO pending edits due at close: 10", "the crash trigger was queued\n" + diag);
     }
 
     /// <summary>

@@ -10,7 +10,7 @@ public class InteropLayoutTests
     private static void Off<T>(int expected, string field) =>
         Assert.AreEqual(expected, (int)Marshal.OffsetOf<T>(field), $"{typeof(T).Name}.{field}");
 
-    [TestMethod, Timeout(10000)]
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void StructSizesMatchHeader()
     {
         Assert.AreEqual(152, Marshal.SizeOf<ZsrRequest>());
@@ -21,7 +21,7 @@ public class InteropLayoutTests
         Assert.AreEqual(88, Marshal.SizeOf<ZsrStats>());
     }
 
-    [TestMethod, Timeout(10000)]
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void StructOffsetsMatchHeader()
     {
         Off<ZsrRequest>(0, "StructSize"); Off<ZsrRequest>(4, "Kind"); Off<ZsrRequest>(8, "A");
@@ -57,7 +57,7 @@ public class InteropLayoutTests
         Off<ZsrStats>(80, "HistoryWidth"); Off<ZsrStats>(84, "HistoryRows");
     }
 
-    [TestMethod, Timeout(10000)]
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void ConstantsMatchHeader()
     {
         Assert.AreEqual(-1, ZsrConst.AdapterDefault);
