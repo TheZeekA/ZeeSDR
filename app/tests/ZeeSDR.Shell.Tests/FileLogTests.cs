@@ -85,4 +85,27 @@ public class FileLogTests
         var log = new FileLog(Path.Combine(blocker, "logs"), TimeProvider.System); // the parent is a file
         log.Error("still fine");
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void DailyFileStopsAtItsLimit()
+    {
+        // Final review M11: a module logging in a loop must not grow the day's file without bound.
+        string dir = TestPaths.NewTempDir("log");
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 17, 9, 0, 0, TimeSpan.Zero));
+        var log = new FileLog(dir, time) { MaxBytesPerDay = 2000 };
+        for (int i = 0; i < 200; i++)
+        {
+            log.Warn("device error " + i);
+        }
+
+        string file = Path.Combine(dir, "zeesdr-20261117.log");
+        string[] lines = File.ReadAllLines(file);
+        Assert.IsLessThan(2000 + 200, new FileInfo(file).Length);
+        StringAssert.Contains(lines[^1], FileLog.LimitReached);
+        Assert.AreEqual(1, lines.Count(l => l.Contains(FileLog.LimitReached, StringComparison.Ordinal)));
+
+        time.Advance(TimeSpan.FromDays(1));
+        log.Info("a new day");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(dir, "zeesdr-20261118.log")), "a new day");
+    }
 }

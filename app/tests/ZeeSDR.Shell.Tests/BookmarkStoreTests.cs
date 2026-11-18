@@ -142,6 +142,30 @@ public class BookmarkStoreTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void FileWithoutListsIsBackedUpBeforeTheFirstSave()
+    {
+        // Final review M6: a newer layout or a hand edit ("Lists") loads as empty; the first save must not wipe it unbacked.
+        AppPaths p = Paths();
+        Directory.CreateDirectory(p.Root);
+        const string original = "{\"version\":2,\"Lists\":[{\"name\":\"L\",\"bookmarks\":[{\"name\":\"keep\",\"frequency\":7000000}]}]}";
+        File.WriteAllText(p.BookmarksJson, original);
+        var s = new BookmarkStore(p, _ => { });
+        s.Add(new Bookmark("new", 14e6, null, null, "L"));
+        s.Flush();
+        string[] backups = Directory.GetFiles(p.Root, "bookmarks.json.corrupt-*");
+        Assert.AreEqual(1, backups.Length, "one backup copy of the original, kept before the first save");
+        Assert.AreEqual(original, File.ReadAllText(backups[0]));
+
+        AppPaths q = Paths();
+        Directory.CreateDirectory(q.Root);
+        File.WriteAllText(q.BookmarksJson, "{}");
+        var empty = new BookmarkStore(q, _ => { });
+        empty.Add(new Bookmark("new", 14e6, null, null, "L"));
+        empty.Flush();
+        Assert.AreEqual(0, Directory.GetFiles(q.Root, "bookmarks.json.corrupt-*").Length, "an empty object holds nothing to keep");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void PendingCapKeepsTheNewestChanges()
     {
         AppPaths p = Paths();

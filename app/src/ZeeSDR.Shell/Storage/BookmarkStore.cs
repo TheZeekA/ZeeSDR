@@ -496,7 +496,9 @@ public sealed class BookmarkStore
 
         if (!doc.RootElement.TryGetProperty("lists", out JsonElement arr) || arr.ValueKind != JsonValueKind.Array)
         {
-            return false;
+            // A file with content but no usable "lists" (a newer layout, a hand edit) is lossy, not empty: the first save
+            // replaces it, so a backup copy is kept first.
+            return doc.RootElement.EnumerateObject().Any();
         }
 
         int skipped = 0;

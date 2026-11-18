@@ -14,7 +14,7 @@ public static class AtomicFile
     private static readonly UTF8Encoding Utf8 = new(false);
 
     /// <summary>
-    /// Writes <paramref name="utf8"/> to <c>path.tmp-&lt;pid&gt;</c>, flushes it to disk, then renames it over
+    /// Writes <paramref name="utf8"/> to <c>path.tmp-&lt;pid&gt;-&lt;guid&gt;</c>, flushes it to disk, then renames it over
     /// <paramref name="path"/>. The rename is retried 3 times (50/100/200 ms) on an <see cref="IOException"/> or
     /// <see cref="UnauthorizedAccessException"/>. The temp file is deleted on failure, then the exception is rethrown.
     /// </summary>
@@ -22,7 +22,8 @@ public static class AtomicFile
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(utf8);
-        string tmp = path + ".tmp-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+        // Unique per write: two writers of one file in this process (a flush beside a queued save) never share a temp file.
+        string tmp = path + ".tmp-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
         try
         {
             string? dir = Path.GetDirectoryName(path);
