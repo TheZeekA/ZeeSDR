@@ -29,6 +29,7 @@ public sealed class BandPlanCatalog
     public const int MaxBands = 2048;
 
     private const int MaxFilesPerDir = 128;
+    private const int MaxListed = 4096;
     private const long MaxTotalBytes = 32L << 20;
     private const int MaxNameLength = 100;
     private const int MaxTypeLength = 64;
@@ -69,11 +70,13 @@ public sealed class BandPlanCatalog
     public void Reload() => Reload(raise: true);
 
     /// <summary>
-    /// The folder's <c>*.json</c> files in load order (a later plan replaces an earlier one of the same name). Shipped plans
-    /// load by name. Imported ones load oldest first, so a re-import (saved as <c>Name (2).json</c>, never over the old
-    /// file) wins; when there are too many, the newest are kept.
+    /// The folder's <c>*.json</c> files in load order. Shipped plans load by name (a later file replaces an earlier plan of
+    /// the same name). Imported plans load newest first, and the first plan of a name wins: a re-import is saved as
+    /// <c>Name (2).json</c> (never over the old file), so the newest copy is the one used. At most 4096 entries are listed,
+    /// and the newest 128 are loaded, so the file and byte limits always drop the oldest copies. Equal times (FAT keeps
+    /// 2-second steps) go to the higher <c>(n)</c>, which is the later import.
     /// </summary>
-    private static string[] ListJson(string dir, bool newestLast)
+    private static string[] ListJson(string dir, bool newestFirst)
     {
         try
         {
@@ -82,20 +85,33 @@ public sealed class BandPlanCatalog
                 return [];
             }
 
-            IEnumerable<string> found = Directory.EnumerateFiles(dir, "*.json").Take(MaxFilesPerDir * 4);
-            if (!newestLast)
+            IEnumerable<string> found = Directory.EnumerateFiles(dir, "*.json");
+            if (!newestFirst)
             {
-                return found.Order(StringComparer.OrdinalIgnoreCase).Take(MaxFilesPerDir).ToArray();
+                return found.Take(MaxFilesPerDir * 4).Order(StringComparer.OrdinalIgnoreCase).Take(MaxFilesPerDir).ToArray();
             }
 
-            return found.Select(f => (Path: f, Time: File.GetLastWriteTimeUtc(f)))
-                .OrderByDescending(f => f.Time).ThenByDescending(f => f.Path, StringComparer.OrdinalIgnoreCase)
-                .Take(MaxFilesPerDir).Reverse().Select(f => f.Path).ToArray();
+            return found.Take(MaxListed).Select(f => (Path: f, Time: File.GetLastWriteTimeUtc(f), Copy: CopyNumber(f)))
+                .OrderByDescending(f => f.Time).ThenByDescending(f => f.Copy).ThenByDescending(f => f.Path, StringComparer.OrdinalIgnoreCase)
+                .Take(MaxFilesPerDir).Select(f => f.Path).ToArray();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return [];
         }
+    }
+
+    /// <summary>The <c>n</c> of <c>Name (n).json</c>; 1 for <c>Name.json</c>.</summary>
+    private static int CopyNumber(string path)
+    {
+        string stem = Path.GetFileNameWithoutExtension(path);
+        if (!stem.EndsWith(')'))
+        {
+            return 1;
+        }
+
+        int open = stem.LastIndexOf(" (", StringComparison.Ordinal);
+        return open >= 0 && int.TryParse(stem.AsSpan(open + 2, stem.Length - open - 3), NumberStyles.None, CultureInfo.InvariantCulture, out int n) ? n : 1;
     }
 
     /// <summary>The string value, or null when it is not valid text (a JSON string with a lone surrogate escape throws).</summary>
@@ -159,9 +175,10 @@ public sealed class BandPlanCatalog
         var plans = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
         bool exhausted = false;
-        foreach (string dir in new[] { shippedDir, importedDir })
+        var importedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach ((string dir, bool imported) in new[] { (shippedDir, false), (importedDir, true) })
         {
-            foreach (string path in ListJson(dir, newestLast: dir == importedDir))
+            foreach (string path in ListJson(dir, newestFirst: imported))
             {
                 Entry? e = LoadFile(path, ref total, ref exhausted);
                 if (exhausted)
@@ -171,6 +188,12 @@ public sealed class BandPlanCatalog
 
                 if (e is not null)
                 {
+                    if (imported && !importedNames.Add(e.Plan.Name))
+                    {
+                        log($"bandplans: {Path.GetFileName(path)} is an older copy of {e.Plan.Name}; the newer one is used");
+                        continue;
+                    }
+
                     if (plans.ContainsKey(e.Plan.Name))
                     {
                         log($"bandplans: {Path.GetFileName(path)} replaces an earlier plan named {e.Plan.Name}");

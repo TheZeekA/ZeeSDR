@@ -277,11 +277,76 @@ public class ImportApplierTests
 
         // The same plan name, new content: the newer file wins and the renderer gets it.
         string changed = p.BandPlans[0].Json.Replace("PMR446", "PMR446 new", StringComparison.Ordinal);
-        File.SetLastWriteTimeUtc(Path.Combine(rig.Paths.BandPlansDir, "MyPlan.json"), DateTime.UtcNow.AddHours(-1));
         rig.Apply(new ImportPlan { IsSdrppFolder = true, BandPlans = [("MyPlan", changed)], Display = new DisplayPrefsPatch(BandPlan: "MyPlan") }, FilesOnly);
 
         StringAssert.Contains(rig.Waterfall.BandPlans[^1], "PMR446 new");
         using JsonDocument doc = JsonDocument.Parse(rig.Bands.RawJson("MyPlan")!);
         Assert.IsTrue(doc.RootElement.GetProperty("bands").EnumerateArray().Any(b => b.GetProperty("name").GetString() == "PMR446 new"));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void FailedWriteLeavesNoPartialFiles()
+    {
+        using var rig = new Rig(TestContext);
+        ImportPlan p = rig.Read(SdrppImporterTests.Fixture("sdrpp-basic"));
+        int attempts = 0;
+        rig.Applier.WriteFaultForTests = _ =>
+        {
+            attempts++;
+            throw new IOException("There is not enough space on the disk.");
+        };
+
+        ImportReport r = rig.Apply(p, FilesOnly);
+
+        Assert.AreEqual(2, attempts, "one attempt per file, no retry under another name");
+        Assert.AreEqual(2, r.Skipped, string.Join("\n", r.Lines));
+        Assert.IsTrue(r.Lines.Any(l => l.Contains("MyColors", StringComparison.Ordinal)), string.Join("\n", r.Lines));
+        Assert.IsTrue(r.Lines.Any(l => l.Contains("MyPlan", StringComparison.Ordinal)), string.Join("\n", r.Lines));
+        foreach (string dir in new[] { rig.Paths.PalettesDir, rig.Paths.BandPlansDir })
+        {
+            Assert.IsEmpty(Directory.Exists(dir) ? Directory.GetFiles(dir) : [], "no partial or temporary file is left");
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void IdenticalReimportWritesNothing()
+    {
+        using var rig = new Rig(TestContext);
+        ImportPlan p = rig.Read(SdrppImporterTests.Fixture("sdrpp-basic"));
+        rig.Apply(p, FilesOnly);
+
+        ImportReport again = rig.Apply(p, FilesOnly);
+
+        Assert.AreEqual(0, again.Skipped, string.Join("\n", again.Lines));
+        Assert.HasCount(1, Directory.GetFiles(rig.Paths.BandPlansDir), "the same plan is not saved twice");
+        Assert.HasCount(1, Directory.GetFiles(rig.Paths.PalettesDir));
+        Assert.IsTrue(again.Lines.Any(l => l.Contains("MyPlan", StringComparison.Ordinal) && l.Contains("already", StringComparison.Ordinal)), string.Join("\n", again.Lines));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void DisplayPatchNamesAPlanThatWasNotImported()
+    {
+        using var rig = new Rig(TestContext);
+        ImportPlan p = rig.Read(SdrppImporterTests.Fixture("sdrpp-basic"));
+
+        ImportReport r = rig.Apply(p, DisplayOnly);
+
+        Assert.AreEqual("General", rig.Store.Current.Display.BandPlan);
+        Assert.IsTrue(r.Lines.Any(l => l.Contains("MyPlan", StringComparison.Ordinal) && l.Contains("wasn't imported", StringComparison.Ordinal)), string.Join("\n", r.Lines));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void BookmarkCountIsWhatWasAdded()
+    {
+        using var rig = new Rig(TestContext);
+        ImportPlan p = rig.Read(SdrppImporterTests.Fixture("sdrpp-basic"));
+        var bookmarksOnly = new ImportSelection(false, false, false, false, true, false);
+
+        ImportReport first = rig.Apply(p, bookmarksOnly);
+        ImportReport second = rig.Apply(p, bookmarksOnly);
+
+        Assert.AreEqual(5, first.Applied);
+        Assert.AreEqual(0, second.Applied, "every bookmark was already there");
+        Assert.IsTrue(second.Lines.Any(l => l.Contains("0 bookmarks", StringComparison.Ordinal)), string.Join("\n", second.Lines));
     }
 }

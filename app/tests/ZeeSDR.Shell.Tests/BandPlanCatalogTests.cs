@@ -202,4 +202,64 @@ public class BandPlanCatalogTests
         c.Reload();
         Assert.AreEqual("old", c.Get("MyPlan")!.Bands[0].Name);
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void TimestampTiesFavourTheHigherSuffix()
+    {
+        string dir = TestPaths.NewTempDir("bp-tie");
+        var when = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc); // FAT/exFAT keep 2 s steps: copies can share a time
+        foreach ((string file, string band) in new[] { ("MyPlan.json", "a"), ("MyPlan (2).json", "b"), ("MyPlan (10).json", "c"), ("MyPlan (9).json", "d") })
+        {
+            string path = Path.Combine(dir, file);
+            File.WriteAllText(path, "{\"name\":\"MyPlan\",\"bands\":[{\"name\":\"" + band + "\",\"start\":1,\"end\":2}]}");
+            File.SetLastWriteTimeUtc(path, when);
+        }
+
+        BandPlanCatalog c = Make(dir, []);
+
+        Assert.AreEqual("c", c.Get("MyPlan")!.Bands[0].Name, "the highest (n) is the latest import");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NewestPlanSurvivesTheByteBudget()
+    {
+        string dir = TestPaths.NewTempDir("bp-budget-newest");
+        var old = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        for (int i = 0; i < 12; i++)
+        {
+            string path = Path.Combine(dir, $"f{i:D2}.json");
+            using (FileStream f = File.Create(path))
+            {
+                f.SetLength(3_900_000);
+            }
+
+            File.SetLastWriteTimeUtc(path, old.AddMinutes(i));
+        }
+
+        string fresh = Path.Combine(dir, "zz-fresh.json");
+        File.WriteAllText(fresh, "{\"name\":\"Fresh\",\"bands\":[{\"name\":\"x\",\"start\":1,\"end\":2}]}");
+        File.SetLastWriteTimeUtc(fresh, old.AddDays(30));
+
+        BandPlanCatalog c = Make(dir, []);
+
+        Assert.IsNotNull(c.Get("Fresh"), "the budget is spent newest first");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NewestPlanBeyondTheListingWindowIsLoaded()
+    {
+        string dir = TestPaths.NewTempDir("bp-window");
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        for (int i = 0; i < 600; i++)
+        {
+            string path = Path.Combine(dir, $"p{i:D3}.json");
+            File.WriteAllText(path, "{\"name\":\"p" + i.ToString("D3", CultureInfo.InvariantCulture) + "\",\"bands\":[{\"name\":\"x\",\"start\":1,\"end\":2}]}");
+            File.SetLastWriteTimeUtc(path, start.AddMinutes(i));
+        }
+
+        BandPlanCatalog c = Make(dir, []);
+
+        Assert.IsNotNull(c.Get("p599"), "the newest file is kept, although its name sorts last");
+        Assert.IsNull(c.Get("p000"), "the oldest files are the ones dropped");
+    }
 }

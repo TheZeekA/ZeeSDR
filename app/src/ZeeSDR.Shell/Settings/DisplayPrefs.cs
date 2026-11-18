@@ -63,8 +63,8 @@ public sealed record DisplayPrefs
     /// <summary>A copy with every number inside its range (non-finite becomes the default) and every unknown choice reset.</summary>
     public DisplayPrefs Clamped()
     {
-        double min = Num(MinDb, -160, 0, Default.MinDb);
-        double max = Num(MaxDb, -160, 20, Default.MaxDb);
+        double min = Num(MinDb, AppDisplaySchema.MinDbLowest, AppDisplaySchema.MinDbHighest, Default.MinDb);
+        double max = Num(MaxDb, AppDisplaySchema.MaxDbLowest, AppDisplaySchema.MaxDbHighest, Default.MaxDb);
         if (min >= max)
         {
             min = Default.MinDb;

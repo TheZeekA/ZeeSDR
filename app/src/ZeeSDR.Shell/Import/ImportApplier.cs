@@ -55,6 +55,9 @@ public sealed class ImportApplier
     /// </summary>
     public Func<Task>? AfterApply { get; set; }
 
+    /// <summary>For tests: runs after a file's bytes are written and before they are committed; throw to simulate a failed write.</summary>
+    internal Action<Stream>? WriteFaultForTests { get; set; }
+
     /// <summary>
     /// A file name that is safe inside one folder: only <c>[A-Za-z0-9 _.-]</c>, at most 64 characters, no leading or
     /// trailing dots or spaces, <c>_</c> when nothing is left, and a <c>_</c> prefix for a reserved DOS name (<c>NUL</c>,
@@ -187,8 +190,7 @@ public sealed class ImportApplier
 
         if (sel.Bookmarks && p.Bookmarks.Count > 0)
         {
-            int count = p.Bookmarks.Sum(l => l.Bookmarks.Count);
-            bookmarks.MergeImported(p.Bookmarks);
+            int count = bookmarks.MergeImported(p.Bookmarks);
             run.Applied += count;
             run.Lines.Add($"Added {Plural(count, "bookmark")} in {Plural(p.Bookmarks.Count, "list")} (ones you already had were kept).");
         }
@@ -233,33 +235,42 @@ public sealed class ImportApplier
     /// existing file is never replaced (<c>Name (2).json</c>, …). Null when the name would leave the folder or every
     /// candidate exists, or the write failed. Thread pool.
     /// </summary>
-    private static string? WriteNew(string dir, string name, string text)
+    private string? WriteNew(string dir, string name, string text)
     {
+        string? temp = null;
         try
         {
-            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir)) + Path.DirectorySeparatorChar;
+            string root = ContainedFile.WithSeparator(Path.GetFullPath(dir));
             Directory.CreateDirectory(root);
             string stem = SafeFileName(name);
-            byte[] bytes = new UTF8Encoding(false).GetBytes(text);
+
+            // Written in full beside the target first, then renamed into place: a failed write leaves no partial file.
+            temp = Path.Combine(root, ".import-" + Guid.NewGuid().ToString("N") + ".tmp");
+            using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(new UTF8Encoding(false).GetBytes(text));
+                WriteFaultForTests?.Invoke(fs);
+                fs.Flush(true);
+            }
+
             for (int n = 1; n <= MaxSuffix; n++)
             {
                 string file = n == 1 ? stem + ".json" : $"{stem} ({n.ToString(CultureInfo.InvariantCulture)}).json";
                 string target = Path.GetFullPath(Path.Combine(root, file));
-                if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase) || target.Length == root.Length)
+                if (!ContainedFile.IsInside(root, target))
                 {
                     return null;
                 }
 
                 try
                 {
-                    using var fs = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                    fs.Write(bytes);
-                    fs.Flush(true);
+                    File.Move(temp!, target, overwrite: false);
+                    temp = null;
                     return target;
                 }
                 catch (IOException) when (File.Exists(target) || Directory.Exists(target))
                 {
-                    // Taken: try the next suffix.
+                    // Taken (never replaced): try the next suffix.
                 }
             }
 
@@ -268,6 +279,20 @@ public sealed class ImportApplier
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return null;
+        }
+        finally
+        {
+            if (temp is not null)
+            {
+                try
+                {
+                    File.Delete(temp);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Best effort; the catalog lists only *.json, so a leftover .tmp is ignored.
+                }
+            }
         }
     }
 
@@ -336,6 +361,12 @@ public sealed class ImportApplier
         string dir = paths.BandPlansDir;
         foreach ((string name, string json) in p.BandPlans)
         {
+            if (string.Equals(bands.RawJson(name), json, StringComparison.Ordinal))
+            {
+                run.Lines.Add($"The band plan {name} is already there, so it was kept as it is.");
+                continue;
+            }
+
             if (await Task.Run(() => WriteNew(dir, name, json)).ConfigureAwait(true) is null)
             {
                 run.Skip($"Couldn't save the band plan {name}.");
@@ -370,6 +401,10 @@ public sealed class ImportApplier
         if (patch.BandPlan is { } plan && (plan == NoBandPlan || bands.Get(plan) is not null))
         {
             next = next with { BandPlan = bands.Get(plan)?.Name ?? plan };
+        }
+        else if (patch.BandPlan is { } missing)
+        {
+            run.Lines.Add($"The band plan {missing} wasn't imported, so it wasn't selected. Tick Band plans to import it.");
         }
 
         if (patch.BandStrip is bool strip)

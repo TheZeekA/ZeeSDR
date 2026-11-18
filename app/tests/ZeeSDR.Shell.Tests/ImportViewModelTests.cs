@@ -90,8 +90,24 @@ public class ImportViewModelTests
         stub.Vm = rig.Vm;
         rig.Vm.FolderPath = @"C:\SDR++";
         int testThread = Environment.CurrentManagedThreadId;
-
-        rig.Run(rig.Vm.PreviewCommand.ExecuteAsync(null));
+        var changes = new List<(string? Name, int Thread)>();
+        rig.Vm.PropertyChanged += (_, e) => changes.Add((e.PropertyName, Environment.CurrentManagedThreadId));
+        SynchronizationContext? before = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherContext(rig.Ui)); // the UI thread, as in the app
+        try
+        {
+            Task t = rig.Vm.PreviewCommand.ExecuteAsync(null);
+            Bounded.Wait(() =>
+            {
+                rig.Ui.RunAll();
+                return t.IsCompleted;
+            }, TimeSpan.FromSeconds(5), "preview", TestContext.CancellationToken);
+            t.GetAwaiter().GetResult();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
 
         Assert.AreEqual(@"C:\SDR++", stub.Folder);
         Assert.AreNotEqual(testThread, stub.Thread, "the folder is read on the thread pool");
@@ -99,6 +115,19 @@ public class ImportViewModelTests
         Assert.IsFalse(rig.Vm.IsBusy);
         Assert.AreSame(plan, rig.Vm.Plan);
         Assert.IsNull(rig.Vm.FolderError);
+        Assert.IsTrue(changes.Any(c => c.Name == nameof(ImportViewModel.Plan)));
+        Assert.IsTrue(changes.Any(c => c.Name == nameof(ImportViewModel.IsBusy)));
+        Assert.IsTrue(changes.All(c => c.Thread == testThread), "every change is made on the UI thread");
+    }
+
+    /// <summary>A single-threaded context: continuations are queued on the test's dispatcher and run by its pump.</summary>
+    private sealed class DispatcherContext(QueueDispatcher ui) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) => ui.Post(() => d(state));
+
+        public override void Send(SendOrPostCallback d, object? state) => d(state);
+
+        public override SynchronizationContext CreateCopy() => this;
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

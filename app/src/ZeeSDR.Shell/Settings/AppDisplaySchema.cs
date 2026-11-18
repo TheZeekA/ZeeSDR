@@ -11,6 +11,12 @@ public static class AppDisplaySchema
 {
     public const string Owner = "app.display";
 
+    /// <summary>The range of <c>minDb</c> (the waterfall's lowest level), dB.</summary>
+    public const double MinDbLowest = -160, MinDbHighest = 0;
+
+    /// <summary>The range of <c>maxDb</c> (the waterfall's highest level), dB.</summary>
+    public const double MaxDbLowest = -160, MaxDbHighest = 20;
+
     private const uint FeatGlow = 0x001, FeatFill = 0x002, FeatPeakHold = 0x004, FeatPersistence = 0x008, FeatBloom = 0x010,
         FeatTimeTicks = 0x020, FeatVignette = 0x040, FeatBandStrip = 0x080, FeatBookmarks = 0x100, FeatCrosshair = 0x200;
 
@@ -46,10 +52,10 @@ public static class AppDisplaySchema
         Add(s, v, "bandPlan", "Band plan", "Band plan", SettingType.Enum, Tier.Advanced, Json(c.BandPlan), Json(d.BandPlan),
             Short("Shows which services use which frequencies, as a strip along the spectrum."), options: plans);
         Add(s, v, "minDb", "Waterfall", "Lowest level", SettingType.Float, Tier.Advanced, Json(c.MinDb), Json(d.MinDb),
-            Short("The weakest signal level the waterfall shows, as the darkest colour."), unit: "dB", min: -160, max: 0, step: 1,
+            Short("The weakest signal level the waterfall shows, as the darkest colour."), unit: "dB", min: MinDbLowest, max: MinDbHighest, step: 1,
             visibleWhen: "autoLevels==false", visible: !c.AutoLevels);
         Add(s, v, "maxDb", "Waterfall", "Highest level", SettingType.Float, Tier.Advanced, Json(c.MaxDb), Json(d.MaxDb),
-            Short("The strongest signal level the waterfall shows, as the brightest colour."), unit: "dB", min: -160, max: 20, step: 1,
+            Short("The strongest signal level the waterfall shows, as the brightest colour."), unit: "dB", min: MaxDbLowest, max: MaxDbHighest, step: 1,
             visibleWhen: "autoLevels==false", visible: !c.AutoLevels);
         Add(s, v, "contrast", "Waterfall", "Contrast", SettingType.Float, Tier.Advanced, Json(c.Contrast), Json(d.Contrast),
             Short("Makes weak signals stand out more (above 1) or less (below 1)."), min: 0.25, max: 4, step: 0.05);

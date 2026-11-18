@@ -113,13 +113,16 @@ public sealed class BookmarkStore
     /// <summary>
     /// Merges imported lists: a list with an existing name is merged into it, and a bookmark with the same name and a
     /// frequency within 1 Hz of an existing one is dropped.
+    /// Returns how many bookmarks were added.
     /// </summary>
-    public void MergeImported(IEnumerable<BookmarkList> imported)
+    public int MergeImported(IEnumerable<BookmarkList> imported)
     {
         ArgumentNullException.ThrowIfNull(imported);
         BookmarkList[] snapshot = imported.ToArray();
+        int added = 0;
         Mutate(() =>
         {
+            added = 0; // a change replayed after a failed load counts again from zero
             bool changed = false;
             foreach (BookmarkList il in snapshot)
             {
@@ -137,15 +140,17 @@ public sealed class BookmarkStore
 
                 foreach (Bookmark b in il.Bookmarks ?? [])
                 {
-                    if (b is not null)
+                    if (b is not null && AddLocked(name, b))
                     {
-                        changed |= AddLocked(name, b);
+                        added++;
+                        changed = true;
                     }
                 }
             }
 
             return changed;
         });
+        return added;
     }
 
     /// <summary>Waits for queued writes, then writes any change that is not yet on disk. Call on shutdown.</summary>
