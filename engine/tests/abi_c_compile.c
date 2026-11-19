@@ -8,8 +8,13 @@ int abi_c_compile_check(void) {
     zse_event_cb cb = 0;
     zse_status (*init)(const char*, const char*) = zse_init;
     zse_status (*attach)(const zse_fft_ring**) = zse_fft_attach;
+    /* ABI v3 */
+    zse_status (*callFn)(const char*, const char*, const char*, char*, size_t, size_t*) = zse_call;
+    zse_status (*lastResult)(char*, size_t, size_t*) = zse_last_call_result;
+    zse_status (*selectVfo)(const char*) = zse_select_vfo;
     (void)cb;
-    return (int)s + (int)t + (init != 0) + (attach != 0); /* 0 + 10 + 1 + 1 */
+    /* 0 + 10 + 1 + 1, plus 1 for each ABI v3 function */
+    return (int)s + (int)t + (init != 0) + (attach != 0) + (callFn != 0) + (lastResult != 0) + (selectVfo != 0);
 }
 
 /* Event numbers are ABI: pinned (never renumber, only append). */
@@ -19,4 +24,4 @@ _Static_assert(ZSE_EVT_SETTING_CHANGED == 1 && ZSE_EVT_SCHEMA_CHANGED == 2 && ZS
                ZSE_EVT_LOG == 10 && ZSE_EVT_EVENTS_DROPPED == 11, "v1 event numbers");
 _Static_assert(ZSE_EVT_TELEMETRY == 12 && ZSE_EVT_VISIBILITY_CHANGED == 13 && ZSE_EVT_FREQUENCY_CHANGED == 14 &&
                ZSE_EVT_VIEW_CHANGED == 15 && ZSE_EVT_MODULES_CHANGED == 16, "v2 event numbers");
-_Static_assert(ZSE_ABI_VERSION == 2u, "ABI version");
+_Static_assert(ZSE_ABI_VERSION == 3u, "ABI version");

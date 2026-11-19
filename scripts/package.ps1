@@ -155,7 +155,7 @@ if ($missing.Count) { throw "unresolved native imports:`n  $($missing -join "`n 
 
 $required = @('ZeeSDR.exe', 'ZeeSDR.dll', 'zeesdr_core.dll', 'zeesdr_render.dll', 'Microsoft.WinUI.dll', 'coreclr.dll',
     'ZeeSDR.pri', 'App.xbf', 'MainWindow.xbf', 'Assets\zeesdr.ico', 'LICENSE.txt', 'modules\radio.dll', 'modules\file_source.dll', 'modules\rtl_sdr_source.dll',
-    'modules\audio_sink.dll', 'vcruntime140.dll', 'msvcp140.dll', 'stationlists\marine-vhf.json', 'bandplans\new-zealand.json')
+    'modules\audio_sink.dll', 'modules\scanner.dll', 'vcruntime140.dll', 'msvcp140.dll', 'stationlists\marine-vhf.json', 'bandplans\new-zealand.json')
 $absent = @($required | Where-Object { -not (Test-Path (Join-Path $stage $_)) })
 if ($absent.Count) { throw "the published folder lacks: $($absent -join ', ')" }
 if (-not @(Get-ChildItem (Join-Path $stage 'bandplans\*.json')).Count) { throw 'the published folder has no band plans' }

@@ -282,6 +282,9 @@ namespace {
 // C ABI. The mutex is taken by polling try_lock every 10 ms until it is acquired or `stop_` is set: zse_shutdown holds
 // apiMutex while it calls Engine::shutdown, which then joins this thread. The wait never touches engineMtx (P2).
 // Leaked on purpose: a joinable std::thread destroyed at DLL unload (process exit without shutdown) would terminate.
+// Phase 3a (ruling B1): tasks carry an owner (postEngineTask / cancelEngineTasks). The task taken from the queue is
+// "current" from then until it has run or been dropped: cancel() drops it while it waits for apiMutex, and (unless called
+// from the task thread) waits until it is gone, its function destroyed, before returning.
 class TaskThread {
 public:
     void start() {
@@ -292,15 +295,48 @@ public:
         }
         if (!th_.joinable()) { th_ = std::thread([this] { run(); }); }
     }
-    void post(std::function<void()> fn) {
+    void post(std::string owner, std::function<void()> fn) {
         {
             std::lock_guard<std::mutex> lk(m_);
             if (stop_) { return; }
-            q_.push_back(std::move(fn));
+            q_.push_back({std::move(owner), std::move(fn)});
         }
-        cv_.notify_one();
+        cv_.notify_all();
     }
-    // Pending and in-wait tasks are dropped. Idempotent; safe to call when never started.
+    // Drops the pending tasks of `owner` and the taken one if it has not started. Off the task thread it then waits until
+    // that owner's taken task is gone (dropped, or run to the end) and its function destroyed, so nothing of the owner's
+    // runs or is destroyed after this returns. That wait never needs apiMutex: a taken task that has not started gives
+    // up as soon as it sees the cancel flag (the task thread waits for apiMutex on cv_, which this notifies), and a
+    // running one already holds apiMutex, which the caller then cannot hold. On the task thread itself (a task
+    // cancelling its own owner) it does not wait. The dropped functions are destroyed after m_ is released. "" (the
+    // engine's own tasks) is ignored.
+    void cancel(const std::string& owner) {
+        if (owner.empty()) { return; }
+        std::deque<Task> dropped;
+        {
+            std::unique_lock<std::mutex> lk(m_);
+            for (auto it = q_.begin(); it != q_.end();) {
+                if (it->owner == owner) {
+                    dropped.push_back(std::move(*it));
+                    it = q_.erase(it);
+                }
+                else { ++it; }
+            }
+            if (hasCurrent_ && currentOwner_ == owner) {
+                if (!running_) { currentCancelled_ = true; }
+                cv_.notify_all();
+                if (std::this_thread::get_id() != taskThreadId_) {
+                    // Wait for THIS taken task only (review of Task 10, I5): the owner may post more meanwhile, and the
+                    // task thread may take the next one at once; that one is not waited for.
+                    const uint64_t waitId = currentId_;
+                    cv_.wait(lk, [&] { return !(hasCurrent_ && currentId_ == waitId); });
+                }
+            }
+        }
+        dropped.clear();  // outside m_: a destructor may post or cancel
+    }
+    // Pending and in-wait tasks are dropped (destroyed after m_ is released). Idempotent; safe to call when never
+    // started.
     void stopAndJoin() {
         std::lock_guard<std::mutex> jl(joinMtx_);
         {
@@ -309,20 +345,47 @@ public:
         }
         cv_.notify_all();
         if (th_.joinable()) { th_.join(); }
-        std::lock_guard<std::mutex> lk(m_);
-        q_.clear();
+        std::deque<Task> dropped;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            dropped.swap(q_);
+            hasCurrent_ = running_ = false;
+        }
+        cv_.notify_all();
     }
 
 private:
+    struct Task {
+        std::string owner;
+        std::function<void()> fn;
+    };
+
+    void finishCurrent() {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            hasCurrent_ = running_ = currentCancelled_ = false;
+            currentOwner_.clear();
+        }
+        cv_.notify_all();  // a cancel() waiting for this task
+    }
+
     void run() {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            taskThreadId_ = std::this_thread::get_id();
+        }
         for (;;) {
             std::function<void()> fn;
             {
                 std::unique_lock<std::mutex> lk(m_);
                 cv_.wait(lk, [&] { return stop_.load() || !q_.empty(); });
                 if (stop_) { return; }
-                fn = std::move(q_.front());
+                fn = std::move(q_.front().fn);
+                currentOwner_ = std::move(q_.front().owner);
                 q_.pop_front();
+                hasCurrent_ = true;
+                currentId_ = ++nextId_;
+                currentCancelled_ = false;
             }
             bool locked = false;
             while (!stop_) {
@@ -330,28 +393,51 @@ private:
                     locked = true;
                     break;
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                // Woken early by cancel() and stopAndJoin()
+                std::unique_lock<std::mutex> lk(m_);
+                if (cv_.wait_for(lk, std::chrono::milliseconds(10), [&] { return currentCancelled_ || stop_.load(); })) { break; }
             }
-            if (!locked) { return; }  // shutdown: the source is stopped there anyway
+            if (!locked) {
+                fn = nullptr;  // destroyed before a waiting cancel() returns
+                finishCurrent();
+                if (stop_) { return; }  // shutdown: the source is stopped there anyway
+                continue;               // cancelled while it waited
+            }
             std::lock_guard<std::recursive_mutex> api(Engine::apiMutex(), std::adopt_lock);
-            try {
-                fn();
+            {
+                // Under m_ with cancel(): it either dropped the task before this point, or it sees running_ and waits
+                std::lock_guard<std::mutex> lk(m_);
+                if (currentCancelled_) { fn = nullptr; }
+                else { running_ = true; }
             }
-            catch (const std::exception& e) {
-                flog::error("Engine task failed: {0}", e.what());
+            if (fn) {
+                try {
+                    fn();
+                }
+                catch (const std::exception& e) {
+                    flog::error("Engine task failed: {0}", e.what());
+                }
+                catch (...) {
+                    flog::error("Engine task failed");
+                }
             }
-            catch (...) {
-                flog::error("Engine task failed");
-            }
+            fn = nullptr;  // destroy its captures while apiMutex is still held
+            finishCurrent();
         }
     }
 
     std::mutex joinMtx_;  // serialises start/stopAndJoin (std::thread::join from two threads is undefined)
-    std::mutex m_;        // guards q_; stop_ is written under it so the condition variable cannot miss it
+    std::mutex m_;        // guards q_ and the current-task fields; stop_ is written under it so the cv cannot miss it
     std::condition_variable cv_;
-    std::deque<std::function<void()>> q_;
+    std::deque<Task> q_;
     std::atomic<bool> stop_{false};
     std::thread th_;
+    bool hasCurrent_ = false;        // a task was taken from q_ and has not finished or been dropped
+    bool running_ = false;           // ... and it is running now
+    bool currentCancelled_ = false;  // ... and cancel() dropped it before it started
+    std::string currentOwner_;
+    uint64_t currentId_ = 0, nextId_ = 0;  // id of the taken task (guarded by m_)
+    std::thread::id taskThreadId_;   // set by run() under m_
 };
 TaskThread& tasks() {
     static TaskThread* t = new TaskThread;
@@ -379,7 +465,7 @@ void handleSourceLost(const std::string& name, uint64_t run) {
 
 bool isValidFFTSize(long long s) { return s >= 1024 && s <= 524288 && (s & (s - 1)) == 0; }
 
-const char* const kDefaultModules[] = {"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll"};
+const char* const kDefaultModules[] = {"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll", "scanner.dll"};
 
 // The default instance of each bundled module (defaultConfig's moduleInstances; ensureBundledModules).
 struct BundledModule {
@@ -393,6 +479,7 @@ const BundledModule kBundledModules[] = {
     {"radio.dll", "radio", "Radio"},
     {"audio_sink.dll", "audio_sink", "Audio Sink"},
     {"rtl_tcp_source.dll", "rtl_tcp_source", "RTL-TCP Source"},
+    {"scanner.dll", "scanner", "Scanner"},
 };
 
 // Config "modules" entries name files case-insensitively (Windows).
@@ -476,6 +563,8 @@ json defaultConfig() {
     defConfig["moduleInstances"]["RTL-SDR Source"]["enabled"] = true;
     defConfig["moduleInstances"]["RTL-TCP Source"]["module"] = "rtl_tcp_source";
     defConfig["moduleInstances"]["RTL-TCP Source"]["enabled"] = true;
+    defConfig["moduleInstances"]["Scanner"]["module"] = "scanner";
+    defConfig["moduleInstances"]["Scanner"]["enabled"] = true;
     defConfig["moduleInstances"]["Audio Sink"] = "audio_sink";
     defConfig["moduleInstances"]["Radio"] = "radio";
 
@@ -511,6 +600,7 @@ json defaultConfig() {
     defConfig["windowSize"]["w"] = 1280;
 
     defConfig["vfoOffsets"] = json::object();
+    defConfig["selectedVfo"] = "";  // ABI v3 zse_select_vfo; "" = the engine's default (the first VFO)
     defConfig["vfoColors"]["Radio"] = "#FFFFFF";
     defConfig["lockMenuOrder"] = false;
 
@@ -827,6 +917,16 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     core_settings::iqChanged(iq.dcBlock, iq.invert, iq.decimation);  // core iq.* reflect the loaded values
     // A source with a fixed centre (file source) has tuned itself on selection; retuning would mislabel the view
     if (!vfos().centerFrequencyLocked.load()) { sigpath::sourceManager.tune(frequency); }
+
+    // ABI v3: the VFO selected last time (zse_select_vfo), if it was created again
+    std::optional<std::string> selectVfo;
+    {
+        std::vector<std::string> names;
+        for (const VfoState& v : vfos().list()) { names.push_back(v.name); }
+        ConfigLock cfg;
+        selectVfo = config::selectedVfoToRestore(cfg.conf(), names);
+    }
+    if (selectVfo) { vfos().select(*selectVfo); }
     return ringGen;
 }
 
@@ -836,6 +936,14 @@ namespace config {
 json defaultConfig() { return ::zeesdr::defaultConfig(); }
 bool repair(json& conf, const json& defConfig) { return repairConfigImpl(conf, defConfig); }
 bool ensureBundledModules(json& conf) { return ensureBundledModulesImpl(conf); }
+std::optional<std::string> selectedVfoToRestore(const json& conf, const std::vector<std::string>& vfoNames) {
+    if (!conf.is_object()) { return std::nullopt; }
+    auto it = conf.find("selectedVfo");
+    if (it == conf.end() || !it->is_string()) { return std::nullopt; }
+    const std::string name = it->get<std::string>();
+    if (name.empty() || std::find(vfoNames.begin(), vfoNames.end(), name) == vfoNames.end()) { return std::nullopt; }
+    return name;
+}
 IqConfig loadIqConfig(const json& conf) {
     IqConfig c;
     if (!conf.is_object()) { return c; }
@@ -1076,7 +1184,7 @@ int Engine::startSource(std::string& error) {
         return ERR_SOURCE_FAILED;
     }
     // The stop runs on the engine task thread (it needs Engine::apiMutex, which the caller holds), as for any loss
-    if (lostWhileStarting) { tasks().post([name, run] { handleSourceLost(name, run); }); }
+    if (lostWhileStarting) { tasks().post("", [name, run] { handleSourceLost(name, run); }); }
     return OK;
 }
 
@@ -1184,7 +1292,25 @@ void reportSourceLost(const std::string& source, const std::string& message, con
     }
     flog::info("Source '{0}' lost its device: {1}", source, message);
     events().emit(ZSE_EVT_DEVICE_LOST, source, payload);
-    tasks().post([source, run] { handleSourceLost(source, run); });
+    tasks().post("", [source, run] { handleSourceLost(source, run); });
+}
+
+void postEngineTask(const std::string& owner, std::function<void()> fn) {
+    if (!fn) { return; }
+    tasks().post(owner, std::move(fn));
+}
+
+void cancelEngineTasks(const std::string& owner) { tasks().cancel(owner); }
+
+int Engine::selectVfo(const std::string& vfo) {
+    if (!engineRunning()) { return ERR_NOT_RUNNING; }
+    if (!vfos().get(vfo)) { return ERR_UNKNOWN_VFO; }
+    if (vfos().selected() == vfo) { return OK; }
+    vfos().select(vfo);  // VFO_CHANGED for the old selection, then the new
+    ConfigLock cfg;
+    cfg.conf()["selectedVfo"] = vfo;
+    cfg.modified = true;
+    return OK;
 }
 
 void reportSourceAvailability(const std::string& source, bool hasDevice) {

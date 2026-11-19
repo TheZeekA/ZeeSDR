@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <json.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 #include <zeesdr/api.h>
@@ -48,5 +49,10 @@ ZEESDR_API IqConfig loadIqConfig(const nlohmann::json& conf);
 //    the user deleted stays deleted, and an existing instance keeps its "enabled" (a disabled one stays disabled).
 // Idempotent. Returns true if anything changed.
 ZEESDR_API bool ensureBundledModules(nlohmann::json& conf);
+
+// ABI v3: the VFO Engine::init selects again, from conf["selectedVfo"] (saved by zse_select_vfo): that name when it is
+// a non-empty string naming one of `vfoNames` (the VFOs that exist after the modules loaded), else nullopt (the
+// default selection, the first VFO, stays). Pure.
+ZEESDR_API std::optional<std::string> selectedVfoToRestore(const nlohmann::json& conf, const std::vector<std::string>& vfoNames);
 
 }  // namespace zeesdr::config

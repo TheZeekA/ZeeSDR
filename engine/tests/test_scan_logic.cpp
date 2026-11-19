@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Scanner pure logic (engine/sdrpp/misc_modules/scanner/src/scan_logic.h): noise floor, signal search on an FFT frame,
+// the frame gate of ruling I5, the level modes, range stepping and the hit ring of ruling B2.
+#include <gtest/gtest.h>
+#include "scan_logic.h"
+#include <chrono>
+#include <cmath>
+#include <vector>
+
+using namespace zeesdr::scan;
+
+namespace {
+
+// A 1000-bin frame over 100 MHz +- 500 kHz (1 kHz per bin) at -100 dBFS, with peaks at the given offsets (Hz).
+std::vector<float> frameWithPeaks(std::initializer_list<std::pair<double, float>> peaks) {
+    std::vector<float> bins(1000, -100.0f);
+    for (auto [offsetHz, db] : peaks) {
+        const int i = static_cast<int>((offsetHz + 500000.0) / 1000.0);
+        bins[static_cast<size_t>(i)] = db;
+    }
+    return bins;
+}
+Frame frameOf(const std::vector<float>& bins) { return Frame{bins.data(), bins.size(), 100e6, 1e6}; }
+
+}  // namespace
+
+TEST(ScanLogic, NoiseFloorPercentile) {
+    std::vector<float> bins(100);
+    for (int i = 0; i < 100; i++) bins[static_cast<size_t>(i)] = static_cast<float>(i);  // 0 .. 99
+    EXPECT_FLOAT_EQ(noiseFloor(bins), 20.0f);  // the 20th percentile
+    std::vector<float> mostlyNoise(1000, -90.0f);
+    for (int i = 0; i < 100; i++) mostlyNoise[static_cast<size_t>(i * 10)] = -20.0f;  // 10 % strong signals
+    EXPECT_FLOAT_EQ(noiseFloor(mostlyNoise), -90.0f) << "strong signals do not raise the floor";
+    EXPECT_TRUE(std::isnan(noiseFloor(std::vector<float>{})));
+}
+
+TEST(ScanLogic, PeakInPassband) {
+    const auto bins = frameWithPeaks({{100000, -30.0f}});
+    const Frame f = frameOf(bins);
+    EXPECT_FLOAT_EQ(peakIn(f, 100.1e6 - 2000, 100.1e6 + 2000), -30.0f);
+    EXPECT_FLOAT_EQ(peakIn(f, 100.2e6 - 2000, 100.2e6 + 2000), -100.0f);
+    EXPECT_TRUE(std::isinf(peakIn(f, 101e6, 101.1e6))) << "entirely outside the frame";
+}
+
+TEST(ScanLogic, FindSignalUpFromPositionWithinBandAndRange) {
+    const auto bins = frameWithPeaks({{100000, -30.0f}, {300000, -40.0f}});
+    const Frame f = frameOf(bins);
+    // From 99.55 MHz in 10 kHz steps, 4 kHz wide, level -60: the first carrier at +100 kHz.
+    Search s = findSignalUp(f, 99.55e6, 100.45e6, 10000, 4000, -60.0f, {});
+    ASSERT_TRUE(s.found.has_value());
+    EXPECT_DOUBLE_EQ(*s.found, 100.1e6);
+    EXPECT_EQ(s.quiet, 55) << "99.55 .. 100.09 MHz checked quiet";
+    // From just past it: the second.
+    s = findSignalUp(f, 100.11e6, 100.45e6, 10000, 4000, -60.0f, {});
+    ASSERT_TRUE(s.found.has_value());
+    EXPECT_DOUBLE_EQ(*s.found, 100.3e6);
+    // A locked-out frequency is passed over.
+    s = findSignalUp(f, 99.55e6, 100.45e6, 10000, 4000, -60.0f, {100.1e6});
+    ASSERT_TRUE(s.found.has_value());
+    EXPECT_DOUBLE_EQ(*s.found, 100.3e6);
+    // Nothing above: not found, and lastChecked is the last position inside both the band and the range.
+    s = findSignalUp(f, 100.31e6, 100.45e6, 10000, 4000, -60.0f, {});
+    EXPECT_FALSE(s.found.has_value());
+    EXPECT_DOUBLE_EQ(s.lastChecked, 100.45e6);
+    EXPECT_TRUE(s.reachedStop);
+    // The band edge ends the search before the range does (the passband must fit inside the frame).
+    s = findSignalUp(f, 100.31e6, 101e6, 10000, 4000, -60.0f, {});
+    EXPECT_FALSE(s.found.has_value());
+    EXPECT_FALSE(s.reachedStop);
+    EXPECT_LE(s.lastChecked + 2000, 100.5e6);
+    EXPECT_GT(s.lastChecked + 10000 + 2000, 100.5e6);
+    // A start below the band: nothing checked there, nothing found, the search begins at the band.
+    s = findSignalUp(f, 99e6, 100.45e6, 10000, 4000, -60.0f, {});
+    ASSERT_TRUE(s.found.has_value());
+    EXPECT_DOUBLE_EQ(*s.found, 100.1e6);
+}
+
+TEST(ScanLogic, AllActiveDetectsABusyBand) {
+    std::vector<float> loud(1000, -20.0f);
+    EXPECT_TRUE(allActive(frameOf(loud), 99.55e6, 100.45e6, 10000, 4000, -60.0f));
+    const auto quiet = frameWithPeaks({{100000, -30.0f}});
+    EXPECT_FALSE(allActive(frameOf(quiet), 99.55e6, 100.45e6, 10000, 4000, -60.0f));
+}
+
+// Ruling I5: a frame counts only when its centre is the expected one and it was taken at least dwellMs after the
+// retune.
+TEST(ScanLogic, FrameGateRejectsStaleCentreAndEarlyFrames) {
+    const int64_t retune = 5'000'000'000;  // ns
+    EXPECT_TRUE(acceptFrame(100e6, retune + 250'000'000, 100e6, retune, 250));
+    EXPECT_TRUE(acceptFrame(100e6 + 0.5, retune + 300'000'000, 100e6, retune, 250)) << "within 1 Hz";
+    EXPECT_FALSE(acceptFrame(99e6, retune + 300'000'000, 100e6, retune, 250)) << "the old centre";
+    EXPECT_FALSE(acceptFrame(100e6, retune + 249'999'999, 100e6, retune, 250)) << "before the dwell ended";
+    EXPECT_FALSE(acceptFrame(100e6, retune - 1, 100e6, retune, 0)) << "older than the retune";
+    EXPECT_FALSE(acceptFrame(NAN, retune + 300'000'000, 100e6, retune, 250));
+}
+
+TEST(ScanLogic, EffectiveLevelModes) {
+    EXPECT_FLOAT_EQ(effectiveLevel(LevelMode::Auto, -90.0f, 10.0f, -40.0f, -50.0f), -80.0f);
+    EXPECT_FLOAT_EQ(effectiveLevel(LevelMode::Squelch, -90.0f, 10.0f, -40.0f, -50.0f), -40.0f);
+    EXPECT_FLOAT_EQ(effectiveLevel(LevelMode::Squelch, -90.0f, 10.0f, std::nullopt, -50.0f), -80.0f)
+        << "the squelch is off: auto";
+    EXPECT_FLOAT_EQ(effectiveLevel(LevelMode::Manual, -90.0f, 10.0f, -40.0f, -50.0f), -50.0f);
+}
+
+TEST(ScanLogic, NextPositionWrapsAtStop) {
+    bool wrapped = false;
+    EXPECT_DOUBLE_EQ(nextPosition(100e6, 99e6, 101e6, 100000, wrapped), 100.1e6);
+    EXPECT_FALSE(wrapped);
+    EXPECT_DOUBLE_EQ(nextPosition(100.95e6, 99e6, 101e6, 100000, wrapped), 99e6);
+    EXPECT_TRUE(wrapped);
+    EXPECT_DOUBLE_EQ(nextPosition(101e6, 99e6, 101e6, 100000, wrapped), 99e6);
+    EXPECT_TRUE(wrapped);
+}
+
+TEST(ScanLogic, LockoutMatchesWithinHalfAStep) {
+    EXPECT_TRUE(lockedOut({100e6}, 100.004e6, 10000));
+    EXPECT_FALSE(lockedOut({100e6}, 100.006e6, 10000));
+    EXPECT_FALSE(lockedOut({}, 100e6, 10000));
+}
+
+// Ruling B2: hits live in a ring of 256; since(n) returns those with seq > n, oldest first, and lastSeq.
+TEST(ScanLogic, HitRingKeeps256AndReturnsNewerThanSeq) {
+    HitRing ring;
+    EXPECT_EQ(ring.lastSeq(), 0);
+    for (int i = 1; i <= 300; i++) ring.push(100e6 + i, -40.0f, i, 1000 + i);
+    EXPECT_EQ(ring.lastSeq(), 300);
+    auto all = ring.since(0);
+    ASSERT_EQ(all.size(), 256u);
+    EXPECT_EQ(all.front().seq, 45);
+    EXPECT_EQ(all.back().seq, 300);
+    auto newer = ring.since(298);
+    ASSERT_EQ(newer.size(), 2u);
+    EXPECT_EQ(newer[0].seq, 299);
+    EXPECT_DOUBLE_EQ(newer[0].hz, 100e6 + 299);
+    EXPECT_EQ(newer[0].index, 299);
+    EXPECT_EQ(newer[0].whenMs, 1299);
+    EXPECT_TRUE(ring.since(300).empty());
+    EXPECT_TRUE(ring.since(1000).empty());
+}
+
+// Automatic level: plain noise peaks well above the 20th-percentile floor when many bins are searched.
+TEST(ScanLogic, ExpectedNoisePeakGrowsWithBins) {
+    EXPECT_NEAR(expectedNoisePeak(-100.0f, 1000) - -100.0f, 14.9f, 0.1f);
+    EXPECT_GT(expectedNoisePeak(-100.0f, 10000), expectedNoisePeak(-100.0f, 100));
+    EXPECT_GT(expectedNoisePeak(-100.0f, 1), -100.0f) << "never below the floor";
+    std::vector<float> bins(1000, -100.0f);
+    const Frame f = frameOf(bins);  // 1 kHz per bin
+    EXPECT_EQ(binsIn(f, 15000), 16u);
+    EXPECT_EQ(binsIn(f, 0), 1u);
+}
+
+// Review of Task 10, I3: a 1 Hz step over the whole spectrum finishes at once (positions below the frame are skipped
+// arithmetically, at most kMaxPositionsPerFrame are examined).
+TEST(ScanLogic, HugeRangeTinyStepIsBounded) {
+    std::vector<float> bins(1000, -100.0f);
+    const Frame f = frameOf(bins);
+    const auto t0 = std::chrono::steady_clock::now();
+    Search s = findSignalUp(f, 0, 1e12, 1, 4000, -60.0f, {});
+    EXPECT_FALSE(s.found.has_value());
+    EXPECT_LE(s.quiet, kMaxPositionsPerFrame);
+    EXPECT_GE(s.lastChecked, 99.5e6) << "the search starts at the frame, not at 0 Hz";
+    EXPECT_FALSE(allActive(f, 0, 1e12, 1, 4000, -60.0f));
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(2));
+}
+
+// Review of Task 10, M2: an upper-sideband receiver tuned to hz listens above it; the search measures there.
+TEST(ScanLogic, CentreShiftMovesTheMeasuredSpan) {
+    const auto bins = frameWithPeaks({{101500, -30.0f}});  // 1.5 kHz above 100.1 MHz
+    const Frame f = frameOf(bins);
+    Search plain = findSignalUp(f, 100.09e6, 100.2e6, 10000, 1000, -60.0f, {});
+    EXPECT_FALSE(plain.found.has_value()) << "1 kHz wide at 100.1 MHz misses the tone 1.5 kHz above";
+    Search usb = findSignalUp(f, 100.09e6, 100.2e6, 10000, 1000, -60.0f, {}, 1500);
+    ASSERT_TRUE(usb.found.has_value());
+    EXPECT_DOUBLE_EQ(*usb.found, 100.1e6);
+}
+
+TEST(ScanLogic, HitRingFirstSeq) {
+    HitRing ring;
+    EXPECT_EQ(ring.firstSeq(), 0);
+    for (int i = 1; i <= 300; i++) ring.push(1, -1, i, i);
+    EXPECT_EQ(ring.firstSeq(), 45);
+    EXPECT_EQ(ring.lastSeq(), 300);
+}

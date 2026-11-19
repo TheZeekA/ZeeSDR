@@ -31,7 +31,8 @@ struct VfoState {
 //  - remove(): emits onChanged(name). If it was selected, the first remaining VFO (or none) becomes selected.
 //  - setOffset()/setBandwidth(): the UI entry points. Unknown names are ignored. setBandwidth is ignored for a
 //    bandwidthLocked VFO and clamped to [minBw, maxBw] when maxBw > 0. Emit onChanged(name) only on change.
-//  - select(): unknown names are ignored (selection unchanged). Emits onChanged(name) when the selection changes.
+//  - select(): unknown names are ignored (selection unchanged). When the selection changes, emits onChanged for the
+//    previously selected VFO (if any), then onChanged(name), so both VFOs' "selected" flags are re-read (ABI v3).
 class ZEESDR_API VfoRegistry {
 public:
     void add(const VfoState& state);

@@ -205,3 +205,32 @@ TEST(Lint, FileExtensionsRules) {
     num.fileExtensions = {".wav"};
     EXPECT_TRUE(hasError(lintOwner("m", {num}), "n", "fileExtensions"));
 }
+
+TEST(Lint, FolderRules) {
+    auto folder = good("dir");
+    folder.type = SettingType::Folder;
+    folder.defaultValue = "C:\\Rec";
+    EXPECT_TRUE(lintOwner("m", {folder}).empty());
+
+    auto ro = folder;
+    ro.readOnly = true;
+    EXPECT_TRUE(hasError(lintOwner("m", {ro}), "dir", "folder setting cannot be read-only"));
+
+    auto ext = folder;
+    ext.fileExtensions = {".wav"};
+    EXPECT_TRUE(hasError(lintOwner("m", {ext}), "dir", "fileExtensions"));
+
+    // Review M5: the default is checked with folderPathProblem; "" (unset) is allowed
+    auto unset = folder;
+    unset.defaultValue = "";
+    EXPECT_TRUE(lintOwner("m", {unset}).empty());
+    auto relative = folder;
+    relative.defaultValue = "recordings";
+    EXPECT_TRUE(hasError(lintOwner("m", {relative}), "dir", "folder default is not a valid folder path"));
+    auto unc = folder;
+    unc.defaultValue = "\\\\nas\\share";
+    EXPECT_TRUE(hasError(lintOwner("m", {unc}), "dir", "folder default is not a valid folder path"));
+    auto number = folder;
+    number.defaultValue = 5;
+    EXPECT_TRUE(hasError(lintOwner("m", {number}), "dir", "must be a string"));
+}

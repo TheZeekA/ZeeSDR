@@ -362,38 +362,41 @@ void TextLayer::drawBookmarkChips(const TextFrame& f) {
     const Rect& wf = f.layout.waterfall;
     const float s = formatScale_;
     if (wf.w < 1 || wf.h < 1) return;
-    // In-view chips by x; each takes the first of 2 rows where it doesn't overlap the previous chip; the rest hide.
-    std::vector<size_t> order;
+    // In-view chips by priority (highest first), then by x; each takes the first of 2 rows where it overlaps no chip
+    // placed before it; the rest hide (placeChips, renderer ABI v2). Two passes: measure every in-view chip, then lay
+    // out again only the placed ones to draw them (the layout cache is an LRU, so its pointers are not kept).
+    const float maxText = std::min(kMaxBookmarkChipDip * s, wf.w) - 12.0f * s;  // at most 160 DIP, trimmed
+    const float gap = 2.0f * s;
+    std::vector<size_t> inView;
+    std::vector<ChipBox> boxes;
+    std::vector<float> heights;
     for (size_t i = 0; i < f.bookmarkChips.size(); ++i) {
         const TextFrame::Chip& c = f.bookmarkChips[i];
-        if (!c.text.empty() && finite(c.x) && c.x >= wf.x && c.x <= wf.right()) order.push_back(i);
-    }
-    std::stable_sort(order.begin(), order.end(),
-                     [&](size_t a, size_t b) { return f.bookmarkChips[a].x < f.bookmarkChips[b].x; });
-    float rowRight[2] = {-1e30f, -1e30f};
-    const float gap = 2.0f * s;
-    for (size_t i : order) {
-        const TextFrame::Chip& c = f.bookmarkChips[i];
-        const float maxText = std::min(kMaxBookmarkChipDip * s, wf.w) - 12.0f * s;  // at most 160 DIP, trimmed
+        if (c.text.empty() || !finite(c.x) || c.x < wf.x || c.x > wf.right()) continue;
         IDWriteTextLayout* l = layoutFor(c.text, Font::Ui, Fit::Trim, maxText);
-        const Size sz = sizeOf(l);
         if (!l) continue;
-        const float w = sz.w + 12.0f * s, h = sz.h + 4.0f * s;
-        if (w > wf.w) continue;
-        const float x = std::clamp(c.x - w / 2, wf.x, wf.right() - w);
-        int row = -1;
-        for (int k = 0; k < 2; ++k)
-            if (x >= rowRight[k] + gap) {
-                row = k;
-                break;
-            }
-        if (row < 0) continue;
-        const Rect r{x, wf.y + 4.0f * s + static_cast<float>(row) * (h + gap), w, h};
+        const Size sz = sizeOf(l);
+        inView.push_back(i);
+        boxes.push_back({c.x, sz.w + 12.0f * s, c.priority});
+        heights.push_back(sz.h + 4.0f * s);
+    }
+    // Two rows when both fit in the waterfall below its 4 DIP top margin, else one, else none (review M8), so a chip is
+    // never given a row that is then cut off. Each placed chip still checks its own bottom below.
+    const float rowH = heights.empty() ? 0.0f : *std::max_element(heights.begin(), heights.end());
+    const float room = wf.h - 4.0f * s;
+    const int rows = room >= 2 * rowH + gap ? 2 : (room >= rowH ? 1 : 0);
+    const std::vector<ChipSlot> slots = placeChips(boxes, wf.x, wf.right(), gap, rows);
+    for (size_t k = 0; k < inView.size(); ++k) {
+        if (slots[k].row < 0) continue;
+        const TextFrame::Chip& c = f.bookmarkChips[inView[k]];
+        const float h = heights[k];
+        const Rect r{slots[k].x, wf.y + 4.0f * s + static_cast<float>(slots[k].row) * (h + gap), boxes[k].width, h};
         if (r.bottom() > wf.bottom()) continue;
-        rowRight[row] = r.right();
+        IDWriteTextLayout* l = layoutFor(c.text, Font::Ui, Fit::Trim, maxText);
+        if (!l) continue;
         card(r, 6.0f * s, kDeep, kCardAlpha, c.accent, 1.0f * s);
         text(l, r.x + 6.0f * s, r.y + 2.0f * s, kTextDark);
-        placed_.bookmarkChips[i] = r;
+        placed_.bookmarkChips[inView[k]] = r;
     }
 }
 

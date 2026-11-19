@@ -58,7 +58,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define ZSR_ABI_VERSION 1u
+/* Version 2 (Phase 3a): bookmark "priority" and the chip placement rule (zsr_set_bookmarks_json). Additive only. */
+#define ZSR_ABI_VERSION 2u
 
 /* ZSR_API: empty when ZSR_STATIC, dllexport when ZEESDR_BUILDING_RENDER, else dllimport. */
 #if defined(ZSR_STATIC)
@@ -206,7 +207,12 @@ ZSR_API zsr_status zsr_apply_vfo_event_json(zsr_renderer* r, const char* json);
  * it. ZSR_ERR_NOT_FOUND when no VFO has that name. */
 ZSR_API zsr_status zsr_set_vfo_label(zsr_renderer* r, const char* vfo, const char* label);
 /* Replaces the bookmarks: [{"name", "frequency" (absolute Hz), "color"? ("#RRGGBB" or "#RRGGBBAA", default Signal
- * cyan)}]. Drawn in the spectrum while ZSR_FEAT_BOOKMARKS is on. */
+ * cyan), "priority"? (since ABI v2: a number 0..9, default 0; an out-of-range number is clamped and a fraction
+ * rounded, a non-number is ZSR_ERR_PARSE)}]. Other keys are ignored (e.g. a "hint", which ABI v2 does not draw).
+ * Drawn while ZSR_FEAT_BOOKMARKS is on: a frequency line in the spectrum, and a chip with the name (outlined in its
+ * colour) in up to 2 rows at the top of the waterfall. Since ABI v2 the in-view chips are placed by priority (highest
+ * first), then by frequency; each takes the first row where it overlaps no chip placed before it, the rest hide. Send
+ * the bookmark that names the tuned station first and with priority 9 so it always wins its place. */
 ZSR_API zsr_status zsr_set_bookmarks_json(zsr_renderer* r, const char* json);
 /* Replaces the band plan: the SDR++ band-plan JSON {"name", "bands": [{"name", "type"?, "start", "end" (absolute Hz,
  * start < end), "hint"? (at most 512 bytes, cut at a UTF-8 boundary)}]}. Drawn in the band strip while

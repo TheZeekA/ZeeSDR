@@ -1822,7 +1822,7 @@ void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, flo
         f.bookmarkChips.reserve(cur_.bookmarks->size());
         for (const Bookmark& b : *cur_.bookmarks) {
             const bool inView = b.hz >= low && b.hz <= low + view.spanHz;
-            f.bookmarkChips.push_back({inView ? xOf(b.hz) : kNaN, inView ? std::string_view(b.name) : std::string_view(), b.rgba});
+            f.bookmarkChips.push_back({inView ? xOf(b.hz) : kNaN, inView ? std::string_view(b.name) : std::string_view(), b.rgba, b.priority});
         }
     }
     // Band names (drawn only where they fit) and the hover card of the band under the cursor.

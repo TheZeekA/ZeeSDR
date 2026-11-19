@@ -60,6 +60,7 @@ struct TextFrame {
         float x;  // target x the chip is centred on (VFO: the passband centre; bookmark: its frequency)
         std::string_view text;  // not owned: the host snapshot (bookmarks) or vfoTexts, alive for the frame
         uint32_t accent;  // border colour, 0xRRGGBBAA
+        int priority = 0;  // bookmark chips (ABI v2): placed highest first, then by x (placeChips)
     };
     std::vector<std::string> vfoTexts;  // backing store of the VFO chip texts (filled before the chips are built)
     // VFO chips sit at the top of the spectrum; bookmark chips in up to 2 rows at the top of the waterfall. An empty

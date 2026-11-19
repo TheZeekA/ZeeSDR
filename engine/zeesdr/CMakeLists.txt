@@ -6,6 +6,7 @@
 # configure otherwise, and settings/registry.cpp #errors without ZEESDR_BUILDING_CORE.
 add_library(zeesdr_support OBJECT
     settings/lint.cpp
+    methods/method_registry.cpp
     settings/registry.cpp
     settings/visible_when.cpp
     fft/fft_ring.cpp

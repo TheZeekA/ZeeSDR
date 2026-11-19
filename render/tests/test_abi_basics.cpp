@@ -8,9 +8,9 @@
 
 extern "C" uint32_t zsr_test_c_abi_version(void);  // abi_c_compile.c
 
-TEST(Abi, VersionIs1) {
-    EXPECT_TRUE(zsr_abi_version() == 1u && ZSR_ABI_VERSION == 1u);
-    EXPECT_EQ(zsr_test_c_abi_version(), 1u);
+TEST(Abi, VersionIs2) {
+    EXPECT_TRUE(zsr_abi_version() == 2u && ZSR_ABI_VERSION == 2u);  // ABI v2 (Phase 3a)
+    EXPECT_EQ(zsr_test_c_abi_version(), 2u);
 }
 
 TEST(Abi, LastErrorEmptyInitially) {

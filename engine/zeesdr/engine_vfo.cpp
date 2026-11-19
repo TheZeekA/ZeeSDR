@@ -228,7 +228,11 @@ int Engine::setView(double offsetHz, double spanHz) {
     return OK;
 }
 
-int Engine::tuneVfo(const std::string& name, double hz) {
+int Engine::tuneVfo(const std::string& name, double hz) { return tuneVfoImpl(name, hz, true); }
+
+int Engine::tuneVfoExact(const std::string& name, double hz) { return tuneVfoImpl(name, hz, false); }
+
+int Engine::tuneVfoImpl(const std::string& name, double hz, bool snap) {
     if (!detail::engineRunning()) return ERR_NOT_RUNNING;
     if (!std::isfinite(hz) || hz < 0 || hz > kMaxFrequencyHz) return ERR_INVALID_ARG;
     const View v = view();
@@ -242,7 +246,7 @@ int Engine::tuneVfo(const std::string& name, double hz) {
 
     const std::optional<VfoState> st = vfos().get(name);
     if (!st) return ERR_UNKNOWN_VFO;
-    const double target = tuning::snap(hz, st->snapInterval);
+    const double target = snap ? tuning::snap(hz, st->snapInterval) : hz;
     const tuning::Geometry g{centerFrequency(), bandSpan(),    v.offsetHz,        v.spanHz,
                              st->offsetHz,      tuning::centerOffsetOf(*st), st->bandwidthHz};
 

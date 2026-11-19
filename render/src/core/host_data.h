@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Parsing of host-supplied JSON: the engine's VFO list/events, bookmarks and band plans. Pure C++.
 // Every parser validates first and only then replaces its output, so an error leaves the output unchanged.
-// Limits: 1 MiB, nesting depth 16, VFOs <= 16, bookmarks <= 4096, bands <= 2048.
+// Limits: 1 MiB, nesting depth 16, VFOs <= 16, bookmarks <= 4096, bands <= 2048. Unknown object keys are ignored.
 // Colours are 0xRRGGBBAA.
 #pragma once
 #include <cstddef>
@@ -30,6 +30,7 @@ struct Bookmark {
     std::string name;
     double hz;
     uint32_t rgba;
+    int priority = 0;  // ABI v2: label priority 0..9 (an out-of-range number is clamped, a fraction rounded)
 };
 bool parseBookmarks(std::string_view json, std::vector<Bookmark>& out, std::string& err);
 

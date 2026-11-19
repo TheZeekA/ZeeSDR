@@ -231,3 +231,63 @@ A `File` setting lists what the shell's file picker should offer in `fileExtensi
 `{ ".wav" }` for the file source's `path`); empty means any file. The engine does not enforce it: still validate the
 file when you open it. UNC paths are accepted when the user picks them; presets and imports never carry `File`
 settings.
+
+## Folder settings (ABI v3)
+
+A `Folder` setting (`SettingType::Folder`, schema `"folder"`) holds a full folder path on a local drive, such as the
+recorder's `C:\Users\you\ZeeSDR Recordings`. `zeesdr::folderPathProblem(path)` (`settings/registry.h`) is the one
+implementation of the rules and gives the reason in words; use it for paths that do not come through `set()`. The
+shell mirrors the same list. A value is accepted when:
+
+1. it is `""`, which means "unset": the module uses its default folder (so a default that depends on the user
+   profile is written as `""` in the descriptor); or else
+2. it is at most 1024 bytes of valid UTF-8;
+3. it contains no character below U+0020 (NUL and other control characters) and none of `< > " | ? *`;
+4. it starts with an ASCII drive letter, `:` and `\` (`C:\`). UNC paths (`\\server\share`) and `\\?\` paths are
+   refused in 3a (ruling I3), and `:` appears nowhere after the drive letter (no alternate data streams);
+5. no segment (between `\` or `/` separators; empty segments are ignored) is `..`, or ends with a space or a dot;
+6. no segment is a reserved Windows device name, compared without case and also with an extension: `CON`, `PRN`,
+   `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9` (`nul.txt` is refused too).
+
+The registry refuses any other string with `ZSE_ERR_OUT_OF_RANGE` (a non-string with `ZSE_ERR_TYPE_MISMATCH`), and lint
+checks a folder setting's default with the same rules. A folder setting is never `readOnly` and has no
+`fileExtensions` (lint). The folder need not exist: create it when you first need it (the recorder creates its folder
+at Start, never in the constructor), and still handle every file system error there. Presets, starter lists and
+imports never carry a folder setting.
+
+## Module methods (ABI v3)
+
+Use a method (`zse_call(owner, method, params)`) instead of a setting for structured data that is not a value the
+user edits in a row: a list of channels for the scanner, the station name the shell passes to the recorder. A method
+has no persistence of its own, no panel row and no schema entry; if the data must survive a restart, the module saves
+it in its own config.
+
+- Register in the constructor with `zeesdr::methods().registerMethod(name, "setChannels", handler)`
+  (`engine/zeesdr/methods/method_registry.h`), and call `zeesdr::methods().unregisterOwner(name)` in the destructor,
+  next to `settings().unregisterOwner(name)`. `unregisterOwner` waits for a running call of that owner and cancels the
+  owner's pending engine tasks.
+- The handler gets the parsed params (`null` when the caller passed none; validate every field, the params are untrusted)
+  and fills `result` (leave it `null` when there is nothing to return). Return `ZSE_OK` or an error status: for
+  `ZSE_ERR_REJECTED` first call `zeesdr::MethodRegistry::rejectReason("A plain sentence.")`, which becomes
+  `zse_last_error()`. Out-of-range input is `ZSE_ERR_OUT_OF_RANGE`. A handler that throws gives `ZSE_ERR_INTERNAL`.
+- The handler runs with `Engine::apiMutex()` held and must return within 100 ms: store the data and signal your worker,
+  never wait for DSP.
+- `zse_call` runs the method exactly once. When the caller's buffer is too small it still ran, and the caller fetches
+  the result with `zse_last_call_result`, so a method may have side effects.
+
+## Engine tasks (ABI v3, ruling B1)
+
+Module worker and DSP threads never take `Engine::apiMutex()` and never call `zse_*`. When a worker needs something
+that must serialise with the C ABI (a retune, a per-channel mode or bandwidth change, an automatic stop, a recording's
+rollover after a rate change), it posts it with `zeesdr::postEngineTask(name, fn)` (`engine/zeesdr/engine.h`): `fn` runs
+later on the engine task thread with the API mutex held, in posting order. The worker then waits for the outcome on a
+condition variable that also wakes on its stop flag, never on the task itself. `zeesdr::cancelEngineTasks(name)` drops
+the owner's queued tasks (and one already taken but not started) and, off the task thread, waits for one that is
+running; `methods().unregisterOwner(name)` calls it.
+
+**Hard rule (review of Tasks 3+5, I1):** a cancel only drops what is queued at that moment; a thread that is still
+running can post again right after it. So a module's destructor (and `disable()`, when it stops the work) must, in this
+order: (1) stop and join every thread of the module that posts tasks; (2) call `methods().unregisterOwner(name)` or
+`cancelEngineTasks(name)`; (3) call `cancelEngineTasks(name)` once more after the join as a backstop. Only then may the
+members that tasks capture go away. Capture values where you can; a captured `this` is safe only under this rule. Every
+module that posts tasks has a test that deletes its instance while its worker is posting.

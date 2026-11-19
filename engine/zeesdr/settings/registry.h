@@ -130,4 +130,11 @@ private:
 
 ZEESDR_API SettingsRegistry& settings();  // process-wide instance
 
+// ABI v3, SettingType::Folder: why `path` is not an acceptable folder value, or "" if it is. The full rule list is in
+// docs/module-porting.md ("Folder settings"); the shell mirrors it. "" is accepted and means "unset" (the module uses
+// its default folder). The registry refuses any other failing string with SetResult::OutOfRange, and lint checks a
+// folder setting's default with it. Pure; does not touch the file system.
+inline constexpr size_t kMaxFolderPathBytes = 1024;
+ZEESDR_API std::string folderPathProblem(const std::string& path);
+
 } // namespace zeesdr
