@@ -36,8 +36,11 @@ namespace zsr::gpu {
 constexpr uint32_t kTextDark = 0xE5E7EBFFu;
 constexpr uint32_t kTextLight = 0x1F2937FFu;
 constexpr size_t kTextLayoutCacheSize = 512;  // LRU of IDWriteTextLayouts keyed by (text, font, maxWidth)
-// Untrusted host strings are bounded: chips at most 160 DIP wide, cards at most 260 DIP (both clamped to the target).
-constexpr float kMaxChipDip = 160.0f;
+// Untrusted host strings are bounded (all clamped to the target): VFO chips at most 240 DIP wide (1d: so
+// "WFM · 100.000 MHz · 150 kHz" and "USB · 145.012 500 MHz · 2.8 kHz" are never cut), bookmark chips 160 DIP, cards
+// 260 DIP.
+constexpr float kMaxChipDip = 240.0f;
+constexpr float kMaxBookmarkChipDip = 160.0f;
 constexpr float kMaxCardDip = 260.0f;
 
 // D2D1::ColorF from 0xRRGGBBAA (D2D1::ColorF takes 0xRRGGBB and a separate alpha).

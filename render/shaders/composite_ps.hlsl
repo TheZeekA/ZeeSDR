@@ -7,9 +7,9 @@
        level, x (1 - smoothstep(0.55, 0.80, t_self)), so strong signals keep their hue (fully at t >= 0.80)
      2 every VFO with a width, over spectrum + freq axis + band strip + waterfall: frosted fill
        lerp(base, blur level 2, 0.85) * 0.82 + accent * 0.18 inside [x0, x1), and 1 DIP edge lines at x0 and x1 in the
-       accent at alpha 0.9
+       accent at alpha 0.9; the lines skip the freq axis (its numbers stay readable), the fill does not
      3 the reference line (1 DIP) of a selected VFO, Warm white at alpha 0.8; a zero-width VFO (x0 == x1) draws only
-       this line, in its accent at alpha 0.9 when it isn't selected
+       this line, in its accent at alpha 0.9 when it isn't selected; neither crosses the freq axis
      4 bandwidth handles: 2 x 24 DIP Warm white pills on both edges, centred vertically in the spectrum (not for a
        locked or zero-width VFO)
      5 band strip (ZSR_FEAT_BAND_STRIP): the column's segment colour at alpha 0.7 x its own alpha
@@ -95,6 +95,9 @@ float4 main(FullscreenVsOut i) : SV_Target {
     }
 
     if (p.y >= gSpectrum.y && p.y < gWaterfall.y + gWaterfall.w) {
+        /* The edge and reference lines stay out of the freq-axis strip so they never cross its numbers; the frosted
+           fill still spans it (Phase 1d, R16). */
+        bool inAxis = inRect(p, gFreqAxis);
         /* 2: frosted fill and edges. */
         bool haveFrost = false;
         float3 frost = c;
@@ -109,13 +112,13 @@ float4 main(FullscreenVsOut i) : SV_Target {
                 }
                 c = lerp(c, frost, 0.85) * 0.82 + acc * 0.18;
             }
-            if (onLine(p.x, g.x) || onLine(p.x, g.y)) c = lerp(c, acc, 0.9);
+            if (!inAxis && (onLine(p.x, g.x) || onLine(p.x, g.y))) c = lerp(c, acc, 0.9);
         }
         /* 3: reference lines. */
         for (uint v3 = 0; v3 < gVfoCount; ++v3) {
             float4 g = gVfo[2 * v3];
             bool selected = ((uint)g.w & 1) != 0;
-            if ((selected || g.x == g.y) && onLine(p.x, g.z))
+            if (!inAxis && (selected || g.x == g.y) && onLine(p.x, g.z))
                 c = selected ? lerp(c, kWarmWhite, 0.8) : lerp(c, gVfo[2 * v3 + 1].rgb, 0.9);
         }
         /* 4: bandwidth handles. */
