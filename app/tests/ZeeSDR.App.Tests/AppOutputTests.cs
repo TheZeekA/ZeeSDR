@@ -19,6 +19,7 @@ public sealed class AppOutputTests
         @"modules\rtl_sdr_source.dll",
         @"modules\audio_sink.dll",
         @"bandplans\general.json",
+        @"presets\fm-broadcast.json",
     ];
 
     public TestContext TestContext { get; set; } = null!;

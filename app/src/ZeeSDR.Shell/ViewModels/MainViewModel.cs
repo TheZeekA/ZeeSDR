@@ -319,6 +319,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         initialized = true;
         RefreshDisplayOwner();
+        RefreshHelpOwner();
         ApplyDisplay();
         PushBookmarks(force: true);
         return new StartupResult(true, "", "");
@@ -477,6 +478,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) =
             AppDisplaySchema.Build(waterfall.PaletteNames, bandPlans(), store.Current.Display);
         catalog.ReplaceOwner(AppDisplaySchema.Owner, s, v);
+    }
+
+    /// <summary>Adds (or refreshes) the <c>app.help</c> owner beside <c>app.display</c>. Nothing happens when it is unchanged.</summary>
+    public void RefreshHelpOwner()
+    {
+        (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppHelpSchema.Build(store.Current);
+        catalog.ReplaceOwner(AppHelpSchema.Owner, s, v);
     }
 
     /// <summary>

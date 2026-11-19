@@ -1,0 +1,13 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "pagers",
+  "order": 90,
+  "label": "Pagers",
+  "description": "The short chirping bursts of pager networks sending messages.",
+  "rangesHz": [[138000000, 175000000], [929000000, 932000000]],
+  "tuneHz": 153350000,
+  "mode": "NFM",
+  "bandwidthHz": 12500,
+  "stepHz": 12500,
+  "note": "Pager channels differ by country: look for a channel with short bursts of chirping. Decoding the messages comes in a later version."
+}

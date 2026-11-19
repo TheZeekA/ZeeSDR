@@ -1,0 +1,9 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "adsb",
+  "order": 100,
+  "label": "ADS-B aircraft positions",
+  "description": "Aircraft send their positions on 1090 MHz. ZeeSDR doesn't decode them: use a dedicated decoder such as dump1090 or readsb with your RTL-SDR (close ZeeSDR first; only one program can use the dongle at a time).",
+  "rangesHz": [[1089000000, 1091000000]],
+  "infoOnly": true
+}
