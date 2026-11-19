@@ -105,7 +105,9 @@ public sealed partial class PresetCatalog
     public static Preset? Parse(string json, bool shipped, out string? problem)
     {
         ArgumentNullException.ThrowIfNull(json);
-        if (json.Length > MaxFileBytes)
+
+        // The limit is in UTF-8 bytes, as for a file; a string is never fewer UTF-8 bytes than chars, so a long one is refused uncounted.
+        if (json.Length > MaxFileBytes || System.Text.Encoding.UTF8.GetByteCount(json) > MaxFileBytes)
         {
             problem = $"larger than {MaxFileBytes} bytes";
             return null;
@@ -118,7 +120,7 @@ public sealed partial class PresetCatalog
         }
         catch (JsonException ex)
         {
-            problem = "not valid JSON: " + ex.Message;
+            problem = "not valid JSON: " + Escape(ex.Message);
             return null;
         }
     }
@@ -151,7 +153,7 @@ public sealed partial class PresetCatalog
         }
         catch (JsonException ex)
         {
-            problem = "not valid JSON: " + ex.Message;
+            problem = "not valid JSON: " + Escape(ex.Message);
             return null;
         }
     }
@@ -579,7 +581,31 @@ public sealed partial class PresetCatalog
         return s;
     }
 
-    private static string Clip(string s) => s.Length <= 64 ? s : s[..64] + "…";
+    /// <summary>
+    /// File text quoted in a problem (which is logged): at most 64 characters, with control and format characters (new
+    /// lines, ESC, bidi overrides, line separators) written as <c>\uXXXX</c>, so a preset can't forge or reorder log lines.
+    /// </summary>
+    internal static string Clip(string s) => s.Length <= 64 ? Escape(s) : Escape(s[..64]) + "…";
+
+    /// <summary><paramref name="s"/> with control and format characters written as <c>\uXXXX</c>.</summary>
+    private static string Escape(string s)
+    {
+        var sb = new System.Text.StringBuilder(s.Length + 8);
+        foreach (char c in s)
+        {
+            if (char.IsControl(c) || char.IsSurrogate(c) ||
+                CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
+            {
+                sb.Append("\\u").Append(((int)c).ToString("X4", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                sb.Append(c);
+            }
+        }
+
+        return sb.ToString();
+    }
 
     [GeneratedRegex(@"^[a-z0-9-]{1,64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();

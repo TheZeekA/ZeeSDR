@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.ComponentModel;
+using System.Globalization;
 using System.Text.Json;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Palette;
@@ -12,14 +13,16 @@ namespace ZeeSDR.Shell.Presets;
 /// <summary>
 /// Applies a preset to the selected radio (P6), in this order:
 /// <list type="number">
-/// <item>mode, then a wait (at most 2 s) until the catalog shows the new mode, so visibility has caught up (R17);</item>
+/// <item>mode, then a wait (at most 2 s) until the catalog shows the new mode, so visibility has caught up (R17); when it
+/// never does, the mode-dependent bandwidth and de-emphasis are left alone, logged, and the result says so;</item>
 /// <item>bandwidth, if visible for that mode;</item>
 /// <item>step (<c>snapInterval</c>);</item>
 /// <item>de-emphasis, if visible;</item>
 /// <item>tune, only when the current frequency is outside the preset's ranges, so a station you're on survives;</item>
 /// <item>band plan: the default <c>General</c> becomes the region's plan; any other choice, <c>None</c> included, is kept.</item>
 /// </list>
-/// Each setting is awaited; a failure stops the apply and nothing after it is sent. It never touches a source's settings.
+/// Each setting is awaited; a failure stops the apply, nothing after it is sent, and the message says what had already
+/// changed. It never touches a source's settings.
 /// UI thread only.
 /// </summary>
 public sealed class PresetApplier
@@ -59,6 +62,9 @@ public sealed class PresetApplier
     /// <summary>How many applies sent settings (Applied or AppliedNotTuned).</summary>
     public int AppliedCount { get; private set; }
 
+    /// <summary>Receives a line for anything worth logging (a mode that never showed up).</summary>
+    public Action<string>? Log { get; set; }
+
     public async Task<PresetResult> ApplyAsync(Preset p)
     {
         ArgumentNullException.ThrowIfNull(p);
@@ -82,6 +88,12 @@ public sealed class PresetApplier
             return Failed("There is no radio to set up.");
         }
 
+        // What has been changed so far, for a failure part-way through ("Changed the mode to AM, but couldn't set …").
+        var applied = new List<string>();
+
+        // The settings whose visibility depends on the mode, left alone when the new mode never showed up (R17).
+        var skipped = new List<string>();
+        bool modeConfirmed = true;
         if (p.Mode is { } mode)
         {
             EngineResult r = await engine.SetValueAsync(radio, "mode", MainViewModel.JsonString(mode)).ConfigureAwait(true);
@@ -90,16 +102,32 @@ public sealed class PresetApplier
                 return Failed(r);
             }
 
+            applied.Add($"changed the mode to {mode}");
+
             // Visibility arrives with the value change, so once the catalog shows the mode, visibility is current too.
-            await WaitForCatalogAsync(() => ModeIs(radio, mode), ModeWait).ConfigureAwait(true);
+            modeConfirmed = await WaitForCatalogAsync(() => ModeIs(radio, mode), ModeWait).ConfigureAwait(true);
+            if (!modeConfirmed)
+            {
+                Log?.Invoke($"presets: {p.Id}: the radio didn't show the mode {mode} within {ModeWait.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s;" +
+                    "the settings that depend on the mode were left alone");
+            }
         }
 
-        if (p.BandwidthHz is { } bw && IsVisible(radio, "bandwidth"))
+        if (p.BandwidthHz is { } bw)
         {
-            EngineResult r = await engine.SetValueAsync(radio, "bandwidth", MainViewModel.JsonNumber(bw)).ConfigureAwait(true);
-            if (!r.Ok)
+            if (!modeConfirmed)
             {
-                return Failed(r);
+                skipped.Add("bandwidth");
+            }
+            else if (IsVisible(radio, "bandwidth"))
+            {
+                EngineResult r = await engine.SetValueAsync(radio, "bandwidth", MainViewModel.JsonNumber(bw)).ConfigureAwait(true);
+                if (!r.Ok)
+                {
+                    return FailedAfter(applied, "the bandwidth", r);
+                }
+
+                applied.Add("set the bandwidth");
             }
         }
 
@@ -108,20 +136,34 @@ public sealed class PresetApplier
             EngineResult r = await engine.SetValueAsync(radio, "snapInterval", MainViewModel.JsonNumber(step.For(Region))).ConfigureAwait(true);
             if (!r.Ok)
             {
-                return Failed(r);
+                return FailedAfter(applied, "the tuning step", r);
             }
+
+            applied.Add("set the tuning step");
         }
 
-        if (p.Deemphasis is { } de && IsVisible(radio, "deemphasis"))
+        if (p.Deemphasis is { } de)
         {
-            EngineResult r = await engine.SetValueAsync(radio, "deemphasis", MainViewModel.JsonString(de.For(Region))).ConfigureAwait(true);
-            if (!r.Ok)
+            if (!modeConfirmed)
             {
-                return Failed(r);
+                skipped.Add("de-emphasis");
+            }
+            else if (IsVisible(radio, "deemphasis"))
+            {
+                EngineResult r = await engine.SetValueAsync(radio, "deemphasis", MainViewModel.JsonString(de.For(Region))).ConfigureAwait(true);
+                if (!r.Ok)
+                {
+                    return FailedAfter(applied, "the de-emphasis", r);
+                }
+
+                applied.Add("set the de-emphasis");
             }
         }
 
-        var result = new PresetResult(PresetOutcome.Applied, $"Set up for {p.Label}.");
+        string skipNote = skipped.Count == 0
+            ? ""
+            : $" The radio didn't confirm the new mode, so the {Join(skipped)} {(skipped.Count == 1 ? "was" : "were")} left as before.";
+        var result = new PresetResult(PresetOutcome.Applied, $"Set up for {p.Label}.{skipNote}");
         if (p.TuneHz is { } tune && !p.Covers(main.TunedHz, Region))
         {
             double hz = tune.For(Region);
@@ -131,9 +173,9 @@ public sealed class PresetApplier
                 string where = FrequencyText.Short(hz);
                 result = r.Status == EngineStatus.Rejected && main.CenterLocked
                     ? new PresetResult(PresetOutcome.AppliedNotTuned,
-                        $"Set up for {p.Label}. This recording can't be tuned to {where}; the other settings were applied.")
+                        $"Set up for {p.Label}. This recording can't be tuned to {where}; the other settings were applied.{skipNote}")
                     : new PresetResult(PresetOutcome.AppliedNotTuned,
-                        $"Set up for {p.Label}, but it couldn't be tuned to {where}: {(string.IsNullOrEmpty(r.Message) ? "the radio refused" : r.Message)}");
+                        $"Set up for {p.Label}, but it couldn't be tuned to {where}: {(string.IsNullOrEmpty(r.Message) ? "the radio refused" : r.Message)}{skipNote}");
             }
         }
 
@@ -146,6 +188,23 @@ public sealed class PresetApplier
 
     private static PresetResult Failed(EngineResult r) =>
         Failed(string.IsNullOrEmpty(r.Message) ? "The radio refused a setting of this preset." : r.Message);
+
+    /// <summary>A failure after some settings already changed: says what was applied, then what failed and why.</summary>
+    private static PresetResult FailedAfter(List<string> done, string what, EngineResult r)
+    {
+        string why = string.IsNullOrEmpty(r.Message) ? "the radio refused it" : r.Message;
+        if (done.Count == 0)
+        {
+            return Failed($"Couldn't set {what}: {why}");
+        }
+
+        string applied = Join(done);
+        return Failed($"{char.ToUpperInvariant(applied[0])}{applied[1..]}, but couldn't set {what}: {why}");
+    }
+
+    /// <summary>"a", "a and b", "a, b and c".</summary>
+    private static string Join(List<string> parts) =>
+        parts.Count == 1 ? parts[0] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
 
     private bool ModeIs(string radio, string mode)
     {
