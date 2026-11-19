@@ -121,6 +121,108 @@ internal static class UiToolbar
         OpenMenuItem(s, AutomationIds.OverflowSearch).Patterns.Invoke.Pattern.Invoke();
     }
 
+    /// <summary>
+    /// Picks the preset <paramref name="label"/> as a user does: in the toolbar's "What are you listening to?" list, or
+    /// (the most compact toolbar) in the "More" menu's submenu.
+    /// </summary>
+    public static void ChoosePreset(UiSession s, string label)
+    {
+        if (s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.PresetPicker)) is { } picker)
+        {
+            ChooseInList(s, picker, label, "the preset picker");
+            return;
+        }
+
+        AutomationElement sub = OpenMenuItem(s, AutomationIds.OverflowPresets);
+        s.WaitUntil(() => sub.IsEnabled, FindTimeout, "the More menu's presets to be enabled");
+        sub.Patterns.ExpandCollapse.Pattern.Expand();
+        AutomationElement? item = null;
+        s.WaitUntil(() => (item = FindMenuItemByName(s, label)) is not null, MenuTimeout, $"'{label}' in the More menu's presets");
+        if (item!.Patterns.Invoke.IsSupported)
+        {
+            item.Patterns.Invoke.Pattern.Invoke();
+        }
+        else
+        {
+            item.Patterns.SelectionItem.Pattern.Select();
+        }
+    }
+
+    /// <summary>The preset the picker shows: the toolbar list's selection, or the checked item of the "More" menu's submenu.</summary>
+    public static string PresetShown(UiSession s)
+    {
+        if (s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.PresetPicker)) is { } picker)
+        {
+            return Selected(picker);
+        }
+
+        AutomationElement sub = OpenMenuItem(s, AutomationIds.OverflowPresets);
+        try
+        {
+            sub.Patterns.ExpandCollapse.Pattern.Expand();
+            AutomationElement? checkedItem = null;
+            s.WaitUntil(() => (checkedItem = FindCheckedPreset(s)) is not null, MenuTimeout, "a checked preset in the More menu");
+            return checkedItem!.Name;
+        }
+        finally
+        {
+            Keyboard.Type(VirtualKeyShort.ESCAPE);
+            CloseMenu(s);
+        }
+    }
+
+    /// <summary>Picks <paramref name="label"/> in a combo box <paramref name="list"/> as a user does (opens it, selects the item, closes it).</summary>
+    public static void ChooseInList(UiSession s, AutomationElement list, string label, string what)
+    {
+        s.WaitUntil(() => list.IsEnabled, FindTimeout, $"{what} to be enabled");
+        list.Patterns.ExpandCollapse.Pattern.Expand();
+        AutomationElement? item = null;
+        s.WaitUntil(() => (item = list.FindFirstDescendant(cf => cf.ByName(label).And(cf.ByControlType(ControlType.ListItem)))
+            ?? FindMenuItemByName(s, label)) is not null, MenuTimeout, $"'{label}' in {what}");
+        item!.Patterns.SelectionItem.Pattern.Select();
+        if (list.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value == ExpandCollapseState.Expanded)
+        {
+            list.Patterns.ExpandCollapse.Pattern.Collapse();
+        }
+    }
+
+    /// <summary>The name of a combo box's selected item ("" when none).</summary>
+    public static string Selected(AutomationElement list) =>
+        list.Patterns.Selection.Pattern.Selection.ValueOrDefault is { Length: > 0 } sel ? sel[0].Name ?? "" : "";
+
+    private static AutomationElement? FindMenuItemByName(UiSession s, string name)
+    {
+        if (s.Window.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.MenuItem).Or(cf.ByControlType(ControlType.ListItem)))) is { } inWindow)
+        {
+            return inWindow;
+        }
+
+        foreach (AutomationElement top in s.Window.Automation.GetDesktop().FindAllChildren(cf => cf.ByProcessId(s.Process.Id)))
+        {
+            if (top.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.MenuItem).Or(cf.ByControlType(ControlType.ListItem)))) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static AutomationElement? FindCheckedPreset(UiSession s)
+    {
+        foreach (string id in new[] { "custom", "fm-broadcast", "airband", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs", "weather-satellites", "pagers", "adsb" })
+        {
+            if (FindMenuItem(s, AutomationIds.OverflowPreset(id)) is { } item
+                && ((item.Patterns.SelectionItem.IsSupported && item.Patterns.SelectionItem.Pattern.IsSelected.ValueOrDefault)
+                    || (item.Patterns.Toggle.IsSupported && item.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault == ToggleState.On)))
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
+
     private static string MenuId(string tier) => tier switch
     {
         "Simple" => AutomationIds.OverflowSimple,

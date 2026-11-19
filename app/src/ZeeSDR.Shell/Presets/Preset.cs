@@ -25,6 +25,9 @@ public sealed record PresetItem(string Id, string Label, string Description, boo
 {
     /// <summary>The id of the built-in Custom item.</summary>
     public const string CustomId = "custom";
+
+    /// <summary>The label: what a list shows and a screen reader reads for an item without a template.</summary>
+    public override string ToString() => Label;
 }
 
 /// <summary>How applying a preset went.</summary>

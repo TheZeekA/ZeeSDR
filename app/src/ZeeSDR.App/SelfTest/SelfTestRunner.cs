@@ -74,7 +74,8 @@ public sealed class SelfTestRunner
             await Step("waterfall-attached", TimeSpan.FromSeconds(11), AttachedAsync).ConfigureAwait(true);
             WriteDisplayInfo();
             await Step("sources", TimeSpan.FromSeconds(5), SourcesAsync).ConfigureAwait(true);
-            await Step("settings-untouched", TimeSpan.FromSeconds(20), SettingsUntouchedAsync).ConfigureAwait(true);
+            await Step("settings-untouched", TimeSpan.FromSeconds(40), SettingsUntouchedAsync).ConfigureAwait(true);
+            await Step("preset-picker", TimeSpan.FromSeconds(30), PresetPickerAsync).ConfigureAwait(true);
             await Step("start", TimeSpan.FromSeconds(10), StartAsync).ConfigureAwait(true);
             await Step("tune", TimeSpan.FromSeconds(5), TuneAsync).ConfigureAwait(true);
             await Step("mode-picker", TimeSpan.FromSeconds(8), ModePickerAsync).ConfigureAwait(true);
@@ -93,6 +94,10 @@ public sealed class SelfTestRunner
             await Step("frequency-box", TimeSpan.FromSeconds(8), FrequencyBoxAsync).ConfigureAwait(true);
             await Step("bookmark", TimeSpan.FromSeconds(5), BookmarkAsync).ConfigureAwait(true);
             await Step("toolbar-narrow", TimeSpan.FromSeconds(15), ToolbarNarrowAsync).ConfigureAwait(true);
+            await Step("title-bar-regions", TimeSpan.FromSeconds(80), TitleBarRegionsAsync).ConfigureAwait(true);
+
+            // Steps that change state come after every step that assumes the 1c defaults, and put back what they changed (R39).
+            await Step("preset-apply", TimeSpan.FromSeconds(90), PresetApplyAsync).ConfigureAwait(true);
             if (cl.SelfTestImport is { } folder)
             {
                 await Step("import", TimeSpan.FromSeconds(60), () => ImportAsync(folder)).ConfigureAwait(true);
@@ -522,7 +527,26 @@ public sealed class SelfTestRunner
             return $"controls sent {string.Join(", ", c.SettingsSent.Distinct())} with no user input";
         }
 
-        return rateAfter == rateBefore ? null : $"core/fft.rate changed from {rateBefore} to {rateAfter}";
+        if (rateAfter != rateBefore)
+        {
+            return $"core/fft.rate changed from {rateBefore} to {rateAfter}";
+        }
+
+        // The preset picker on the toolbar (loaded, showing its current preset) applied nothing either.
+        if (c.PresetApplier is not { } applier || c.PresetPicker is not { } presets)
+        {
+            return "the presets were not built at startup";
+        }
+
+        if (!await WaitFor(() => c.Window is MainWindow { ToolbarPresetPicker: { } p } w && ReferenceEquals(p.SelectedItem, w.PresetShown), IoWait).ConfigureAwait(true))
+        {
+            return "the preset picker never showed the current preset";
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(0.5)).ConfigureAwait(true);
+        return applier.AppliedCount == 0 && c.Store.Current.LastPreset is null
+            ? null
+            : $"the preset picker applied {applier.AppliedCount} preset(s) (last {c.Store.Current.LastPreset ?? "none"}) with no user input";
     }
 
     private string? CheckRows(SidePanel view)
@@ -737,6 +761,177 @@ public sealed class SelfTestRunner
         return Task.FromResult(text is not null && text.Contains("Now: ", StringComparison.Ordinal) && text.StartsWith(bw.Label, StringComparison.Ordinal)
             ? null
             : $"the bandwidth row's tooltip is '{OneLine(text ?? "nothing")}'");
+    }
+
+    /// <summary>The preset picker shows the current preset (Custom on a fresh root) and has applied nothing.</summary>
+    private async Task<string?> PresetPickerAsync()
+    {
+        if (c.Window is not MainWindow { ToolbarPresetPicker: { } picker } w || c.PresetPicker is not { } presets || c.PresetApplier is not { } applier)
+        {
+            return "no preset picker";
+        }
+
+        if (presets.Items.Count < 2)
+        {
+            return $"the picker lists {presets.Items.Count} item(s): the shipped presets were not read from {ShellComposition.ShippedPresetsDir}";
+        }
+
+        bool shown = await WaitFor(() => ReferenceEquals(picker.SelectedItem, w.PresetShown) && picker.Items.Count == presets.Items.Count, IoWait).ConfigureAwait(true);
+        Write($"INFO preset-picker items={presets.Items.Count} current={presets.Current.Id} shown={w.PresetShown?.Id ?? "placeholder"} applied={applier.AppliedCount}");
+        if (!shown)
+        {
+            return $"the picker shows {(picker.SelectedItem as Shell.Presets.PresetItem)?.Label ?? "nothing"}, not {w.PresetShown?.Label ?? "its placeholder"}";
+        }
+
+        return applier.AppliedCount == 0 ? null : $"{applier.AppliedCount} preset(s) applied with no user input";
+    }
+
+    /// <summary>
+    /// The title bar: each shown toolbar control takes clicks through the caption, nothing passes through over the caption
+    /// buttons, and while the palette is open the whole row passes through (a click there closes it).
+    /// </summary>
+    private async Task<string?> TitleBarRegionsAsync()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        string? problem = "not checked";
+        if (!await WaitFor(() => (problem = w.TitleBarProblem()) is null, IoWait).ConfigureAwait(true))
+        {
+            return problem;
+        }
+
+        Write($"INFO title-bar-regions closed: {w.TitleBarRegions.LastPassthrough.Count} rect(s), step {w.ToolbarStep}");
+        c.Palette.Open();
+        try
+        {
+            if (!await WaitFor(() => (problem = w.TitleBarProblem()) is null, IoWait).ConfigureAwait(true))
+            {
+                return "palette open: " + problem;
+            }
+        }
+        finally
+        {
+            c.Palette.Close();
+        }
+
+        return await WaitFor(() => (problem = w.TitleBarProblem()) is null && w.TitleBarRegions.LastPassthrough.Count > 1, IoWait).ConfigureAwait(true)
+            ? null
+            : "palette closed again: " + problem;
+    }
+
+    /// <summary>
+    /// A user's pick of Airband on the File source (a recording whose centre can't move): the mode becomes AM and the result
+    /// says the frequency couldn't be tuned. Then puts back what it changed: the mode (WFM) and the bandwidth, step and
+    /// de-emphasis read before, the band plan and the last preset (R39).
+    /// </summary>
+    private async Task<string?> PresetApplyAsync()
+    {
+        if (c.PresetPicker is not { } presets || c.PresetApplier is not { } applier)
+        {
+            return "no preset picker";
+        }
+
+        if (presets.Items.FirstOrDefault(i => i.Id == "airband") is not { } airband)
+        {
+            return "no Airband preset";
+        }
+
+        string? radio = Main.SelectedVfo?.Name ?? Main.Sync.RadioInstances.Order(StringComparer.Ordinal).FirstOrDefault();
+        if (radio is null)
+        {
+            return "no radio";
+        }
+
+        string[] keys = ["mode", "bandwidth", "snapInterval", "deemphasis"];
+        Dictionary<string, string> before = keys
+            .Select(k => (k, v: c.Catalog.ValueOf(new SettingId(radio, k))))
+            .Where(x => x.v.ValueKind is not (System.Text.Json.JsonValueKind.Undefined or System.Text.Json.JsonValueKind.Null))
+            .ToDictionary(x => x.k, x => x.v.GetRawText());
+        string bandPlan = c.Store.Current.Display.BandPlan;
+        string? lastPreset = c.Store.Current.LastPreset;
+        int count = applier.AppliedCount;
+
+        Shell.Presets.PresetResult? result = null;
+        void OnApplied(Shell.Presets.PresetResult r) => result = r;
+        presets.Applied += OnApplied;
+        string? problem = null;
+        try
+        {
+            await presets.ChooseCommand.ExecuteAsync(airband).ConfigureAwait(true);
+            if (!await WaitFor(() => ModeOf(radio) == "\"AM\"" && result is not null, IoWait).ConfigureAwait(true))
+            {
+                problem = $"after choosing Airband the mode is {ModeOf(radio)}, result {result?.Outcome.ToString() ?? "none"}";
+            }
+            else if (result!.Outcome != Shell.Presets.PresetOutcome.AppliedNotTuned)
+            {
+                problem = $"Airband on the File source gave {result.Outcome}: {result.Message}";
+            }
+            else if (applier.AppliedCount != count + 1 || c.Store.Current.LastPreset != "airband" || presets.Current.Id != "airband")
+            {
+                problem = $"after Airband: applied {applier.AppliedCount - count}, last preset {c.Store.Current.LastPreset ?? "none"}, current {presets.Current.Id}";
+            }
+            else
+            {
+                Write($"INFO preset-apply {result.Outcome}: {OneLine(result.Message)}");
+            }
+        }
+        finally
+        {
+            presets.Applied -= OnApplied;
+            string? restore = await RestoreRadioAsync(radio, before, bandPlan, lastPreset).ConfigureAwait(true);
+            problem ??= restore;
+        }
+
+        return problem;
+    }
+
+    private string ModeOf(string radio) => c.Catalog.ValueOf(new SettingId(radio, "mode")).GetRawText();
+
+    /// <summary>Puts the radio's mode and its bandwidth, step and de-emphasis, the band plan and the last preset back.</summary>
+    private async Task<string?> RestoreRadioAsync(string radio, Dictionary<string, string> before, string bandPlan, string? lastPreset)
+    {
+        var problems = new List<string>();
+        foreach (string key in new[] { "mode", "bandwidth", "snapInterval", "deemphasis" })
+        {
+            if (!before.TryGetValue(key, out string? json) || c.Catalog.ValueOf(new SettingId(radio, key)).GetRawText() == json)
+            {
+                continue;
+            }
+
+            EngineResult r = await c.Engine.SetValueAsync(radio, key, json).ConfigureAwait(true);
+            if (!r.Ok)
+            {
+                problems.Add($"{key}: {r.Status} {r.Message}");
+            }
+            else if (key == "mode" && !await WaitFor(() => ModeOf(radio) == json, IoWait).ConfigureAwait(true))
+            {
+                problems.Add($"the mode stayed {ModeOf(radio)}, not {json}");
+            }
+        }
+
+        if (c.Store.Current.Display.BandPlan != bandPlan)
+        {
+            var done = new TaskCompletionSource<EngineResult>();
+            c.DisplayBackend.Set(new SettingId(AppDisplaySchema.Owner, "bandPlan"), "\"" + System.Text.Json.JsonEncodedText.Encode(bandPlan).ToString() + "\"", r => done.TrySetResult(r));
+            EngineResult r = await done.Task.ConfigureAwait(true);
+            if (!r.Ok)
+            {
+                problems.Add($"band plan: {r.Message}");
+            }
+        }
+
+        c.Store.Update(a => a.LastPreset = lastPreset);
+        c.PresetPicker?.Recompute();
+        if (problems.Count == 0 && !await WaitFor(() => before.All(kv => c.Catalog.ValueOf(new SettingId(radio, kv.Key)).GetRawText() == kv.Value)
+            && c.Store.Current.Display.BandPlan == bandPlan, IoWait).ConfigureAwait(true))
+        {
+            problems.Add("the radio and band plan were not put back: " + string.Join(", ", before.Select(kv => $"{kv.Key} {c.Catalog.ValueOf(new SettingId(radio, kv.Key)).GetRawText()} (was {kv.Value})")));
+        }
+
+        return problems.Count == 0 ? null : "restoring: " + string.Join("; ", problems);
     }
 
     /// <summary>

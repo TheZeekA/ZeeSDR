@@ -11,6 +11,7 @@ using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Import;
 using ZeeSDR.Shell.Palette;
+using ZeeSDR.Shell.Presets;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.ViewModels;
@@ -67,6 +68,7 @@ public sealed class ShellComposition
     private readonly bool argsOk;
     private readonly DeferredFilePicker picker = new();
     private readonly List<SettingId> settingsSent = [];
+    private readonly List<PaletteAction> actions;
     private Task<StartupResult>? startTask;
     private Task<EngineResult>? shutdownTask;
     private bool ready;
@@ -134,7 +136,8 @@ public sealed class ShellComposition
         Applier = new ImportApplier(Engine, Store, Bookmarks, Bands, Waterfall, Paths) { AfterApply = Main.RefreshAfterImportAsync };
         Import = new ImportViewModel(new SdrppImporter(), Applier, picker,
             () => ImportTargets.FromCatalog(Catalog, [.. Main.Sources], Bands.ShippedNames, Waterfall.PaletteNames));
-        PaletteProvider = new PaletteProvider(Main, Catalog, Panel, Bands, BuildActions()) { Log = s => Log.Warn(s) };
+        actions = BuildActions(); // the presets' actions join once the presets are read (StartAsync); the provider reads the list live
+        PaletteProvider = new PaletteProvider(Main, Catalog, Panel, Bands, actions) { Log = s => Log.Warn(s) };
         Palette = new PaletteViewModel(PaletteProvider);
 
         // 4. Help: the bundled pack, and the flyout the rows' ⓘ and F1 open (the window sets its mode-picker focus).
@@ -187,6 +190,21 @@ public sealed class ShellComposition
 
     /// <summary>The help flyout (ⓘ, F1); also <see cref="ShellServices.HelpPresenter"/>.</summary>
     public HelpPresenter HelpPresenter { get; }
+
+    /// <summary>The "What are you listening to?" presets: empty until <see cref="StartAsync"/> has read them.</summary>
+    public PresetCatalog Presets { get; private set; } = PresetCatalog.Empty;
+
+    /// <summary>Applies presets (given the unwrapped display backend, R27); null until <see cref="StartAsync"/> succeeded.</summary>
+    public PresetApplier? PresetApplier { get; private set; }
+
+    /// <summary>The toolbar's preset picker; null until <see cref="StartAsync"/> succeeded.</summary>
+    public PresetPickerViewModel? PresetPicker { get; private set; }
+
+    /// <summary>Opens the preset picker (set by the window; the palette's "What are you listening to?").</summary>
+    public Func<Task>? OpenPresetPicker { get; set; }
+
+    /// <summary>The shipped presets' folder: <c>&lt;exe&gt;\presets</c>.</summary>
+    public static string ShippedPresetsDir => Path.Combine(AppContext.BaseDirectory, "presets");
 
     /// <summary>
     /// Under <c>--self-test</c>, every setting a control has sent a value for since startup, in order (at most
@@ -356,6 +374,8 @@ public sealed class ShellComposition
             return r;
         }
 
+        await LoadPresetsAsync().ConfigureAwait(true);
+
         if (cl.Mute)
         {
             EngineResult mute = await Engine.SetValueAsync(MuteOwner, MuteKey, "\"None\"").ConfigureAwait(true);
@@ -513,6 +533,7 @@ public sealed class ShellComposition
         }
 
         Power.Dispose();
+        PresetPicker?.Dispose();
         Main.Dispose();
         Panel.Dispose();
         Sync.Dispose();
@@ -585,9 +606,32 @@ public sealed class ShellComposition
         }
     }
 
+    /// <summary>
+    /// Reads the presets off the UI thread and builds the applier and the picker. A preset is applied only by a user's
+    /// pick (the picker, the palette) or the wizard's Finish: building them sends nothing.
+    /// </summary>
+    private async Task LoadPresetsAsync()
+    {
+        Action<string> info = s => Log.Info(s);
+        Presets = await PresetCatalog.LoadAsync(ShippedPresetsDir, Paths.PresetsDir, info).ConfigureAwait(true);
+        PresetApplier = new PresetApplier(Engine, Main, Catalog, DisplayBackend, Bands, RegionInfo.CurrentRegion.TwoLetterISORegionName, Time)
+        {
+            Log = info,
+        };
+        PresetPicker = new PresetPickerViewModel(Presets, PresetApplier, Main, Catalog, Store, HelpPack);
+        Log.Info($"presets: {Presets.All.Count} loaded, region {PresetApplier.Region}");
+        foreach (PresetItem item in PresetPicker.Items.Where(i => !i.IsCustom))
+        {
+            PresetItem chosen = item;
+            actions.Add(new PaletteAction("Preset: " + item.Label, "preset listen listening station " + item.Label,
+                () => PresetPicker is { } picker ? picker.ChooseCommand.ExecuteAsync(chosen) : Task.CompletedTask));
+        }
+    }
+
     private List<PaletteAction> BuildActions() =>
     [
         new("Start / Stop", "start stop play run", () => Main.StartStopCommand.ExecuteAsync(null)),
+        new("What are you listening to?", "preset listen listening station what kind", () => OpenPresetPicker is { } open ? open() : NotReady("preset picker")),
         new("Show only the essential settings (Simple)", "simple basic tier view less", () => Main.SetTierAsync(Tier.Simple)),
         new("Show all settings (Advanced)", "advanced expert tier view more", () => Main.SetTierAsync(Tier.Advanced)),
         new("Import settings from SDR++…", "import sdr++ sdrpp migrate settings bookmarks", () => ShowImport is { } show ? show() : NotReady("import")),

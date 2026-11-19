@@ -14,7 +14,7 @@ public static class AutomationIds
     public const string SourcePicker = "SourcePicker";
     public const string FrequencyBox = "FrequencyBox";
     public const string ModePicker = "ModePicker";
-    public const string PresetSlot = "PresetSlot";
+    public const string PresetPicker = "PresetPicker";
     public const string TierToggle = "TierToggle";
     public const string PaletteButton = "PaletteButton";
     public const string SidePanelToggle = "SidePanelToggle";
@@ -24,6 +24,11 @@ public static class AutomationIds
     public const string OverflowSimple = "OverflowSimple";
     public const string OverflowAdvanced = "OverflowAdvanced";
     public const string OverflowSearch = "OverflowSearch";
+
+    /// <summary>The "More" menu's "What are you listening to?" submenu (the most compact toolbar), and one preset in it.</summary>
+    public const string OverflowPresets = "OverflowPresets";
+
+    public static string OverflowPreset(string id) => "OverflowPreset:" + id;
 
     /// <summary>The frequency box's live preview (<c>→ 7.074 GHz</c>) or its message (<c>Type a frequency like …</c>).</summary>
     public const string FrequencyHint = "FrequencyHint";
