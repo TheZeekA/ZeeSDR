@@ -99,6 +99,8 @@ public sealed class SelfTestRunner
 
             // Steps that change state come after every step that assumes the 1c defaults, and put back what they changed (R39).
             await Step("preset-apply", TimeSpan.FromSeconds(90), PresetApplyAsync).ConfigureAwait(true);
+            await Step("bookmarks-import", TimeSpan.FromSeconds(15), BookmarksImportAsync).ConfigureAwait(true);
+            await Step("station-label", TimeSpan.FromSeconds(10), StationLabelAsync).ConfigureAwait(true);
             if (cl.SelfTestImport is { } folder)
             {
                 await Step("import", TimeSpan.FromSeconds(60), () => ImportAsync(folder)).ConfigureAwait(true);
@@ -1108,6 +1110,74 @@ public sealed class SelfTestRunner
         int n = c.Palette.Results.Count;
         c.Palette.Close();
         return Task.FromResult(n >= 1 ? null : "\"squelch\" found nothing");
+    }
+
+    /// <summary>
+    /// Imports an SDR++ frequency manager file written under the config root (as Bookmarks → Import… does), checks the
+    /// list appears with its bookmarks and that its chips reach the waterfall, then deletes the list again.
+    /// </summary>
+    private async Task<string?> BookmarksImportAsync()
+    {
+        const string list = "Self-test import";
+        string path = Path.Combine(c.Paths.Root, "frequency_manager_config.json");
+        File.WriteAllText(path,
+            "{\"lists\":{\"" + list + "\":{\"showOnWaterfall\":true,\"bookmarks\":{\"Self-test A\":{\"frequency\":100500000,\"bandwidth\":150000,\"mode\":1},"
+            + "\"Self-test B\":{\"frequency\":100700000,\"bandwidth\":150000,\"mode\":1}}}},\"selectedList\":\"" + list + "\",\"bookmarkDisplayMode\":1}", Utf8);
+        BookmarksViewModel b = Main.Bookmarks;
+        try
+        {
+            ImportSummary s = await b.ImportFileAsync(path).ConfigureAwait(true);
+            if (!s.Ok || s.Added != 2)
+            {
+                return $"the import said \"{s.Text}\" (added {s.Added})";
+            }
+
+            if (!b.Lists.Any(l => l.Name == list && l.Count == 2))
+            {
+                return "the imported list isn't in the section";
+            }
+
+            return await WaitFor(() => Main.WaterfallChips.Any(x => x.Name == "Self-test B"), TimeSpan.FromSeconds(3)).ConfigureAwait(true)
+                ? null
+                : $"the imported bookmarks didn't reach the waterfall ({Main.WaterfallChips.Count} chips)";
+        }
+        finally
+        {
+            c.Bookmarks.DeleteList(list);
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>Bookmarks the tuned frequency with a name, checks the toolbar names the station from it, then removes it.</summary>
+    private async Task<string?> StationLabelAsync()
+    {
+        const string name = "Self-test station";
+        var bm = new Shell.Waterfall.Bookmark(name, Main.TunedHz, null, null, "Self-test labels");
+        c.Bookmarks.Add(bm);
+        try
+        {
+            if (!await WaitFor(() => Main.StationLabel == name || Main.StationLabelSource == Shell.Bookmarks.StationSource.Rds, TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+            {
+                return $"the station label shows \"{Main.StationLabel}\" ({Main.StationLabelSource})";
+            }
+
+            if (Main.StationLabelSource == Shell.Bookmarks.StationSource.Rds)
+            {
+                return null; // a station's own RDS name wins; the bookmark is in its tooltip
+            }
+
+            if (c.Window is not MainWindow w)
+            {
+                return "no main window";
+            }
+
+            string shown = w.StationLabelText;
+            return shown.Contains(name, StringComparison.Ordinal) ? null : $"the toolbar label reads \"{shown}\"";
+        }
+        finally
+        {
+            c.Bookmarks.DeleteList("Self-test labels");
+        }
     }
 
     /// <summary>Bookmarks the current frequency (one more in the list), then removes it again.</summary>

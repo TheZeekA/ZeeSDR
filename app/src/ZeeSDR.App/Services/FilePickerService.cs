@@ -58,6 +58,26 @@ public sealed class FilePickerService : IFilePicker
         }
     }
 
+    /// <summary>The system Save dialog with one file type (<paramref name="extension"/> such as <c>.csv</c>); null when cancelled.</summary>
+    public async Task<string?> PickSaveFileAsync(string suggestedName, string typeLabel, string extension)
+    {
+        try
+        {
+            var picker = new FileSavePicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, SuggestedFileName = suggestedName };
+            picker.FileTypeChoices.Add(typeLabel, [extension]);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+            StorageFile? file = await picker.PickSaveFileAsync();
+            return file?.Path;
+        }
+#pragma warning disable CA1031 // CsWinRT maps picker HRESULTs to several exception types; none may crash a command.
+        catch (Exception e) when (e is not OutOfMemoryException)
+#pragma warning restore CA1031
+        {
+            Unavailable(e);
+            return null;
+        }
+    }
+
     public async Task<string?> PickFolderAsync()
     {
         try

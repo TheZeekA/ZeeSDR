@@ -97,7 +97,9 @@ public sealed partial class MainWindow : Window
         Palette.Log = s => Composition.Log.Warn(s);
         Composition.ShowImport = () => ShowImportAsync(null);
         Composition.ShowAbout = ShowAboutAsync;
-        Composition.FilePicker = new FilePickerService(hwnd, Main.Status, s => Composition.Log.Warn(s));
+        var picker = new FilePickerService(hwnd, Main.Status, s => Composition.Log.Warn(s));
+        Composition.FilePicker = picker;
+        WireBookmarks(bookmarks, picker);
         Waterfall.Composition = Composition; // before it loads: it creates the renderer once startup has finished
         Main.PropertyChanged += OnMainChanged;
         Main.Sources.CollectionChanged += OnSourcesChanged;
@@ -410,28 +412,33 @@ public sealed partial class MainWindow : Window
             case nameof(MainViewModel.IsSourceSwitching):
                 SyncSources();
                 break;
-            case nameof(MainViewModel.StationName):
-            case nameof(MainViewModel.StationText):
+            case nameof(MainViewModel.StationLabel):
+            case nameof(MainViewModel.StationLabelSource):
+            case nameof(MainViewModel.StationLabelTooltip):
                 UpdateStationLabel();
                 break;
         }
     }
 
     /// <summary>
-    /// The station name's tooltip (the RDS radio text, else what the name is) and accessible description; then refits the
-    /// toolbar, after x:Bind has put the new name in, so the name shows only when it fits.
+    /// The station label's glyph (a mast for RDS, a list for a bookmark), tooltip (the label's tooltip, else what the name
+    /// is) and accessible description; then refits the toolbar, after x:Bind has put the new name in, so the name shows
+    /// only when it fits.
     /// </summary>
     private void UpdateStationLabel()
     {
-        string? name = Main.StationName;
+        string? name = Main.StationLabel;
         if (name is null)
         {
             StationLabel.Visibility = Visibility.Collapsed; // at once: a stale name never stays until the refit
         }
 
-        string tip = Main.StationText ?? Composition.HelpPack.Toolbar(ToolbarHelpIds.Station).Short;
+        bool fromList = Main.StationLabelSource == Shell.Bookmarks.StationSource.Bookmark;
+        StationGlyph.Text = fromList ? "" : "";
+        string tip = Main.StationLabelTooltip ?? Composition.HelpPack.Toolbar(ToolbarHelpIds.Station).Short;
         ToolTipService.SetToolTip(StationLabel, name is null ? null : tip);
-        AutomationProperties.SetHelpText(StationLabel, name is null ? "" : Main.StationText is { } text ? $"{name}: {text}" : name);
+        string source = fromList ? "from your lists" : "sent by the station";
+        AutomationProperties.SetHelpText(StationLabel, name is null ? "" : Main.StationLabelTooltip is { } t ? $"{name} ({source}): {t}" : $"{name} ({source})");
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitToolbar);
     }
 
@@ -766,7 +773,7 @@ public sealed partial class MainWindow : Window
             ApplyToolbarStep(step);
             ToolbarStep = step;
 
-            if (!string.IsNullOrEmpty(Main.StationName))
+            if (!string.IsNullOrEmpty(Main.StationLabel))
             {
                 double spare = room - ToolbarDesiredWidth();
                 StationLabel.Visibility = Visibility.Visible;

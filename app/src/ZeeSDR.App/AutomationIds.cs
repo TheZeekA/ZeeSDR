@@ -79,6 +79,22 @@ public static class AutomationIds
     public const string BookmarkList = "BookmarkList";
     public const string BookmarkAdd = "BookmarkAdd";
 
+    // Bookmarks section v2 (Phase 3a Task 8).
+    public const string BookmarkListPicker = "BookmarkListPicker";
+    public const string BookmarkListShown = "BookmarkListShown";
+    public const string BookmarkSearch = "BookmarkSearch";
+    public const string BookmarkImport = "BookmarkImport";
+    public const string BookmarkExport = "BookmarkExport";
+    public const string BookmarkMore = "BookmarkMore";
+    public const string BookmarkManageLists = "BookmarkManageLists";
+    public const string BookmarkStarterOffer = "BookmarkStarterOffer";
+    public const string BookmarkEditDialog = "BookmarkEditDialog";
+    public const string BookmarkEditName = "BookmarkEditName";
+    public const string BookmarkEditFrequency = "BookmarkEditFrequency";
+    public const string BookmarkEditSave = "BookmarkEditSave";
+    public const string BookmarkListsDialog = "BookmarkListsDialog";
+    public const string StarterListsDialog = "StarterListsDialog";
+
     // About.
     public const string AboutDialog = "AboutDialog";
 

@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!--
-  The Bookmarks section of the side panel: every bookmark (click or Enter to tune to it; Delete, right-click, Shift+F10
-  or the Menu key to remove it, with Undo) and a button that bookmarks the tuned frequency.
+  The Bookmarks section of the side panel (Phase 3a Task 8): a list picker (All lists or one list, with an eye that shows
+  or hides the picked list on the waterfall), a search box, the rows (click or Enter to tune; Delete, right-click,
+  Shift+F10 or the Menu key for Edit / Remove / Show only this list), the starter-list offer while there are no
+  bookmarks, and the buttons Add this frequency, Import…, Export… and ⋯ (Manage lists, Add a starter list).
   The context menu belongs to the list, not to the row template: Shift+F10 on a focused row raises ContextRequested on
   the row's container, which bubbles to the list but never down into the template.
 -->
@@ -14,17 +16,64 @@
              IsTabStop="False">
     <UserControl.Resources>
         <MenuFlyout x:Key="RowMenu">
+            <MenuFlyoutItem Text="Edit…" Click="OnEditClick">
+                <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="&#xE70F;" />
+                </MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
             <MenuFlyoutItem Text="Remove" Click="OnRemoveClick" KeyboardAcceleratorTextOverride="Delete">
                 <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="&#xE74D;" />
                 </MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
+            <MenuFlyoutItem Text="Show only this list" Click="OnShowListClick">
+                <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="&#xE71C;" />
+                </MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
         </MenuFlyout>
     </UserControl.Resources>
-    <StackPanel Spacing="4" Padding="4,0,4,8">
+    <StackPanel Spacing="6" Padding="4,0,4,8">
+        <Grid ColumnSpacing="4" Margin="4,0,4,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <ComboBox x:Name="ListPicker" HorizontalAlignment="Stretch"
+                      SelectionChanged="OnListPicked"
+                      ToolTipService.ToolTip="Show the bookmarks of one list, or of all lists"
+                      AutomationProperties.AutomationId="BookmarkListPicker"
+                      AutomationProperties.Name="Bookmark list" />
+            <ToggleButton x:Name="ShownToggle" Grid.Column="1" Padding="8,4"
+                          Click="OnShownClick"
+                          AutomationProperties.AutomationId="BookmarkListShown"
+                          AutomationProperties.Name="Show this list on the waterfall">
+                <FontIcon x:Name="ShownGlyph" Glyph="&#xE7B3;" FontSize="14" />
+            </ToggleButton>
+        </Grid>
+        <TextBox x:Name="Search" Margin="4,0,4,0" PlaceholderText="Search by name or frequency"
+                 TextChanged="OnSearchChanged"
+                 AutomationProperties.AutomationId="BookmarkSearch"
+                 AutomationProperties.Name="Search bookmarks" />
+        <StackPanel x:Name="StarterOffer" Spacing="4" Margin="4,0,4,0" Padding="8" CornerRadius="4" Visibility="Collapsed"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    AutomationProperties.AutomationId="BookmarkStarterOffer"
+                    AutomationProperties.Name="Add a ready-made channel list">
+            <TextBlock Text="Add a ready-made channel list" Style="{StaticResource BodyStrongTextBlockStyle}" />
+            <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Text="Published channel plans, named for you. Each becomes an ordinary list you can edit." />
+            <StackPanel x:Name="StarterButtons" Spacing="4" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <HyperlinkButton Content="More…" Click="OnStarterMoreClick" />
+                <HyperlinkButton Content="Not now" Click="OnStarterDismissClick" />
+            </StackPanel>
+        </StackPanel>
         <TextBlock x:Name="EmptyText" Margin="8,4,8,4" TextWrapping="Wrap"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                    Text="No bookmarks yet. Add one here, or import them from SDR++." />
+        <TextBlock x:Name="NoMatchText" Margin="8,4,8,4" TextWrapping="Wrap" Visibility="Collapsed"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                   Text="No bookmarks match." />
         <ListView x:Name="Rows"
                   MaxHeight="360"
                   SelectionMode="None"
@@ -45,8 +94,13 @@
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="wf:Bookmark">
                     <Grid ColumnSpacing="8" Background="Transparent"
-                          ToolTipService.ToolTip="Click to tune here. Right-click or press Delete to remove.">
-                        <StackPanel VerticalAlignment="Center">
+                          ToolTipService.ToolTip="Click to tune here. Right-click to edit or remove.">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="#FF22D3EE" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{x:Bind views:BookmarksSection.Detail(FrequencyHz, Mode, List)}"
                                        Style="{StaticResource CaptionTextBlockStyle}"
@@ -68,5 +122,41 @@
                 <TextBlock Text="Add this frequency" />
             </StackPanel>
         </Button>
+        <Grid ColumnSpacing="4" Margin="4,0,4,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button HorizontalAlignment="Stretch" Content="Import…" Click="OnImportClick"
+                    ToolTipService.ToolTip="Add bookmarks from a ZeeSDR list, an SDR++ frequency manager file or a CSV file"
+                    AutomationProperties.AutomationId="BookmarkImport"
+                    AutomationProperties.Name="Import a bookmark list" />
+            <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="Export…"
+                    ToolTipService.ToolTip="Save the picked list (or every list) as a file"
+                    AutomationProperties.AutomationId="BookmarkExport"
+                    AutomationProperties.Name="Export bookmarks">
+                <Button.Flyout>
+                    <MenuFlyout>
+                        <MenuFlyoutItem Text="As a CSV file (Excel)…" Tag="csv" Click="OnExportClick" />
+                        <MenuFlyoutItem Text="For SDR++…" Tag="sdrpp" Click="OnExportClick" />
+                        <MenuFlyoutItem Text="As a ZeeSDR list…" Tag="zeesdr" Click="OnExportClick" />
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+            <Button Grid.Column="2" Padding="8,4"
+                    ToolTipService.ToolTip="More bookmark commands"
+                    AutomationProperties.AutomationId="BookmarkMore"
+                    AutomationProperties.Name="More bookmark commands">
+                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                <Button.Flyout>
+                    <MenuFlyout>
+                        <MenuFlyoutItem Text="Manage lists…" Click="OnManageClick"
+                                        AutomationProperties.AutomationId="BookmarkManageLists" />
+                        <MenuFlyoutItem Text="Add a starter list…" Click="OnStarterMoreClick" />
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
     </StackPanel>
 </UserControl>

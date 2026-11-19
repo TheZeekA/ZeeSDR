@@ -97,15 +97,16 @@
                                    BoxName="Frequency" />
 
             <!--
-              The RDS station name (MainViewModel.StationName) beside the frequency. It never pushes a control off:
-              MainWindow.FitToolbar shows it only when it fits in the room the toolbar leaves over. The tooltip shows the
-              RDS radio text (MainWindow.UpdateStationLabel).
+              The station name beside the frequency (MainViewModel.StationLabel: the RDS name, else the name of the
+              bookmark you are tuned to), after a small glyph: a broadcast mast for RDS, a list for a bookmark. It never
+              pushes a control off: MainWindow.FitToolbar shows it only when it fits in the room the toolbar leaves over.
+              The tooltip is MainViewModel.StationLabelTooltip (MainWindow.UpdateStationLabel).
             -->
-            <TextBlock x:Name="StationLabel" Grid.Column="5" VerticalAlignment="Center" Margin="0,0,8,0" MaxWidth="120"
+            <TextBlock x:Name="StationLabel" Grid.Column="5" VerticalAlignment="Center" Margin="0,0,8,0" MaxWidth="140"
                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="Collapsed"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                        AutomationProperties.AutomationId="StationName"
-                       AutomationProperties.Name="Station name"><Run Text="· " /><Run Text="{x:Bind Main.StationName, Mode=OneWay}" /></TextBlock>
+                       AutomationProperties.Name="Station name"><Run x:Name="StationGlyph" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Text="&#xEC05;" /><Run Text=" " /><Run Text="{x:Bind Main.StationLabel, Mode=OneWay}" /></TextBlock>
 
             <ComboBox x:Name="ModePicker" Grid.Column="6" MinWidth="96" VerticalAlignment="Center" Margin="0,0,8,0"
                       PlaceholderText="Mode"

@@ -122,7 +122,7 @@ public sealed class UiImportTests
     private static void OpenDialog(UiSession s)
     {
         UiPaletteTests.Open(s);
-        Keyboard.Type("import");
+        Keyboard.Type("import settings"); // "import" alone also finds "Import a bookmark list…" (3a)
         UiPaletteTests.WaitFirstResult(s, "Import settings from SDR++");
         Keyboard.Type(VirtualKeyShort.ENTER);
         FindId(s, AutomationIds.ImportFolderBox, FindTimeout);

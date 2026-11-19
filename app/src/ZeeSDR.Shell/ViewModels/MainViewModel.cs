@@ -272,6 +272,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>The chip colour of a list without one (Signal cyan).</summary>
     public const string DefaultChipColor = "#22D3EE";
 
+    /// <summary>The bookmark chips last sent to the waterfall (the self-test checks they arrive).</summary>
+    public IReadOnlyList<WaterfallBookmark> WaterfallChips => lastChips ?? [];
+
     /// <summary>The selected VFO's frequency: the centre plus its offset (the centre alone without a VFO).</summary>
     public double TunedHz
     {
