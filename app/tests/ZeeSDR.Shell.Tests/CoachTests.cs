@@ -338,9 +338,45 @@ public class CoachTests
     public void SimulatedOverloadSpeaks()
     {
         using var rig = new CoachRig(TestContext, source: "File");
+        Assert.AreEqual(RunState.Stopped, rig.Main.Main.RunState, "the self-test drives it with nothing running");
         rig.Coach.SimulateOverloadForTest();
         Assert.AreEqual(HelpPack.Embedded.Text(HelpKeys.CoachOverload), rig.Status.Message, "File has no gain mode: the plain advice");
-        CollectionAssert.AreEqual((string[])[CoachRules.Overload], rig.Fired);
+        CollectionAssert.AreEqual((string[])[CoachRules.Overload], rig.Fired, "the simulation bypasses the running check on purpose");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void OverloadWhileStoppedSaysNothing()
+    {
+        using var rig = new CoachRig(TestContext);
+        Assert.AreEqual(RunState.Stopped, rig.Main.Main.RunState);
+
+        rig.Overload(true);
+
+        Assert.IsEmpty(rig.Fired, "a clip report with no source running says nothing");
+        Assert.AreEqual(StatusBarViewModel.DefaultTip, rig.Status.Message);
+
+        rig.Overload(false);
+        rig.Start();
+        rig.Overload(true);
+        CollectionAssert.AreEqual((string[])[CoachRules.Overload], rig.Fired, "running: it speaks");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void DisposedCoachRaisesNothing()
+    {
+        using var rig = new CoachRig(TestContext);
+        rig.SetEngine("Radio", "squelchEnabled", "true");
+        rig.Start();
+        rig.Telemetry("squelchOpen", "false"); // the 20 s squelch check and the 30 s checklist are pending
+
+        rig.Coach.Dispose();
+        rig.Advance(TimeSpan.FromMinutes(1));
+        rig.Overload(true);
+        rig.Coach.SimulateOverloadForTest();
+
+        Assert.IsEmpty(rig.Fired, string.Join(",", rig.Fired));
+        Assert.IsNull(rig.Checklist);
+        Assert.AreEqual(StatusBarViewModel.DefaultTip, rig.Status.Message);
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
