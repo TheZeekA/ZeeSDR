@@ -31,6 +31,8 @@
     <!-- The title-bar glyph (§10). -->
     <Content Include="..\..\..\assets\brand\zeesdr-glyph-small.svg" Link="Assets\zeesdr-glyph-small.svg"
              CopyToOutputDirectory="PreserveNewest" />
+    <!-- The shipped "What are you listening to?" presets (§6.5), read from <exe>\presets. -->
+    <Content Include="..\..\..\presets\*.json" Link="presets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Import Project="..\..\NativeBinaries.targets" />
 </Project>
