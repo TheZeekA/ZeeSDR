@@ -17,6 +17,13 @@
     <EnableMsixTooling>false</EnableMsixTooling>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The brand icon (assets/brand/zeesdr.ico, made by scripts/make-icon.ps1): Explorer, shortcuts, the installer. -->
+    <ApplicationIcon>..\..\..\assets\brand\zeesdr.ico</ApplicationIcon>
+    <!-- Release identity; scripts/package.ps1 passes -p:Version=<ver>. -->
+    <Product>ZeeSDR</Product>
+    <Company>ZeeSDR contributors</Company>
+    <Copyright>Copyright (C) ZeeSDR contributors. Licensed under the GNU GPL v3 or later.</Copyright>
+    <Version Condition="'$(Version)' == ''">0.1.0</Version>
     <!-- Program.Main (single instance, P17) replaces the generated entry point. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
@@ -30,6 +37,9 @@
   <ItemGroup>
     <!-- The title-bar glyph (§10). -->
     <Content Include="..\..\..\assets\brand\zeesdr-glyph-small.svg" Link="Assets\zeesdr-glyph-small.svg"
+             CopyToOutputDirectory="PreserveNewest" />
+    <!-- The window's taskbar/Alt+Tab icon (MainWindow sets it with AppWindow.SetIcon). -->
+    <Content Include="..\..\..\assets\brand\zeesdr.ico" Link="Assets\zeesdr.ico"
              CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Import Project="..\..\NativeBinaries.targets" />
