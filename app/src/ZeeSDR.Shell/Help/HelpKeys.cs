@@ -80,5 +80,6 @@ public static class HelpKeys
 /// </summary>
 public static class ToolbarHelpIds
 {
-    public const string Start = "start", Source = "source", Frequency = "frequency", Preset = "preset", Tier = "tier", Search = "search";
+    public const string Start = "start", Source = "source", Frequency = "frequency", Preset = "preset", Tier = "tier", Search = "search",
+        Station = "station";
 }

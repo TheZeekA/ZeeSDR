@@ -830,4 +830,109 @@ public class MainViewModelTests
         rig.Start();
         Assert.AreEqual(StatusBarViewModel.DefaultTip, m.Status.Message, "a successful start clears it");
     }
+
+    private static EngineEvent Rds(string key, string json) =>
+        new(EngineEventType.Telemetry, "Radio", "{\"owner\":\"Radio\",\"key\":\"" + key + "\",\"value\":" + json + "}");
+
+    /// <summary>Initialised and started, in WFM with RDS on (as the FM broadcast preset leaves it).</summary>
+    private static MainRig RdsRig(TestContext tc)
+    {
+        var rig = new MainRig(tc);
+        rig.Init();
+        rig.Start();
+        Assert.AreEqual("\"WFM\"", rig.Catalog.ValueOf(new SettingId("Radio", "mode")).GetRawText());
+        Assert.IsTrue(rig.Complete(rig.Engine.SetValueAsync("Radio", "rds", "true")).Ok);
+        return rig;
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StationNameShowsInWfmWithRds()
+    {
+        using MainRig rig = RdsRig(TestContext);
+        MainViewModel m = rig.Main;
+        var changed = new List<string?>();
+        m.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        Assert.IsNull(m.StationName);
+
+        rig.Engine.Emit([Rds("rdsRT", "\"Now playing: a song\""), Rds("rdsPS", "\"MORE FM \"")]);
+
+        Assert.AreEqual("MORE FM", m.StationName, "trimmed");
+        Assert.AreEqual("Now playing: a song", m.StationText);
+        CollectionAssert.Contains(changed, nameof(MainViewModel.StationName));
+
+        rig.Engine.Emit(Rds("rdsRT", "null"));
+        Assert.AreEqual("MORE FM", m.StationName);
+        Assert.IsNull(m.StationText, "no radio text: the tooltip falls back");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StationNameHiddenWhenBlankOrNotWfmOrRdsOff()
+    {
+        using MainRig rig = RdsRig(TestContext);
+        MainViewModel m = rig.Main;
+
+        rig.Engine.Emit(Rds("rdsPS", "\"        \""));
+        Assert.IsNull(m.StationName, "a blank name");
+        rig.Engine.Emit(Rds("rdsPS", "null"));
+        Assert.IsNull(m.StationName, "no name");
+
+        rig.Engine.Emit(Rds("rdsPS", "\"MORE FM\""));
+        Assert.AreEqual("MORE FM", m.StationName);
+
+        Assert.IsTrue(rig.Complete(rig.Engine.SetValueAsync("Radio", "rds", "false")).Ok);
+        Assert.IsNull(m.StationName, "RDS off");
+        Assert.IsNull(m.StationText);
+        Assert.IsTrue(rig.Complete(rig.Engine.SetValueAsync("Radio", "rds", "true")).Ok);
+        Assert.AreEqual("MORE FM", m.StationName, "RDS on again with the name still current");
+
+        Assert.IsTrue(rig.Complete(rig.Engine.SetValueAsync("Radio", "mode", "\"NFM\"")).Ok);
+        Assert.IsNull(m.StationName, "not WFM");
+        Assert.IsTrue(rig.Complete(rig.Engine.SetValueAsync("Radio", "mode", "\"WFM\"")).Ok);
+        Assert.IsNull(m.StationName, "a mode change clears the name until a new one arrives");
+        rig.Engine.Emit(Rds("rdsPS", "\"RADIO 2\""));
+        Assert.AreEqual("RADIO 2", m.StationName);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StationNameClearsOnTuneAndStop()
+    {
+        using MainRig rig = RdsRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Engine.Emit([Rds("rdsPS", "\"MORE FM\""), Rds("rdsRT", "\"A song\"")]);
+        Assert.AreEqual("MORE FM", m.StationName);
+
+        // A tune hides it at once; a new name shows as soon as it arrives.
+        Assert.IsTrue(rig.Complete(m.TuneAsync(101_100_000)).Ok);
+        Assert.AreEqual(101_100_000d, m.TunedHz);
+        Assert.IsNull(m.StationName, "the previous station's name must not stay");
+        Assert.IsNull(m.StationText);
+        rig.Engine.Emit(Rds("rdsPS", "\"RADIO 2\""));
+        Assert.AreEqual("RADIO 2", m.StationName);
+
+        // A small retune on the same station: the engine sends nothing new (it repeats no unchanged readout), so the
+        // name comes back once the decoder would have dropped a stale one.
+        Assert.IsTrue(rig.Complete(m.TuneAsync(101_200_000)).Ok);
+        Assert.IsNull(m.StationName);
+        rig.Time.Advance(MainViewModel.StationNameHold - TimeSpan.FromSeconds(1));
+        rig.Ui.RunAll();
+        Assert.IsNull(m.StationName, "still within the hold");
+        rig.Time.Advance(TimeSpan.FromSeconds(1));
+        rig.Ui.RunAll();
+        Assert.AreEqual("RADIO 2", m.StationName);
+
+        // An older hold's timer never ends a newer hold early.
+        Assert.IsTrue(rig.Complete(m.TuneAsync(101_300_000)).Ok);
+        rig.Time.Advance(TimeSpan.FromSeconds(3));
+        Assert.IsTrue(rig.Complete(m.TuneAsync(101_400_000)).Ok);
+        rig.Time.Advance(TimeSpan.FromSeconds(3.5));
+        rig.Ui.RunAll();
+        Assert.IsNull(m.StationName, "the second tune's hold still runs");
+
+        rig.Engine.Emit(Rds("rdsPS", "\"RADIO 3\""));
+        Assert.AreEqual("RADIO 3", m.StationName);
+        rig.Complete(m.StartStopCommand.ExecuteAsync(null));
+        Assert.AreEqual(RunState.Stopped, m.RunState);
+        Assert.IsNull(m.StationName, "stopped");
+        Assert.IsNull(m.StationText);
+    }
 }

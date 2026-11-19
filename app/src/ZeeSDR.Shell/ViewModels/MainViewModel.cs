@@ -98,6 +98,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool bandPlanPushed;
     private IReadOnlyList<Bookmark>? lastShown;
     private string? deviceLostMessage;
+    private string? stationName;
+    private string? stationText;
+    private bool stationHeld;
+    private string? stationMode;
+    private int stationHoldGeneration;
+    private ITimer? stationTimer;
 
     // Tier echo suppression (P21-style).
     private int tierInFlight;
@@ -193,9 +199,35 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 startStop.NotifyCanExecuteChanged();
                 UpdateStatusSource();
+                RefreshStation();
             }
         }
     }
+
+    /// <summary>
+    /// The RDS station name (<c>rdsPS</c>) the toolbar shows beside the frequency, or null: shown only while the source
+    /// runs and the selected radio is in WFM with RDS on and the station sends a name. It clears when you tune, change
+    /// the mode or stop, and stays hidden after a tune or mode change until a new name arrives or
+    /// <see cref="StationNameHold"/> has passed, so the previous station's name never lingers.
+    /// </summary>
+    public string? StationName
+    {
+        get => stationName;
+        private set => SetProperty(ref stationName, value);
+    }
+
+    /// <summary>The RDS radio text (<c>rdsRT</c>, such as the song title) while <see cref="StationName"/> shows, or null.</summary>
+    public string? StationText
+    {
+        get => stationText;
+        private set => SetProperty(ref stationText, value);
+    }
+
+    /// <summary>
+    /// How long a station name stays hidden after a tune or mode change unless a new one arrives. Longer than the RDS
+    /// decoder's 5 s validity: a name still there afterwards was refreshed by the station you are on now.
+    /// </summary>
+    public static readonly TimeSpan StationNameHold = TimeSpan.FromSeconds(6);
 
     /// <summary>The selected VFO's frequency: the centre plus its offset (the centre alone without a VFO).</summary>
     public double TunedHz
@@ -541,6 +573,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         bookmarks.SaveFailed -= OnBookmarksSaveFailed;
         tierTimer?.Dispose();
         tierTimer = null;
+        stationTimer?.Dispose();
+        stationTimer = null;
         Mode?.Dispose();
         Bookmarks.Dispose();
         Status.Dispose();
@@ -937,6 +971,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void UpdateTuned()
     {
         double hz = centreHz + (vfos.Selected?.OffsetHz ?? 0);
+        if (hz != tunedHz)
+        {
+            HoldStation(); // a new frequency: the previous station's name must not linger
+        }
+
         TunedHz = hz;
         TunedText = FrequencyText.Toolbar(hz);
     }
@@ -967,7 +1006,51 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Status.SelectedVfo = vfos.Selected?.Name;
         OnPropertyChanged(nameof(SelectedVfo));
         RefreshMode();
+        RefreshStation();
     }
+
+    /// <summary>Hides the station name until a new <c>rdsPS</c> arrives or <see cref="StationNameHold"/> passes.</summary>
+    private void HoldStation()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        stationHeld = true;
+        int generation = ++stationHoldGeneration;
+        stationTimer?.Dispose();
+        stationTimer = time.CreateTimer(_ => ui.Post(() =>
+        {
+            if (!disposed && generation == stationHoldGeneration)
+            {
+                stationHeld = false;
+                RefreshStation();
+            }
+        }), null, StationNameHold, Timeout.InfiniteTimeSpan);
+        RefreshStation();
+    }
+
+    /// <summary>Shows the selected radio's RDS station name and text, or clears them (see <see cref="StationName"/>).</summary>
+    private void RefreshStation()
+    {
+        string? name = null;
+        string? text = null;
+        if (!disposed && !stationHeld && runState == RunState.Running && vfos.Selected is { } v &&
+            catalog.ValueOf(new SettingId(v.Name, "mode")) is { ValueKind: JsonValueKind.String } m && m.GetString() == "WFM" &&
+            catalog.ValueOf(new SettingId(v.Name, "rds")).ValueKind == JsonValueKind.True)
+        {
+            name = RdsText(catalog.TelemetryOf(new SettingId(v.Name, "rdsPS")));
+            text = name is null ? null : RdsText(catalog.TelemetryOf(new SettingId(v.Name, "rdsRT")));
+        }
+
+        StationName = name;
+        StationText = text;
+    }
+
+    /// <summary>A trimmed, non-blank RDS string readout, or null.</summary>
+    private static string? RdsText(JsonElement v) =>
+        v.ValueKind == JsonValueKind.String && v.GetString()!.Trim() is { Length: > 0 } s ? s : null;
 
     /// <summary>Points <see cref="Mode"/> at the selected VFO owner's <c>mode</c> setting, reusing the row when it is the same setting.</summary>
     private void RefreshMode()
@@ -1037,6 +1120,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             case SettingsChangeKind.OwnerRemoved:
                 RefreshMode();
                 break;
+        }
+
+        // The catalog raises a value change even when the value is the same; only a different mode clears the name.
+        string? modeNow = change.Kind == SettingsChangeKind.Values && change.Keys.Contains("mode") &&
+            catalog.ValueOf(new SettingId(v.Name, "mode")) is { ValueKind: JsonValueKind.String } mv ? mv.GetString() : stationMode;
+        if (!string.Equals(modeNow, stationMode, StringComparison.Ordinal))
+        {
+            stationMode = modeNow;
+            HoldStation(); // a new mode: a new demodulator, so the old name must not linger
+        }
+        else if (change.Kind != SettingsChangeKind.Telemetry || change.Keys.Contains("rdsPS") || change.Keys.Contains("rdsRT"))
+        {
+            RefreshStation();
         }
     }
 
@@ -1328,6 +1424,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         Status.OnTelemetry(e.Owner, key, value);
+        if (key == "rdsPS" && stationHeld && e.Owner == vfos.Selected?.Name)
+        {
+            // The engine sends a readout only when it changes, so this one came after the tune (events arrive in order).
+            stationHeld = false;
+            RefreshStation();
+        }
+
         TelemetryUpdated?.Invoke(new SettingId(e.Owner, key), value);
     }
 

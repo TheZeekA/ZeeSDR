@@ -410,7 +410,29 @@ public sealed partial class MainWindow : Window
             case nameof(MainViewModel.IsSourceSwitching):
                 SyncSources();
                 break;
+            case nameof(MainViewModel.StationName):
+            case nameof(MainViewModel.StationText):
+                UpdateStationLabel();
+                break;
         }
+    }
+
+    /// <summary>
+    /// The station name's tooltip (the RDS radio text, else what the name is) and accessible description; then refits the
+    /// toolbar, after x:Bind has put the new name in, so the name shows only when it fits.
+    /// </summary>
+    private void UpdateStationLabel()
+    {
+        string? name = Main.StationName;
+        if (name is null)
+        {
+            StationLabel.Visibility = Visibility.Collapsed; // at once: a stale name never stays until the refit
+        }
+
+        string tip = Main.StationText ?? Composition.HelpPack.Toolbar(ToolbarHelpIds.Station).Short;
+        ToolTipService.SetToolTip(StationLabel, name is null ? null : tip);
+        AutomationProperties.SetHelpText(StationLabel, name is null ? "" : Main.StationText is { } text ? $"{name}: {text}" : name);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitToolbar);
     }
 
     private void UpdateStartButton()
@@ -728,6 +750,9 @@ public sealed partial class MainWindow : Window
         {
             // The window's width, not the title bar's: a toolbar wider than the window makes the title-bar grid wider too.
             double room = RootGrid.ActualWidth - TitleBar.Padding.Left - CaptionColumn.Width.Value - MinDragWidth;
+
+            // The station name takes no part in choosing the step: it only uses the room left over (below).
+            StationLabel.Visibility = Visibility.Collapsed;
             int step = 0;
             for (; step < MostCompactToolbar; step++)
             {
@@ -740,6 +765,14 @@ public sealed partial class MainWindow : Window
 
             ApplyToolbarStep(step);
             ToolbarStep = step;
+
+            if (!string.IsNullOrEmpty(Main.StationName))
+            {
+                double spare = room - ToolbarDesiredWidth();
+                StationLabel.Visibility = Visibility.Visible;
+                StationLabel.Measure(new Windows.Foundation.Size(double.PositiveInfinity, TitleBar.ActualHeight > 0 ? TitleBar.ActualHeight : 48));
+                StationLabel.Visibility = StationLabel.DesiredSize.Width <= spare ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
         finally
         {
@@ -778,8 +811,8 @@ public sealed partial class MainWindow : Window
     private IEnumerable<(FrameworkElement Element, string Name)> ToolbarParts() =>
     [
         (SidePanelToggle, "the settings-panel button"), (Brand, "the ZeeSDR name"), (StartButton, "the Start button"),
-        (SourcePicker, "the source picker"), (FrequencyBox, "the frequency box"), (ModePicker, "the mode picker"),
-        (PresetPicker, "the preset picker"), (TierToggle, "the Simple|Advanced toggle"), (PaletteButton, "the search button"),
+        (SourcePicker, "the source picker"), (FrequencyBox, "the frequency box"), (StationLabel, "the station name"),
+        (ModePicker, "the mode picker"), (PresetPicker, "the preset picker"), (TierToggle, "the Simple|Advanced toggle"), (PaletteButton, "the search button"),
         (ToolbarOverflow, "the More button"),
     ];
 

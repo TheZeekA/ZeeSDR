@@ -19,6 +19,12 @@
       "effect": "The radio tunes there. When the frequency is outside what you can see, the view moves along with it.",
       "whenToChange": "Type a frequency you know, or click a bright line on the waterfall to tune to it."
     },
+    "station": {
+      "short": "The name the FM station sends by RDS.",
+      "detail": "Many FM broadcast stations send their name, and often the song or programme, as RDS data alongside the sound. The name shows here beside the frequency; point at it to see the text.",
+      "effect": "It only shows what the station sends. It clears when you tune or change the mode, and comes back once the new station's name has arrived.",
+      "whenToChange": "Nothing to change here. If no name shows on an FM station, turn on Decode RDS in the radio settings (the FM broadcast preset does it for you); weak stations may not send one clearly."
+    },
     "preset": {
       "short": "Set the radio up for a kind of station.",
       "detail": "Each choice sets the mode, bandwidth and tuning step that suit it, and tunes into its band if you are outside it.",
