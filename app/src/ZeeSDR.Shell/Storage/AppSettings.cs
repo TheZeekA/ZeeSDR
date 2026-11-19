@@ -21,6 +21,9 @@ public sealed partial class AppSettings
     public const double MinWindowWidth = 400;
     public const double MinWindowHeight = 300;
 
+    /// <summary>The most coaching rules kept in <see cref="CoachingMuted"/> (P15).</summary>
+    public const int MaxCoachingMuted = 16;
+
     private const int MaxListItems = 1024;
 
     public int Version { get; set; } = 1;
@@ -47,6 +50,12 @@ public sealed partial class AppSettings
     /// <summary>The id of the preset applied last (P15), or null. It must match <c>[a-z0-9-]{1,64}</c>.</summary>
     public string? LastPreset { get; set; }
 
+    /// <summary>Whether live coaching runs (<c>app.help/coaching</c>, P5).</summary>
+    public bool Coaching { get; set; } = true;
+
+    /// <summary>The coaching rules muted with "Don't show this again" (<c>CoachRules</c> ids; distinct, at most 16).</summary>
+    public List<string> CoachingMuted { get; set; } = [];
+
     /// <summary>Keys this version does not know (a newer ZeeSDR wrote them). They are written back unchanged.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }
@@ -69,6 +78,7 @@ public sealed partial class AppSettings
 
         SectionOrder = Distinct(SectionOrder);
         TipsSeen = Distinct(TipsSeen);
+        CoachingMuted = Distinct(CoachingMuted).Take(MaxCoachingMuted).ToList();
         LastPreset = LastPreset is not null && PresetId().IsMatch(LastPreset) ? LastPreset : null;
         SectionExpanded = SectionExpanded is null ? [] : SectionExpanded.Take(MaxListItems).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         var pins = new List<PinnedSetting>();
