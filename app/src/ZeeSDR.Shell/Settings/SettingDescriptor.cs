@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace ZeeSDR.Shell.Settings;
 
 /// <summary>The value type of a setting (the descriptor's <c>type</c>). <see cref="Unknown"/> keeps the raw name in <c>RawType</c>.</summary>
-public enum SettingType { Bool, Int, Float, Enum, Frequency, String, File, Action, Color, Unknown }
+public enum SettingType { Bool, Int, Float, Enum, Frequency, String, File, Action, Color, Unknown, Folder }
 
 /// <summary>Whether a setting is shown in Simple mode.</summary>
 public enum Tier { Simple, Advanced }

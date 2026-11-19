@@ -40,6 +40,18 @@ public class ControlKindMapperTests
         Assert.AreEqual(ControlKind.Unsupported, ControlKindMapper.Map(b with { Type = SettingType.Unknown }));
         Assert.AreEqual(ControlKind.Choice, ControlKindMapper.Map(b with { Type = SettingType.Enum, Options = [] }));
         Assert.AreEqual(ControlKind.Text, ControlKindMapper.Map(b with { Type = SettingType.String }));
+        // ABI 3 "folder" (the Recorder's folder): a typed path until the folder picker of Task 11.
+        Assert.AreEqual(ControlKind.Text, ControlKindMapper.Map(b with { Type = SettingType.Folder }));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void FolderTypeParses()
+    {
+        ParsedSchema p = SchemaParser.Parse(
+            "{\"owner\":\"Recorder\",\"settings\":[{\"key\":\"folder\",\"group\":\"Recorder\",\"label\":\"Folder\",\"type\":\"folder\",\"default\":\"C:\\\\Rec\","
+            + "\"tier\":\"advanced\",\"help\":{\"short\":\"Where recordings go.\",\"detail\":\"d\",\"effect\":\"e\",\"whenToChange\":\"w\"}}]}");
+        Assert.IsEmpty(p.Problems, string.Join("; ", p.Problems));
+        Assert.AreEqual(SettingType.Folder, p.Settings.Single().Type);
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
