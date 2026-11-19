@@ -262,6 +262,36 @@ public sealed partial class SettingTemplates : ResourceDictionary
         }
     }
 
+    /// <summary>
+    /// Whatever set the text of an unfocused File box (the template's one-time binding when a row is created or reused, a
+    /// resync that measured a box not yet laid out at its final width), the path is fitted to the box as it is now, so a
+    /// path trimmed for a wider box never stays clipped. Setting the fitted text raises this again, which then changes
+    /// nothing.
+    /// </summary>
+    private void OnFileTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (sender is not TextBox { FocusState: FocusState.Unfocused } box)
+        {
+            return;
+        }
+
+        // Not now: the text may have been set while the panel is being laid out or its rows replaced, and measuring
+        // (or setting the text) inside that fails. A low-priority turn later the layout has settled.
+        box.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (Services.UiLifetime.IsClosed || !box.IsLoaded || box.FocusState != FocusState.Unfocused || Vm(box) is not { } vm || PathArea(box) <= 0)
+            {
+                return;
+            }
+
+            string text = FitPath(box, vm.TextValue);
+            if (box.Text != text)
+            {
+                box.Text = text;
+            }
+        });
+    }
+
     /// <summary>A File row shows the whole path while it is being edited.</summary>
     private void OnFileGotFocus(object sender, RoutedEventArgs e)
     {

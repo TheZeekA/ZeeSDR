@@ -30,7 +30,16 @@ public sealed class UiImportTests
         OpenDialog(s);
         Preview(s, folder);
         AutomationElement apply = FindId(s, AutomationIds.ImportApplyButton, FindTimeout);
-        s.WaitUntil(() => apply.IsEnabled, FindTimeout, "Import to be enabled after the preview");
+        // A hosted runner stalls for seconds at a time (and the preview reads the folder on the thread pool): wait twice
+        // the I/O bound, and say what the dialog showed if it never got there.
+        try
+        {
+            s.WaitUntil(() => apply.IsEnabled, PreviewTimeout, "Import to be enabled after the preview");
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            throw new AssertFailedException($"{e.Message}; the dialog shows: {DialogText(s)}", e);
+        }
         apply.Patterns.Invoke.Pattern.Invoke();
 
         AutomationElement area = s.Find(AutomationIds.NotificationArea, FindTimeout);
@@ -72,6 +81,39 @@ public sealed class UiImportTests
         s.WaitUntil(() => UiPaletteTests.FindAnywhere(s, ImportMessage) is not null
             || AnyNameContains(s, "doesn't look like SDR++"), FindTimeout, "the message that the folder doesn't look like SDR++");
         Assert.IsFalse(FindId(s, AutomationIds.ImportApplyButton, FindTimeout).IsEnabled, "nothing to import");
+    }
+
+    /// <summary>The bound for the preview to finish: two I/O bounds (it stays well under one locally).</summary>
+    private static readonly TimeSpan PreviewTimeout = Bounded.Io + Bounded.Io;
+
+    /// <summary>Every text in the import dialog, for a failure message.</summary>
+    private static string DialogText(UiSession s)
+    {
+        try
+        {
+            AutomationElement? box = TryFindId(s, AutomationIds.ImportFolderBox) ?? TryFindId(s, AutomationIds.ImportApplyButton);
+            AutomationElement? dialog = box;
+            for (AutomationElement? p = box?.Parent; p is not null; p = p.Parent)
+            {
+                dialog = p;
+                if (p.ControlType is ControlType.Window or ControlType.Pane && p.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.ImportApplyButton)) is not null
+                    && p.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.ImportCloseButton)) is not null)
+                {
+                    break;
+                }
+            }
+
+            return dialog is null
+                ? "(no dialog)"
+                : string.Join(" | ", dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Text))
+                    .Select(t => t.Name ?? "").Where(t => t.Length > 0).Take(40));
+        }
+#pragma warning disable CA1031 // Diagnostics only.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            return "(couldn't read the dialog: " + e.Message + ")";
+        }
     }
 
     private const string ImportMessage = "This folder doesn't look like SDR++ — it has no config.json";
