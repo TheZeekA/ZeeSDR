@@ -13,6 +13,7 @@ public sealed class AppOutputTests
         "ZeeSDR.exe",
         "zeesdr_core.dll",
         "zeesdr_render.dll",
+        "zeesdr-driver-helper.exe",
         @"modules\radio.dll",
         @"modules\file_source.dll",
         @"modules\rtl_sdr_source.dll",
