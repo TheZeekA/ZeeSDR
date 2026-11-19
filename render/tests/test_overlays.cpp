@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "core/format.h"
 #include "core/host_data.h"
 #include "gpu/renderer.h"
 #include "support/fake_ring.h"
@@ -591,4 +592,51 @@ TEST(Overlay, FallbackWithoutPostTargetsIsOpaque) {
         const Px b = px(post, x, y);
         EXPECT_TRUE(nearPx(a, b.r, b.g, b.b, 1.0)) << "x " << x;
     }
+}
+
+// Phase 1d (R16): the VFO's reference line and edge lines stay out of the frequency-axis strip, so they never cross its
+// numbers; the frosted fill still spans it. Drawn twice with the VFO centred on a labelled tick: selected (reference
+// line) and unselected (none). In the axis strip the centre column is identical in the two frames, which isolates the
+// line from the label text and the fill; in the spectrum it differs, so the line is still drawn there.
+TEST(Overlays, VfoCentreLineSkipsFrequencyAxis) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    zsr::gpu::RenderOptions opt = s.o.impl()->options();
+    opt.drawText = true;  // the axis numbers are drawn
+    s.o.impl()->setOptions(opt);
+    const zsr::Layout lay = s.o.layout();
+    const double low = 100e6 - kSceneSpanHz / 2;
+    // A labelled tick near the centre (not the edges, so the passband and its chip stay in view)
+    double tickHz = 0;
+    for (const zsr::Tick& t : zsr::frequencyTicks(low, low + kSceneSpanHz, kW, 90.0)) {
+        const double x = (t.value - low) / kSceneSpanHz * kW;
+        if (x > kW * 0.25 && x < kW * 0.75) {
+            tickHz = t.value;
+            break;
+        }
+    }
+    ASSERT_GT(tickHz, 0.0) << "no tick near the centre";
+    const double offset = tickHz - 100e6;
+    s.vfos(vfoJson(offset, 200000, 1, false, true));
+    const Image selected = s.frame();
+    s.vfos(vfoJson(offset, 200000, 1, false, false));
+    const Image unselected = s.frame();
+    const int col = lineCol(hzToX(offset));
+    const int ax0 = static_cast<int>(std::ceil(lay.freqAxis.y)), ax1 = static_cast<int>(std::floor(lay.freqAxis.bottom()));
+    ASSERT_GT(ax1, ax0);
+    for (int y = ax0; y < ax1; ++y)
+        EXPECT_TRUE(samePx(selected, unselected, col, y)) << "the reference line crosses the axis at row " << y;
+    int differing = 0;
+    for (int y = static_cast<int>(lay.spectrum.y) + 30; y < static_cast<int>(lay.spectrum.bottom()) - 2; ++y)
+        differing += samePx(selected, unselected, col, y) ? 0 : 1;
+    EXPECT_GT(differing, 10) << "the reference line is still drawn in the spectrum";
+    // The edge lines skip the axis too (accent at alpha 0.9 in the waterfall, never in the axis strip)
+    const int edge = lineCol(hzToX(offset - 100000));
+    int edgeInAxis = 0;
+    for (int y = ax0; y < ax1; ++y) edgeInAxis += edgePx(px(unselected, edge, y), zsr::vfoAccent(0)) ? 1 : 0;
+    int edgeInWaterfall = 0;
+    for (int y = static_cast<int>(lay.waterfall.y) + 5; y < static_cast<int>(lay.waterfall.y) + 25; ++y)
+        edgeInWaterfall += edgePx(px(unselected, edge, y), zsr::vfoAccent(0)) ? 1 : 0;
+    EXPECT_EQ(edgeInWaterfall, 20) << "the edge line is drawn in the waterfall";
+    EXPECT_EQ(edgeInAxis, 0) << "the edge line crosses the axis";
 }

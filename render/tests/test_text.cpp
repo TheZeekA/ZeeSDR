@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 
 #include <windows.h>
+#include <dwrite.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cmath>
@@ -92,11 +94,11 @@ constexpr float kCarrierX = 413.9f;
 struct Scene {
     Offscreen o;
     FakeRing ring;
-    explicit Scene(int w = kW, int h = kH) : o(w, h, 1.0f), ring(4096, 120) {
+    explicit Scene(int w = kW, int h = kH, double centerHz = 100e6) : o(w, h, 1.0f), ring(4096, 120) {
         if (!o.r) return;
         setText(o, true);
         EXPECT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK) << zsr_last_error();
-        feedSceneA(ring, 120, 4096, 100e6);
+        feedSceneA(ring, 120, 4096, centerHz);
         o.drain(now());
     }
     int64_t now() const { return sceneTs(119) + 100 * kMs; }
@@ -593,7 +595,7 @@ TEST(Text, LongBookmarkNameChipCapped) {
     EXPECT_LE(chips[0].w, 160.0f);
 }
 
-// A long label makes the VFO chip at most 160 DIP too.
+// A long label makes the VFO chip at most kMaxChipDip (240 DIP since 1d) too.
 TEST(Text, LongVfoLabelChipCapped) {
     Scene s;
     ASSERT_NE(s.o.r, nullptr);
@@ -603,7 +605,54 @@ TEST(Text, LongVfoLabelChipCapped) {
     s.frame();
     const zsr::Rect chip = s.o.impl()->placedRects().vfoChip;
     EXPECT_GT(chip.w, 40.0f);
-    EXPECT_LE(chip.w, 160.0f);
+    EXPECT_LE(chip.w, zsr::gpu::kMaxChipDip);
+}
+
+namespace {
+// The natural (untrimmed) width in DIP of one line of `utf8` in the text layer's mono family at 12 DIP (dpi scale 1).
+float naturalMonoWidth(const std::wstring& family, const std::string& utf8) {
+    Microsoft::WRL::ComPtr<IDWriteFactory> dw;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                   reinterpret_cast<IUnknown**>(dw.GetAddressOf()))))
+        return -1;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> fmt;
+    if (FAILED(dw->CreateTextFormat(family.c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                    DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", &fmt)))
+        return -1;
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), w.data(), n);
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(dw->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), fmt.Get(), 10000.0f, 1000.0f, &layout)))
+        return -1;
+    DWRITE_TEXT_METRICS m{};
+    if (FAILED(layout->GetMetrics(&m))) return -1;
+    return m.widthIncludingTrailingWhitespace;
+}
+}  // namespace
+
+// Phase 1d (P13): the usual VFO chips are placed at their full measured text width (no ellipsis), within kMaxChipDip.
+TEST(Text, VfoChipNotTruncated) {
+    struct Case {
+        const char* label;
+        double centerHz, bwHz;
+    };
+    for (const Case& c : {Case{"WFM", 100'000'000, 150'000}, Case{"USB", 145'012'500, 2'800}}) {
+        Scene s(kW, kH, c.centerHz);
+        ASSERT_NE(s.o.r, nullptr);
+        const std::string json = R"([{"name":"Radio","offsetHz":0,"bandwidthHz":)" + std::to_string(c.bwHz) +
+                                 R"(,"selected":true}])";
+        ASSERT_EQ(zsr_set_vfos_json(s.o.r, json.c_str()), ZSR_OK) << zsr_last_error();
+        ASSERT_EQ(zsr_set_vfo_label(s.o.r, "Radio", c.label), ZSR_OK);
+        s.frame();
+        const std::string text = zsr::formatChip(c.label, c.centerHz, c.bwHz);
+        const float natural = naturalMonoWidth(s.o.impl()->text().monoFamily(), text);
+        ASSERT_GT(natural, 0.0f) << text;
+        const zsr::Rect chip = s.o.impl()->placedRects().vfoChip;
+        // The chip is the text plus 8 DIP of padding on each side
+        EXPECT_NEAR(chip.w, natural + 16.0f, 1.0f) << "\"" << text << "\" is trimmed";
+        EXPECT_LE(chip.w, zsr::gpu::kMaxChipDip) << text;
+    }
 }
 
 // A 512-byte hint without spaces breaks inside words; the card stays inside the target.

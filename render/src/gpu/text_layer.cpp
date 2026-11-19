@@ -342,7 +342,7 @@ void TextLayer::drawVfoChips(const TextFrame& f) {
     for (size_t i = 0; i < f.vfoChips.size(); ++i) {
         const TextFrame::Chip& c = f.vfoChips[i];
         if (!finite(c.x)) continue;
-        // At most 160 DIP (and the spectrum width): longer text is ellipsis-trimmed.
+        // At most kMaxChipDip (and the spectrum width): longer text is ellipsis-trimmed.
         const float maxText = std::min(kMaxChipDip * s, sp.w) - 16.0f * s;
         IDWriteTextLayout* l = layoutFor(c.text, Font::Mono, Fit::Trim, maxText);
         const Size sz = sizeOf(l);
@@ -374,7 +374,7 @@ void TextLayer::drawBookmarkChips(const TextFrame& f) {
     const float gap = 2.0f * s;
     for (size_t i : order) {
         const TextFrame::Chip& c = f.bookmarkChips[i];
-        const float maxText = std::min(kMaxChipDip * s, wf.w) - 12.0f * s;  // at most 160 DIP, trimmed
+        const float maxText = std::min(kMaxBookmarkChipDip * s, wf.w) - 12.0f * s;  // at most 160 DIP, trimmed
         IDWriteTextLayout* l = layoutFor(c.text, Font::Ui, Fit::Trim, maxText);
         const Size sz = sizeOf(l);
         if (!l) continue;
