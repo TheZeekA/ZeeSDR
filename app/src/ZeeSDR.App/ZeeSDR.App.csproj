@@ -41,6 +41,8 @@
     <!-- The window's taskbar/Alt+Tab icon (MainWindow sets it with AppWindow.SetIcon). -->
     <Content Include="..\..\..\assets\brand\zeesdr.ico" Link="Assets\zeesdr.ico"
              CopyToOutputDirectory="PreserveNewest" />
+    <!-- The shipped "What are you listening to?" presets (§6.5), read from <exe>\presets. -->
+    <Content Include="..\..\..\presets\*.json" Link="presets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!--
     dotnet publish of an unpackaged app with EnableMsixTooling=false leaves out the compiled XAML (*.xbf) and the

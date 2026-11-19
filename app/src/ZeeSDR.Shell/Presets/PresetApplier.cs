@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.ComponentModel;
+using System.Globalization;
+using System.Text.Json;
+using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Palette;
+using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Text;
+using ZeeSDR.Shell.ViewModels;
+
+namespace ZeeSDR.Shell.Presets;
+
+/// <summary>
+/// Applies a preset to the selected radio (P6), in this order:
+/// <list type="number">
+/// <item>mode, then a wait (at most 2 s) until the catalog shows the new mode, so visibility has caught up (R17); when it
+/// never does, the mode-dependent bandwidth and de-emphasis are left alone, logged, and the result says so;</item>
+/// <item>bandwidth, if visible for that mode;</item>
+/// <item>step (<c>snapInterval</c>);</item>
+/// <item>de-emphasis, if visible;</item>
+/// <item>tune, only when the current frequency is outside the preset's ranges, so a station you're on survives;</item>
+/// <item>band plan: the default <c>General</c> becomes the region's plan; any other choice, <c>None</c> included, is kept.</item>
+/// </list>
+/// Each setting is awaited; a failure stops the apply, nothing after it is sent, and the message says what had already
+/// changed. It never touches a source's settings.
+/// UI thread only.
+/// </summary>
+public sealed class PresetApplier
+{
+    /// <summary>How long the apply waits for the new mode to reach the catalog.</summary>
+    public static readonly TimeSpan ModeWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long the apply waits for a pending source switch.</summary>
+    public static readonly TimeSpan SwitchWait = TimeSpan.FromSeconds(10);
+
+    private const string DefaultBandPlan = "General";
+
+    private readonly IEngineClient engine;
+    private readonly MainViewModel main;
+    private readonly SettingsCatalog catalog;
+    private readonly ISettingBackend display;
+    private readonly BandPlanCatalog bands;
+    private readonly TimeProvider time;
+
+    /// <param name="display">The unwrapped <c>AppDisplayBackend</c>, not the observed one (R27).</param>
+    /// <param name="region">The two-letter region code (<c>RegionInfo.CurrentRegion.TwoLetterISORegionName</c>).</param>
+    public PresetApplier(IEngineClient engine, MainViewModel main, SettingsCatalog catalog, ISettingBackend display, BandPlanCatalog bands,
+        string region, TimeProvider time)
+    {
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.main = main ?? throw new ArgumentNullException(nameof(main));
+        this.catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        this.display = display ?? throw new ArgumentNullException(nameof(display));
+        this.bands = bands ?? throw new ArgumentNullException(nameof(bands));
+        Region = (region ?? "").ToUpperInvariant();
+        this.time = time ?? throw new ArgumentNullException(nameof(time));
+    }
+
+    /// <summary>The region whose regional values are used.</summary>
+    public string Region { get; }
+
+    /// <summary>How many applies sent settings (Applied or AppliedNotTuned).</summary>
+    public int AppliedCount { get; private set; }
+
+    /// <summary>Receives a line for anything worth logging (a mode that never showed up).</summary>
+    public Action<string>? Log { get; set; }
+
+    public async Task<PresetResult> ApplyAsync(Preset p)
+    {
+        ArgumentNullException.ThrowIfNull(p);
+        if (p.InfoOnly)
+        {
+            return new PresetResult(PresetOutcome.InfoOnly, p.Description);
+        }
+
+        if (main.IsSourceSwitching)
+        {
+            bool done = await WaitForMainAsync(() => !main.IsSourceSwitching, SwitchWait).ConfigureAwait(true);
+            if (!done)
+            {
+                return Failed("The radio is still switching sources. Try again in a moment.");
+            }
+        }
+
+        string? radio = main.SelectedVfo?.Name ?? main.Sync.RadioInstances.Order(StringComparer.Ordinal).FirstOrDefault();
+        if (radio is null)
+        {
+            return Failed("There is no radio to set up.");
+        }
+
+        // What has been changed so far, for a failure part-way through ("Changed the mode to AM, but couldn't set …").
+        var applied = new List<string>();
+
+        // The settings whose visibility depends on the mode, left alone when the new mode never showed up (R17).
+        var skipped = new List<string>();
+        bool modeConfirmed = true;
+        if (p.Mode is { } mode)
+        {
+            EngineResult r = await engine.SetValueAsync(radio, "mode", MainViewModel.JsonString(mode)).ConfigureAwait(true);
+            if (!r.Ok)
+            {
+                return Failed(r);
+            }
+
+            applied.Add($"changed the mode to {mode}");
+
+            // Visibility arrives with the value change, so once the catalog shows the mode, visibility is current too.
+            modeConfirmed = await WaitForCatalogAsync(() => ModeIs(radio, mode), ModeWait).ConfigureAwait(true);
+            if (!modeConfirmed)
+            {
+                Log?.Invoke($"presets: {p.Id}: the radio didn't show the mode {mode} within {ModeWait.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s;" +
+                    "the settings that depend on the mode were left alone");
+            }
+        }
+
+        if (p.BandwidthHz is { } bw)
+        {
+            if (!modeConfirmed)
+            {
+                skipped.Add("bandwidth");
+            }
+            else if (IsVisible(radio, "bandwidth"))
+            {
+                EngineResult r = await engine.SetValueAsync(radio, "bandwidth", MainViewModel.JsonNumber(bw)).ConfigureAwait(true);
+                if (!r.Ok)
+                {
+                    return FailedAfter(applied, "the bandwidth", r);
+                }
+
+                applied.Add("set the bandwidth");
+            }
+        }
+
+        if (p.StepHz is { } step && IsVisible(radio, "snapInterval"))
+        {
+            EngineResult r = await engine.SetValueAsync(radio, "snapInterval", MainViewModel.JsonNumber(step.For(Region))).ConfigureAwait(true);
+            if (!r.Ok)
+            {
+                return FailedAfter(applied, "the tuning step", r);
+            }
+
+            applied.Add("set the tuning step");
+        }
+
+        if (p.Deemphasis is { } de)
+        {
+            if (!modeConfirmed)
+            {
+                skipped.Add("de-emphasis");
+            }
+            else if (IsVisible(radio, "deemphasis"))
+            {
+                EngineResult r = await engine.SetValueAsync(radio, "deemphasis", MainViewModel.JsonString(de.For(Region))).ConfigureAwait(true);
+                if (!r.Ok)
+                {
+                    return FailedAfter(applied, "the de-emphasis", r);
+                }
+
+                applied.Add("set the de-emphasis");
+            }
+        }
+
+        string skipNote = skipped.Count == 0
+            ? ""
+            : $" The radio didn't confirm the new mode, so the {Join(skipped)} {(skipped.Count == 1 ? "was" : "were")} left as before.";
+        var result = new PresetResult(PresetOutcome.Applied, $"Set up for {p.Label}.{skipNote}");
+        if (p.TuneHz is { } tune && !p.Covers(main.TunedHz, Region))
+        {
+            double hz = tune.For(Region);
+            EngineResult r = await main.TuneAsync(hz).ConfigureAwait(true);
+            if (!r.Ok)
+            {
+                string where = FrequencyText.Short(hz);
+                result = r.Status == EngineStatus.Rejected && main.CenterLocked
+                    ? new PresetResult(PresetOutcome.AppliedNotTuned,
+                        $"Set up for {p.Label}. This recording can't be tuned to {where}; the other settings were applied.{skipNote}")
+                    : new PresetResult(PresetOutcome.AppliedNotTuned,
+                        $"Set up for {p.Label}, but it couldn't be tuned to {where}: {(string.IsNullOrEmpty(r.Message) ? "the radio refused" : r.Message)}{skipNote}");
+            }
+        }
+
+        ApplyBandPlan();
+        AppliedCount++;
+        return result;
+    }
+
+    private static PresetResult Failed(string message) => new(PresetOutcome.Failed, message);
+
+    private static PresetResult Failed(EngineResult r) =>
+        Failed(string.IsNullOrEmpty(r.Message) ? "The radio refused a setting of this preset." : r.Message);
+
+    /// <summary>A failure after some settings already changed: says what was applied, then what failed and why.</summary>
+    private static PresetResult FailedAfter(List<string> done, string what, EngineResult r)
+    {
+        string why = string.IsNullOrEmpty(r.Message) ? "the radio refused it" : r.Message;
+        if (done.Count == 0)
+        {
+            return Failed($"Couldn't set {what}: {why}");
+        }
+
+        string applied = Join(done);
+        return Failed($"{char.ToUpperInvariant(applied[0])}{applied[1..]}, but couldn't set {what}: {why}");
+    }
+
+    /// <summary>"a", "a and b", "a, b and c".</summary>
+    private static string Join(List<string> parts) =>
+        parts.Count == 1 ? parts[0] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
+
+    private bool ModeIs(string radio, string mode)
+    {
+        JsonElement v = catalog.ValueOf(new SettingId(radio, "mode"));
+        return v.ValueKind == JsonValueKind.String && string.Equals(v.GetString(), mode, StringComparison.Ordinal);
+    }
+
+    private bool IsVisible(string radio, string key) => catalog.TryGet(new SettingId(radio, key), out SettingDescriptor d) && d.Visible && !d.ReadOnly;
+
+    /// <summary>The default General plan becomes the region's plan; a user's own choice is never overridden. Cosmetic: a refusal is ignored.</summary>
+    private void ApplyBandPlan()
+    {
+        var id = new SettingId(AppDisplaySchema.Owner, "bandPlan");
+        JsonElement now = catalog.ValueOf(id);
+        if (now.ValueKind != JsonValueKind.String || !string.Equals(now.GetString(), DefaultBandPlan, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (RegionBandPlan.Pick(Region, bands.Names) is { } plan)
+        {
+            display.Set(id, MainViewModel.JsonString(plan), _ => { });
+        }
+    }
+
+    private Task<bool> WaitForMainAsync(Func<bool> condition, TimeSpan timeout)
+    {
+        PropertyChangedEventHandler? handler = null;
+        return WaitAsync(condition, check =>
+        {
+            handler = (_, _) => check();
+            main.PropertyChanged += handler;
+        }, () => main.PropertyChanged -= handler, timeout);
+    }
+
+    private Task<bool> WaitForCatalogAsync(Func<bool> condition, TimeSpan timeout)
+    {
+        Action<SettingsCatalogChange>? handler = null;
+        return WaitAsync(condition, check =>
+        {
+            handler = _ => check();
+            catalog.Changed += handler;
+        }, () => catalog.Changed -= handler, timeout);
+    }
+
+    /// <summary>
+    /// Waits until <paramref name="condition"/> holds, re-checking it on each change event, at most <paramref name="timeout"/>
+    /// on the time provider. True when it held.
+    /// </summary>
+    private async Task<bool> WaitAsync(Func<bool> condition, Action<Action> subscribe, Action unsubscribe, TimeSpan timeout)
+    {
+        if (condition())
+        {
+            return true;
+        }
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        subscribe(() =>
+        {
+            if (condition())
+            {
+                tcs.TrySetResult(true);
+            }
+        });
+        try
+        {
+            using ITimer timer = time.CreateTimer(_ => tcs.TrySetResult(false), null, timeout, Timeout.InfiniteTimeSpan);
+            return await tcs.Task.ConfigureAwait(true);
+        }
+        finally
+        {
+            unsubscribe();
+        }
+    }
+}

@@ -171,6 +171,53 @@ public class AppSettingsStoreTests
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LastPresetSanitized()
+    {
+        var r = new Rig();
+        r.Seed("{\"lastPreset\":\"../x\"}");
+        r.Store.Load();
+        Assert.IsNull(r.Store.Current.LastPreset);
+        r.Seed("{\"lastPreset\":\"airband\"}");
+        r.Store.Load();
+        Assert.AreEqual("airband", r.Store.Current.LastPreset);
+        r.Store.Update(a => a.LastPreset = "Airband");
+        Assert.IsNull(r.Store.Current.LastPreset, "upper case is not a preset id");
+        r.Store.Update(a => a.LastPreset = "fm-broadcast\n");
+        Assert.IsNull(r.Store.Current.LastPreset, "a trailing newline is refused");
+        r.Store.Update(a => a.LastPreset = new string('a', 65));
+        Assert.IsNull(r.Store.Current.LastPreset);
+        r.Store.Update(a => a.LastPreset = "pmr446-frs");
+        Assert.AreEqual("pmr446-frs", r.Store.Current.LastPreset);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void CoachingMutedSanitized()
+    {
+        var r = new Rig();
+        string many = string.Join(",", Enumerable.Range(0, 20).Select(i => "\"rule" + i + "\""));
+        r.Seed("{\"coaching\":false,\"coachingMuted\":[\"overload\",\"overload\",\"\",null," + many + "]}");
+        r.Store.Load();
+        Assert.IsFalse(r.Store.Current.Coaching);
+        List<string> muted = r.Store.Current.CoachingMuted;
+        Assert.HasCount(AppSettings.MaxCoachingMuted, muted, string.Join(",", muted));
+        Assert.AreEqual("overload", muted[0]);
+        Assert.AreEqual(muted.Count, muted.Distinct(StringComparer.Ordinal).Count(), "duplicates are dropped");
+        Assert.IsFalse(muted.Any(string.IsNullOrEmpty));
+
+        r.Store.Update(a => a.CoachingMuted.Add("overload"));
+        Assert.HasCount(AppSettings.MaxCoachingMuted, r.Store.Current.CoachingMuted, "an update is sanitised too");
+
+        // A wrong-typed field elsewhere costs only that field: the coaching keys still load (field by field).
+        r.Seed("{\"sidePanelWidth\":\"wide\",\"coaching\":false,\"coachingMuted\":[\"squelch-closed\"],\"lastPreset\":\"../x\"}");
+        r.Store.Load();
+        Assert.IsFalse(r.Store.Current.Coaching);
+        CollectionAssert.AreEqual((string[])["squelch-closed"], r.Store.Current.CoachingMuted);
+        Assert.IsNull(r.Store.Current.LastPreset);
+        Assert.IsTrue(r.Store.Current.Extra is null || !r.Store.Current.Extra.ContainsKey("lastPreset"), "not kept raw as an unknown key");
+        Assert.IsTrue(new AppSettings().Coaching, "coaching is on by default");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NonFiniteValuesAreRepairedOnUpdate()
     {
         var r = new Rig();

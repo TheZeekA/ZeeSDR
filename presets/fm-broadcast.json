@@ -1,0 +1,13 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "fm-broadcast",
+  "order": 10,
+  "label": "FM broadcast",
+  "description": "Music and talk from local FM radio stations.",
+  "rangesHz": { "default": [[87500000, 108000000]], "regions": { "JP": [[76000000, 95000000]] } },
+  "tuneHz": { "default": 100000000, "regions": { "JP": 80000000 } },
+  "mode": "WFM",
+  "bandwidthHz": 150000,
+  "stepHz": 100000,
+  "deemphasis": { "default": "50us", "regions": { "US": "75us", "CA": "75us", "MX": "75us", "KR": "75us", "TW": "75us", "PH": "75us", "BR": "75us" } }
+}

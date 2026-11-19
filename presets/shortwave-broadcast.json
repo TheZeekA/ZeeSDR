@@ -1,0 +1,13 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "shortwave-broadcast",
+  "order": 60,
+  "label": "Shortwave broadcast",
+  "description": "International radio stations heard from far away.",
+  "rangesHz": [[5900000, 26100000]],
+  "tuneHz": 9600000,
+  "mode": "AM",
+  "bandwidthHz": 8000,
+  "stepHz": 5000,
+  "note": "Below 24 MHz an RTL-SDR needs direct sampling (Advanced → Source → Direct sampling) or an RTL-SDR v4, and a long wire antenna."
+}

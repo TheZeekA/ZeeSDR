@@ -89,7 +89,9 @@ public class PaletteProviderTests
     public void GainFollowsSourceAndVisibility()
     {
         using var rig = new PaletteRig(TestContext);
-        Assert.IsFalse(rig.Provider.Search("gain").Any(i => i.Kind == PaletteItemKind.Setting), "File selected: no RTL-SDR settings");
+        // Only source settings count: 1d's "Show the tips again" (app.help) matches "gain" too.
+        Assert.IsFalse(rig.Provider.Search("gain").Any(i => i.Kind == PaletteItemKind.Setting && i.Setting is { } s &&
+            s.Owner.StartsWith("source.", StringComparison.Ordinal)), "File selected: no RTL-SDR settings");
 
         rig.Main.Panel.SelectedSource = "RTL-SDR";
         PaletteItem first = rig.Provider.Search("gain")[0];

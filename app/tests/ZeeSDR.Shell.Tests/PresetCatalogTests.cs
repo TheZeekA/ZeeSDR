@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Diagnostics;
+using ZeeSDR.Shell.Presets;
+using ZeeSDR.Tests.Shared;
+
+namespace ZeeSDR.Shell.Tests;
+
+[TestClass]
+public class PresetCatalogTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    internal static string ShippedDir => Path.Combine(TestPaths.RepoRoot, "presets");
+
+    private static readonly string[] ShippedOrder =
+    [
+        "fm-broadcast", "airband", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs",
+        "weather-satellites", "pagers", "adsb",
+    ];
+
+    internal static PresetCatalog LoadShipped()
+    {
+        var log = new List<string>();
+        PresetCatalog c = PresetCatalog.Load(ShippedDir, "", log.Add);
+        Assert.IsEmpty(log, string.Join("\n", log));
+        return c;
+    }
+
+    /// <summary>A valid preset with <paramref name="extra"/> appended as raw JSON members (each starting with a comma).</summary>
+    private static string Json(string extra = "", string id = "test", string ranges = "[[100000000, 200000000]]") =>
+        "{\"schema\":\"zeesdr-preset/1\",\"id\":\"" + id + "\",\"label\":\"Test\",\"description\":\"A test.\",\"rangesHz\":" + ranges + extra + "}";
+
+    private static void Refused(string json, string expectInProblem)
+    {
+        Preset? p = PresetCatalog.Parse(json, shipped: false, out string? problem);
+        Assert.IsNull(p, "accepted: " + json);
+        Assert.IsNotNull(problem);
+        StringAssert.Contains(problem, expectInProblem, json);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LoadsAllShipped()
+    {
+        PresetCatalog c = LoadShipped();
+        CollectionAssert.AreEqual(ShippedOrder, c.All.Select(p => p.Id).ToArray());
+        Assert.AreEqual("fm-broadcast", c.All[0].Id);
+        Assert.IsTrue(c.All.All(p => p.Shipped));
+        Assert.AreEqual("Airband (AM)", c.Get("airband")!.Label);
+        Assert.IsNull(c.Get("nope"));
+        Assert.IsTrue(c.All.All(p => p.Label.Length <= PresetCatalog.MaxLabel && p.Description.Length > 0));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ShippedValuesAsPlanned()
+    {
+        PresetCatalog c = LoadShipped();
+        Preset fm = c.Get("fm-broadcast")!;
+        Assert.AreEqual("75us", fm.Deemphasis!.For("US"));
+        Assert.AreEqual("50us", fm.Deemphasis!.For("DE"));
+        Assert.AreEqual(80_000_000, fm.TuneHz!.For("JP"));
+        Assert.AreEqual(100_000_000, fm.TuneHz!.For("GB"));
+        Assert.AreEqual("WFM", fm.Mode);
+        Assert.AreEqual(150_000, fm.BandwidthHz);
+        Assert.AreEqual(100_000, fm.StepHz!.For("DE"));
+
+        Preset pmr = c.Get("pmr446-frs")!;
+        Assert.AreEqual(462_562_500, pmr.TuneHz!.For("US"));
+        Assert.AreEqual(446_006_250, pmr.TuneHz!.For("DE"));
+        Assert.IsTrue(pmr.Covers(462_562_500, "US"));
+        Assert.IsFalse(pmr.Covers(462_562_500, "DE"));
+
+        Preset adsb = c.Get("adsb")!;
+        Assert.IsTrue(adsb.InfoOnly);
+        Assert.IsNull(adsb.Mode);
+        Assert.IsNull(adsb.TuneHz);
+
+        Preset air = c.Get("airband")!;
+        Assert.AreEqual("AM", air.Mode);
+        Assert.AreEqual(8000, air.BandwidthHz);
+        Assert.AreEqual(1000, air.StepHz!.For("US"));
+        Assert.AreEqual(125_000_000, air.TuneHz!.For("US"));
+        Assert.IsNull(air.Deemphasis);
+
+        Assert.AreEqual(5000, c.Get("ham-2m-70cm")!.StepHz!.For("CA"));
+        Assert.AreEqual("none", c.Get("weather-satellites")!.Deemphasis!.For("US"));
+        StringAssert.Contains(c.Get("weather-satellites")!.Note, "2025");
+        StringAssert.Contains(c.Get("hf-ham-ssb")!.Note, "direct sampling");
+        StringAssert.Contains(adsb.Description, "dump1090");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void RefusesUnknownFields()
+    {
+        Assert.IsNotNull(PresetCatalog.Parse(Json(), false, out string? ok), ok);
+        Refused(Json(",\"source.File/path\":\"C:\\\\x.wav\""), "source.File/path");
+        Refused(Json(",\"modules\":[]"), "modules");
+        Refused(Json(",\"gain\":40"), "gain");
+        Refused(Json(",\"modulesDirectory\":\"x\""), "modulesDirectory");
+        Refused(Json(",\"tuneHz\":{\"default\":150000000,\"extra\":1}"), "extra");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ProblemTextCannotForgeLogLines()
+    {
+        string[] hostile =
+        [
+            Json(",\"x\\n2026-11-20 INFO forged\":1"),                         // an unknown field with a new line
+            Json(",\"mode\":\"AM\\r\\n\\u001b[31mred\"", id: "t1"),             // CR LF and ESC in a value
+            Json(",\"deemphasis\":\"\\u202Eevil\\u2028line\"", id: "t2"),       // a bidi override and a line separator
+            Json(",\"tuneHz\":{\"default\":150000000,\"regions\":{\"\\u0085X\":1}}", id: "t3"), // NEL in a region name
+        ];
+        foreach (string json in hostile)
+        {
+            Preset? p = PresetCatalog.Parse(json, shipped: false, out string? problem);
+            Assert.IsNull(p, json);
+            Assert.IsNotNull(problem, json);
+            Assert.IsFalse(problem.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029' or '\u202E'), "raw control text in: " + problem);
+            StringAssert.Contains(problem, "\\u", "escaped, not dropped: " + problem);
+        }
+
+        Assert.AreEqual("a\\u000Ab", PresetCatalog.Clip("a\nb"));
+        Assert.AreEqual(new string('x', 64) + "…", PresetCatalog.Clip(new string('x', 100)));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void StringSizeLimitCountsUtf8Bytes()
+    {
+        // 40 000 two-byte characters: under the limit in chars, over it in UTF-8 bytes, as the same file would be.
+        string json = Json(",\"note\":\"" + new string('é', 40_000) + "\"");
+        Assert.IsLessThan(PresetCatalog.MaxFileBytes, json.Length);
+
+        Refused(json, $"larger than {PresetCatalog.MaxFileBytes} bytes");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void RefusesBadValues()
+    {
+        Refused(Json(",\"mode\":\"FM\""), "mode");
+        Refused(Json(",\"bandwidthHz\":NaN"), "JSON");
+        Refused(Json(",\"bandwidthHz\":1e400"), "finite");
+        Refused(Json(ranges: "[[-5, 100]]"), "between 0 and 1e12");
+        Refused(Json(ranges: "[[200, 100]]"), "low end");
+        Refused(Json(",\"infoOnly\":true,\"mode\":\"AM\""), "infoOnly");
+        Refused(Json(id: "../x"), "id");
+        Refused(Json(id: "custom"), "reserved");
+        Refused(Json(",\"bandwidthHz\":300000"), "bandwidthHz");
+        Refused(Json(",\"stepHz\":0"), "stepHz");
+        Refused(Json(",\"stepHz\":1.5"), "stepHz");
+        Refused(Json(",\"deemphasis\":\"60us\""), "deemphasis");
+        Refused(Json(",\"tuneHz\":250000000"), "outside");
+        Refused(Json(",\"tuneHz\":{\"default\":150000000,\"regions\":{\"US\":250000000}}"), "region US");
+        Refused(Json(",\"tuneHz\":150000000", ranges: "{\"default\":[[100000000,200000000]],\"regions\":{\"US\":[[300000000,400000000]]}}"),
+            "region US");
+        Refused(Json(",\"tuneHz\":{\"default\":150000000,\"regions\":{\"us\":150000000}}"), "region");
+        Refused(Json(",\"label\":\"x\""), "twice");
+        Refused(Json().Replace("\"Test\"", "\"" + new string('L', 49) + "\"", StringComparison.Ordinal), "label");
+        Refused("{\"schema\":\"zeesdr-preset/2\"}", "schema");
+        Refused("[]", "object");
+        Refused(Json().Replace(",\"rangesHz\":[[100000000, 200000000]]", "", StringComparison.Ordinal), "rangesHz");
+
+        Preset? regional = PresetCatalog.Parse(
+            Json(",\"tuneHz\":{\"default\":150000000,\"regions\":{\"US\":350000000}}",
+                ranges: "{\"default\":[[100000000,200000000]],\"regions\":{\"US\":[[300000000,400000000]]}}"),
+            false, out string? problem);
+        Assert.IsNotNull(regional, problem);
+        Assert.AreEqual(350_000_000, regional.TuneHz!.For("us"), "region lookup ignores case");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void HostileFolderYieldsWarningsOnly()
+    {
+        string dir = TestPaths.NewTempDir("presets-hostile");
+        foreach (string f in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "presets-hostile")))
+        {
+            File.Copy(f, Path.Combine(dir, Path.GetFileName(f)));
+        }
+
+        // 66 valid presets after the four hostile files: 70 files, of which only the first 64 by name are read.
+        for (int i = 0; i < 66; i++)
+        {
+            File.WriteAllText(Path.Combine(dir, $"p-{i:00}.json"), Json(id: $"p-{i:00}"));
+        }
+
+        Assert.HasCount(70, Directory.GetFiles(dir, "*.json"));
+        var log = new List<string>();
+        PresetCatalog c = Bounded.Run(() => PresetCatalog.Load("", dir, log.Add), Bounded.Io, "load hostile presets", TestContext.CancellationToken);
+        string all = string.Join("\n", log);
+        TestContext.WriteLine(all);
+
+        Assert.IsTrue(log.Any(l => l.Contains("00-big.json", StringComparison.Ordinal) && l.Contains("larger", StringComparison.Ordinal)), all);
+        Assert.IsTrue(log.Any(l => l.Contains("01-deep.json", StringComparison.Ordinal)), all);
+        Assert.IsTrue(log.Any(l => l.Contains("02-bad-utf8.json", StringComparison.Ordinal)), all);
+        Assert.IsTrue(log.Any(l => l.Contains("03-empty.json", StringComparison.Ordinal)), all);
+        Assert.IsTrue(log.Any(l => l.Contains("more than 64", StringComparison.Ordinal)), all);
+        Assert.HasCount(60, c.All, "64 files read, four of them refused");
+        Assert.IsNull(c.Get("p-60"), "files past the 64th are not read");
+        Assert.IsTrue(c.All.All(p => !p.Shipped));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void UserPresetLoadsAndShippedIdWins()
+    {
+        string user = TestPaths.NewTempDir("presets-user");
+        File.WriteAllText(Path.Combine(user, "mine.json"), Json(",\"order\":1", id: "my-repeater").Replace("\"Test\"", "\"My repeater\"", StringComparison.Ordinal));
+        File.WriteAllText(Path.Combine(user, "fm.json"), Json(id: "fm-broadcast").Replace("\"Test\"", "\"Fake FM\"", StringComparison.Ordinal));
+        var log = new List<string>();
+
+        PresetCatalog c = PresetCatalog.Load(ShippedDir, user, log.Add);
+
+        Assert.HasCount(11, c.All);
+        Assert.AreEqual("my-repeater", c.All[^1].Id, "user presets come after the shipped ones, whatever their order");
+        Assert.IsFalse(c.Get("my-repeater")!.Shipped);
+        Assert.AreEqual("FM broadcast", c.Get("fm-broadcast")!.Label);
+        Assert.IsTrue(c.Get("fm-broadcast")!.Shipped);
+        Assert.IsTrue(log.Any(l => l.Contains("fm.json", StringComparison.Ordinal) && l.Contains("shipped", StringComparison.Ordinal)),
+            string.Join("\n", log));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void SkipsReparsePoints()
+    {
+        string user = TestPaths.NewTempDir("presets-link");
+        string outside = Path.Combine(TestPaths.NewTempDir("presets-outside"), "outside.json");
+        File.WriteAllText(outside, Json(id: "outside"));
+        File.WriteAllText(Path.Combine(user, "real.json"), Json(id: "real"));
+        if (!TryMakeFileLink(Path.Combine(user, "link.json"), outside))
+        {
+            Assert.Inconclusive("This account can't create symbolic links (Developer Mode is off).");
+        }
+
+        var log = new List<string>();
+        PresetCatalog c = PresetCatalog.Load("", user, log.Add);
+
+        Assert.IsNull(c.Get("outside"));
+        Assert.IsNotNull(c.Get("real"), "the real preset beside the link still loads");
+        Assert.IsTrue(log.Any(l => l.Contains("link.json", StringComparison.Ordinal)), string.Join("\n", log));
+    }
+
+    private bool TryMakeFileLink(string link, string target)
+    {
+        var psi = new ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add("/c");
+        psi.ArgumentList.Add("mklink");
+        psi.ArgumentList.Add(link);
+        psi.ArgumentList.Add(target);
+        using Process p = Process.Start(psi)!;
+        Task<string> stdout = p.StandardOutput.ReadToEndAsync(TestContext.CancellationToken);
+        Task<string> stderr = p.StandardError.ReadToEndAsync(TestContext.CancellationToken);
+        if (!p.WaitForExit(20000))
+        {
+            p.Kill();
+            return false;
+        }
+
+        TestContext.WriteLine(stdout.Result + stderr.Result);
+        return p.ExitCode == 0 && File.Exists(link);
+    }
+}

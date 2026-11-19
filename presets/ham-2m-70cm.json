@@ -1,0 +1,12 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "ham-2m-70cm",
+  "order": 40,
+  "label": "Ham 2 m / 70 cm",
+  "description": "Radio amateurs chatting through local repeaters and on simplex channels.",
+  "rangesHz": [[144000000, 148000000], [420000000, 450000000]],
+  "tuneHz": { "default": 145500000, "regions": { "US": 146520000, "CA": 146520000 } },
+  "mode": "NFM",
+  "bandwidthHz": 12500,
+  "stepHz": { "default": 12500, "regions": { "US": 5000, "CA": 5000 } }
+}

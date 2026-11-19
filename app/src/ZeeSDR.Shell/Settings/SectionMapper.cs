@@ -76,6 +76,11 @@ public static class SectionMapper
             return SectionIds.Display;
         }
 
+        if (owner == AppHelpSchema.Owner)
+        {
+            return SectionIds.General;
+        }
+
         if (ctx.RadioInstances.Contains(owner))
         {
             return RadioHidden.Contains(key) ? null : SectionIds.Radio;

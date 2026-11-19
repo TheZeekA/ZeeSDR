@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+namespace ZeeSDR.Shell.Presets;
+
+/// <summary>A frequency range in Hz, both ends included.</summary>
+public readonly record struct HzRange(double Low, double High)
+{
+    public bool Contains(double hz) => hz >= Low && hz <= High;
+}
+
+/// <summary>
+/// A "What are you listening to?" preset (schema <c>zeesdr-preset/1</c>, spec §6.5). It can set only these fields: the
+/// radio's mode, bandwidth, tuning step (<c>Radio/snapInterval</c>) and de-emphasis, and a frequency to tune to. An
+/// <see cref="InfoOnly"/> preset only shows its description.
+/// </summary>
+public sealed record Preset(string Id, int Order, string Label, string Description, Regional<IReadOnlyList<HzRange>> Ranges,
+    Regional<double>? TuneHz, string? Mode, double? BandwidthHz, Regional<int>? StepHz, Regional<string>? Deemphasis,
+    string? Note, bool InfoOnly, bool Shipped)
+{
+    /// <summary>True when <paramref name="hz"/> lies inside one of the preset's ranges for <paramref name="region"/>.</summary>
+    public bool Covers(double hz, string region) => Ranges.For(region).Any(r => r.Contains(hz));
+}
+
+/// <summary>An entry of the preset picker. <see cref="IsCustom"/> is the built-in "Custom" item (id <c>custom</c>).</summary>
+public sealed record PresetItem(string Id, string Label, string Description, bool IsCustom)
+{
+    /// <summary>The id of the built-in Custom item.</summary>
+    public const string CustomId = "custom";
+}
+
+/// <summary>How applying a preset went.</summary>
+public enum PresetOutcome { Applied, AppliedNotTuned, InfoOnly, Failed }
+
+/// <summary>The outcome of applying a preset and a plain-language message for it.</summary>
+public sealed record PresetResult(PresetOutcome Outcome, string Message);
