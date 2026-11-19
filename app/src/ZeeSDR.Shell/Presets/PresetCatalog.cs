@@ -36,7 +36,7 @@ public sealed partial class PresetCatalog
 
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
     {
-        "schema", "id", "order", "label", "description", "rangesHz", "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "note", "infoOnly",
+        "schema", "id", "order", "label", "description", "rangesHz", "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "note", "infoOnly",
     };
 
     private static readonly HashSet<string> Modes = new(StringComparer.Ordinal) { "WFM", "NFM", "AM", "DSB", "USB", "LSB", "CW", "RAW" };
@@ -366,7 +366,7 @@ public sealed partial class PresetCatalog
 
         if (infoOnly)
         {
-            foreach (string k in new[] { "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis" })
+            foreach (string k in new[] { "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds" })
             {
                 if (props.ContainsKey(k))
                 {
@@ -427,6 +427,17 @@ public sealed partial class PresetCatalog
             })
             : null;
 
+        bool? rds = null;
+        if (props.TryGetValue("rds", out JsonElement rd))
+        {
+            rds = rd.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => throw new PresetFormatException("rds must be true or false"),
+            };
+        }
+
         if (tune is not null)
         {
             // Every region either field names, plus the default (an empty region), must tune inside its own ranges (R30).
@@ -442,7 +453,7 @@ public sealed partial class PresetCatalog
             }
         }
 
-        return new Preset(id, order, label, description, ranges, tune, mode, bandwidth, step, deemphasis, note, infoOnly, shipped);
+        return new Preset(id, order, label, description, ranges, tune, mode, bandwidth, step, deemphasis, note, infoOnly, shipped) { Rds = rds };
     }
 
     private static Regional<T> ReadRegional<T>(JsonElement e, string what, Func<JsonElement, string, T> read)
