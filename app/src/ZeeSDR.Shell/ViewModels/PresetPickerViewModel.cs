@@ -14,8 +14,8 @@ namespace ZeeSDR.Shell.ViewModels;
 /// The "What are you listening to?" picker (P6): the presets, then Custom. <see cref="Current"/> is the last applied preset
 /// while the radio still matches it (its mode, and a frequency inside its ranges; after an apply that could not tune, the
 /// frequency it was left at), else Custom. Only
-/// <see cref="ChooseCommand"/> (a user's pick) applies anything: loading, recomputing and a programmatic Custom send
-/// nothing. UI thread only.
+/// <see cref="ChooseCommand"/> (a user's pick) and <see cref="ApplyAsync"/> (the first-run wizard) apply anything:
+/// loading, recomputing and a programmatic Custom send nothing. UI thread only.
 /// </summary>
 public sealed class PresetPickerViewModel : ObservableObject, IDisposable
 {
@@ -131,13 +131,15 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
 
     private string? RadioOwner() => main.SelectedVfo?.Name ?? main.Sync.RadioInstances.Order(StringComparer.Ordinal).FirstOrDefault();
 
-    private async Task ChooseAsync(PresetItem? item)
+    /// <summary>
+    /// Applies <paramref name="preset"/> and records it as what the radio is set up for: the one path every apply takes
+    /// (a user's pick and the first-run wizard's Finish), so <see cref="Current"/> always follows. <c>LastPreset</c> is
+    /// saved for <see cref="PresetOutcome.Applied"/> and <see cref="PresetOutcome.AppliedNotTuned"/> (R9). It does not
+    /// raise <see cref="Applied"/>, which is for a user's pick.
+    /// </summary>
+    public async Task<PresetResult> ApplyAsync(Preset preset)
     {
-        if (disposed || item is null || item.IsCustom || catalog.Get(item.Id) is not { } preset)
-        {
-            return;
-        }
-
+        ArgumentNullException.ThrowIfNull(preset);
         IsApplying = true;
         PresetResult result;
         try
@@ -156,7 +158,21 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
         }
 
         Recompute();
-        Applied?.Invoke(result);
+        return result;
+    }
+
+    private async Task ChooseAsync(PresetItem? item)
+    {
+        if (disposed || item is null || item.IsCustom || catalog.Get(item.Id) is not { } preset)
+        {
+            return;
+        }
+
+        PresetResult result = await ApplyAsync(preset).ConfigureAwait(true);
+        if (!disposed)
+        {
+            Applied?.Invoke(result);
+        }
     }
 
     private void OnMainChanged(object? sender, PropertyChangedEventArgs e)

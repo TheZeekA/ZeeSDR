@@ -75,7 +75,8 @@ public class FirstRunWizardViewModelTests
             // As the composition does: tips wait while the wizard is pending and are enabled when it closes.
             Tips = new TipScheduler(Main.Main, Main.Catalog, Main.Store, HelpPack.Embedded, Main.Ui, Main.Time) { Enabled = false };
             Tips.ShowRequested += r => Events.Add("tip:" + r.Id);
-            Wizard = new FirstRunWizardViewModel(Main.Main, Driver, Presets.Presets, Presets.Applier, Tips, Main.Store, HelpPack.Embedded, Main.Ui, Main.Time);
+            Picker = new PresetPickerViewModel(Presets.Presets, Presets.Applier, Main.Main, Main.Catalog, Main.Store, HelpPack.Embedded);
+            Wizard = new FirstRunWizardViewModel(Main.Main, Driver, Presets.Presets, Picker, Tips, Main.Store, HelpPack.Embedded, Main.Ui, Main.Time);
             Wizard.Closed += () =>
             {
                 Events.Add("closed");
@@ -93,6 +94,8 @@ public class FirstRunWizardViewModelTests
         public FakeDriverSetup Driver { get; }
 
         public TipScheduler Tips { get; }
+
+        public PresetPickerViewModel Picker { get; }
 
         public FirstRunWizardViewModel Wizard { get; }
 
@@ -122,6 +125,7 @@ public class FirstRunWizardViewModelTests
         public void Dispose()
         {
             Wizard.Dispose();
+            Picker.Dispose();
             Tips.Dispose();
             Presets.Dispose();
         }
@@ -438,5 +442,90 @@ public class FirstRunWizardViewModelTests
         rig.Finish();
         CollectionAssert.Contains(rig.MutatingCalls(), "SetValueAsync(Radio, mode, \"NFM\")");
         Assert.AreEqual("marine-vhf", rig.Main.Store.Current.LastPreset);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void FinishShowsPresetInPicker()
+    {
+        // No radio, so nothing starts after the preset: a start's own changes would recompute the picker by chance.
+        // The radio starts in AM, so the apply waits for the WFM echo and nothing else arrives after LastPreset is saved.
+        using var rig = new WizardRig(TestContext, RadioFinding.NotFound);
+        rig.Presets.SetRadio("mode", "\"AM\"");
+        rig.Engine.ClearCalls();
+        Assert.AreSame(rig.Picker.Custom, rig.Picker.Current);
+        Assert.AreEqual(100_000_000d, rig.Main.Main.TunedHz, "the default centre is inside the FM band");
+        rig.Next();
+        rig.Next();
+        rig.Next();
+
+        rig.Finish();
+
+        Assert.AreEqual(RunState.Stopped, rig.Main.Main.RunState);
+        Assert.AreEqual("fm-broadcast", rig.Main.Store.Current.LastPreset);
+        Assert.AreEqual("fm-broadcast", rig.Picker.Current.Id, "the picker shows what the wizard applied");
+        Assert.IsFalse(rig.Picker.IsApplying);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void FinishOnFixedCentreKeepsNotTunedPresetCurrent()
+    {
+        using var rig = new WizardRig(TestContext, RadioFinding.NotFound, e => e.CenterLocked = true);
+        rig.Next();
+        rig.Next();
+        rig.Choose("airband");
+        rig.Next();
+
+        rig.Finish();
+
+        Assert.AreEqual("File", rig.Main.Main.SelectedSource);
+        Assert.AreEqual("airband", rig.Main.Store.Current.LastPreset);
+        Assert.AreEqual("airband", rig.Picker.Current.Id, "set up for Airband even though the recording can't be tuned there (R9)");
+
+        rig.Presets.Run(() => rig.Main.Main.TuneAsync(100_200_000));
+        Assert.AreSame(rig.Picker.Custom, rig.Picker.Current, "moving inside the recording leaves the preset");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NetworkThenBackAndNextLooksAgain()
+    {
+        using var rig = new WizardRig(TestContext, RadioFinding.NotFound);
+        rig.Next();
+        rig.UseNetwork();
+        Assert.AreEqual(RadioFinding.Network, rig.Wizard.Finding);
+        int probes = rig.Driver.Probes;
+
+        rig.Back();
+        Assert.AreEqual(WizardStep.Welcome, rig.Wizard.Step);
+        rig.Next();
+
+        Assert.AreEqual(probes + 1, rig.Driver.Probes, "the radio page probes again on entry");
+        Assert.AreEqual(RadioFinding.NotFound, rig.Wizard.Finding, "the network choice is reset, and the probe's answer shows");
+        rig.Advance(FirstRunWizardViewModel.LookAgainEvery);
+        Assert.AreEqual(probes + 2, rig.Driver.Probes, "and it keeps looking");
+
+        rig.Driver.Next = RadioFinding.Ready;
+        rig.Advance(FirstRunWizardViewModel.LookAgainEvery);
+        Assert.AreEqual(RadioFinding.Ready, rig.Wizard.Finding);
+        Assert.IsTrue(rig.Wizard.UseNetworkCommand.CanExecute(null), "the network can be chosen again");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void DisposedWizardRaisesNothing()
+    {
+        using var rig = new WizardRig(TestContext, RadioFinding.NotFound);
+        rig.Next();
+        int probes = rig.Driver.Probes;
+        var changed = new List<string?>();
+        rig.Wizard.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        rig.Wizard.Dispose();
+        rig.Advance(TimeSpan.FromSeconds(10));
+        rig.Skip();
+        rig.Driver.Finding = RadioFinding.Ready;
+
+        Assert.AreEqual(probes, rig.Driver.Probes, "the look-again timer stopped");
+        Assert.IsEmpty(rig.Events, string.Join(",", rig.Events));
+        Assert.IsEmpty(changed, string.Join(",", changed));
+        Assert.IsFalse(rig.Main.Store.Current.FirstRunCompleted);
     }
 }
