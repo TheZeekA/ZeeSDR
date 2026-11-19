@@ -116,6 +116,19 @@ public static class HelpKeys
     public const string FinderNoneFound = "finder.noneFound";
     public const string FinderSaved = "finder.saved";
     public const string FinderSummary = "finder.summary";
+
+    // Recorder and Recordings (Phase 3a P8, P9): {time}, {size}, {file} are substituted.
+    public const string RecorderToggleStart = "recorder.toggleStart";
+    public const string RecorderToggleStop = "recorder.toggleStop";
+    public const string RecorderStoppedSource = "recorder.stoppedSource";
+    public const string RecorderStatus = "recorder.status";
+    public const string RecorderEstimate = "recorder.estimate";
+    public const string RecorderStoppedTitle = "recorder.stoppedTitle";
+    public const string RecordingsEmpty = "recordings.empty";
+    public const string RecordingsOneDrive = "recordings.oneDrive";
+    public const string RecordingsOneDriveTitle = "recordings.oneDriveTitle";
+    public const string RecordingsOpenFailed = "recordings.openFailed";
+    public const string RecordingsOpenFolder = "recordings.openFolder";
 }
 
 /// <summary>

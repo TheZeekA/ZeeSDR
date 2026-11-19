@@ -11,11 +11,15 @@ public static class SectionIds
     public const string Audio = "audio";
     public const string Display = "display";
     public const string Bookmarks = "bookmarks";
+    public const string Recorder = "recorder";
     public const string General = "general";
     public const string OwnerPrefix = "owner:";
 
     /// <summary>The default section order.</summary>
-    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, General];
+    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, Recorder, General];
+
+    /// <summary>Sections that hold more than settings (a list), so they show in Simple mode too.</summary>
+    public static bool AlwaysShown(string id) => id is Bookmarks or Recorder;
 }
 
 /// <summary>What the mapper needs to know about the running session.</summary>
@@ -86,7 +90,8 @@ public static class SectionMapper
             return RadioHidden.Contains(key) ? null : SectionIds.Radio;
         }
 
-        return SectionIds.OwnerPrefix + owner;
+        // The recorder's settings sit under its Recordings list (P8).
+        return owner == "Recorder" ? SectionIds.Recorder : SectionIds.OwnerPrefix + owner;
     }
 
     /// <summary>The section's heading.</summary>
@@ -100,6 +105,7 @@ public static class SectionMapper
             SectionIds.Audio => "Audio",
             SectionIds.Display => "Display",
             SectionIds.Bookmarks => "Bookmarks",
+            SectionIds.Recorder => "Recorder",
             SectionIds.General => "General",
             _ when sectionId.StartsWith(SectionIds.OwnerPrefix, StringComparison.Ordinal) => sectionId[SectionIds.OwnerPrefix.Length..],
             _ => sectionId,

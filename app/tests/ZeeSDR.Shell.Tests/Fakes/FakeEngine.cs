@@ -596,6 +596,18 @@ internal sealed class FakeEngine : IEngineClient
                     }
 
                     break;
+                case "folder": // as the engine's folderPathProblem (the shell's FolderPath mirrors it)
+                    if (v.ValueKind != JsonValueKind.String)
+                    {
+                        return new EngineResult(EngineStatus.TypeMismatch, "expected a string");
+                    }
+
+                    if (ZeeSDR.Shell.Settings.FolderPath.Problem(v.GetString()) is { } problem)
+                    {
+                        return new EngineResult(EngineStatus.OutOfRange, problem);
+                    }
+
+                    break;
                 default:
                     return new EngineResult(EngineStatus.Rejected, "not settable");
             }

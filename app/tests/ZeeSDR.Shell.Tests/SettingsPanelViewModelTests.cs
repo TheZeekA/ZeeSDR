@@ -105,7 +105,10 @@ public class SettingsPanelViewModelTests
         p.SelectedSource = "File";
         Assert.AreEqual(Tier.Simple, p.Tier, "the tier follows core/ui.tier");
 
-        string[] shownSections = p.Sections.Where(s => s.IsShown && s.Id != SectionIds.Bookmarks).Select(s => s.Id).ToArray();
+        // Bookmarks and the Recorder hold lists (the bookmarks, the recordings), so they show in Simple too.
+        Assert.IsTrue(Section(p, SectionIds.Recorder).IsShown);
+        Assert.IsFalse(Section(p, SectionIds.Recorder).Groups.Any(g => g.IsShown), "the recorder's settings are all advanced");
+        string[] shownSections = p.Sections.Where(s => s.IsShown && !SectionIds.AlwaysShown(s.Id)).Select(s => s.Id).ToArray();
         CollectionAssert.AreEquivalent(new[] { SectionIds.Radio, SectionIds.Source, SectionIds.Audio }, shownSections);
         Assert.IsFalse(Section(p, SectionIds.General).IsShown, "General holds only advanced settings");
         Assert.IsFalse(Section(p, SectionIds.Display).IsShown, "nothing in Display until app.display is loaded");
@@ -124,7 +127,7 @@ public class SettingsPanelViewModelTests
         Assert.IsNull(p.Find(new SettingId("source.RTL-SDR", "gainMode")), "only the selected source");
 
         // Every shown section has a shown group with a shown row; a hidden one has none.
-        foreach (SectionViewModel s in p.Sections.Where(s => s.Id != SectionIds.Bookmarks))
+        foreach (SectionViewModel s in p.Sections.Where(s => !SectionIds.AlwaysShown(s.Id)))
         {
             Assert.AreEqual(s.Groups.Any(g => g.IsShown && g.Settings.Any(r => r.IsShown)), s.IsShown, s.Id);
         }
@@ -341,14 +344,14 @@ public class SettingsPanelViewModelTests
         using var rig = new Rig(TestContext);
         SettingsPanelViewModel p = rig.Panel;
         // The fixed sections in their default order, then one per other engine owner (the ABI 3 dump has Recorder and Scanner).
-        string[] owners = [SectionIds.OwnerPrefix + "Recorder", SectionIds.OwnerPrefix + "Scanner"];
+        string[] owners = [SectionIds.OwnerPrefix + "Scanner"]; // the Recorder has its own fixed section (in DefaultOrder)
         CollectionAssert.AreEqual(SectionIds.DefaultOrder.Concat(owners).ToArray(), p.Sections.Select(s => s.Id).ToArray());
         Assert.AreEqual("\uE704", Section(p, SectionIds.Radio).Glyph);
         Assert.AreEqual("Radio", Section(p, SectionIds.Radio).Title);
 
         p.MoveSection(0, 2); // Radio after Audio
 
-        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.General, .. owners];
+        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.Recorder, SectionIds.General, .. owners];
         CollectionAssert.AreEqual(moved, p.Sections.Select(s => s.Id).ToArray());
         CollectionAssert.AreEqual(moved, rig.Store.Current.SectionOrder.Take(moved.Length).ToArray());
 

@@ -87,10 +87,13 @@ public class SectionMapperTests
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void UnknownOwnerGetsOwnSection()
     {
-        SettingDescriptor d = TierFilterTests.Get("Radio", "volume") with { Id = new SettingId("Recorder", "x") };
+        SettingDescriptor d = TierFilterTests.Get("Radio", "volume") with { Id = new SettingId("Logbook", "x") };
         string? id = SectionMapper.Map(d, Ctx("File"));
-        Assert.AreEqual("owner:Recorder", id);
-        Assert.AreEqual("Recorder", SectionMapper.TitleOf(id!));
+        Assert.AreEqual("owner:Logbook", id);
+        Assert.AreEqual("Logbook", SectionMapper.TitleOf(id!));
+        Assert.AreEqual(SectionIds.Recorder, SectionMapper.Map(TierFilterTests.Get("Recorder", "folder"), Ctx("File")), "the recorder has its own section");
+        Assert.AreEqual("Recorder", SectionMapper.TitleOf(SectionIds.Recorder));
+        Assert.AreEqual("owner:Scanner", SectionMapper.Map(TierFilterTests.Get("Scanner", "stepHz"), Ctx("File")));
         Assert.AreEqual("Radio", SectionMapper.TitleOf(SectionIds.Radio));
         Assert.AreEqual("General", SectionMapper.TitleOf(SectionIds.General));
     }
@@ -113,7 +116,7 @@ public class SectionMapperTests
     {
         Assert.AreEqual(SectionIds.Display, SectionMapper.Map(TierFilterTests.Get("core", "fft.size"), Ctx("File")));
         Assert.AreEqual(SectionIds.General, SectionMapper.Map(TierFilterTests.Get("core", "tuning.mode"), Ctx("File")));
-        Assert.AreEqual("radio,source,audio,display,bookmarks,general", string.Join(",", SectionIds.DefaultOrder));
+        Assert.AreEqual("radio,source,audio,display,bookmarks,recorder,general", string.Join(",", SectionIds.DefaultOrder));
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

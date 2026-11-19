@@ -138,6 +138,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         tier = Panel.Tier;
         Status = new StatusBarViewModel(ui, time);
         Bookmarks = new BookmarksViewModel(bookmarks, this, store);
+        Recorder = new RecorderViewModel(engine, catalog, this, ui);
         // Enabled exactly when RunState says Start or Stop (CanStartStop), not also by whether a previous click is still
         // executing: SOURCE_STARTED can make the button read "Stop" before zse_start has returned, and a disabled "Stop"
         // would contradict its label. Such a click waits on the source gate, so it is queued behind the start, not lost;
@@ -362,6 +363,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public NotificationCenter Notifications { get; } = new();
 
     public BookmarksViewModel Bookmarks { get; }
+
+    /// <summary>The recorder: the toolbar's Record toggle, the status bar indicator and the Recordings list (P8).</summary>
+    public RecorderViewModel Recorder { get; }
 
     /// <summary>Starts the stopped source or stops the running one. Ignored while starting, stopping or switching.</summary>
     public IAsyncRelayCommand StartStopCommand => startStop;
@@ -627,6 +631,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         chipsTimer = null;
         Mode?.Dispose();
         Bookmarks.Dispose();
+        Recorder.Dispose();
         Status.Dispose();
     }
 

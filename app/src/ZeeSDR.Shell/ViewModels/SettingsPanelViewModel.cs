@@ -475,7 +475,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         var section = new SectionViewModel(id, SectionMapper.TitleOf(id), SectionViewModel.GlyphOf(id))
         {
             IsExpanded = !store.Current.SectionExpanded.TryGetValue(id, out bool expanded) || expanded,
-            IsShown = id == SectionIds.Bookmarks,
+            IsShown = SectionIds.AlwaysShown(id),
         };
         section.PropertyChanged += OnSectionPropertyChanged;
         sections[id] = section;
@@ -558,7 +558,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         IEnumerable<SectionViewModel> sectionsToCheck = all ? sections.Values : touched;
         foreach (SectionViewModel s in sectionsToCheck)
         {
-            s.IsShown = s.Id == SectionIds.Bookmarks || s.Groups.Any(g => g.IsShown);
+            s.IsShown = SectionIds.AlwaysShown(s.Id) || s.Groups.Any(g => g.IsShown);
         }
     }
 
