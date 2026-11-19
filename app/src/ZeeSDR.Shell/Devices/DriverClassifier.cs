@@ -125,7 +125,16 @@ public static class DriverClassifier
             return DongleDriver.NoDriver;
         }
 
-        return DriverInstanceId.EqualsIgnoreCase(d.Service, "WinUSB") ? DongleDriver.WinUsb : DongleDriver.OtherDriver;
+        if (DriverInstanceId.EqualsIgnoreCase(d.Service, "WinUSB"))
+        {
+            return DongleDriver.WinUsb;
+        }
+
+        // Zadig's libusbK and libusb0 (libusb-win32) services: librtlsdr's libusb-1.0 backend opens both, so a dongle
+        // a user already set up with Zadig counts as ready and is never offered a replacement driver.
+        return DriverInstanceId.EqualsIgnoreCase(d.Service, "libusbK") || DriverInstanceId.EqualsIgnoreCase(d.Service, "libusb0")
+            ? DongleDriver.LibUsb
+            : DongleDriver.OtherDriver;
     }
 
     private static string NameOf(UsbDeviceRecord d)

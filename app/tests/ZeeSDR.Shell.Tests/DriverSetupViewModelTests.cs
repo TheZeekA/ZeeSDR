@@ -76,6 +76,54 @@ public class DriverSetupViewModelTests
         CollectionAssert.Contains(rig.Changed, nameof(IDriverSetup.Finding), "the wizard hears the finding change");
     }
 
+    /// <summary>A dongle already on Zadig's libusbK or libusb0 is ready: the page never offers to replace a working driver.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ReadyWhenZadigLibUsb()
+    {
+        foreach (string service in new[] { "libusbK", "libusb0" })
+        {
+            using var rig = new Rig(TestContext);
+            rig.Probe.Devices.Add(FakeUsbProbe.Dongle(service));
+
+            rig.Refresh();
+
+            Assert.AreEqual(DriverState.Ready, rig.Vm.State, service);
+            Assert.AreEqual(RadioFinding.Ready, rig.Vm.Finding, service);
+            Assert.IsNull(rig.Vm.Target, service);
+            Assert.IsFalse(rig.Vm.InstallCommand.CanExecute(null), service);
+            Task<bool> needs = rig.Vm.NeedsDriverAsync(TestContext.CancellationToken);
+            rig.Complete(needs);
+            Assert.IsFalse(needs.Result, service);
+        }
+    }
+
+    /// <summary>
+    /// After an install that finishes off the UI thread, the re-probe still starts on the UI thread (RefreshAsync owns
+    /// UI-thread state).
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ReprobeAfterInstallRunsOnUiThread()
+    {
+        using var rig = new Rig(TestContext);
+        rig.Probe.Devices.Add(FakeUsbProbe.Dongle(null));
+        rig.Refresh();
+        rig.Installer.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Installer.OnInstall = () =>
+        {
+            rig.Probe.Devices.Clear();
+            rig.Probe.Devices.Add(FakeUsbProbe.Dongle("WinUSB"));
+        };
+        int uiThread = Environment.CurrentManagedThreadId;
+
+        Task install = rig.Vm.InstallCommand.ExecuteAsync(null);
+        rig.Installer.Gate.SetResult(); // the install's continuation now runs on the thread pool
+        rig.Complete(install);
+
+        Assert.AreEqual(DriverState.Installed, rig.Vm.State);
+        Assert.AreEqual(2, rig.Probe.Calls, "re-probed after the install");
+        CollectionAssert.AreEqual(new[] { uiThread, uiThread }, rig.Probe.CallThreads, "every probe starts on the UI thread");
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NotFoundWhenNoDongle()
     {
