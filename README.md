@@ -9,6 +9,12 @@ to beginners.
 
 **Status:** the headless engine (Phase 0), its C ABI (Phase 1a, see [the handoff](docs/superpowers/phase1a-handoff.md)), the D3D11 waterfall renderer (Phase 1b, see [the handoff](docs/superpowers/phase1b-handoff.md)) and the WinUI 3 shell with its settings UI (Phase 1c, see [the handoff](docs/superpowers/phase1c-handoff.md)) are done; the beginner experience comes next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
 
+## Installing
+
+Download the installer (`ZeeSDR-<version>-win-x64-setup.exe`) or the portable zip from the releases page. The builds
+are unsigned: on the SmartScreen warning choose **More info**, then **Run anyway**. See [docs/INSTALL.md](docs/INSTALL.md)
+for the RTL-SDR driver, where settings live and how to uninstall.
+
 ## License
 GPLv3. Built on SDR++ by Alexandre Rouma and contributors.
 
@@ -73,6 +79,21 @@ Where it keeps things:
 
 See [the Phase 1c handoff](docs/superpowers/phase1c-handoff.md) for the design decisions, the screenshots and the
 owner hardware checklist.
+
+### Packaging a release
+
+```powershell
+scripts/package.ps1 -Version 0.1.0   # Release build, self-contained publish, self-test, zip and installer
+```
+
+It writes `out/ZeeSDR-<ver>-win-x64/` (the app folder: .NET, Windows App SDK and VC++ runtimes included),
+`out/ZeeSDR-<ver>-win-x64-portable.zip` and, when Inno Setup 6 is installed
+(`winget install --id JRSoftware.InnoSetup -e --scope user`), `out/ZeeSDR-<ver>-win-x64-setup.exe` from
+`installer/zeesdr.iss`. The published `ZeeSDR.exe` must pass `--self-test` (run from another folder with a fresh
+config root) before anything is zipped. `-NoBuild` reuses the existing build; `-NoSelfTest` and `-NoInstaller` skip
+those steps. Pushing a `v*` tag runs the same script in CI (`.github/workflows/release.yml`) and attaches both files
+to a draft GitHub release. `scripts/make-icon.ps1` regenerates `assets/brand/zeesdr.ico` from the SVGs (it uses
+headless Edge); the ICO is committed.
 
 ### Waterfall renderer and demo
 
