@@ -51,4 +51,12 @@ public interface IEngineClient
     Task<EngineResult> TuneVfoAsync(string? vfo, double hz);
 
     Task<EngineResult<string>> GetTelemetryJsonAsync(string owner);
+
+    /// <summary>
+    /// ABI 3: runs <paramref name="method"/> on a settings owner (for example <c>Scanner</c> / <c>hits</c>) with
+    /// <paramref name="paramsJson"/> (null is JSON null) and returns its JSON result. The method runs exactly once:
+    /// <see cref="EngineStatus.NotFound"/> for an unknown owner or method, <see cref="EngineStatus.InvalidArg"/> for bad
+    /// parameters, and the method's own errors (<see cref="EngineStatus.Rejected"/> with a sentence) otherwise.
+    /// </summary>
+    Task<EngineResult<string>> CallAsync(string owner, string method, string? paramsJson);
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -476,6 +477,24 @@ internal sealed class FakeEngine : IEngineClient
     {
         using var doc = JsonDocument.Parse(text);
         return doc.RootElement.Clone();
+    }
+
+    /// <summary>
+    /// Module methods for <see cref="CallAsync"/>, keyed by (owner, method): each gets the params JSON (null = JSON
+    /// null) and returns its result. An unregistered one is NotFound, as in the engine.
+    /// </summary>
+    public ConcurrentDictionary<(string Owner, string Method), Func<string?, EngineResult<string>>> Methods { get; } = new();
+
+    public Task<EngineResult<string>> CallAsync(string owner, string method, string? paramsJson)
+    {
+        if (Begin("CallAsync", owner, method, paramsJson ?? "null") is { } f)
+        {
+            return Task.FromResult(new EngineResult<string>(f.Status, f.Message, null));
+        }
+
+        return Task.FromResult(Methods.TryGetValue((owner, method), out Func<string?, EngineResult<string>>? m)
+            ? m(paramsJson)
+            : new EngineResult<string>(EngineStatus.NotFound, $"no method {owner}.{method}", null));
     }
 
     /// <summary>Logs the call and returns an injected failure if one is queued for it.</summary>

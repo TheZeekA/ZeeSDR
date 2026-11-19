@@ -279,6 +279,47 @@ public sealed unsafe class EngineHost : IEngineClient
         return RunJson((byte* b, nuint c, out nuint n) => (int)ZseApi.zse_get_telemetry(owner, b, c, out n), s => s);
     }
 
+    /// <summary>The first result buffer of <see cref="CallAsync"/> (tests shrink it to reach the BUFFER_TOO_SMALL path).</summary>
+    internal static int CallInitialCapacity { get; set; } = 4096;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Not the generic <see cref="NativeJson.Fetch"/> retry: zse_call runs the method before it reports
+    /// BUFFER_TOO_SMALL, so it is called once and the kept result is read with zse_last_call_result (the usual buffer
+    /// protocol, on the same worker thread, before any other zse_call).
+    /// </remarks>
+    public Task<EngineResult<string>> CallAsync(string owner, string method, string? paramsJson)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(method);
+        return Run(() => CallOnce(owner, method, paramsJson));
+    }
+
+    // Engine worker thread.
+    private static (ZseStatus Status, string Value) CallOnce(string owner, string method, string? paramsJson)
+    {
+        byte[] buffer = new byte[Math.Max(1, CallInitialCapacity)];
+        ZseStatus st;
+        fixed (byte* p = buffer)
+        {
+            st = ZseApi.zse_call(owner, method, paramsJson, p, (nuint)buffer.Length, out _);
+        }
+
+        if (st == ZseStatus.Ok)
+        {
+            int len = Array.IndexOf(buffer, (byte)0);
+            return (st, System.Text.Encoding.UTF8.GetString(buffer, 0, len < 0 ? buffer.Length : len));
+        }
+
+        if (st != ZseStatus.BufferTooSmall)
+        {
+            return (st, "");
+        }
+
+        int kept = NativeJson.Fetch((byte* b, nuint c, out nuint n) => (int)ZseApi.zse_last_call_result(b, c, out n), out string json);
+        return ((ZseStatus)kept, json);
+    }
+
     // Engine dispatcher thread (EngineCallbacks.OnEvent).
     internal void OnEngineEvent(EngineEvent e)
     {

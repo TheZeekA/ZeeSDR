@@ -58,6 +58,45 @@ public class EngineHostTests
         Assert.AreEqual("File", selected.Value, "RTL-TCP never becomes the default source (R2)");
     }
 
+    /// <summary>ABI 3 zse_call on the real scanner's "hits" method (ruling B2).</summary>
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public async Task CallRunsAModuleMethod()
+    {
+        EngineResult<string> r = await Step(() => Host.CallAsync("Scanner", "hits", "{\"sinceSeq\":0}"), "hits");
+        Assert.IsTrue(r.Ok, r.Message);
+        using var doc = JsonDocument.Parse(r.Value!);
+        Assert.AreEqual(JsonValueKind.Array, doc.RootElement.GetProperty("hits").ValueKind);
+        Assert.IsTrue(doc.RootElement.TryGetProperty("lastSeq", out _));
+
+        Assert.AreEqual(EngineStatus.NotFound, (await Step(() => Host.CallAsync("Nobody", "hits", null), "no owner")).Status);
+        Assert.AreEqual(EngineStatus.NotFound, (await Step(() => Host.CallAsync("Scanner", "nope", null), "no method")).Status);
+        EngineResult<string> bad = await Step(() => Host.CallAsync("Scanner", "hits", "{"), "bad json");
+        Assert.AreEqual(EngineStatus.InvalidArg, bad.Status);
+        Assert.IsFalse(string.IsNullOrEmpty(bad.Message), "the engine says why");
+    }
+
+    /// <summary>
+    /// A result bigger than the first buffer: zse_call reports BUFFER_TOO_SMALL after running once, and the host fetches
+    /// the kept result with zse_last_call_result instead of calling the method again.
+    /// </summary>
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public async Task CallFetchesTheKeptResultWhenTheBufferIsTooSmall()
+    {
+        EngineResult<string> big = await Step(() => Host.CallAsync("Scanner", "hits", "{\"sinceSeq\":0}"), "hits");
+        int saved = EngineHost.CallInitialCapacity;
+        EngineHost.CallInitialCapacity = 8;
+        try
+        {
+            EngineResult<string> small = await Step(() => Host.CallAsync("Scanner", "hits", "{\"sinceSeq\":0}"), "hits, tiny buffer");
+            Assert.IsTrue(small.Ok, small.Message);
+            Assert.AreEqual(big.Value, small.Value);
+        }
+        finally
+        {
+            EngineHost.CallInitialCapacity = saved;
+        }
+    }
+
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]
     public async Task SchemaIsJsonWithOwner()
     {
