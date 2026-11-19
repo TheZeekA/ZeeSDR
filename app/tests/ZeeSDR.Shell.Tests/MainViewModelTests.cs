@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Time.Testing;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.Tests.Fakes;
@@ -320,6 +321,110 @@ public class MainViewModelTests
 
         Assert.AreEqual(RunState.Running, m.RunState);
         Assert.IsFalse(m.Notifications.Visible.Any(x => x.Id is "device-lost" or "start-failed"), "a successful start clears both");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void RtlStartFailureOffersDriverInstallWhenNeeded()
+    {
+        using var rig = new MainRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Init();
+        rig.Complete(m.SelectSourceAsync("RTL-SDR"));
+        int checks = 0, shown = 0;
+        m.RtlNeedsDriverAsync = _ =>
+        {
+            checks++;
+            return Task.FromResult(true);
+        };
+        m.ShowDriverSetup = () =>
+        {
+            shown++;
+            return Task.CompletedTask;
+        };
+        rig.Engine.FailNext("StartAsync", EngineStatus.Device, "usb_claim_interface error -12");
+
+        rig.Complete(m.StartStopCommand.ExecuteAsync(null));
+
+        Assert.AreEqual(1, checks);
+        Assert.AreEqual(RunState.Stopped, m.RunState);
+        ShellNotification failed = m.Notifications.Visible.Single(n => n.Id == "start-failed");
+        Assert.AreEqual("Couldn't start RTL-SDR", failed.Title);
+        Assert.AreEqual(HelpPack.Embedded.Text(HelpKeys.DriverStartFailedNeedsDriver), failed.Message);
+        CollectionAssert.AreEqual(A("Install driver…", "Try again"), failed.Actions.Select(a => a.Label).ToArray());
+        Assert.AreEqual(0, shown, "the driver page opens only from the click");
+
+        rig.Complete(failed.Actions[0].Execute());
+        Assert.AreEqual(1, shown);
+        Assert.AreEqual(1, rig.Engine.CountCalls("StartAsync"), "Install driver… doesn't start the radio");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NoDriverOfferWhenDriverIsFine()
+    {
+        using var rig = new MainRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Init();
+        rig.Complete(m.SelectSourceAsync("RTL-SDR"));
+        m.RtlNeedsDriverAsync = _ => Task.FromResult(false);
+        m.ShowDriverSetup = () => Task.CompletedTask;
+        rig.Engine.FailNext("StartAsync", EngineStatus.Device, "No RTL-SDR found");
+
+        rig.Complete(m.StartStopCommand.ExecuteAsync(null));
+
+        ShellNotification failed = m.Notifications.Visible.Single(n => n.Id == "start-failed");
+        Assert.AreEqual("No RTL-SDR found", failed.Message);
+        Assert.AreEqual("Try again", failed.Actions.Single().Label);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void DriverCheckTimeoutShowsPlainFailure()
+    {
+        using var rig = new MainRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Init();
+        rig.Complete(m.SelectSourceAsync("RTL-SDR"));
+        CancellationToken seen = default;
+        m.RtlNeedsDriverAsync = ct =>
+        {
+            seen = ct;
+            return new TaskCompletionSource<bool>().Task; // never completes
+        };
+        m.ShowDriverSetup = () => Task.CompletedTask;
+        rig.Engine.FailNext("StartAsync", EngineStatus.Device, "No RTL-SDR found");
+
+        Task start = m.StartStopCommand.ExecuteAsync(null);
+        rig.Time.Advance(TimeSpan.FromSeconds(2.9));
+        Assert.IsFalse(start.IsCompleted, "still checking before 3 s");
+        Assert.IsFalse(m.Notifications.Visible.Any(n => n.Id == "start-failed"));
+        rig.Time.Advance(TimeSpan.FromSeconds(0.2));
+        rig.Complete(start);
+
+        ShellNotification failed = m.Notifications.Visible.Single(n => n.Id == "start-failed");
+        Assert.AreEqual("No RTL-SDR found", failed.Message);
+        Assert.AreEqual("Try again", failed.Actions.Single().Label);
+        Assert.IsTrue(seen.IsCancellationRequested, "the check is told to stop");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void FileStartFailureNeverChecksDriver()
+    {
+        using var rig = new MainRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Init();
+        int checks = 0;
+        m.RtlNeedsDriverAsync = _ =>
+        {
+            checks++;
+            return Task.FromResult(true);
+        };
+        m.ShowDriverSetup = () => Task.CompletedTask;
+        rig.Engine.FailNext("StartAsync", EngineStatus.Device, "file missing");
+
+        rig.Complete(m.StartStopCommand.ExecuteAsync(null));
+
+        Assert.AreEqual("File", m.SelectedSource);
+        Assert.AreEqual(0, checks);
+        Assert.AreEqual("file missing", m.Notifications.Visible.Single(n => n.Id == "start-failed").Message);
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]

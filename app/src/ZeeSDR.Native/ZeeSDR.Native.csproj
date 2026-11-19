@@ -11,6 +11,8 @@
       <_Parameter1>windows</_Parameter1>
     </AssemblyAttribute>
     <InternalsVisibleTo Include="ZeeSDR.Native.Tests" />
+    <!-- The app's self-test reads ElevatedDriverInstaller.LaunchCount (R18). -->
+    <InternalsVisibleTo Include="ZeeSDR.App" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ZeeSDR.Shell\ZeeSDR.Shell.csproj" />

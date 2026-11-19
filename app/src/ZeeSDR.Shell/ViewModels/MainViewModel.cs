@@ -8,6 +8,7 @@ using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.Text;
@@ -48,6 +49,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public const string BusyMessage = "The radio engine is busy…";
     private const string FrequencyHint = "Type a frequency like 100.3 or 7074k";
     private const string FileSource = "File";
+    private const string RtlSdrSource = "RTL-SDR";
     private const string SourcePrefix = "source.";
     private const string SinkPrefix = "sink.";
     private const string CoreOwner = "core";
@@ -155,6 +157,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The band-plan JSON for a name (<c>BandPlanCatalog.RawJson</c> in the app). Unset: no band plan is drawn.</summary>
     public Func<string, string?>? BandPlanJson { get; set; }
+
+    /// <summary>How long a failed RTL-SDR start waits for <see cref="RtlNeedsDriverAsync"/> before showing the plain failure.</summary>
+    public static readonly TimeSpan DriverCheckTimeout = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// After an RTL-SDR start fails: is an RTL-SDR present that needs a driver? (<c>DriverSetupViewModel.NeedsDriverAsync</c>
+    /// in the app.) Bounded by <see cref="DriverCheckTimeout"/>. Unset: the 1c failure notification only.
+    /// </summary>
+    public Func<CancellationToken, Task<bool>>? RtlNeedsDriverAsync { get; set; }
+
+    /// <summary>Opens the driver page (the start-failure notification's "Install driver…"). Set by the composition.</summary>
+    public Func<Task>? ShowDriverSetup { get; set; }
+
+    /// <summary>The shell copy (the driver offer's message). The embedded pack unless a test replaces it.</summary>
+    public HelpPack Help { get; set; } = HelpPack.Embedded;
 
     public SettingsSync Sync { get; }
 
@@ -698,9 +715,47 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             RunState = RunState.Stopped;
         }
 
+        if (source == RtlSdrSource && ShowDriverSetup is { } showDriver && await RtlNeedsDriverWithinAsync().ConfigureAwait(true))
+        {
+            Notifications.Show(new ShellNotification(StartFailedId, NotificationSeverity.Error, $"Couldn't start {source}",
+                Help.Text(HelpKeys.DriverStartFailedNeedsDriver),
+                [new NotificationAction("Install driver…", showDriver), new NotificationAction("Try again", StartOnlyAsync)]));
+            return;
+        }
+
         Notifications.Show(new ShellNotification(StartFailedId, NotificationSeverity.Error, $"Couldn't start {source}",
             string.IsNullOrEmpty(r.Message) ? "The radio engine refused to start." : r.Message,
             [new NotificationAction("Try again", StartOnlyAsync)]));
+    }
+
+    /// <summary>
+    /// Asks <see cref="RtlNeedsDriverAsync"/> whether the RTL-SDR needs a driver, waiting at most
+    /// <see cref="DriverCheckTimeout"/>. A check that is slow, throws or is unset counts as "no".
+    /// </summary>
+    private async Task<bool> RtlNeedsDriverWithinAsync()
+    {
+        if (RtlNeedsDriverAsync is not { } check)
+        {
+            return false;
+        }
+
+        using var cts = new CancellationTokenSource(DriverCheckTimeout, time);
+        try
+        {
+            return await check(cts.Token).WaitAsync(DriverCheckTimeout, time).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            Log?.Invoke("main: the RTL-SDR driver check took too long; showing the plain start failure");
+            return false;
+        }
+#pragma warning disable CA1031 // The check is advice only; the plain failure still shows.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Log?.Invoke($"main: the RTL-SDR driver check failed: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>The selected source runs: the lost-device and start-failure notes are out of date.</summary>
