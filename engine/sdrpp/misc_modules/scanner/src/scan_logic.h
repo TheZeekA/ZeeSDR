@@ -61,25 +61,39 @@ struct Search {
     bool reachedStop = false;     // the next position would pass stopHz (rather than leave the frame)
 };
 
-// Upstream findSignal, upwards: examines fromHz, fromHz + step, ... up to stopHz. A position counts when its passband
-// [hz - width/2, hz + width/2] lies inside the frame: positions below the frame are passed over, the first one above
-// it ends the search. Locked-out positions are passed over without counting. The first position whose peak reaches
+// At most this many positions are examined per frame (review of Task 10, I3: a 1 Hz step over a wide range must not
+// hold the worker, or the API mutex, for seconds).
+constexpr int64_t kMaxPositionsPerFrame = 65536;
+
+// The first k >= 0 whose position fromHz + k*step has its measured span inside the frame's low edge.
+inline int64_t firstInFrame(const Frame& f, double fromHz, double stepHz, double centreShiftHz, double widthHz) {
+    const double k = std::ceil((f.lowHz() + widthHz / 2 - centreShiftHz - fromHz) / stepHz - 1e-9);
+    return k > 0 ? static_cast<int64_t>(std::min(k, 9e15)) : 0;
+}
+
+// Upstream findSignal, upwards: examines fromHz, fromHz + step, ... up to stopHz. A position hz is measured over
+// [hz + shift - width/2, hz + shift + width/2], shift being where the receiver's passband centre lies relative to the
+// frequency it is tuned to (0 for FM and AM; half the bandwidth for USB, minus that for LSB). Positions whose span starts
+// below the frame are skipped arithmetically; the first one reaching above it ends the search, as do stopHz and
+// kMaxPositionsPerFrame. Locked-out positions are passed over without counting. The first position whose peak reaches
 // `level` is `found`.
 inline Search findSignalUp(const Frame& f, double fromHz, double stopHz, double stepHz, double widthHz, float level,
-                           const std::vector<double>& lockouts) {
+                           const std::vector<double>& lockouts, double centreShiftHz = 0) {
     Search s;
-    if (!f.valid() || !(stepHz > 0) || !(widthHz >= 0)) return s;
-    for (int64_t k = 0;; k++) {
+    if (!f.valid() || !(stepHz > 0) || !(widthHz >= 0) || !std::isfinite(fromHz)) return s;
+    const int64_t k0 = firstInFrame(f, fromHz, stepHz, centreShiftHz, widthHz);
+    for (int64_t k = k0; k < k0 + kMaxPositionsPerFrame; k++) {
         const double hz = fromHz + static_cast<double>(k) * stepHz;
         if (hz > stopHz + 1e-6) {
             s.reachedStop = true;
             break;
         }
-        if (hz + widthHz / 2 > f.highHz()) break;
-        if (hz - widthHz / 2 < f.lowHz()) continue;
+        const double c = hz + centreShiftHz;
+        if (c + widthHz / 2 > f.highHz()) break;
+        if (c - widthHz / 2 < f.lowHz()) continue;
         if (lockedOut(lockouts, hz, stepHz)) continue;
         s.lastChecked = hz;
-        if (peakIn(f, hz - widthHz / 2, hz + widthHz / 2) >= level) {
+        if (peakIn(f, c - widthHz / 2, c + widthHz / 2) >= level) {
             s.found = hz;
             return s;
         }
@@ -88,16 +102,19 @@ inline Search findSignalUp(const Frame& f, double fromHz, double stopHz, double 
     return s;
 }
 
-// True when every position of the range inside the frame (at least one) reaches the level: the band is "busy".
-inline bool allActive(const Frame& f, double startHz, double stopHz, double stepHz, double widthHz, float level) {
+// True when every position of the range inside the frame (at least one) reaches the level. Bounded like findSignalUp.
+inline bool allActive(const Frame& f, double startHz, double stopHz, double stepHz, double widthHz, float level,
+                      double centreShiftHz = 0) {
     if (!f.valid() || !(stepHz > 0)) return false;
     int examined = 0;
-    for (int64_t k = 0;; k++) {
+    const int64_t k0 = firstInFrame(f, startHz, stepHz, centreShiftHz, widthHz);
+    for (int64_t k = k0; k < k0 + kMaxPositionsPerFrame; k++) {
         const double hz = startHz + static_cast<double>(k) * stepHz;
-        if (hz > stopHz + 1e-6 || hz + widthHz / 2 > f.highHz()) break;
-        if (hz - widthHz / 2 < f.lowHz()) continue;
+        const double c = hz + centreShiftHz;
+        if (hz > stopHz + 1e-6 || c + widthHz / 2 > f.highHz()) break;
+        if (c - widthHz / 2 < f.lowHz()) continue;
         examined++;
-        if (peakIn(f, hz - widthHz / 2, hz + widthHz / 2) < level) return false;
+        if (peakIn(f, c - widthHz / 2, c + widthHz / 2) < level) return false;
     }
     return examined > 0;
 }
@@ -169,6 +186,8 @@ public:
         return out;
     }
     int64_t lastSeq() const { return last_; }
+    // The oldest seq still kept (0 when empty). A reader that asked since n and gets firstSeq > n + 1 missed hits.
+    int64_t firstSeq() const { return hits_.empty() ? 0 : hits_.front().seq; }
     void clear() { hits_.clear(); }  // keeps lastSeq: sequence numbers never repeat
 
 private:

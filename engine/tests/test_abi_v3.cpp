@@ -419,3 +419,30 @@ TEST(AbiV3, CallMapsDisallowedStatusesToInternal) {
     EXPECT_EQ(callWith("AbiV3Status", "device", nullptr).status, ZSE_ERR_DEVICE);
     EXPECT_EQ(callWith("AbiV3Status", "type", nullptr).status, ZSE_ERR_TYPE_MISMATCH);
 }
+
+// Review of Task 10, I5: cancelEngineTasks waits only for the task that was running when it was called, even if the owner
+// keeps posting and the task thread takes its next task at once.
+TEST(AbiV3, CancelWaitsOnlyForTheTaskRunningAtTheCall) {
+    REQUIRE_ENGINE();
+    std::atomic<bool> running{false}, posting{true};
+    zeesdr::postEngineTask("AbiV3Busy", [&] {
+        running = true;
+        std::this_thread::sleep_for(200ms);
+    });
+    std::thread poster([&] {
+        while (posting) {
+            zeesdr::postEngineTask("AbiV3Busy", [] { std::this_thread::sleep_for(50ms); });
+            std::this_thread::sleep_for(5ms);
+        }
+    });
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!running && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(1ms);
+    ASSERT_TRUE(running.load());
+    const auto t0 = std::chrono::steady_clock::now();
+    zeesdr::cancelEngineTasks("AbiV3Busy");
+    const auto took = std::chrono::steady_clock::now() - t0;
+    posting = false;
+    poster.join();
+    zeesdr::cancelEngineTasks("AbiV3Busy");
+    EXPECT_LT(took, 2s) << "cancel kept waiting for tasks posted after it was called";
+}

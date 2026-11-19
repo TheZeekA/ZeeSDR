@@ -3,6 +3,7 @@
 // the frame gate of ruling I5, the level modes, range stepping and the hit ring of ruling B2.
 #include <gtest/gtest.h>
 #include "scan_logic.h"
+#include <chrono>
 #include <cmath>
 #include <vector>
 
@@ -146,4 +147,37 @@ TEST(ScanLogic, ExpectedNoisePeakGrowsWithBins) {
     const Frame f = frameOf(bins);  // 1 kHz per bin
     EXPECT_EQ(binsIn(f, 15000), 16u);
     EXPECT_EQ(binsIn(f, 0), 1u);
+}
+
+// Review of Task 10, I3: a 1 Hz step over the whole spectrum finishes at once (positions below the frame are skipped
+// arithmetically, at most kMaxPositionsPerFrame are examined).
+TEST(ScanLogic, HugeRangeTinyStepIsBounded) {
+    std::vector<float> bins(1000, -100.0f);
+    const Frame f = frameOf(bins);
+    const auto t0 = std::chrono::steady_clock::now();
+    Search s = findSignalUp(f, 0, 1e12, 1, 4000, -60.0f, {});
+    EXPECT_FALSE(s.found.has_value());
+    EXPECT_LE(s.quiet, kMaxPositionsPerFrame);
+    EXPECT_GE(s.lastChecked, 99.5e6) << "the search starts at the frame, not at 0 Hz";
+    EXPECT_FALSE(allActive(f, 0, 1e12, 1, 4000, -60.0f));
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(2));
+}
+
+// Review of Task 10, M2: an upper-sideband receiver tuned to hz listens above it; the search measures there.
+TEST(ScanLogic, CentreShiftMovesTheMeasuredSpan) {
+    const auto bins = frameWithPeaks({{101500, -30.0f}});  // 1.5 kHz above 100.1 MHz
+    const Frame f = frameOf(bins);
+    Search plain = findSignalUp(f, 100.09e6, 100.2e6, 10000, 1000, -60.0f, {});
+    EXPECT_FALSE(plain.found.has_value()) << "1 kHz wide at 100.1 MHz misses the tone 1.5 kHz above";
+    Search usb = findSignalUp(f, 100.09e6, 100.2e6, 10000, 1000, -60.0f, {}, 1500);
+    ASSERT_TRUE(usb.found.has_value());
+    EXPECT_DOUBLE_EQ(*usb.found, 100.1e6);
+}
+
+TEST(ScanLogic, HitRingFirstSeq) {
+    HitRing ring;
+    EXPECT_EQ(ring.firstSeq(), 0);
+    for (int i = 1; i <= 300; i++) ring.push(1, -1, i, i);
+    EXPECT_EQ(ring.firstSeq(), 45);
+    EXPECT_EQ(ring.lastSeq(), 300);
 }

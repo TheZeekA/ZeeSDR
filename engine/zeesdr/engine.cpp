@@ -326,7 +326,10 @@ public:
                 if (!running_) { currentCancelled_ = true; }
                 cv_.notify_all();
                 if (std::this_thread::get_id() != taskThreadId_) {
-                    cv_.wait(lk, [&] { return !(hasCurrent_ && currentOwner_ == owner); });
+                    // Wait for THIS taken task only (review of Task 10, I5): the owner may post more meanwhile, and the
+                    // task thread may take the next one at once; that one is not waited for.
+                    const uint64_t waitId = currentId_;
+                    cv_.wait(lk, [&] { return !(hasCurrent_ && currentId_ == waitId); });
                 }
             }
         }
@@ -381,6 +384,7 @@ private:
                 currentOwner_ = std::move(q_.front().owner);
                 q_.pop_front();
                 hasCurrent_ = true;
+                currentId_ = ++nextId_;
                 currentCancelled_ = false;
             }
             bool locked = false;
@@ -432,6 +436,7 @@ private:
     bool running_ = false;           // ... and it is running now
     bool currentCancelled_ = false;  // ... and cancel() dropped it before it started
     std::string currentOwner_;
+    uint64_t currentId_ = 0, nextId_ = 0;  // id of the taken task (guarded by m_)
     std::thread::id taskThreadId_;   // set by run() under m_
 };
 TaskThread& tasks() {

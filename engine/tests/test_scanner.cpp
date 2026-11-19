@@ -22,6 +22,9 @@ namespace {
 constexpr const char* kOwner = "Scanner";
 constexpr double kCenter = 100e6;
 
+// The scanner registers its test-only "_test" method when this is set before zse_init.
+const bool g_hooks = moduletest::onPreInit([](const fs::path&) { SetEnvironmentVariableA("ZEESDR_SCANNER_TEST_HOOKS", "1"); });
+
 const fs::path& recording() {
     static const fs::path p = [] {
         const fs::path path = moduletest::root() / "scan_100000000Hz.wav";
@@ -254,12 +257,135 @@ TEST(Scanner, SourceStopStopsScan) {
 TEST(Scanner, AllBusyPassReportsNotice) {
     REQUIRE_ENGINE();
     ScanFixture fx;
+    ASSERT_EQ(set("stepHz", 100000.0), ZSE_OK);  // 9 positions: 99.6 .. 100.4 MHz
     ASSERT_EQ(set("levelMode", "manual"), ZSE_OK);
     ASSERT_EQ(set("level", -150.0), ZSE_OK);
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
-    EXPECT_TRUE(waitUntil([] { return telStr("notice") == "Every channel is busy \xE2\x80\x94 raise the level."; }))
-        << "notice: " << telStr("notice");
+    const std::string busy = "Every channel is busy \xE2\x80\x94 raise the level.";
+    // Review M3: the notice needs a full pass in which every position was active. Every position stops the scan, so
+    // the test skips through the range; the notice must not appear before the pass is complete.
+    int skips = 0;
+    for (; skips < 40 && telStr("notice") != busy; skips++) {
+        ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; })) << "notice " << telStr("notice");
+        if (skips < 8) EXPECT_NE(telStr("notice"), busy) << "the busy notice came before a full pass (skip " << skips << ")";
+        ASSERT_EQ(act("skip"), ZSE_OK);
+        waitUntil([] { return telStr("state") != "listening"; }, 2s);
+    }
+    EXPECT_TRUE(waitUntil([&] { return telStr("notice") == busy; })) << "notice: " << telStr("notice");
+    EXPECT_GE(skips, 8) << "a pass has 9 positions";
     EXPECT_NE(telStr("state"), "idle") << "the busy notice keeps the scan going";
+}
+
+// Review I2: skip while scanning is ignored (it does not skip the next hit), and lock-out is refused.
+TEST(Scanner, SkipWhileScanningIsIgnored) {
+    REQUIRE_ENGINE();
+    ScanFixture fx;
+    ASSERT_EQ(set("levelMode", "manual"), ZSE_OK);
+    ASSERT_EQ(set("level", 0.0), ZSE_OK);  // nothing stops the scan
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "scanning"; }));
+    for (int i = 0; i < 5; i++) EXPECT_EQ(act("skip"), ZSE_OK);
+    EXPECT_EQ(act("lockout"), ZSE_ERR_REJECTED);
+    EXPECT_EQ(telStr("state"), "scanning");
+    const int64_t before = lastSeq();
+    ASSERT_EQ(set("levelMode", "auto"), ZSE_OK);  // now the carriers count
+    auto h = nextHit(before);
+    ASSERT_TRUE(h.is_object());
+    // The earlier skips did not move the scan off its first hit after the change (it may be either carrier, depending on
+    // where the scan was; it must stay there until skipped now)
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }));
+    std::this_thread::sleep_for(300ms);
+    EXPECT_EQ(telStr("state"), "listening") << "a stale skip moved the scan on";
+    EXPECT_EQ(lastSeq(), h["seq"].get<int64_t>());
+}
+
+// Review I1: a grid whose every position lies outside what the radio can reach ends the scan after one pass.
+TEST(Scanner, UnreachableGridStops) {
+    REQUIRE_ENGINE();
+    ScanFixture fx(99.4e6, 100.7e6);  // positions 99.4 and 100.6 MHz; the recording covers 99.488 .. 100.512 MHz
+    ASSERT_EQ(set("stepHz", 1200000.0), ZSE_OK);
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(waitUntil([] { return telStr("state") == "idle"; }, 5s));
+    EXPECT_EQ(telStr("notice"), "Scan stopped: none of the range is inside what the radio receives now.");
+}
+
+// Review I4: lock-outs last until the scan stops.
+TEST(Scanner, LockoutsClearedAcrossScans) {
+    REQUIRE_ENGINE();
+    ScanFixture fx;
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    auto h1 = nextHit(lastSeq());
+    ASSERT_TRUE(h1.is_object());
+    ASSERT_NEAR(h1["hz"].get<double>(), kCenter + 100000, 1.0);
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }));
+    ASSERT_EQ(act("lockout"), ZSE_OK);
+    ASSERT_TRUE(nextHit(h1["seq"].get<int64_t>()).is_object());
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    auto h3 = nextHit(lastSeq());
+    ASSERT_TRUE(h3.is_object());
+    EXPECT_NEAR(h3["hz"].get<double>(), kCenter + 100000, 1.0) << "the lock-out outlived its scan";
+}
+
+TEST(Scanner, DisableMidScanStopsAndRefusesStart) {
+    REQUIRE_ENGINE();
+    ScanFixture fx;
+    struct ReEnable {
+        ~ReEnable() { zse_enable_instance(kOwner, 1); }
+    } reEnable;
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    ASSERT_TRUE(waitUntil([] { return telStr("state") != "idle"; }));
+    ASSERT_EQ(zse_enable_instance(kOwner, 0), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(telStr("state"), "idle");
+    EXPECT_EQ(act("start"), ZSE_ERR_REJECTED);
+    EXPECT_STREQ(zse_last_error(), "The scanner is turned off. Turn it on first.");
+    ASSERT_EQ(zse_enable_instance(kOwner, 1), ZSE_OK);
+    EXPECT_EQ(act("start"), ZSE_OK) << zse_last_error();
+}
+
+// Review M1: a sample-rate change (decimation) re-clamps the receiver; that is not a manual tune.
+TEST(Scanner, SampleRateChangeMidScanIsNotAManualTune) {
+    REQUIRE_ENGINE();
+    ScanFixture fx;
+    struct RestoreDecimation {
+        ~RestoreDecimation() { zse_set_value("core", "iq.decimation", "\"1\""); }
+    } restore;
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    auto h1 = nextHit(lastSeq());
+    ASSERT_TRUE(h1.is_object());
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }));
+    ASSERT_EQ(act("skip"), ZSE_OK);
+    auto h2 = nextHit(h1["seq"].get<int64_t>());
+    ASSERT_TRUE(h2.is_object());
+    ASSERT_NEAR(h2["hz"].get<double>(), kCenter + 300000, 1.0);
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }));
+    // Decimation 2 halves the band to +-256 kHz: the receiver at +300 kHz is pulled back inside it
+    ASSERT_EQ(zse_set_value("core", "iq.decimation", "\"2\""), ZSE_OK) << zse_last_error();
+    std::this_thread::sleep_for(1500ms);
+    EXPECT_NE(telStr("notice"), "Scan stopped because you tuned by hand.");
+    EXPECT_NE(telStr("state"), "idle") << "notice: " << telStr("notice");
+}
+
+// Review M4: a recreated instance restarts its seqs; lastSeq < sinceSeq tells the reader to poll again from 0.
+TEST(Scanner, HitsRepolledAfterInstanceRecreated) {
+    REQUIRE_ENGINE();
+    int64_t seen = 0;
+    {
+        ScanFixture fx;
+        ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+        auto h = nextHit(lastSeq());
+        ASSERT_TRUE(h.is_object());
+        seen = h["seq"].get<int64_t>();
+        ASSERT_GT(seen, 0);
+        ASSERT_EQ(zse_delete_instance(kOwner), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(zse_create_instance("scanner", kOwner), ZSE_OK) << zse_last_error();
+    }
+    auto r = hits(seen);
+    ASSERT_TRUE(r.is_object());
+    EXPECT_LT(r["lastSeq"].get<int64_t>(), seen) << "the reset rule: lastSeq below what was seen";
+    auto again = hits(0);
+    EXPECT_TRUE(again["hits"].empty());
+    EXPECT_EQ(again["firstSeq"], 0);
 }
 
 TEST(Scanner, OutOfBandFrequenciesSkippedAndCounted) {
@@ -303,7 +429,8 @@ TEST(Scanner, HitsMethodValidates) {
     REQUIRE_ENGINE();
     char buf[4096];
     size_t needed = 0;
-    EXPECT_EQ(zse_call(kOwner, "hits", R"({"sinceSeq":-1})", buf, sizeof buf, &needed), ZSE_ERR_OUT_OF_RANGE);
+    ASSERT_EQ(zse_call(kOwner, "hits", R"({"sinceSeq":-1})", buf, sizeof buf, &needed), ZSE_OK) << "negative = 0 (review M4)";
+    EXPECT_TRUE(nlohmann::json::parse(buf).contains("firstSeq"));
     EXPECT_EQ(zse_call(kOwner, "hits", R"({"sinceSeq":"x"})", buf, sizeof buf, &needed), ZSE_ERR_TYPE_MISMATCH);
     EXPECT_EQ(zse_call(kOwner, "hits", "[1]", buf, sizeof buf, &needed), ZSE_ERR_TYPE_MISMATCH);
     ASSERT_EQ(zse_call(kOwner, "hits", R"({"sinceSeq":1e15})", buf, sizeof buf, &needed), ZSE_OK) << zse_last_error();
@@ -334,6 +461,11 @@ TEST(Scanner, StopWhileRetunePendingNoDeadlock) {
     REQUIRE_ENGINE();
     {
         ScanFixture fx;
+        // Review C1: widen the window between tune()'s predicate check and its wait, where a stop set without the
+        // mutex was lost
+        size_t n = 0;
+        char out[16];
+        ASSERT_EQ(zse_call(kOwner, "_test", R"({"tuneWaitDelayMs":20})", out, sizeof out, &n), ZSE_OK) << zse_last_error();
         const auto t0 = std::chrono::steady_clock::now();
         for (int i = 0; i < 20; i++) {
             ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
