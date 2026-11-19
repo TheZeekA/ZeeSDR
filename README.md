@@ -7,7 +7,20 @@ A modern, native Windows software-defined-radio receiver built on the
 feature, a GPU-rendered waterfall, and an interface that explains itself
 to beginners.
 
-**Status:** the headless engine (Phase 0), its C ABI (Phase 1a, see [the handoff](docs/superpowers/phase1a-handoff.md)), the D3D11 waterfall renderer (Phase 1b, see [the handoff](docs/superpowers/phase1b-handoff.md)) and the WinUI 3 shell with its settings UI (Phase 1c, see [the handoff](docs/superpowers/phase1c-handoff.md)) are done; the beginner experience comes next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
+**Status (2026-11-20):** the headless engine (Phase 0), its C ABI (Phase 1a, see [the handoff](docs/superpowers/phase1a-handoff.md)), the D3D11 waterfall renderer (Phase 1b, see [the handoff](docs/superpowers/phase1b-handoff.md)), the WinUI 3 shell with its settings UI (Phase 1c, see [the handoff](docs/superpowers/phase1c-handoff.md)), the beginner experience (Phase 1d, see [the handoff](docs/superpowers/phase1d-handoff.md)) and packaging (Phase 1e, see [the handoff](docs/superpowers/phase1e-handoff.md)) are done. ZeeSDR 0.1.0 can be installed and tried; the next phase waits for the owner's hardware trial (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
+
+## Beginner features
+
+- **"What are you listening to?"**: a toolbar picker with ten task presets (FM broadcast, airband, shortwave, HF ham SSB,
+  ham 2 m / 70 cm, marine VHF, pagers, PMR446/FRS, weather satellites, ADS-B). A preset changes only its own settings.
+  Shipped presets live in `presets\` next to `ZeeSDR.exe`; add your own as JSON files in `%APPDATA%\ZeeSDR\presets`.
+- **Help everywhere**: every setting has a hover tooltip and an ⓘ button, and F1 opens the same help for the control in focus.
+- **Six TeachingTips and live coaching**: one-time tips introduce the core ideas, and the status bar suggests a fix when the
+  signal clips, the squelch mutes everything or nothing is heard. Advanced, General, Help brings the tips back.
+- **First-run wizard**: checks for an RTL-SDR, offers to install the WinUSB driver (with an explained Windows permission
+  prompt; Zadig steps if you decline) and starts a preset.
+- **rtl_tcp**: pick the RTL-TCP source to listen through an `rtl_tcp` server on this or another PC. Every network wait is
+  bounded and each failure has a plain message.
 
 ## Installing
 
