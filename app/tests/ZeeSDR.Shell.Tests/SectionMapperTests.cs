@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Storage;
 
 namespace ZeeSDR.Shell.Tests;
 
@@ -56,12 +57,31 @@ public class SectionMapperTests
         AssertSet(s, SectionIds.Display, "palette", "autoLevels");
         AssertSet(s, SectionIds.General);
 
+        // 1d: app.help is in General and advanced only, so Simple still shows exactly 10 (R37).
+        (IReadOnlyList<SettingDescriptor> help, _) = AppHelpSchema.Build(new AppSettings());
+        all.AddRange(help);
+        s = Sections(all, ctx, Tier.Simple);
+        AssertSet(s, SectionIds.General);
+        Assert.AreEqual(10, s.Values.Sum(v => v.Count), string.Join(", ", s.Values.SelectMany(v => v)));
+        Assert.IsTrue(Sections(all, ctx, Tier.Advanced)[SectionIds.General].IsSupersetOf(["coaching", "resetTips"]));
+
         Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("core", "ui.tier"), ctx));
         Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("Radio", "mode"), ctx));
         Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("core", "stream.Radio.volume"), ctx));
         Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("Radio", "signalDbfs"), ctx));
         Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("Radio", "snrDb"), ctx));
         Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("source.RTL-SDR", "gainMode"), ctx));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AppHelpInGeneral()
+    {
+        (IReadOnlyList<SettingDescriptor> help, _) = AppHelpSchema.Build(new AppSettings());
+        foreach (SettingDescriptor d in help)
+        {
+            Assert.AreEqual(SectionIds.General, SectionMapper.Map(d, Ctx("File")), d.Id.ToString());
+            Assert.AreEqual(SectionIds.General, SectionMapper.Map(d, Ctx(null)), d.Id.ToString());
+        }
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
