@@ -76,7 +76,11 @@ public sealed partial class FirstRunWizard : UserControl
             FitCard();
             ShowPage(animate: false);
         };
-        Unloaded += (_, _) => vm.PropertyChanged -= OnChanged;
+        Unloaded += (_, _) =>
+        {
+            vm.PropertyChanged -= OnChanged;
+            focusTimer?.Stop();
+        };
         AddHandler(KeyDownEvent, new KeyEventHandler(OnKey), handledEventsToo: true); // the presets list marks Enter handled
         Sync();
     }
@@ -201,12 +205,23 @@ public sealed partial class FirstRunWizard : UserControl
             Body.Opacity = 1;
         }
 
+        focusTries = 0;
+        focusStep = step;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FocusFirst);
     }
 
+    private const int MaxFocusTries = 20;
+    private int focusTries;
+    private WizardStep focusStep;
+
+    /// <summary>
+    /// Focuses the shown page's first control. A page that has just become visible may not be laid out yet, and then the
+    /// focus doesn't take (the presets list on a busy PC: the focus stayed on Next, so the arrow keys did nothing). It is
+    /// checked and tried again on later frames, up to <see cref="MaxFocusTries"/> times, while the page is the same.
+    /// </summary>
     private void FocusFirst()
     {
-        if (UiLifetime.IsClosed || !IsLoaded)
+        if (UiLifetime.IsClosed || !IsLoaded || vm.Step != focusStep)
         {
             return;
         }
@@ -222,6 +237,27 @@ public sealed partial class FirstRunWizard : UserControl
             _ => FinishButton,
         };
         target.Focus(FocusState.Keyboard);
+        if (FocusManager.GetFocusedElement(XamlRoot) is DependencyObject f && IsInside(f, target))
+        {
+            return;
+        }
+
+        if (++focusTries < MaxFocusTries)
+        {
+            focusTimer ??= CreateFocusTimer();
+            focusTimer.Start();
+        }
+    }
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? focusTimer;
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateFocusTimer()
+    {
+        Microsoft.UI.Dispatching.DispatcherQueueTimer t = DispatcherQueue.CreateTimer();
+        t.Interval = TimeSpan.FromMilliseconds(50); // the next frames: the page gets laid out meanwhile
+        t.IsRepeating = false;
+        t.Tick += (_, _) => FocusFirst();
+        return t;
     }
 
     private void OnChoiceChanged(object sender, SelectionChangedEventArgs e)

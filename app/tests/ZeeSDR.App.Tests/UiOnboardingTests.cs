@@ -176,8 +176,28 @@ public sealed class UiOnboardingTests
         Assert.IsFalse(next.IsOffscreen, "Next is on screen on the presets page");
         Assert.IsTrue(nb.Bottom <= win.Bottom && nb.Top >= win.Top, $"Next ({nb}) lies inside the window ({win})");
 
+        string Focused()
+        {
+            AutomationElement? f = s.Window.Automation.FocusedElement();
+            return f is null ? "(none)" : $"{f.Properties.AutomationId.ValueOrDefault}/{f.Properties.ControlType.ValueOrDefault}/'{f.Properties.Name.ValueOrDefault}'";
+        }
+
+        // The page puts the focus in the list (FirstRunWizard.FocusFirst, retried until the list is laid out): End only
+        // moves the choice from there.
+        s.WaitUntil(() => s.Window.Automation.FocusedElement() is { } f
+            && (f.Properties.AutomationId.ValueOrDefault == AutomationIds.WizardChoices
+                || f.Properties.ControlType.ValueOrDefault == FlaUI.Core.Definitions.ControlType.ListItem),
+            Bounded.Io, "the focus in the presets list");
+        string before = Focused();
         Keyboard.Type(VirtualKeyShort.END); // the last choice: Just explore
-        s.WaitUntil(() => UiToolbar.Selected(choices) == "Just explore", Bounded.Io, $"Just explore to be chosen (is '{UiToolbar.Selected(choices)}')");
+        try
+        {
+            s.WaitUntil(() => UiToolbar.Selected(choices) == "Just explore", Bounded.Io, "Just explore to be chosen");
+        }
+        catch (AssertFailedException e)
+        {
+            throw new AssertFailedException($"{e.Message} (is '{UiToolbar.Selected(choices)}'; focus before End {before}, now {Focused()})", e);
+        }
         Keyboard.Type(VirtualKeyShort.ENTER);
 
         AutomationElement finish = s.FindAnywhere(AutomationIds.WizardFinish, Bounded.Io);
