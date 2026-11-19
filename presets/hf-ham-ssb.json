@@ -1,0 +1,13 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "hf-ham-ssb",
+  "order": 50,
+  "label": "HF ham SSB",
+  "description": "Radio amateurs talking across countries and oceans on shortwave.",
+  "rangesHz": [[3500000, 3800000], [7000000, 7300000], [14000000, 14350000]],
+  "tuneHz": 14200000,
+  "mode": "USB",
+  "bandwidthHz": 2800,
+  "stepHz": 100,
+  "note": "Below 24 MHz an RTL-SDR needs direct sampling (Advanced → Source → Direct sampling) or an RTL-SDR v4, and a long wire antenna."
+}

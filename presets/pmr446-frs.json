@@ -1,0 +1,12 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "pmr446-frs",
+  "order": 70,
+  "label": "PMR446 / FRS walkie-talkies",
+  "description": "People nearby talking on licence-free walkie-talkies.",
+  "rangesHz": { "default": [[446000000, 446200000]], "regions": { "US": [[462550000, 467725000]], "CA": [[462550000, 467725000]] } },
+  "tuneHz": { "default": 446006250, "regions": { "US": 462562500, "CA": 462562500 } },
+  "mode": "NFM",
+  "bandwidthHz": 12500,
+  "stepHz": { "default": 6250, "regions": { "US": 12500, "CA": 12500 } }
+}
