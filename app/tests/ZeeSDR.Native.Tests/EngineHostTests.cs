@@ -41,7 +41,7 @@ public class EngineHostTests
     {
         EngineResult<IReadOnlyList<string>> r = await Step(() => Host.ListOwnersAsync(), "owners");
         Assert.IsTrue(r.Ok, r.Message);
-        foreach (string owner in new[] { "core", "Radio", "source.File", "source.RTL-SDR" })
+        foreach (string owner in new[] { "core", "Radio", "source.File", "source.RTL-SDR", "source.RTL-TCP" })
         {
             Assert.Contains(owner, r.Value!, $"{owner} in [{string.Join(", ", r.Value!)}]");
         }
@@ -55,7 +55,7 @@ public class EngineHostTests
         EngineResult<IReadOnlyList<string>> sources = await Step(() => Host.ListSourcesAsync(), "sources");
         Assert.Contains("File", sources.Value!);
         EngineResult<string?> selected = await Step(() => Host.GetSelectedSourceAsync(), "selected");
-        Assert.AreEqual("File", selected.Value);
+        Assert.AreEqual("File", selected.Value, "RTL-TCP never becomes the default source (R2)");
     }
 
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]

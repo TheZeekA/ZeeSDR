@@ -219,7 +219,7 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
         std::ifstream f(configFile);
         ASSERT_NO_THROW(f >> conf);
     }
-    EXPECT_EQ(conf["modules"], nlohmann::json({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll"}));
+    EXPECT_EQ(conf["modules"], nlohmann::json({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll"}));
     // Migration step turns string instances into {module, enabled}
     EXPECT_EQ(conf["moduleInstances"]["Radio"]["module"], "radio");
     EXPECT_EQ(conf["moduleInstances"]["Radio"]["enabled"], true);

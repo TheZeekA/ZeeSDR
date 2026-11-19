@@ -528,3 +528,29 @@ TEST(SettingsRegistry, ConcurrentFlipsEndConsistent) {
     EXPECT_EQ(reg.visible("t", "b"), std::optional<bool>(reg.get("t", "a")->get<bool>()));
     EXPECT_GT(events.load(), 0);
 }
+
+// ZeeSDR 1d: a handler's plain-language reason reaches the caller of set(), and does not leak into later calls or
+// into an enclosing handler's set().
+TEST(SettingsRegistry, RejectReasonReachesCaller) {
+    SettingsRegistry reg;
+    bool reject = true;
+    reg.registerOwner("t", {gainDesc(), modeDesc()}, [&](const std::string& k, nlohmann::json&) {
+        if (k == "mode") {
+            EXPECT_EQ(reg.set("t", "gain", 5), SetResult::Rejected);  // nested: rejected with its own reason
+            EXPECT_EQ(SettingsRegistry::lastRejectReason(), "Stop first.");
+            SettingsRegistry::rejectReason("Mode is busy.");
+            return false;
+        }
+        if (reject) SettingsRegistry::rejectReason("Stop first.");
+        return !reject;
+    });
+    EXPECT_EQ(reg.set("t", "gain", 12), SetResult::Rejected);
+    EXPECT_EQ(SettingsRegistry::lastRejectReason(), "Stop first.");
+    EXPECT_EQ(reg.set("t", "gain", 1000), SetResult::OutOfRange);
+    EXPECT_EQ(SettingsRegistry::lastRejectReason(), "") << "a later set() clears it";
+    EXPECT_EQ(reg.set("t", "mode", "NFM"), SetResult::Rejected);
+    EXPECT_EQ(SettingsRegistry::lastRejectReason(), "Mode is busy.");
+    reject = false;
+    EXPECT_EQ(reg.set("t", "gain", 12), SetResult::Ok);
+    EXPECT_EQ(SettingsRegistry::lastRejectReason(), "");
+}

@@ -4,6 +4,7 @@
 // of the process runs and the rest skip.
 #include "abi_test_util.h"
 #include <core.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -373,4 +374,48 @@ TEST(AbiLifecycle, ModulePathsOutsideModulesDirAreSkipped) {
     ASSERT_EQ(zse_shutdown(), ZSE_OK);
     std::error_code ec;
     fs::remove_all(root, ec);
+}
+
+// R2: RTL-TCP is never the start-up source of a fresh config. Every bundled module is loaded from a copy of the
+// build's modules directory, except rtl_sdr_source.dll: the real one reports whatever dongle this PC has, so a fake
+// "RTL-SDR" source scripts the availability report instead (deterministic on any machine).
+namespace {
+std::string selectedOnFreshConfig(const char* tag, bool rtlAvailable) {
+    const fs::path root = unicodeTempDir(tag);
+    const fs::path mods = root / "modules";
+    fs::create_directories(mods);
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(fs::u8path(ZEESDR_TEST_MODULES_DIR))) {
+        if (!e.is_regular_file() || e.path().filename() == "rtl_sdr_source.dll") continue;
+        fs::copy_file(e.path(), mods / e.path().filename(), fs::copy_options::overwrite_existing, ec);
+    }
+    EXPECT_TRUE(fs::exists(mods / "rtl_tcp_source.dll")) << "rtl_tcp_source.dll was not built";
+    abitest::FakeSource rtl("RTL-SDR");
+    if (rtlAvailable) zeesdr::reportSourceAvailability("RTL-SDR", true);
+    EXPECT_EQ(zse_init(u8(root / "config").c_str(), u8(mods).c_str()), ZSE_OK) << zse_last_error();
+    const nlohmann::json sources = fetchJson([](char* b, size_t c, size_t* n) { return zse_list_sources(b, c, n); });
+    EXPECT_NE(std::find(sources.begin(), sources.end(), "RTL-TCP"), sources.end()) << sources.dump();
+    size_t needed = 0;
+    char buf[256] = {};
+    EXPECT_EQ(zse_get_selected_source(buf, sizeof buf, &needed), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_shutdown(), ZSE_OK);
+    fs::remove_all(root, ec);
+    const nlohmann::json selected = nlohmann::json::parse(buf, nullptr, false);
+    return selected.is_string() ? selected.get<std::string>() : std::string(buf);
+}
+}  // namespace
+
+TEST(Sources, FreshConfigWithoutDongleSelectsFile) {
+    REQUIRE_FRESH_PROCESS();
+    const std::string selected = selectedOnFreshConfig("nodongle", false);
+    EXPECT_EQ(selected, "File");
+    EXPECT_NE(selected, "RTL-TCP");
+}
+
+// The other half of the plan's FreshConfigWithoutDongleSelectsFile (one engine per process, so its own test).
+TEST(Sources, FreshConfigWithDongleSelectsRtlSdr) {
+    REQUIRE_FRESH_PROCESS();
+    const std::string selected = selectedOnFreshConfig("dongle", true);
+    EXPECT_EQ(selected, "RTL-SDR");
+    EXPECT_NE(selected, "RTL-TCP");
 }

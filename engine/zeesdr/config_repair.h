@@ -38,4 +38,15 @@ struct IqConfig {
 };
 ZEESDR_API IqConfig loadIqConfig(const nlohmann::json& conf);
 
+// Adds the modules ZeeSDR bundles to a config written by an older version (a 1c config gains rtl_tcp_source.dll),
+// run by Engine::init right after repair(). Pure; expects a repaired config ("modules" an array, "moduleInstances"
+// an object of {"module", "enabled"} objects) and changes nothing else.
+//  - Every bundled module file missing from "modules" is appended.
+//  - A module appended this way that has no instance gets its default instance ("RTL-TCP Source" for
+//    rtl_tcp_source), enabled, unless an instance of that name already exists (of any module: it is left alone and
+//    no second instance is added). A module the config already listed is never given an instance, so an instance
+//    the user deleted stays deleted, and an existing instance keeps its "enabled" (a disabled one stays disabled).
+// Idempotent. Returns true if anything changed.
+ZEESDR_API bool ensureBundledModules(nlohmann::json& conf);
+
 }  // namespace zeesdr::config

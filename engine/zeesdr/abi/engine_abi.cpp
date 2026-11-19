@@ -261,7 +261,11 @@ zse_status mapSet(zeesdr::SetResult r, const std::string& owner, const std::stri
         case zeesdr::SetResult::UnknownKey: return fail(ZSE_ERR_NOT_FOUND, "owner " + quoted(owner) + " has no setting " + quoted(key));
         case zeesdr::SetResult::TypeMismatch: return fail(ZSE_ERR_TYPE_MISMATCH, "value " + value + " has the wrong type for " + where);
         case zeesdr::SetResult::OutOfRange: return fail(ZSE_ERR_OUT_OF_RANGE, "value " + value + " is out of range for " + where);
-        case zeesdr::SetResult::Rejected: return fail(ZSE_ERR_REJECTED, where + " rejected the value " + value);
+        case zeesdr::SetResult::Rejected: {
+            // The module's own sentence when it gave one (SettingsRegistry::rejectReason)
+            const std::string reason = zeesdr::SettingsRegistry::lastRejectReason();
+            return fail(ZSE_ERR_REJECTED, reason.empty() ? where + " rejected the value " + value : reason);
+        }
         case zeesdr::SetResult::ReadOnly: return fail(ZSE_ERR_REJECTED, where + " is read-only");
     }
     return fail(ZSE_ERR_INTERNAL, "unexpected SetResult");

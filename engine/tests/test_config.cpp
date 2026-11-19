@@ -461,3 +461,72 @@ TEST(CoreIqConfig, BadDecimationRepaired) {
     EXPECT_FALSE(flags.invert);
     EXPECT_FALSE(flags.dcBlock);
 }
+
+// ---- Bundled modules (P16): a config written by an older version gains the modules bundled since ----
+
+namespace {
+// A 1c-style config: everything but rtl_tcp_source, repaired as Engine::init does.
+json config1c() {
+    json c = repaired(json::object());
+    c["modules"] = json::array({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll"});
+    c["moduleInstances"].erase("RTL-TCP Source");
+    return c;
+}
+size_t countModule(const json& modules, const std::string& file) {
+    return static_cast<size_t>(std::count(modules.begin(), modules.end(), json(file)));
+}
+}  // namespace
+
+TEST(Config, AddsMissingBundledModules) {
+    json c = config1c();
+    ASSERT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 0u);
+    EXPECT_TRUE(zeesdr::config::ensureBundledModules(c));
+    EXPECT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 1u);
+    EXPECT_EQ(c["modules"].back(), "rtl_tcp_source.dll") << "appended after the user's own list";
+    ASSERT_TRUE(c["moduleInstances"].contains("RTL-TCP Source")) << c["moduleInstances"].dump();
+    EXPECT_EQ(c["moduleInstances"]["RTL-TCP Source"], (json{{"module", "rtl_tcp_source"}, {"enabled", true}}));
+    // The modules that were listed keep their order and their instances
+    EXPECT_EQ(c["modules"][0], "file_source.dll");
+    EXPECT_EQ(c["moduleInstances"]["Radio"]["module"], "radio");
+}
+
+TEST(Config, KeepsDisabledBundledInstance) {
+    json c = config1c();
+    c["moduleInstances"]["RTL-TCP Source"] = {{"module", "rtl_tcp_source"}, {"enabled", false}};
+    zeesdr::config::ensureBundledModules(c);
+    EXPECT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 1u);
+    EXPECT_EQ(c["moduleInstances"]["RTL-TCP Source"]["enabled"], false);
+    size_t tcpInstances = 0;
+    for (const auto& [name, inst] : c["moduleInstances"].items())
+        if (inst["module"] == "rtl_tcp_source") tcpInstances++;
+    EXPECT_EQ(tcpInstances, 1u);
+}
+
+TEST(Config, DoesNotClobberTakenName) {
+    json c = config1c();
+    c["moduleInstances"]["RTL-TCP Source"] = {{"module", "radio"}, {"enabled", true}};
+    const json before = c["moduleInstances"];
+    zeesdr::config::ensureBundledModules(c);
+    EXPECT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 1u);
+    EXPECT_EQ(c["moduleInstances"], before) << "the user's instance stays, and no second instance is added";
+}
+
+TEST(Config, EnsureBundledIsIdempotent) {
+    json c = config1c();
+    EXPECT_TRUE(zeesdr::config::ensureBundledModules(c));
+    const json once = c;
+    EXPECT_FALSE(zeesdr::config::ensureBundledModules(c));
+    EXPECT_EQ(c, once);
+    // A fresh default config already has everything
+    json d = repaired(json::object());
+    EXPECT_FALSE(zeesdr::config::ensureBundledModules(d));
+    EXPECT_EQ(countModule(d["modules"], "rtl_tcp_source.dll"), 1u);
+    EXPECT_EQ(d["moduleInstances"]["RTL-TCP Source"]["module"], "rtl_tcp_source");
+}
+
+TEST(Config, DeletedInstanceOfListedModuleStaysDeleted) {
+    json c = repaired(json::object());
+    c["moduleInstances"].erase("RTL-TCP Source");  // the user deleted it; the module is still listed
+    EXPECT_FALSE(zeesdr::config::ensureBundledModules(c));
+    EXPECT_FALSE(c["moduleInstances"].contains("RTL-TCP Source"));
+}

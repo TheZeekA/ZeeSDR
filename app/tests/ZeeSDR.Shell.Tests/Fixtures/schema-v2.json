@@ -4,7 +4,8 @@
     "core",
     "sink.Radio.Audio",
     "source.File",
-    "source.RTL-SDR"
+    "source.RTL-SDR",
+    "source.RTL-TCP"
   ],
   "schemas": {
     "Radio": {
@@ -21,8 +22,8 @@
           },
           "key": "mode",
           "label": "Mode",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "Wide FM: FM broadcast radio (music stations, 88-108 MHz)",
@@ -69,7 +70,7 @@
           "related": [
             "bandwidth"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "enum",
           "unit": "",
@@ -88,15 +89,15 @@
           },
           "key": "bandwidth",
           "label": "Bandwidth",
-          "max": 250000,
-          "min": 50,
+          "max": 250000.0,
+          "min": 50.0,
           "options": [],
           "readOnly": false,
           "related": [
             "mode",
             "snapInterval"
           ],
-          "step": 1,
+          "step": 1.0,
           "tier": "simple",
           "type": "frequency",
           "unit": "Hz",
@@ -115,15 +116,15 @@
           },
           "key": "squelchEnabled",
           "label": "Squelch",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "squelchLevel",
             "squelchMode"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "bool",
           "unit": "",
@@ -132,7 +133,7 @@
           "visibleWhen": "mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB'"
         },
         {
-          "default": -100,
+          "default": -100.0,
           "group": "Squelch",
           "help": {
             "detail": "Signal power inside the bandwidth, in decibels (dB): -100 dB lets almost anything through, values closer to 0 need a stronger signal. Each mode remembers its own level.",
@@ -142,23 +143,23 @@
           },
           "key": "squelchLevel",
           "label": "Squelch level",
-          "max": 0,
-          "min": -100,
+          "max": 0.0,
+          "min": -100.0,
           "options": [],
           "readOnly": false,
           "related": [
             "squelchEnabled"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "float",
           "unit": "dB",
-          "value": -100,
+          "value": -100.0,
           "visible": false,
           "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB') && squelchEnabled && squelchMode=='power'"
         },
         {
-          "default": 1,
+          "default": 1.0,
           "group": "Radio",
           "help": {
             "detail": "The volume of this radio's audio stream; it is the same value as the stream volume in the audio settings.",
@@ -168,8 +169,8 @@
           },
           "key": "volume",
           "label": "Volume",
-          "max": 1,
-          "min": 0,
+          "max": 1.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [],
@@ -177,7 +178,7 @@
           "tier": "simple",
           "type": "float",
           "unit": "",
-          "value": 1,
+          "value": 1.0,
           "visible": true,
           "visibleWhen": ""
         },
@@ -192,14 +193,14 @@
           },
           "key": "snapInterval",
           "label": "Snap interval",
-          "max": 1000000000,
-          "min": 1,
+          "max": 1000000000.0,
+          "min": 1.0,
           "options": [],
           "readOnly": false,
           "related": [
             "bandwidth"
           ],
-          "step": 1,
+          "step": 1.0,
           "tier": "advanced",
           "type": "int",
           "unit": "Hz",
@@ -218,8 +219,8 @@
           },
           "key": "deemphasis",
           "label": "De-emphasis",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "No correction",
@@ -244,7 +245,7 @@
           ],
           "readOnly": false,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "",
@@ -263,8 +264,8 @@
           },
           "key": "squelchMode",
           "label": "Squelch type",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "Opens when the signal is stronger than the squelch level",
@@ -288,7 +289,7 @@
             "squelchLevel",
             "ctcssTone"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "",
@@ -307,8 +308,8 @@
           },
           "key": "ctcssTone",
           "label": "CTCSS tone",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "",
@@ -575,7 +576,7 @@
           "related": [
             "squelchMode"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "Hz",
@@ -594,14 +595,14 @@
           },
           "key": "noiseBlankerEnabled",
           "label": "Noise blanker",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "noiseBlankerLevel"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -610,7 +611,7 @@
           "visibleWhen": "mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='RAW'"
         },
         {
-          "default": 1,
+          "default": 1.0,
           "group": "Noise reduction",
           "help": {
             "detail": "In decibels above the average signal level.",
@@ -620,18 +621,18 @@
           },
           "key": "noiseBlankerLevel",
           "label": "Noise blanker level",
-          "max": 10,
-          "min": 1,
+          "max": 10.0,
+          "min": 1.0,
           "options": [],
           "readOnly": false,
           "related": [
             "noiseBlankerEnabled"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "float",
           "unit": "dB",
-          "value": 1,
+          "value": 1.0,
           "visible": false,
           "visibleWhen": "(mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='RAW') && noiseBlankerEnabled"
         },
@@ -646,14 +647,14 @@
           },
           "key": "ifNoiseReduction",
           "label": "IF noise reduction",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "ifNoiseReductionPreset"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -672,8 +673,8 @@
           },
           "key": "ifNoiseReductionPreset",
           "label": "IF noise reduction preset",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "NOAA weather satellite pictures (APT)",
@@ -695,7 +696,7 @@
           "related": [
             "ifNoiseReduction"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "",
@@ -714,12 +715,12 @@
           },
           "key": "highPass",
           "label": "High pass",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -738,12 +739,12 @@
           },
           "key": "lowPass",
           "label": "Low pass",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -762,12 +763,12 @@
           },
           "key": "stereo",
           "label": "Stereo",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -786,8 +787,8 @@
           },
           "key": "rds",
           "label": "Decode RDS",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
@@ -795,7 +796,7 @@
             "rdsAdvanced",
             "rdsRegion"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -814,14 +815,14 @@
           },
           "key": "rdsIncremental",
           "label": "RDS incremental update",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "rds"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -840,15 +841,15 @@
           },
           "key": "rdsAdvanced",
           "label": "Advanced RDS info",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "rds",
             "rdsRegion"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -867,8 +868,8 @@
           },
           "key": "rdsRegion",
           "label": "RDS region",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "RDS as used in Europe and most of the world",
@@ -886,7 +887,7 @@
             "rds",
             "rdsAdvanced"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "",
@@ -905,15 +906,15 @@
           },
           "key": "carrierAgc",
           "label": "Carrier AGC",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "agcAttack",
             "agcDecay"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -922,7 +923,7 @@
           "visibleWhen": "mode=='AM'"
         },
         {
-          "default": 50,
+          "default": 50.0,
           "group": "Demodulator",
           "help": {
             "detail": "AGC (automatic gain control) keeps the audio at a steady level while signals fade in and out. Each mode remembers its own value. Starting values: AM, USB, LSB and DSB use attack 50 and decay 5; CW uses attack 100 and decay 5.",
@@ -932,23 +933,23 @@
           },
           "key": "agcAttack",
           "label": "AGC attack",
-          "max": 200,
-          "min": 1,
+          "max": 200.0,
+          "min": 1.0,
           "options": [],
           "readOnly": false,
           "related": [
             "agcDecay"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "float",
           "unit": "",
-          "value": 50,
+          "value": 50.0,
           "visible": false,
           "visibleWhen": "mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='CW'"
         },
         {
-          "default": 5,
+          "default": 5.0,
           "group": "Demodulator",
           "help": {
             "detail": "Part of the automatic gain control (AGC). Each mode remembers its own value. Starting values: AM, USB, LSB and DSB use attack 50 and decay 5; CW uses attack 100 and decay 5.",
@@ -958,18 +959,18 @@
           },
           "key": "agcDecay",
           "label": "AGC decay",
-          "max": 20,
-          "min": 1,
+          "max": 20.0,
+          "min": 1.0,
           "options": [],
           "readOnly": false,
           "related": [
             "agcAttack"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "float",
           "unit": "",
-          "value": 5,
+          "value": 5.0,
           "visible": false,
           "visibleWhen": "mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='CW'"
         },
@@ -984,12 +985,12 @@
           },
           "key": "cwTone",
           "label": "Tone frequency",
-          "max": 1250,
-          "min": 250,
+          "max": 1250.0,
+          "min": 250.0,
           "options": [],
           "readOnly": false,
           "related": [],
-          "step": 10,
+          "step": 10.0,
           "tier": "advanced",
           "type": "int",
           "unit": "Hz",
@@ -1008,12 +1009,12 @@
           },
           "key": "signalDbfs",
           "label": "Signal level",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "float",
           "unit": "dBFS",
@@ -1032,12 +1033,12 @@
           },
           "key": "snrDb",
           "label": "Signal to noise",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "float",
           "unit": "dB",
@@ -1056,12 +1057,12 @@
           },
           "key": "squelchOpen",
           "label": "Squelch open",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "bool",
           "unit": "",
@@ -1080,12 +1081,12 @@
           },
           "key": "ctcssDetected",
           "label": "Detected CTCSS tone",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "string",
           "unit": "Hz",
@@ -1104,12 +1105,12 @@
           },
           "key": "rdsPI",
           "label": "RDS station code",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "string",
           "unit": "",
@@ -1128,12 +1129,12 @@
           },
           "key": "rdsPS",
           "label": "RDS station name",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "string",
           "unit": "",
@@ -1152,12 +1153,12 @@
           },
           "key": "rdsRT",
           "label": "RDS radio text",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "string",
           "unit": "",
@@ -1176,12 +1177,12 @@
           },
           "key": "rdsProgramType",
           "label": "Programme type",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "string",
           "unit": "",
@@ -1200,12 +1201,12 @@
           },
           "key": "rdsCoverage",
           "label": "Coverage area",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "string",
           "unit": "",
@@ -1224,12 +1225,12 @@
           },
           "key": "rdsCallsign",
           "label": "Call sign",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "string",
           "unit": "",
@@ -1253,8 +1254,8 @@
           },
           "key": "fft.size",
           "label": "FFT size",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "Coarse detail, lightest on the computer",
@@ -1312,7 +1313,7 @@
             "fft.rate",
             "fft.window"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "bins",
@@ -1321,7 +1322,7 @@
           "visibleWhen": ""
         },
         {
-          "default": 20,
+          "default": 20.0,
           "group": "Spectrum",
           "help": {
             "detail": "Each refresh computes one new spectrum line from the incoming signal.",
@@ -1331,18 +1332,18 @@
           },
           "key": "fft.rate",
           "label": "Spectrum update rate",
-          "max": 200,
-          "min": 1,
+          "max": 200.0,
+          "min": 1.0,
           "options": [],
           "readOnly": false,
           "related": [
             "fft.size"
           ],
-          "step": 1,
+          "step": 1.0,
           "tier": "advanced",
           "type": "float",
           "unit": "fps",
-          "value": 20,
+          "value": 20.0,
           "visible": true,
           "visibleWhen": ""
         },
@@ -1357,8 +1358,8 @@
           },
           "key": "fft.window",
           "label": "FFT window",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "Sharpest peaks, but strong signals leak into their neighbours",
@@ -1380,11 +1381,121 @@
           "related": [
             "fft.size"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "",
           "value": "nuttall",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Source",
+          "help": {
+            "detail": "Many receivers, RTL-SDR sticks among them, add a small constant offset to the signal. It shows up as a sharp line exactly in the middle of the spectrum that is not a real station. This setting filters that offset out. It is the setting SDR++ calls \"IQ correction\".",
+            "effect": "When on, the spike in the middle of the spectrum disappears. A real signal sitting exactly on the centre frequency is weakened too.",
+            "short": "Hide the steady spike many receivers show in the middle of the band",
+            "whenToChange": "Turn it on if a line in the very middle of the waterfall gets in the way. Leave it off for recordings or if you listen to a signal right at the centre."
+          },
+          "key": "iq.dcBlock",
+          "label": "Remove the centre spike",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Source",
+          "help": {
+            "detail": "The receiver delivers the signal as two parts, called I and Q. If a device or recording has them the wrong way round, every station appears on the mirror side of the centre frequency.",
+            "effect": "When on, the spectrum is mirrored around its centre: a station shown above the centre moves the same distance below it, and upper and lower sideband swap.",
+            "short": "Flip the spectrum left to right",
+            "whenToChange": "Turn it on only if stations show up at the wrong frequencies, mirrored around the centre (for example a recording made with I and Q swapped). Leave it off otherwise."
+          },
+          "key": "iq.invert",
+          "label": "Swap I and Q (mirror the spectrum)",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "1",
+          "group": "Source",
+          "help": {
+            "detail": "Decimation keeps only the middle part of the band the source delivers and lowers the sample rate to match. 2× keeps half of it, 4× a quarter, and so on.",
+            "effect": "Each step halves the visible width and lowers the CPU load. The spectrum shows finer detail with the same FFT size. Markers that fall outside the narrower band are moved back inside it.",
+            "short": "Narrow the band you see, to lower the CPU load and see more detail",
+            "whenToChange": "Use it when the computer struggles with a high sample rate, or to look closely at a narrow part of the band. Leave it Off to see everything the source receives."
+          },
+          "key": "iq.decimation",
+          "label": "Decimation",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "The full width the source delivers, the most CPU load (default)",
+              "label": "Off",
+              "value": "1"
+            },
+            {
+              "help": "Shows 1/2 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "2×",
+              "value": "2"
+            },
+            {
+              "help": "Shows 1/4 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "4×",
+              "value": "4"
+            },
+            {
+              "help": "Shows 1/8 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "8×",
+              "value": "8"
+            },
+            {
+              "help": "Shows 1/16 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "16×",
+              "value": "16"
+            },
+            {
+              "help": "Shows 1/32 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "32×",
+              "value": "32"
+            },
+            {
+              "help": "Shows 1/64 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "64×",
+              "value": "64"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "fft.size"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "1",
           "visible": true,
           "visibleWhen": ""
         },
@@ -1399,8 +1510,8 @@
           },
           "key": "tuning.mode",
           "label": "Tuning mode",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "The marker moves across the band; the band follows only at its edges (default)",
@@ -1415,7 +1526,7 @@
           ],
           "readOnly": false,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "",
@@ -1434,8 +1545,8 @@
           },
           "key": "ui.tier",
           "label": "Settings shown",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "Only the settings most people need (default)",
@@ -1450,7 +1561,7 @@
           ],
           "readOnly": false,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "enum",
           "unit": "",
@@ -1459,7 +1570,7 @@
           "visibleWhen": ""
         },
         {
-          "default": 1,
+          "default": 1.0,
           "group": "Audio",
           "help": {
             "detail": "Scales the audio of this stream before it reaches the selected audio output.",
@@ -1469,8 +1580,8 @@
           },
           "key": "stream.Radio.volume",
           "label": "Radio volume",
-          "max": 1,
-          "min": 0,
+          "max": 1.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
@@ -1481,7 +1592,7 @@
           "tier": "simple",
           "type": "float",
           "unit": "",
-          "value": 1,
+          "value": 1.0,
           "visible": true,
           "visibleWhen": ""
         },
@@ -1496,15 +1607,15 @@
           },
           "key": "stream.Radio.muted",
           "label": "Radio muted",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "stream.Radio.volume",
             "stream.Radio.sink"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "bool",
           "unit": "",
@@ -1523,8 +1634,8 @@
           },
           "key": "stream.Radio.sink",
           "label": "Radio output",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "Discard the audio (nothing is played)",
@@ -1542,7 +1653,7 @@
             "stream.Radio.volume",
             "stream.Radio.muted"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "enum",
           "unit": "",
@@ -1566,23 +1677,23 @@
           },
           "key": "device",
           "label": "Output device",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
-              "value": "default",
-              "label": "Default output",
-              "help": ""
+              "help": "Whatever the computer currently uses for sound.",
+              "label": "System default",
+              "value": "default"
             },
             {
-              "value": "Speakers (Test)",
+              "help": "A speaker or headphone output found on this computer.",
               "label": "Speakers (Test)",
-              "help": ""
+              "value": "Speakers (Test)"
             },
             {
-              "value": "none",
-              "label": "None",
-              "help": ""
+              "help": "Nothing is played; the radio keeps running silently.",
+              "label": "No sound output",
+              "value": "none"
             }
           ],
           "readOnly": false,
@@ -1590,7 +1701,7 @@
             "sampleRate",
             "refresh"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "enum",
           "unit": "",
@@ -1599,7 +1710,7 @@
           "visibleWhen": ""
         },
         {
-          "default": "48000",
+          "default": "192000",
           "group": "Audio output",
           "help": {
             "detail": "The rates the chosen device supports; its preferred rate is the default. It is remembered per device.",
@@ -1609,8 +1720,8 @@
           },
           "key": "sampleRate",
           "label": "Sample rate",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "",
@@ -1687,11 +1798,11 @@
           "related": [
             "device"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "Hz",
-          "value": "48000",
+          "value": "192000",
           "visible": true,
           "visibleWhen": ""
         },
@@ -1706,14 +1817,14 @@
           },
           "key": "refresh",
           "label": "Refresh devices",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "device"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "action",
           "unit": "",
@@ -1740,14 +1851,14 @@
           },
           "key": "path",
           "label": "Recording file",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "float32"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "file",
           "unit": "",
@@ -1766,14 +1877,14 @@
           },
           "key": "float32",
           "label": "32-bit float samples",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "path"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -1797,14 +1908,14 @@
           },
           "key": "device",
           "label": "RTL-SDR dongle",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "refresh"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "enum",
           "unit": "",
@@ -1823,14 +1934,14 @@
           },
           "key": "refresh",
           "label": "Refresh devices",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "device"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "action",
           "unit": "",
@@ -1849,8 +1960,8 @@
           },
           "key": "gainMode",
           "label": "Gain mode",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "The tuner adjusts its own gain.",
@@ -1868,7 +1979,7 @@
             "gain",
             "tunerAgc"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "simple",
           "type": "enum",
           "unit": "",
@@ -1888,7 +1999,7 @@
           "key": "gain",
           "label": "Gain",
           "max": 49.6,
-          "min": 0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
@@ -1913,8 +2024,8 @@
           },
           "key": "sampleRate",
           "label": "Sample rate",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "",
@@ -1976,7 +2087,7 @@
           "related": [
             "device"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "S/s",
@@ -1995,8 +2106,8 @@
           },
           "key": "directSampling",
           "label": "Direct sampling",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [
             {
               "help": "Normal reception through the tuner.",
@@ -2016,7 +2127,7 @@
           ],
           "readOnly": false,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "enum",
           "unit": "",
@@ -2035,12 +2146,12 @@
           },
           "key": "ppm",
           "label": "Frequency correction",
-          "max": 1000000,
-          "min": -1000000,
+          "max": 1000000.0,
+          "min": -1000000.0,
           "options": [],
           "readOnly": false,
           "related": [],
-          "step": 1,
+          "step": 1.0,
           "tier": "advanced",
           "type": "int",
           "unit": "ppm",
@@ -2059,12 +2170,12 @@
           },
           "key": "biasT",
           "label": "Bias T",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -2083,12 +2194,12 @@
           },
           "key": "offsetTuning",
           "label": "Offset tuning",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -2107,15 +2218,15 @@
           },
           "key": "rtlAgc",
           "label": "RTL AGC",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "gainMode",
             "tunerAgc"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -2134,15 +2245,15 @@
           },
           "key": "tunerAgc",
           "label": "Tuner AGC",
-          "max": 0,
-          "min": 0,
+          "max": 0.0,
+          "min": 0.0,
           "options": [],
           "readOnly": false,
           "related": [
             "gainMode",
             "gain"
           ],
-          "step": 0,
+          "step": 0.0,
           "tier": "advanced",
           "type": "bool",
           "unit": "",
@@ -2161,15 +2272,380 @@
           },
           "key": "overloadFraction",
           "label": "Overload",
-          "max": 1,
-          "min": 0,
+          "max": 1.0,
+          "min": 0.0,
           "options": [],
           "readOnly": true,
           "related": [
             "gain",
             "gainMode"
           ],
-          "step": 0,
+          "step": 0.0,
+          "tier": "simple",
+          "type": "float",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "source.RTL-TCP": {
+      "owner": "source.RTL-TCP",
+      "settings": [
+        {
+          "default": "localhost",
+          "group": "Server",
+          "help": {
+            "detail": "rtl_tcp is a small program that shares an RTL-SDR over the network. Run it on the computer the dongle is plugged into (for example a Raspberry Pi) with: rtl_tcp -a 0.0.0.0. Then type that computer's name (raspberrypi.local) or IP address (192.168.1.20) here. You can add the port after a colon (192.168.1.20:1234); Port is then set too.",
+            "effect": "ZeeSDR connects to this computer the next time you press Start. It cannot be changed while receiving: stop first.",
+            "short": "The computer that shares its RTL-SDR with rtl_tcp: its name or IP address.",
+            "whenToChange": "When your RTL-SDR is plugged into another computer. Use localhost when rtl_tcp runs on this computer."
+          },
+          "key": "host",
+          "label": "Server",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "port"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "string",
+          "unit": "",
+          "value": "localhost",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 1234,
+          "group": "Server",
+          "help": {
+            "detail": "rtl_tcp listens on port 1234 unless it was started with -p and another number. The port here must match it.",
+            "effect": "ZeeSDR connects to this port the next time you press Start. It cannot be changed while receiving: stop first.",
+            "short": "The network port rtl_tcp listens on. Usually 1234.",
+            "whenToChange": "Only when rtl_tcp was started with a different port (rtl_tcp -p 5555)."
+          },
+          "key": "port",
+          "label": "Port",
+          "max": 65535.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "host"
+          ],
+          "step": 1.0,
+          "tier": "simple",
+          "type": "int",
+          "unit": "",
+          "value": 1234,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "auto",
+          "group": "Gain",
+          "help": {
+            "detail": "Gain is amplification applied before the signal is digitised. Too little and weak stations vanish into the noise, too much and strong stations overload the receiver and produce false signals. Automatic mode is the same as the Tuner AGC option in SDR++.",
+            "effect": "In manual mode the Gain setting appears. In automatic mode the noise floor in the waterfall may rise and fall as the tuner adapts. Takes effect immediately.",
+            "short": "Let the dongle choose how much to amplify the signal (automatic) or set it yourself (manual).",
+            "whenToChange": "Leave on Automatic to start with. Switch to Manual when strong signals (FM broadcast, pagers) cause ghost signals, or when you want a steady noise floor."
+          },
+          "key": "gainMode",
+          "label": "Gain mode",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "The tuner adjusts its own gain.",
+              "label": "Automatic",
+              "value": "auto"
+            },
+            {
+              "help": "You choose the gain yourself.",
+              "label": "Manual",
+              "value": "manual"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "gain"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "enum",
+          "unit": "",
+          "value": "auto",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 29.7,
+          "group": "Gain",
+          "help": {
+            "detail": "The tuner can only use certain gain steps. The rtl_tcp server says which tuner the dongle has when ZeeSDR connects, and the value you enter is sent as the nearest step that tuner supports.",
+            "effect": "Higher gain makes weak signals louder and the noise floor higher; too high and strong signals overload the receiver (you get an overload warning and ghost signals).",
+            "short": "How much the dongle amplifies the signal, in decibels (dB).",
+            "whenToChange": "Raise it until the signal you want stands clearly above the noise, and lower it if you see overload warnings or the same signal appearing in several places."
+          },
+          "key": "gain",
+          "label": "Gain",
+          "max": 49.6,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "gainMode"
+          ],
+          "step": 0.1,
+          "tier": "simple",
+          "type": "float",
+          "unit": "dB",
+          "value": 29.7,
+          "visible": false,
+          "visibleWhen": "gainMode=='manual'"
+        },
+        {
+          "default": "1024000",
+          "group": "Device",
+          "help": {
+            "detail": "The visible bandwidth is about equal to the sample rate. Over the network every sample costs 2 bytes, so 1.024 MHz needs about 2 MB/s and 2.4 MHz about 5 MB/s; Wi-Fi may drop samples at the higher rates.",
+            "effect": "Changing it rescales the spectrum and waterfall. It cannot be changed while receiving.",
+            "short": "How many samples per second the dongle sends: this is the width of spectrum you see.",
+            "whenToChange": "Leave at 1.024 MHz unless you need a wider view and your network keeps up."
+          },
+          "key": "sampleRate",
+          "label": "Sample rate",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "",
+              "label": "250KHz",
+              "value": "250000"
+            },
+            {
+              "help": "",
+              "label": "1.024MHz",
+              "value": "1024000"
+            },
+            {
+              "help": "",
+              "label": "1.536MHz",
+              "value": "1536000"
+            },
+            {
+              "help": "",
+              "label": "1.792MHz",
+              "value": "1792000"
+            },
+            {
+              "help": "",
+              "label": "1.92MHz",
+              "value": "1920000"
+            },
+            {
+              "help": "",
+              "label": "2.048MHz",
+              "value": "2048000"
+            },
+            {
+              "help": "",
+              "label": "2.16MHz",
+              "value": "2160000"
+            },
+            {
+              "help": "",
+              "label": "2.4MHz",
+              "value": "2400000"
+            },
+            {
+              "help": "",
+              "label": "2.56MHz",
+              "value": "2560000"
+            },
+            {
+              "help": "",
+              "label": "2.88MHz",
+              "value": "2880000"
+            },
+            {
+              "help": "",
+              "label": "3.2MHz",
+              "value": "3200000"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "S/s",
+          "value": "1024000",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "off",
+          "group": "Device",
+          "help": {
+            "detail": "Most RTL-SDR dongles cannot tune below 24 MHz. Direct sampling feeds the signal straight to the converter. It needs a dongle modified for it (or one made for it, such as the RTL-SDR Blog V3 with the Q branch) and usually a good antenna for HF.",
+            "effect": "Shortwave and AM signals appear when tuned below 24 MHz; reception above that is poor. Takes effect immediately.",
+            "short": "Listen to the lowest frequencies (below about 24 MHz) by bypassing the tuner.",
+            "whenToChange": "Only for HF and shortwave listening with a suitable dongle. Leave Disabled otherwise."
+          },
+          "key": "directSampling",
+          "label": "Direct sampling",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Normal reception through the tuner.",
+              "label": "Disabled",
+              "value": "off"
+            },
+            {
+              "help": "Bypass the tuner using the I input.",
+              "label": "I branch",
+              "value": "I"
+            },
+            {
+              "help": "Bypass the tuner using the Q input.",
+              "label": "Q branch",
+              "value": "Q"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "off",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 0,
+          "group": "Device",
+          "help": {
+            "detail": "The cheap crystal inside a dongle runs a little fast or slow, so every signal appears slightly away from its real frequency. The error scales with frequency: 50 ppm is 5 kHz at 100 MHz.",
+            "effect": "Shifts every signal sideways by the same proportion. Takes effect immediately.",
+            "short": "Corrects the dongle's clock error, in parts per million.",
+            "whenToChange": "When a signal of known frequency (a broadcast station or a time signal) appears off by a fixed amount. Leave at 0 otherwise."
+          },
+          "key": "ppm",
+          "label": "Frequency correction",
+          "max": 1000000.0,
+          "min": -1000000.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "ppm",
+          "value": 0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Device",
+          "help": {
+            "detail": "A bias tee puts 4.5 V on the antenna connector so an active antenna or low noise amplifier (LNA) can be powered through the same cable. Only dongles with the feature, such as the RTL-SDR Blog V3 and V4, support it, and only rtl_tcp versions that know the command.",
+            "effect": "Sends power up the antenna cable — only enable for powered antennas/LNAs. Connecting an antenna that does not expect power (a passive antenna with a DC path to ground, or another receiver) can damage it or the dongle. Takes effect immediately.",
+            "short": "Powers an antenna amplifier through the antenna cable.",
+            "whenToChange": "Only for antennas/LNAs that are designed to take power from the cable. Leave off otherwise."
+          },
+          "key": "biasT",
+          "label": "Bias T",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Device",
+          "help": {
+            "detail": "Many dongles show a spike in the middle of the spectrum (the DC spike). Offset tuning tunes slightly off and corrects for it digitally. It works with R820T and R828D tuners only.",
+            "effect": "The central spike gets smaller. Takes effect immediately.",
+            "short": "Moves the dongle's own interference spike away from the centre of the spectrum.",
+            "whenToChange": "If the spike in the middle of the spectrum bothers you. Leave off otherwise."
+          },
+          "key": "offsetTuning",
+          "label": "Offset tuning",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Gain",
+          "help": {
+            "detail": "This is a second, separate automatic gain stage after the tuner. It is crude and can make signal levels pump up and down.",
+            "effect": "Signal levels are adjusted automatically. Takes effect immediately.",
+            "short": "Turns on the digital automatic gain control inside the dongle's RTL2832U chip.",
+            "whenToChange": "Leave off. Only turn on when experimenting, or in direct sampling mode where the tuner gain does not apply."
+          },
+          "key": "rtlAgc",
+          "label": "RTL AGC",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "gainMode"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Signal level",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How much of the signal is clipping in the receiver. Above 0.01 means the gain is too high.",
+            "whenToChange": ""
+          },
+          "key": "overloadFraction",
+          "label": "Overload",
+          "max": 1.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [
+            "gain",
+            "gainMode"
+          ],
+          "step": 0.0,
           "tier": "simple",
           "type": "float",
           "unit": "",

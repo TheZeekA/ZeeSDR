@@ -105,4 +105,32 @@ public class SectionMapperTests
         Assert.IsNull(SectionMapper.Map(o, Ctx("File")));
         Assert.IsNull(SectionMapper.Map(o, Ctx("RTL-SDR")));
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CoreIqSettingsInSourceSection()
+    {
+        var all = TierFilterTests.Fixture().ToList();
+        Dictionary<string, HashSet<string>> s = Sections(all, Ctx("File"), Tier.Advanced);
+        HashSet<string> source = s[SectionIds.Source];
+        foreach (string key in new[] { "core/iq.dcBlock", "core/iq.invert", "core/iq.decimation" })
+        {
+            Assert.IsTrue(source.Contains(key), $"{key} not in the source section: {string.Join(", ", source)}");
+        }
+
+        Assert.IsFalse(s[SectionIds.General].Any(k => k.StartsWith("core/iq.", StringComparison.Ordinal)));
+        // Advanced-tier: never in Simple (the Simple count stays 10, R37)
+        Dictionary<string, HashSet<string>> simple = Sections(all, Ctx("File"), Tier.Simple);
+        Assert.IsFalse(simple.Values.Any(set => set.Any(k => k.StartsWith("core/iq.", StringComparison.Ordinal))));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void RtlTcpRowsWhenSelected()
+    {
+        var all = TierFilterTests.Fixture().ToList();
+        Dictionary<string, HashSet<string>> s = Sections(all, Ctx("RTL-TCP"), Tier.Simple);
+        AssertSet(s, SectionIds.Source, "host", "port", "gainMode");
+        // Not selected: none of its rows show
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("source.RTL-TCP", "host"), Ctx("File")));
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("source.RTL-TCP", "overloadFraction"), Ctx("RTL-TCP")));
+    }
 }

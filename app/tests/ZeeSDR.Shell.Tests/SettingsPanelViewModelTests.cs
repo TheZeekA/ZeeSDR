@@ -14,7 +14,9 @@ namespace ZeeSDR.Shell.Tests;
 public class SettingsPanelViewModelTests
 {
     private static readonly TimeSpan Wait = Bounded.Io;
-    private static readonly string[] SourceGroups = ["Device", "Gain"];
+    private static readonly string[] SourceGroups = ["", "Device", "Gain"]; // core iq.* first (group "Source", untitled in the Source section), then RTL-SDR's
+
+    private static bool IsCoreIq(SettingId id) => id.Owner == "core" && id.Key.StartsWith("iq.", StringComparison.Ordinal);
     private static readonly string[] RadioGroups = ["", "Squelch", "Audio", "Noise reduction", "Demodulator", "Signal"];
 
     public TestContext TestContext { get; set; } = null!;
@@ -267,7 +269,7 @@ public class SettingsPanelViewModelTests
         SectionViewModel source = Section(p, SectionIds.Source);
         Assert.IsNotNull(p.Find(new SettingId("source.File", "path")));
         Assert.IsNull(p.Find(new SettingId("source.RTL-SDR", "gainMode")));
-        Assert.IsTrue(source.Groups.SelectMany(g => g.Settings).All(r => r.Id.Owner == "source.File"));
+        Assert.IsTrue(source.Groups.SelectMany(g => g.Settings).All(r => r.Id.Owner == "source.File" || IsCoreIq(r.Id)), "the File rows and the core IQ rows (1d)");
 
         p.SelectedSource = "RTL-SDR";
 
@@ -275,9 +277,9 @@ public class SettingsPanelViewModelTests
         SettingViewModel gainMode = p.Find(new SettingId("source.RTL-SDR", "gainMode"))!;
         Assert.IsNotNull(gainMode);
         Assert.IsTrue(gainMode.IsShown);
-        Assert.IsTrue(source.Groups.SelectMany(g => g.Settings).All(r => r.Id.Owner == "source.RTL-SDR"));
+        Assert.IsTrue(source.Groups.SelectMany(g => g.Settings).All(r => r.Id.Owner == "source.RTL-SDR" || IsCoreIq(r.Id)), "the RTL-SDR rows and the core IQ rows (1d)");
         Assert.IsNull(p.Find(new SettingId("source.RTL-SDR", "overloadFraction")), "the status bar shows overload");
-        CollectionAssert.AreEqual(SourceGroups, source.Groups.Select(g => g.Title).ToArray(), "groups in descriptor order");
+        CollectionAssert.AreEqual(SourceGroups, source.Groups.Select(g => g.Title).ToArray(), "groups in descriptor order: " + string.Join(", ", source.Groups.Select(g => g.Title)));
         Assert.IsTrue(source.IsShown);
     }
 

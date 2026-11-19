@@ -162,6 +162,10 @@ std::string notRtlTcpText(std::string_view host, int port) {
            " isn't an rtl_tcp server (it didn't introduce itself as one). Check the port number.";
 }
 
+std::string setupFailedText(std::string_view host, int port) {
+    return hostPort(host, port) + " stopped answering while ZeeSDR was setting it up. Try Start again.";
+}
+
 // ----------------------------------------------------------------------------------------------------------------
 // BoundedTcp
 

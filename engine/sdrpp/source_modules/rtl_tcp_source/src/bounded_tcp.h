@@ -30,6 +30,8 @@ std::string tcpErrorText(TcpError error, std::string_view host, int port);
 std::string greetingTimeoutText(std::string_view host, int port);
 // The server's first 12 bytes were not an rtl_tcp greeting.
 std::string notRtlTcpText(std::string_view host, int port);
+// A command send failed after the greeting (Task 3, R34).
+std::string setupFailedText(std::string_view host, int port);
 
 class BoundedTcp {
 public:
