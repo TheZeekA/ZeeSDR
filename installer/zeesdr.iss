@@ -1,0 +1,76 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; ZeeSDR installer (Inno Setup 6). Built by scripts/package.ps1, which passes the defines below:
+;   ISCC /DAppVersion=0.1.0 /DAppFileVersion=0.1.0.0 /DAppSourceDir=<out\ZeeSDR-0.1.0-win-x64> /DOutputDir=<out> zeesdr.iss
+; Per-machine (Program Files, needs admin): the WinUSB driver helper (zeesdr-driver-helper.exe) runs elevated, so it
+; must live in a folder only administrators can write to (Phase 1d plan, R10). Unsigned for now (design spec, section 3).
+
+#ifndef AppVersion
+  #define AppVersion "0.1.0"
+#endif
+#ifndef AppFileVersion
+  #define AppFileVersion "0.1.0.0"
+#endif
+#ifndef AppSourceDir
+  #define AppSourceDir "..\out\ZeeSDR-" + AppVersion + "-win-x64"
+#endif
+#ifndef OutputDir
+  #define OutputDir "..\out"
+#endif
+
+[Setup]
+; Never change AppId: Windows uses it to find the installed copy for upgrades and uninstall.
+AppId={{719EFEF5-97E1-43CD-A883-DD6B23DE9D0A}
+AppName=ZeeSDR
+AppVersion={#AppVersion}
+AppVerName=ZeeSDR {#AppVersion}
+AppPublisher=ZeeSDR contributors
+AppCopyright=Copyright (C) ZeeSDR contributors. GNU GPL v3 or later.
+VersionInfoVersion={#AppFileVersion}
+VersionInfoProductVersion={#AppFileVersion}
+VersionInfoDescription=ZeeSDR Setup
+DefaultDirName={autopf}\ZeeSDR
+DefaultGroupName=ZeeSDR
+DisableProgramGroupPage=yes
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; Windows 10 1809, the app's TargetPlatformMinVersion.
+MinVersion=10.0.17763
+OutputDir={#OutputDir}
+OutputBaseFilename=ZeeSDR-{#AppVersion}-win-x64-setup
+SetupIconFile=..\assets\brand\zeesdr.ico
+UninstallDisplayIcon={app}\ZeeSDR.exe
+UninstallDisplayName=ZeeSDR {#AppVersion}
+WizardStyle=modern
+Compression=lzma2
+SolidCompression=yes
+; Restart Manager closes a running ZeeSDR before files are replaced.
+CloseApplications=yes
+RestartApplications=no
+ChangesAssociations=no
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[InstallDelete]
+; The engine loads every DLL in modules\: drop an older version's modules so a removed one is never loaded.
+Type: filesandordirs; Name: "{app}\modules"
+
+[Files]
+Source: "{#AppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\ZeeSDR"; Filename: "{app}\ZeeSDR.exe"; WorkingDir: "{app}"; Comment: "Software-defined radio receiver"
+Name: "{autodesktop}\ZeeSDR"; Filename: "{app}\ZeeSDR.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Run]
+; runasoriginaluser: the app starts as the signed-in user, not with the installer's admin rights.
+Filename: "{app}\ZeeSDR.exe"; Description: "{cm:LaunchProgram,ZeeSDR}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[UninstallDelete]
+; Only the program folder. Settings (%APPDATA%\ZeeSDR) and logs (%LOCALAPPDATA%\ZeeSDR) stay, so a reinstall keeps
+; them; docs/INSTALL.md says how to remove them by hand.
+Type: dirifempty; Name: "{app}"
