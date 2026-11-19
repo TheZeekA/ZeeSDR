@@ -101,7 +101,19 @@
     "wizard.radioNetwork": "My RTL-SDR is on another computer (rtl_tcp)",
     "wizard.listenTitle": "What are you listening to?",
     "wizard.readyTitle": "Ready to listen",
-    "wizard.skipConfirm": "Skip the setup? You can run it again from the command palette (Ctrl+K)."
+    "wizard.skipConfirm": "Skip the setup? You can run it again from the command palette (Ctrl+K).",
+    "wizard.radioLooking": "Looking for your RTL-SDR…",
+    "wizard.radioNetworkChosen": "You'll use an RTL-SDR on another computer. After setup, type that computer's address in the settings panel.",
+    "wizard.next": "Next",
+    "wizard.continueWithoutRadio": "Continue without a radio",
+    "wizard.setUpLater": "Set it up later",
+    "wizard.startListening": "Start listening",
+    "wizard.finish": "Finish",
+    "wizard.summaryReady": "ZeeSDR will switch to your RTL-SDR and start listening.",
+    "wizard.summaryNetwork": "ZeeSDR will switch to rtl_tcp. Type the other computer's address in the settings panel, then press Start.",
+    "wizard.summaryNoRadio": "Your RTL-SDR isn't ready yet, so nothing starts now. When it is, press Start.",
+    "wizard.summaryPreset": "The radio will be set up for {preset}.",
+    "wizard.summaryExplore": "The radio settings stay as they are, so you can explore."
   },
   "lines": {
     "coach.checklistSteps": [

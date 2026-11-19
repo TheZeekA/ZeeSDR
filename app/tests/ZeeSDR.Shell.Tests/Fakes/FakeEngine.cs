@@ -87,6 +87,9 @@ internal sealed class FakeEngine : IEngineClient
     /// <summary>Owners returned by <see cref="ListOwnersAsync"/>; mutate to simulate owners appearing and disappearing.</summary>
     public List<string> Owners => owners;
 
+    /// <summary>The sources <see cref="ListSourcesAsync"/> returns (File and RTL-SDR); add one (for example RTL-TCP) before initialising.</summary>
+    public List<string> SourceNames => sources;
+
     /// <summary>Instances of the module "radio" and whether each is enabled.</summary>
     public Dictionary<string, bool> RadioInstanceStates { get; } = new() { ["Radio"] = true };
 

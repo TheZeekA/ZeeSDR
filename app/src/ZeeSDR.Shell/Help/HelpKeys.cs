@@ -56,6 +56,20 @@ public static class HelpKeys
     public const string WizardListenTitle = "wizard.listenTitle";
     public const string WizardReadyTitle = "wizard.readyTitle";
     public const string WizardSkipConfirm = "wizard.skipConfirm";
+
+    // First-run wizard view-model (Task 12): finding texts, button labels and the Ready summary.
+    public const string WizardRadioLooking = "wizard.radioLooking";
+    public const string WizardRadioNetworkChosen = "wizard.radioNetworkChosen";
+    public const string WizardNext = "wizard.next";
+    public const string WizardContinueWithoutRadio = "wizard.continueWithoutRadio";
+    public const string WizardSetUpLater = "wizard.setUpLater";
+    public const string WizardStartListening = "wizard.startListening";
+    public const string WizardFinish = "wizard.finish";
+    public const string WizardSummaryReady = "wizard.summaryReady";
+    public const string WizardSummaryNetwork = "wizard.summaryNetwork";
+    public const string WizardSummaryNoRadio = "wizard.summaryNoRadio";
+    public const string WizardSummaryPreset = "wizard.summaryPreset";
+    public const string WizardSummaryExplore = "wizard.summaryExplore";
 }
 
 /// <summary>
