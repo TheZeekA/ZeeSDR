@@ -169,7 +169,12 @@ public sealed class DriverSetupViewModel : ObservableObject, IDriverSetup, IDisp
     public async Task<bool> NeedsDriverAsync(CancellationToken ct)
     {
         await RefreshAsync().WaitAsync(ct).ConfigureAwait(false);
-        return target is not null && state is DriverState.NeedsDriver or DriverState.Declined or DriverState.Failed or DriverState.HelperMissing;
+        bool needs = false;
+        // target and state belong to the UI thread: read them there, not on the pool thread the await resumed on.
+        await OnUiAsync(() => needs = target is not null &&
+                                      state is DriverState.NeedsDriver or DriverState.Declined or DriverState.Failed or DriverState.HelperMissing)
+            .ConfigureAwait(false);
+        return needs;
     }
 
     public void Dispose()
@@ -220,8 +225,8 @@ public sealed class DriverSetupViewModel : ObservableObject, IDriverSetup, IDisp
         }
 
         Dongles = r.Dongles;
-        RtlDongle? needs = r.Dongles.FirstOrDefault(d => d.Driver != DongleDriver.WinUsb);
-        bool anyReady = r.Dongles.Any(d => d.Driver == DongleDriver.WinUsb);
+        RtlDongle? needs = r.Dongles.FirstOrDefault(d => !d.Driver.IsReady());
+        bool anyReady = r.Dongles.Any(d => d.Driver.IsReady());
         Target = needs;
 
         if (state == DriverState.Installing)
@@ -330,7 +335,10 @@ public sealed class DriverSetupViewModel : ObservableObject, IDriverSetup, IDisp
 
     private async Task AfterInstalledAsync()
     {
-        await RefreshAsync().ConfigureAwait(false);
+        // RefreshAsync reads and writes the UI-thread-only refreshing field: start it on the UI thread.
+        Task probeAgain = Task.CompletedTask;
+        await OnUiAsync(() => probeAgain = RefreshAsync()).ConfigureAwait(false);
+        await probeAgain.ConfigureAwait(false);
         if (RefreshEngineDevices is { } refresh && !disposed)
         {
             try
@@ -378,7 +386,7 @@ public sealed class DriverSetupViewModel : ObservableObject, IDriverSetup, IDisp
             }
 
             RtlDongle? was = target;
-            installed = was is not null && r.Dongles.Any(d => d.Driver == DongleDriver.WinUsb &&
+            installed = was is not null && r.Dongles.Any(d => d.Driver.IsReady() &&
                                                               string.Equals(d.InstanceId, was.InstanceId, StringComparison.OrdinalIgnoreCase));
             if (installed)
             {

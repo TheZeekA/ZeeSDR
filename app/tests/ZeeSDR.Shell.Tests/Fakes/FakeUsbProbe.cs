@@ -15,9 +15,17 @@ internal sealed class FakeUsbProbe : IUsbProbe
 
     public int Calls { get; private set; }
 
+    /// <summary>The managed thread id of each call, in order.</summary>
+    public List<int> CallThreads { get; } = [];
+
     public Task<IReadOnlyList<UsbDeviceRecord>> EnumerateAsync(CancellationToken ct)
     {
         Calls++;
+        lock (CallThreads)
+        {
+            CallThreads.Add(Environment.CurrentManagedThreadId);
+        }
+
         if (Hang)
         {
             var never = new TaskCompletionSource<IReadOnlyList<UsbDeviceRecord>>();

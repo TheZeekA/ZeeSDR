@@ -69,7 +69,7 @@ Inputs:
     - the device is present
     - the device is an RTL-SDR **interface-0 instance**: a hardware id `USB\VID_vvvv&PID_pppp&MI_00` with a known VID:PID
   - It **never** binds the composite parent: the bare `USB\VID&PID` node, service `usbccgp`, compatible id `USB\COMPOSITE`. It reads the hardware ids, compatible ids and service itself after elevation and never trusts the caller for them.
-  - It installs only the Microsoft-signed inbox `winusb.inf`, chosen by INF path and the `USB\MS_COMP_WINUSB` hardware id, never by a display string (R3). It restores anything it changed when an install fails (R4).
+  - It installs only the Microsoft-signed inbox `winusb.inf`, chosen by INF path and the `USB\MS_COMP_WINUSB` hardware id, never by a display string (R3). When an install fails it restores the device's original class GUID if it moved the device to `USBDevice` (R4); that is the only thing it restores, so a failure after the driver install itself started is not claimed to have changed nothing.
   - Only one helper runs at a time: the `Global\ZeeSDR.DriverHelper` mutex, exit code 8 (R15).
   - Static imports load from System32 only (`/DEPENDENTLOADFLAG:0x800`, with `cfgmgr32.dll` and `newdev.dll` delay-loaded; R10).
   - No test runs the helper without `--dry-run`. This is a code-review check in Tasks 7 and 16.

@@ -70,6 +70,10 @@ int checkDevice(const std::wstring& instanceId) {
     return 0;
 }
 
+// One install at a time, across sessions. Any unprivileged process can create or hold Global\ZeeSDR.DriverHelper first
+// (named kernel objects in Global\ aren't reserved), which makes every install exit with "already running" (8). That
+// is a denial of service only: squatting the name gives no control over what this elevated process does, and the user
+// still has the Zadig steps. Accepted; not worth a private namespace or a restrictive DACL here.
 class SingleInstance {
 public:
     SingleInstance() : mutex_(CreateMutexW(nullptr, FALSE, L"Global\\ZeeSDR.DriverHelper")) {

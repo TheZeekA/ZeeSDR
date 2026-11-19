@@ -41,6 +41,24 @@ public class DriverClassifierTests
         Assert.AreEqual("RTL2832UBDA", d.Service);
     }
 
+    /// <summary>A dongle Zadig already put on libusbK or libusb0 works with librtlsdr: ready, never "needs a driver".</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ZadigLibUsbDriversAreReady()
+    {
+        foreach (string service in new[] { "libusbK", "LIBUSBK", "libusb0" })
+        {
+            RtlDongle d = Single(FakeUsbProbe.Dongle(service));
+            Assert.AreEqual(DongleDriver.LibUsb, d.Driver, service);
+            Assert.IsTrue(d.Driver.IsReady(), service);
+        }
+
+        Assert.IsTrue(DongleDriver.WinUsb.IsReady());
+        Assert.IsFalse(DongleDriver.OtherDriver.IsReady());
+        Assert.IsFalse(DongleDriver.NoDriver.IsReady());
+        Assert.AreEqual(DongleDriver.OtherDriver, Single(FakeUsbProbe.Dongle("libusb")).Driver, "only the exact service names");
+        Assert.AreEqual(DongleDriver.NoDriver, Single(FakeUsbProbe.Dongle("libusbK", problem: 28)).Driver);
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void NameFallsBackToVidPid() =>
         Assert.AreEqual("RTL-SDR (0BDA:2838)", Single(FakeUsbProbe.Dongle("WinUSB", name: null)).Name);
