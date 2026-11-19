@@ -2,6 +2,7 @@
 #include "core/layout.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace zsr {
 
@@ -24,6 +25,39 @@ Layout computeLayout(int widthPx, int heightPx, float dpiScale, float split, boo
     l.waterfall = {0.f, wfY, w, std::max(0.f, h - wfY)};
     if (split > 0.f) l.splitterHit = {0.f, spectrumH - 4.f * s, w, 8.f * s};
     return l;
+}
+
+}  // namespace zsr
+
+namespace zsr {
+
+std::vector<ChipSlot> placeChips(const std::vector<ChipBox>& chips, float left, float right, float gap, int rows) {
+    std::vector<ChipSlot> out(chips.size(), ChipSlot{-1, 0.0f});
+    std::vector<size_t> order(chips.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        if (chips[a].priority != chips[b].priority) return chips[a].priority > chips[b].priority;
+        return chips[a].centerX < chips[b].centerX;
+    });
+    struct Span {
+        float x0, x1;
+    };
+    std::vector<std::vector<Span>> placed(static_cast<size_t>(std::max(rows, 0)));
+    for (size_t i : order) {
+        const ChipBox& c = chips[i];
+        if (!(c.width > 0.0f) || c.width > right - left || !std::isfinite(c.centerX)) continue;
+        const float x = std::clamp(c.centerX - c.width / 2, left, right - c.width);
+        for (size_t k = 0; k < placed.size(); ++k) {
+            const bool free = std::none_of(placed[k].begin(), placed[k].end(), [&](const Span& s) {
+                return x < s.x1 + gap && x + c.width + gap > s.x0;
+            });
+            if (!free) continue;
+            placed[k].push_back({x, x + c.width});
+            out[i] = {static_cast<int>(k), x};
+            break;
+        }
+    }
+    return out;
 }
 
 }  // namespace zsr

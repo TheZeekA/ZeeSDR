@@ -225,3 +225,52 @@ TEST(HostData, BookmarkAndBandNamesTruncated) {
         << err;
     EXPECT_EQ(bands[0].hint, ("a" + hint).substr(0, 511));
 }
+
+// Renderer ABI v2: bookmark label priority (int 0..9, default 0).
+TEST(HostData, BookmarkPriorityParsed) {
+    std::vector<Bookmark> b;
+    std::string err;
+    ASSERT_TRUE(parseBookmarks(R"([{"name":"A","frequency":1e6},{"name":"B","frequency":2e6,"priority":9},)"
+                               R"({"name":"C","frequency":3e6,"priority":0},{"name":"D","frequency":4e6,"priority":5}])",
+                               b, err))
+        << err;
+    ASSERT_EQ(b.size(), 4u);
+    EXPECT_EQ(b[0].priority, 0);
+    EXPECT_EQ(b[1].priority, 9);
+    EXPECT_EQ(b[2].priority, 0);
+    EXPECT_EQ(b[3].priority, 5);
+}
+
+// Ruling B3: an out-of-range priority is clamped, not a parse error; a fraction rounds. A non-number is still refused.
+TEST(HostData, BookmarkPriorityOutOfRangeClamped) {
+    std::vector<Bookmark> b;
+    std::string err;
+    ASSERT_TRUE(parseBookmarks(R"([{"name":"A","frequency":1e6,"priority":-3},{"name":"B","frequency":2e6,"priority":42},)"
+                               R"({"name":"C","frequency":3e6,"priority":4.6},{"name":"D","frequency":4e6,"priority":1e300}])",
+                               b, err))
+        << err;
+    ASSERT_EQ(b.size(), 4u);
+    EXPECT_EQ(b[0].priority, 0);
+    EXPECT_EQ(b[1].priority, 9);
+    EXPECT_EQ(b[2].priority, 5);
+    EXPECT_EQ(b[3].priority, 9);
+    const std::vector<Bookmark> before = b;
+    EXPECT_FALSE(parseBookmarks(R"([{"name":"A","frequency":1e6,"priority":"high"}])", b, err));
+    EXPECT_NE(err.find("priority"), std::string::npos) << err;
+    EXPECT_FALSE(parseBookmarks(R"([{"name":"A","frequency":1e6,"priority":true}])", b, err));
+    EXPECT_EQ(b.size(), before.size()) << "a refused list leaves the bookmarks unchanged";
+}
+
+// Unknown keys are ignored, so a host can send fields a newer renderer reads ("hint" is not drawn in ABI v2).
+TEST(HostData, BookmarkUnknownKeysIgnored) {
+    std::vector<Bookmark> b;
+    std::string err;
+    ASSERT_TRUE(parseBookmarks(R"([{"name":"A","frequency":1e6,"hint":"In your list 'FM'","notes":{"x":[1,2]},)"
+                               R"("list":"FM","color":"#F59E0B","priority":3}])",
+                               b, err))
+        << err;
+    ASSERT_EQ(b.size(), 1u);
+    EXPECT_EQ(b[0].name, "A");
+    EXPECT_EQ(b[0].rgba, 0xF59E0BFFu);
+    EXPECT_EQ(b[0].priority, 3);
+}

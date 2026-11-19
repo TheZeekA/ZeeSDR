@@ -224,6 +224,16 @@ bool parseBookmarks(std::string_view text, std::vector<Bookmark>& out, std::stri
                 return false;
             }
         }
+        // ABI v2: label priority. An out-of-range number is clamped and a fraction rounded (Phase 3a ruling B3); only a
+        // value that is not a number is an error.
+        if (auto it = e.find("priority"); it != e.end()) {
+            if (!it->is_number()) {
+                err = "bookmark \"priority\" must be a number (0 to 9)";
+                return false;
+            }
+            const double p = it->get<double>();  // finite: the parser refuses anything else
+            b.priority = static_cast<int>(std::lround(std::clamp(p, 0.0, 9.0)));
+        }
         tmp.push_back(std::move(b));
     }
     out = std::move(tmp);

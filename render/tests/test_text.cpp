@@ -825,3 +825,44 @@ TEST(Text, DbLabelsOnBackingPlate) {
     // Nothing but the labels changes in the spectrum.
     EXPECT_EQ(diffIn(on, off, 100, static_cast<int>(sp.y), 600, static_cast<int>(sp.bottom())), 0);
 }
+
+// ---- Renderer ABI v2: bookmark label priority and colour -------------------------------------------------------------
+
+namespace {
+// True if a pixel on the chip's left edge (its 1 DIP outline, mid-height) leans to the colour: red over blue for an
+// amber outline, blue over red for a cyan one.
+bool edgeLeans(const Image& img, const zsr::Rect& chip, bool amber) {
+    const int y = static_cast<int>(chip.y + chip.h / 2);
+    for (int x = static_cast<int>(std::floor(chip.x)); x <= static_cast<int>(std::floor(chip.x)) + 1; ++x) {
+        if (x < 0 || x >= img.w) continue;
+        const uint8_t* p = &img.bgra[(static_cast<size_t>(y) * img.w + x) * 4];
+        const int r = p[2], b = p[0];
+        if (amber ? r > b + 40 : b > r + 40) return true;
+    }
+    return false;
+}
+}  // namespace
+
+// Three overlapping chips: the priority-9 one takes the first row although it has the highest x, the priority-5 one the
+// second, and the priority-0 one hides. Each chip's outline has its bookmark's colour.
+TEST(Text, BookmarkChipPriorityWinsRowsAndKeepsColour) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_BOOKMARKS);
+    ASSERT_EQ(zsr_set_bookmarks_json(s.o.r, R"([{"name":"Alpha","frequency":100100000,"color":"#22D3EE"},
+        {"name":"Bravo","frequency":100110000,"priority":5,"color":"#22D3EE"},
+        {"name":"Charlie","frequency":100120000,"priority":9,"color":"#F59E0B"}])"),
+              ZSR_OK)
+        << zsr_last_error();
+    const Image img = s.frame();
+    const zsr::Rect wf = s.o.layout().waterfall;
+    const std::vector<zsr::Rect> chips = s.o.impl()->placedRects().bookmarkChips;
+    ASSERT_EQ(chips.size(), 3u);
+    ASSERT_GT(chips[2].w, 0.0f) << "the priority-9 chip is hidden";
+    ASSERT_GT(chips[1].w, 0.0f) << "the priority-5 chip is hidden";
+    EXPECT_EQ(chips[0].w, 0.0f) << "the priority-0 chip should hide";
+    EXPECT_NEAR(chips[2].y, wf.y + 4.0f, 0.5f) << "the priority-9 chip takes the first row";
+    EXPECT_GT(chips[1].y, chips[2].bottom() - 0.5f) << "the priority-5 chip takes the second row";
+    EXPECT_TRUE(edgeLeans(img, chips[2], true)) << "Charlie's outline is not amber";
+    EXPECT_TRUE(edgeLeans(img, chips[1], false)) << "Bravo's outline is not cyan";
+}

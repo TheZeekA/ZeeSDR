@@ -70,3 +70,44 @@ TEST(Layout, DpiScalesSpectrumMinimum) {
     Layout m = computeLayout(1000, 800, 1.0f, 0.01f, true);
     EXPECT_FLOAT_EQ(m.spectrum.h, 48.f);
 }
+
+// Renderer ABI v2: bookmark chips are placed by priority (highest first), then by x; each takes the first row where it
+// overlaps no chip placed before it (with `gap` between chips); the rest hide.
+TEST(Layout, HigherPriorityChipWinsOverlap) {
+    // Two 40 px chips whose centres are 5 px apart, one row: only one fits, and it is the priority-9 one, whichever
+    // has the lower x.
+    for (bool highFirst : {true, false}) {
+        std::vector<ChipBox> chips = {{100.0f, 40.0f, highFirst ? 9 : 0}, {105.0f, 40.0f, highFirst ? 0 : 9}};
+        const std::vector<ChipSlot> s = placeChips(chips, 0.0f, 640.0f, 2.0f, 1);
+        ASSERT_EQ(s.size(), 2u);
+        const size_t hi = highFirst ? 0 : 1, lo = 1 - hi;
+        EXPECT_EQ(s[hi].row, 0) << "highFirst " << highFirst;
+        EXPECT_EQ(s[lo].row, -1) << "highFirst " << highFirst;
+        EXPECT_FLOAT_EQ(s[hi].x, chips[hi].centerX - 20.0f);
+    }
+}
+
+TEST(Layout, ChipsOfEqualPriorityPlaceByXIntoTwoRows) {
+    // Three overlapping chips, equal priority: the lowest x takes row 0, the next row 1, the third hides; a chip
+    // far away takes row 0 again.
+    std::vector<ChipBox> chips = {{130.0f, 40.0f, 0}, {100.0f, 40.0f, 0}, {115.0f, 40.0f, 0}, {400.0f, 40.0f, 0}};
+    const std::vector<ChipSlot> s = placeChips(chips, 0.0f, 640.0f, 2.0f, 2);
+    EXPECT_EQ(s[1].row, 0);
+    EXPECT_EQ(s[2].row, 1);
+    EXPECT_EQ(s[0].row, -1);
+    EXPECT_EQ(s[3].row, 0);
+}
+
+TEST(Layout, ChipPriorityTakesRowZeroAndIsClampedIntoRange) {
+    // A priority-9 chip with the highest x still gets row 0; lower ones fill around it. Chips are clamped into
+    // [left, right]; a chip wider than the range is hidden.
+    std::vector<ChipBox> chips = {{100.0f, 40.0f, 1}, {110.0f, 40.0f, 9}, {120.0f, 40.0f, 5}, {5.0f, 30.0f, 0},
+                                  {320.0f, 700.0f, 9}};
+    const std::vector<ChipSlot> s = placeChips(chips, 0.0f, 640.0f, 2.0f, 2);
+    EXPECT_EQ(s[1].row, 0);
+    EXPECT_EQ(s[2].row, 1);
+    EXPECT_EQ(s[0].row, -1);
+    EXPECT_EQ(s[3].row, 0);
+    EXPECT_FLOAT_EQ(s[3].x, 0.0f) << "clamped against the left edge";
+    EXPECT_EQ(s[4].row, -1) << "wider than the waterfall";
+}

@@ -45,7 +45,7 @@ public sealed class ShellComposition
     public const uint EngineAbi = 3;
 
     /// <summary>The renderer ABI this app is built for (<c>zsr_abi_version</c>).</summary>
-    public const uint RendererAbi = 1;
+    public const uint RendererAbi = 2;
 
     /// <summary>How long the engine gets to stop at shutdown.</summary>
     public static readonly TimeSpan EngineStopTimeout = TimeSpan.FromSeconds(20);
