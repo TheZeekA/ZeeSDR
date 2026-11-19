@@ -53,6 +53,15 @@ public:
     static int setFFTRate(double fps);
     static int setFFTWindow(int window);
 
+    // IQ front end (SDR++'s source menu): DC blocking ("IQ correction", config "iqCorrection"), I/Q swap (config
+    // "invertIQ") and decimation (1, 2, 4 ... 64, config "decimation"; anything else is ERR_INVALID_ARG). Applied live
+    // under the engine lock. A decimation change announces the new effective rate through core::setInputSampleRate
+    // (SAMPLE_RATE_CHANGED, VFO re-clamp, view reset). Do not write the config. ERR_NOT_RUNNING. Must not be called
+    // from the FFT thread or a DSP thread.
+    static int setIqDcBlocking(bool enabled);
+    static int setIqInvert(bool enabled);
+    static int setDecimation(int ratio);
+
     // ---- Source control (replaces SDR++'s source menu and play button) ----
     // SDR++'s SourceManager has no "selected source" getter and its start() returns nothing, so the engine tracks
     // the selection and running state here. selectSource stores conf["source"], tune stores conf["frequency"].
