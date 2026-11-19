@@ -113,6 +113,9 @@ public:
     // offsets with sigpath::vfoManager.setOffset (VFO_CHANGED follows); emits ZSE_EVT_VIEW_CHANGED when it moves the
     // view. Callers hold apiMutex() (the C ABI does).
     static int tuneVfo(const std::string& vfo, double hz);
+    // tuneVfo without snapping to the VFO's snapInterval (the scanner, Phase 3a ruling I5: it compares the offset it
+    // reads back with what it asked for). Same results and rules otherwise.
+    static int tuneVfoExact(const std::string& vfo, double hz);
 
     // ---- Module instances ----
     // Enables or disables module instance `name` (SDR++'s ModuleManager::enableInstance / disableInstance, as the
@@ -139,6 +142,9 @@ public:
     // Idempotent. First stops and joins the engine task thread (a pending device-lost task is abandoned: the source
     // is stopped here anyway), so it may be called with apiMutex() held, as zse_shutdown does.
     static void shutdown();
+
+private:
+    static int tuneVfoImpl(const std::string& vfo, double hz, bool snap);
 };
 
 // ---- Engine tasks (Phase 3a ruling B1) ----

@@ -1,297 +1,851 @@
-#include <imgui.h>
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ZeeSDR: SDR++'s scanner ported to the headless engine (Phase 3a Task 10, range mode). The ImGui menu is replaced by
+// settings descriptors (owner = the instance name, "Scanner"), the GUI waterfall's latest line by the engine's FFT ring,
+// tuner::normalTuning by Engine::tuneVfoExact run as an engine task (ruling B1: the worker never takes the API mutex),
+// and upstream's level slider by three level modes. The decisions are pure functions in scan_logic.h. Hits go to a
+// ring read with the "hits" method; telemetry "hitSeq" is only a doorbell (ruling B2). Frames are accepted only with
+// the expected centre and once the dwell after the retune has passed (ruling I5). List mode (scanning bookmark
+// channels) is Phase 3b. See docs/module-porting.md and docs/upstream-sync.md.
+#define NOMINMAX
 #include <module.h>
-#include <gui/gui.h>
-#include <gui/style.h>
+#include <config.h>
+#include <core.h>
 #include <signal_path/signal_path.h>
+#include <utils/flog.h>
+#include <windows.h>
+#include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <thread>
+#include <vector>
+#include <zeesdr/engine.h>
+#include <zeesdr/fft/fft_ring.h>
+#include <zeesdr/methods/method_registry.h>
+#include <zeesdr/settings/registry.h>
+#include <zeesdr/telemetry/signal_meter.h>
+#include <zeesdr/telemetry/telemetry.h>
+#include <zeesdr/tuning/tuner.h>
+#include <zeesdr/view/vfo_registry.h>
+#include "scan_logic.h"
 
 SDRPP_MOD_INFO{
     /* Name:            */ "scanner",
     /* Description:     */ "Frequency scanner for SDR++",
     /* Author:          */ "Ryzerth",
-    /* Version:         */ 0, 1, 0,
+    /* Version:         */ 0, 2, 0,  // ZeeSDR: 0.2 (headless)
     /* Max instances    */ 1
 };
 
+ConfigManager config;
+
+namespace {
+
+using zeesdr::SettingDescriptor;
+using zeesdr::SettingType;
+using zeesdr::Tier;
+using nlohmann::json;
+namespace scan = zeesdr::scan;
+
+constexpr const char* kGroup = "Scanner";
+
+// Plain sentences. They reach the shell through zse_last_error (refusals) and the "notice" telemetry.
+constexpr const char* kNeedRadio = "Press Start first: the scanner listens through the radio, so the radio must be running.";
+constexpr const char* kNeedReceiver = "Add a receiver first: the scanner tunes a receiver, and there is none.";
+constexpr const char* kBadRange = "The start of the range must be below its end.";
+constexpr const char* kStopFirst = "Stop the scan before changing what it scans.";
+constexpr const char* kNothingToLockOut = "There is nothing to lock out: the scanner is not stopped on a frequency.";
+constexpr const char* kStoppedByHand = "Scan stopped because you tuned by hand.";
+constexpr const char* kStoppedRadio = "Scan stopped because the radio stopped.";
+constexpr const char* kStoppedReceiver = "Scan stopped because its receiver was removed.";
+constexpr const char* kBusy = "Every channel is busy \xE2\x80\x94 raise the level.";
+constexpr const char* kNothingReachable = "Scan stopped: none of the range is inside what the radio receives now.";
+
+int64_t qpcNs() {  // the FFT ring's clock (fft_ring.cpp nowNs)
+    static const int64_t freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return (int64_t)f.QuadPart; }();
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    const int64_t t = c.QuadPart;
+    return (t / freq) * 1000000000LL + (t % freq) * 1000000000LL / freq;
+}
+
+int64_t unixMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+std::string mhz(double hz) {
+    char b[48];
+    std::snprintf(b, sizeof b, "%.4f MHz", hz / 1e6);
+    return b;
+}
+
+std::vector<std::string> vfoNames() {
+    std::vector<std::string> names;
+    for (const auto& v : zeesdr::vfos().list()) names.push_back(v.name);
+    return names;
+}
+
+SettingDescriptor base(const char* key, const char* label, SettingType type) {
+    SettingDescriptor d;
+    d.key = key;
+    d.group = kGroup;
+    d.label = label;
+    d.type = type;
+    d.tier = Tier::Advanced;
+    return d;
+}
+
+std::vector<SettingDescriptor> makeDescriptors(const std::vector<std::string>& vfos) {
+    std::vector<SettingDescriptor> out;
+
+    auto target = base("target", "What to scan", SettingType::Enum);
+    target.options = { { "range", "A frequency range", "Steps through every frequency between Start and End." } };
+    target.defaultValue = "range";
+    target.help = { "What the scanner steps through.",
+                    "The scanner moves a receiver through the frequencies you choose and stops where it hears "
+                    "something. In this version it scans a frequency range; scanning a list of your bookmarks comes later.",
+                    "Decides which frequencies the scan visits.",
+                    "Leave it on A frequency range." };
+    out.push_back(target);
+
+    auto start = base("startHz", "Start", SettingType::Frequency);
+    start.unit = "Hz";
+    start.min = 0;
+    start.max = 1e12;
+    start.defaultValue = 88e6;
+    start.help = { "The lowest frequency of the range to scan.",
+                   "The scan begins here, climbs in steps of Step up to End, then starts again from here.",
+                   "The scan never goes below this frequency.",
+                   "Set it to the bottom of the band you want to search, for example 118 MHz for airband." };
+    start.related = { "stopHz", "stepHz" };
+    out.push_back(start);
+
+    auto stop = base("stopHz", "End", SettingType::Frequency);
+    stop.unit = "Hz";
+    stop.min = 0;
+    stop.max = 1e12;
+    stop.defaultValue = 108e6;
+    stop.help = { "The highest frequency of the range to scan.",
+                  "When the scan passes this frequency it goes back to Start and begins a new pass.",
+                  "The scan never goes above this frequency.",
+                  "Set it to the top of the band you want to search. It must be above Start." };
+    stop.related = { "startHz", "stepHz" };
+    out.push_back(stop);
+
+    auto step = base("stepHz", "Step", SettingType::Float);
+    step.unit = "Hz";
+    step.min = 1;
+    step.max = 1e7;
+    step.defaultValue = 100000.0;
+    step.help = { "How far apart the frequencies the scanner checks are.",
+                  "Stations in a band sit on a grid: FM broadcast every 100 kHz (200 kHz in the Americas), airband "
+                  "every 25 kHz or 8.33 kHz, marine VHF every 25 kHz. Use the band's spacing so every station is checked.",
+                  "A smaller step checks more frequencies and a pass takes longer.",
+                  "Match it to the channel spacing of the band you scan." };
+    step.related = { "startHz", "stopHz" };
+    out.push_back(step);
+
+    auto vfo = base("vfo", "Receiver", SettingType::Enum);
+    vfo.options = { { "", "The selected receiver", "Scans with whichever receiver is selected when the scan starts." } };
+    for (const auto& n : vfos) vfo.options.push_back({ n, n, "" });
+    vfo.defaultValue = "";
+    vfo.help = { "Which receiver the scanner tunes.",
+                 "The scanner moves one receiver's frequency and listens with it. With several receivers you can "
+                 "keep one on a favourite station and let another scan.",
+                 "That receiver follows the scan; you hear what it stops on.",
+                 "Leave it on The selected receiver unless you use more than one receiver." };
+    out.push_back(vfo);
+
+    auto mode = base("levelMode", "Stop when", SettingType::Enum);
+    mode.options = { { "auto", "Above the noise (automatic)", "Stops when a signal is Margin above the noise." },
+                     { "squelch", "The squelch opens", "Uses the receiver's squelch level while its squelch is on." },
+                     { "manual", "Above a level I set", "Stops when a signal is stronger than Level." } };
+    mode.defaultValue = "auto";
+    mode.help = { "How the scanner decides that a frequency has a signal on it.",
+                  "Automatic measures the background noise in view and stops on anything Margin above it. The squelch "
+                  "choice uses the level that mutes noise on the receiver (when its squelch is off it works like "
+                  "automatic). The last choice uses a fixed signal level you set.",
+                  "Changes which signals make the scan stop. Takes effect at once, also while scanning.",
+                  "Leave it on automatic. If the scan stops on noise or on strong neighbouring stations, raise Margin." };
+    mode.related = { "marginDb", "level" };
+    out.push_back(mode);
+
+    auto margin = base("marginDb", "Margin", SettingType::Float);
+    margin.unit = "dB";
+    margin.min = 3;
+    margin.max = 30;
+    margin.step = 1;
+    margin.defaultValue = 10.0;
+    margin.visibleWhen = "levelMode!='manual'";
+    margin.help = { "How much stronger than the background noise a signal must be to stop the scan.",
+                    "Measured in decibels (dB) above the noise floor, the level of the hiss between stations.",
+                    "A larger margin stops only on strong signals; a smaller one also on faint ones, and sometimes on noise.",
+                    "Raise it when the scan stops on empty frequencies; lower it when it skips stations you can hear." };
+    margin.related = { "levelMode" };
+    out.push_back(margin);
+
+    auto level = base("level", "Level", SettingType::Float);
+    level.unit = "dBFS";
+    level.min = -150;
+    level.max = 0;
+    level.step = 1;
+    level.defaultValue = -50.0;
+    level.visibleWhen = "levelMode=='manual'";
+    level.help = { "The signal level that stops the scan, in dBFS (signal level relative to the strongest the radio can take).",
+                   "0 dBFS is the loudest signal the radio can measure; real signals are far below, around -20 to -100.",
+                   "Any frequency whose signal level reaches this value stops the scan.",
+                   "Watch the signal level of a station you want and set Level a little below it." };
+    level.related = { "levelMode" };
+    out.push_back(level);
+
+    auto dwell = base("dwellMs", "Settle time", SettingType::Int);
+    dwell.unit = "ms";
+    dwell.min = 50;
+    dwell.max = 2000;
+    dwell.step = 10;
+    dwell.defaultValue = 250;
+    dwell.help = { "How long the scanner waits after tuning before it measures.",
+                   "After a retune the radio needs a moment before the spectrum shows the new frequencies.",
+                   "Longer is slower but avoids reacting to stale measurements.",
+                   "Raise it if the scan misses signals right after it jumps; otherwise leave it." };
+    out.push_back(dwell);
+
+    auto linger = base("lingerMs", "Linger time", SettingType::Int);
+    linger.unit = "ms";
+    linger.min = 0;
+    linger.max = 10000;
+    linger.step = 100;
+    linger.defaultValue = 2000;
+    linger.help = { "How long the scanner stays on a frequency after its signal ends.",
+                    "Voice channels pause between sentences; lingering keeps you on the conversation instead of moving "
+                    "on at the first pause.",
+                    "The scan resumes this long after the signal falls below the level.",
+                    "Raise it for slow conversations; lower it to move on faster." };
+    out.push_back(linger);
+
+    auto ratio = base("passbandRatio", "Measured width", SettingType::Float);
+    ratio.unit = "%";
+    ratio.min = 1;
+    ratio.max = 100;
+    ratio.step = 1;
+    ratio.defaultValue = 10.0;
+    ratio.help = { "How much of the receiver's bandwidth is checked for a signal, in percent.",
+                   "The scanner looks for the strongest point in the middle part of the receiver's bandwidth. A small "
+                   "share keeps a strong station next door from stopping the scan.",
+                   "A larger share stops on signals that are slightly off the step; a smaller share is pickier.",
+                   "Leave it at 10 % unless stations are missed because they sit between steps." };
+    out.push_back(ratio);
+
+    auto act = [&](const char* key, const char* label, std::array<const char*, 4> help) {
+        auto a = base(key, label, SettingType::Action);
+        a.help = { help[0], help[1], help[2], help[3] };
+        out.push_back(a);
+    };
+    act("start", "Start scan", { "Starts scanning.", "The receiver jumps through the range and stops where it hears a signal.",
+                                 "The receiver's frequency starts changing on its own.",
+                                 "When the radio is running and you want to find what is on the air." });
+    act("stop", "Stop scan", { "Stops scanning.", "The receiver stays on the frequency it is on.",
+                               "The receiver stops changing frequency.", "When you have found what you want to hear." });
+    act("skip", "Skip", { "Moves on from the frequency the scan stopped on.", "The scan continues with the next frequency.",
+                          "The receiver jumps on at once.", "When the scan stopped on something you do not want to hear." });
+    act("lockout", "Lock out", { "Skips this frequency until the scan stops.",
+                                 "Useful for a frequency that is always busy, such as a data signal or interference.",
+                                 "The scan moves on and never stops here again during this scan.",
+                                 "When the same unwanted frequency keeps stopping the scan." });
+
+    auto readout = [&](const char* key, const char* label, SettingType type, const char* unit, const char* shortHelp) {
+        auto r = base(key, label, type);
+        r.unit = unit;
+        r.readOnly = true;
+        r.help.shortText = shortHelp;
+        out.push_back(r);
+    };
+    readout("state", "Status", SettingType::String, "", "What the scanner is doing: idle, scanning or listening.");
+    readout("currentHz", "Now checking", SettingType::Frequency, "Hz", "The frequency the scanner is on.");
+    readout("hitSeq", "Signals found", SettingType::Int, "", "Counts up each time the scan stops on a signal.");
+    readout("passes", "Passes", SettingType::Int, "", "How many times the scan has gone through the whole range.");
+    readout("notice", "Message", SettingType::String, "", "Why the scan stopped, or advice such as raising the level.");
+    return out;
+}
+
+struct Params {
+    double startHz = 88e6, stopHz = 108e6, stepHz = 100000;
+    std::string vfo;
+};
+
+}  // namespace
+
 class ScannerModule : public ModuleManager::Instance {
 public:
-    ScannerModule(std::string name) {
-        this->name = name;
-        gui::menu.registerEntry(name, menuHandler, this, NULL);
+    ScannerModule(std::string instanceName) : name(std::move(instanceName)) {
+        config.acquire();
+        loadConfigLocked(config.conf);
+        config.release(true);
+
+        knownVfos = vfoNames();
+        ownerRegistered = zeesdr::settings().registerOwner(name, makeDescriptors(knownVfos),
+                                                           [this](const std::string& key, json& v) { return onSetting(key, v); });
+        if (ownerRegistered) {
+            pushValues();
+            zeesdr::methods().registerMethod(name, "hits", [this](const json& p, json& r) { return hitsMethod(p, r); });
+            zeesdr::methods().registerMethod(name, "clearLockouts", [this](const json&, json&) {
+                std::lock_guard<std::mutex> lk(mtx);
+                lockouts.clear();
+                return ZSE_OK;
+            });
+            publish("state", "idle", true);
+            publish("notice", "", true);
+            publish("hitSeq", 0, true);
+            publish("passes", 0, true);
+            // The receiver list follows the VFOs. Signal::unsubscribe does not wait for a handler in flight, so the
+            // handler reaches the module only through `alive`, which the destructor clears under its mutex.
+            alive = std::make_shared<Alive>();
+            alive->self = this;
+            vfoSub = zeesdr::vfos().onChanged.subscribe([a = alive](const std::string&) {
+                std::lock_guard<std::mutex> lk(a->m);
+                if (a->self) a->self->refreshVfoOptions();
+            });
+        }
     }
 
     ~ScannerModule() {
-        gui::menu.removeEntry(name);
-        stop();
+        // Hard rule (engine.h): join the posting thread first, then cancel, then cancel again as a backstop
+        stopWorker();
+        if (alive) {
+            zeesdr::vfos().onChanged.unsubscribe(vfoSub);
+            std::lock_guard<std::mutex> lk(alive->m);
+            alive->self = nullptr;
+        }
+        if (ownerRegistered) {
+            zeesdr::methods().unregisterOwner(name);
+            zeesdr::cancelEngineTasks(name);
+            zeesdr::telemetry().clearOwner(name);
+            zeesdr::settings().unregisterOwner(name);
+        }
     }
 
-    void postInit() {}
-
-    void enable() {
-        enabled = true;
-    }
-
+    void postInit() { refreshVfoOptions(); }
+    void enable() { enabled = true; }
     void disable() {
+        stopWorker();
         enabled = false;
     }
-
-    bool isEnabled() {
-        return enabled;
-    }
+    bool isEnabled() { return enabled; }
 
 private:
-    static void menuHandler(void* ctx) {
-        ScannerModule* _this = (ScannerModule*)ctx;
-        float menuWidth = ImGui::GetContentRegionAvail().x;
-        
-        if (_this->running) { ImGui::BeginDisabled(); }
-        ImGui::LeftLabel("Start");
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        if (ImGui::InputDouble("##start_freq_scanner", &_this->startFreq, 100.0, 100000.0, "%0.0f")) {
-            _this->startFreq = round(_this->startFreq);
-        }
-        ImGui::LeftLabel("Stop");
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        if (ImGui::InputDouble("##stop_freq_scanner", &_this->stopFreq, 100.0, 100000.0, "%0.0f")) {
-            _this->stopFreq = round(_this->stopFreq);
-        }
-        ImGui::LeftLabel("Interval");
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        if (ImGui::InputDouble("##interval_scanner", &_this->interval, 100.0, 100000.0, "%0.0f")) {
-            _this->interval = round(_this->interval);
-        }
-        ImGui::LeftLabel("Passband Ratio (%)");
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        if (ImGui::InputDouble("##pb_ratio_scanner", &_this->passbandRatio, 1.0, 10.0, "%0.0f")) {
-            _this->passbandRatio = std::clamp<double>(round(_this->passbandRatio), 1.0, 100.0);
-        }
-        ImGui::LeftLabel("Tuning Time (ms)");
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        if (ImGui::InputInt("##tuning_time_scanner", &_this->tuningTime, 100, 1000)) {
-            _this->tuningTime = std::clamp<int>(_this->tuningTime, 100, 10000.0);
-        }
-        ImGui::LeftLabel("Linger Time (ms)");
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        if (ImGui::InputInt("##linger_time_scanner", &_this->lingerTime, 100, 1000)) {
-            _this->lingerTime = std::clamp<int>(_this->lingerTime, 100, 10000.0);
-        }
-        if (_this->running) { ImGui::EndDisabled(); }
+    struct Alive {
+        std::mutex m;
+        ScannerModule* self = nullptr;
+    };
+    struct TuneResult {
+        uint64_t ticket = 0;
+        int result = 0;
+        double offsetHz = 0, centerHz = 0;
+        int64_t ns = 0;
+    };
 
-        ImGui::LeftLabel("Level");
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        ImGui::SliderFloat("##scanner_level", &_this->level, -150.0, 0.0);
-
-        ImGui::BeginTable(("scanner_bottom_btn_table" + _this->name).c_str(), 2);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        if (ImGui::Button(("<<##scanner_back_" + _this->name).c_str(), ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
-            std::lock_guard<std::mutex> lck(_this->scanMtx);
-            _this->reverseLock = true;
-            _this->receiving = false;
-            _this->scanUp = false;
-        }
-        ImGui::TableSetColumnIndex(1);
-        if (ImGui::Button((">>##scanner_forw_" + _this->name).c_str(), ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
-            std::lock_guard<std::mutex> lck(_this->scanMtx);
-            _this->reverseLock = true;
-            _this->receiving = false;
-            _this->scanUp = true;
-        }
-        ImGui::EndTable();
-
-        if (!_this->running) {
-            if (ImGui::Button("Start##scanner_start", ImVec2(menuWidth, 0))) {
-                _this->start();
+    // ---- config ----
+    static int levelModeFrom(const std::string& m) {
+        return m == "manual" ? (int)scan::LevelMode::Manual : m == "squelch" ? (int)scan::LevelMode::Squelch : (int)scan::LevelMode::Auto;
+    }
+    void loadConfigLocked(json& c) {
+        if (!c.is_object()) c = json::object();
+        auto num = [&](const char* k, double def, double lo, double hi) {
+            if (c.contains(k) && c[k].is_number()) {
+                const double v = c[k].get<double>();
+                if (std::isfinite(v)) return std::clamp(v, lo, hi);
             }
-            ImGui::Text("Status: Idle");
-        }
-        else {
-            if (ImGui::Button("Stop##scanner_start", ImVec2(menuWidth, 0))) {
-                _this->stop();
-            }
-            if (_this->receiving) {
-                ImGui::TextColored(ImVec4(0, 1, 0, 1), "Status: Receiving");
-            }
-            else if (_this->tuning) {
-                ImGui::TextColored(ImVec4(0, 1, 1, 1), "Status: Tuning");
-            }
-            else {
-                ImGui::TextColored(ImVec4(1, 1, 0, 1), "Status: Scanning");
-            }
+            return def;
+        };
+        params.startHz = std::round(num("startHz", 88e6, 0, 1e12));
+        params.stopHz = std::round(num("stopHz", 108e6, 0, 1e12));
+        params.stepHz = num("stepHz", 100000, 1, 1e7);
+        params.vfo = c.contains("vfo") && c["vfo"].is_string() ? c["vfo"].get<std::string>() : "";
+        levelMode = levelModeFrom(c.contains("levelMode") && c["levelMode"].is_string() ? c["levelMode"].get<std::string>() : "auto");
+        marginDb = (float)num("marginDb", 10, 3, 30);
+        manualDb = (float)num("level", -50, -150, 0);
+        dwellMs = (int)num("dwellMs", 250, 50, 2000);
+        lingerMs = (int)num("lingerMs", 2000, 0, 10000);
+        passbandRatio = num("passbandRatio", 10, 1, 100);
+        writeConfigLocked(c);
+    }
+    void writeConfigLocked(json& c) {
+        c["startHz"] = params.startHz;
+        c["stopHz"] = params.stopHz;
+        c["stepHz"] = params.stepHz;
+        c["vfo"] = params.vfo;
+        c["levelMode"] = levelModeName();
+        c["marginDb"] = marginDb.load();
+        c["level"] = manualDb.load();
+        c["dwellMs"] = dwellMs.load();
+        c["lingerMs"] = lingerMs.load();
+        c["passbandRatio"] = passbandRatio.load();
+    }
+    const char* levelModeName() const {
+        switch ((scan::LevelMode)levelMode.load()) {
+            case scan::LevelMode::Manual: return "manual";
+            case scan::LevelMode::Squelch: return "squelch";
+            default: return "auto";
         }
     }
+    void saveConfig() {
+        config.acquire();
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            writeConfigLocked(config.conf);
+        }
+        config.release(true);
+    }
 
-    void start() {
-        if (running) { return; }
-        current = startFreq;
+    void pushValues() {
+        std::vector<std::pair<const char*, json>> v;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            v = { { "startHz", params.startHz }, { "stopHz", params.stopHz }, { "stepHz", params.stepHz },
+                  { "levelMode", levelModeName() }, { "marginDb", marginDb.load() }, { "level", manualDb.load() },
+                  { "dwellMs", dwellMs.load() }, { "lingerMs", lingerMs.load() }, { "passbandRatio", passbandRatio.load() } };
+        }
+        for (auto& [k, val] : v) zeesdr::settings().setFromModule(name, k, val);
+        refreshVfoOptions();
+    }
+
+    // The "vfo" options follow the VFOs (radio instances). Only a change of the name set touches the schema.
+    void refreshVfoOptions() {
+        if (!ownerRegistered) return;
+        std::vector<std::string> names = vfoNames();
+        {
+            std::lock_guard<std::mutex> lk(optMtx);
+            if (names == knownVfos && optionsPushed) return;
+            knownVfos = names;
+            optionsPushed = true;
+        }
+        std::string chosen;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            chosen = params.vfo;
+        }
+        // A saved receiver that does not exist (yet) shows as "" in the schema; the saved name is kept for its return
+        const bool exists = chosen.empty() || std::find(names.begin(), names.end(), chosen) != names.end();
+        zeesdr::settings().replaceDescriptors(name, makeDescriptors(names), { { "vfo", exists ? chosen : std::string() } });
+    }
+
+    void publish(const char* key, json v, bool now = false) {
+        if (now) zeesdr::telemetry().publishNow(name, key, std::move(v));
+        else zeesdr::telemetry().publish(name, key, std::move(v));
+    }
+
+    // ---- settings ----
+    bool onSetting(const std::string& key, json& v) {
+        if (key == "start") return startScan();
+        if (key == "stop") {
+            stopWorker();
+            return true;
+        }
+        if (key == "skip") {
+            skipReq = true;
+            wakeCv.notify_all();
+            return true;
+        }
+        if (key == "lockout") {
+            if (!listening) {
+                zeesdr::SettingsRegistry::rejectReason(kNothingToLockOut);
+                return false;
+            }
+            lockoutReq = true;
+            wakeCv.notify_all();
+            return true;
+        }
+        const bool geometry = key == "startHz" || key == "stopHz" || key == "stepHz" || key == "vfo" || key == "target";
+        if (geometry && running) {
+            zeesdr::SettingsRegistry::rejectReason(kStopFirst);
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            if (key == "startHz") params.startHz = v.get<double>();
+            else if (key == "stopHz") params.stopHz = v.get<double>();
+            else if (key == "stepHz") params.stepHz = v.get<double>();
+            else if (key == "vfo") params.vfo = v.get<std::string>();
+            else if (key == "levelMode") levelMode = levelModeFrom(v.get<std::string>());
+            else if (key == "marginDb") marginDb = v.get<float>();
+            else if (key == "level") manualDb = v.get<float>();
+            else if (key == "dwellMs") dwellMs = v.get<int>();
+            else if (key == "lingerMs") lingerMs = v.get<int>();
+            else if (key == "passbandRatio") passbandRatio = v.get<double>();
+        }
+        saveConfig();
+        return true;
+    }
+
+    bool startScan() {
+        if (running) return true;
+        if (worker.joinable()) worker.join();  // a scan that ended by itself
+        if (!zeesdr::Engine::isSourceRunning()) {
+            zeesdr::SettingsRegistry::rejectReason(kNeedRadio);
+            return false;
+        }
+        Params p;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            p = params;
+        }
+        if (!(p.startHz < p.stopHz)) {
+            zeesdr::SettingsRegistry::rejectReason(kBadRange);
+            return false;
+        }
+        if (p.vfo.empty()) {
+            auto sel = zeesdr::vfos().selected();
+            if (!sel) {
+                zeesdr::SettingsRegistry::rejectReason(kNeedReceiver);
+                return false;
+            }
+            p.vfo = *sel;
+        }
+        else if (!zeesdr::vfos().get(p.vfo)) {
+            zeesdr::SettingsRegistry::rejectReason("The receiver \xE2\x80\x9C" + p.vfo +
+                                                   "\xE2\x80\x9D no longer exists. Pick another in the Scanner settings.");
+            return false;
+        }
+        stopReq = false;
+        skipReq = false;
+        lockoutReq = false;
+        listening = false;
         running = true;
-        workerThread = std::thread(&ScannerModule::worker, this);
+        publish("notice", "", true);
+        publish("passes", 0, true);
+        worker = std::thread([this, p] { run(p); });
+        return true;
     }
 
-    void stop() {
-        if (!running) { return; }
-        running = false;
-        if (workerThread.joinable()) {
-            workerThread.join();
+    // Stops and joins the worker, then drops its pending tune. The caller holds the API mutex (a handler, the
+    // destructor, disable), so no task of this owner is running.
+    void stopWorker() {
+        stopReq = true;
+        wakeCv.notify_all();
+        if (worker.joinable() && worker.get_id() != std::this_thread::get_id()) worker.join();
+        zeesdr::cancelEngineTasks(name);
+        if (running.exchange(false)) {
+            publish("state", "idle", true);
+            publish("notice", "", true);
         }
+        listening = false;
     }
 
-    void worker() {
-        // 10Hz scan loop
-        while (running) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    zse_status hitsMethod(const json& p, json& r) {
+        int64_t since = 0;
+        if (!p.is_null()) {
+            if (!p.is_object()) return ZSE_ERR_TYPE_MISMATCH;
+            if (p.contains("sinceSeq")) {
+                const json& s = p["sinceSeq"];
+                if (!s.is_number()) return ZSE_ERR_TYPE_MISMATCH;
+                const double d = s.get<double>();
+                if (!std::isfinite(d) || d < 0) return ZSE_ERR_OUT_OF_RANGE;
+                since = (int64_t)std::min(d, 9e15);
+            }
+        }
+        std::vector<scan::Hit> hs;
+        int64_t last;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            hs = hits.since(since);
+            last = hits.lastSeq();
+        }
+        json arr = json::array();
+        for (const auto& h : hs)
+            arr.push_back({ { "seq", h.seq }, { "hz", h.hz }, { "dbfs", h.dbfs }, { "index", h.index }, { "whenMs", h.whenMs } });
+        r = { { "hits", arr }, { "lastSeq", last } };
+        return ZSE_OK;
+    }
+
+    // ---- worker ----
+    // Sleeps up to ms, waking early on stop, skip and lock-out requests.
+    void pause(int ms) {
+        std::unique_lock<std::mutex> lk(wakeMtx);
+        wakeCv.wait_for(lk, std::chrono::milliseconds(ms), [&] { return stopReq.load() || skipReq.load() || lockoutReq.load(); });
+    }
+
+    // Runs Engine::tuneVfoExact as an engine task and waits for its result, or for a stop (then nullopt).
+    std::optional<TuneResult> tune(const std::string& vfo, double hz) {
+        const uint64_t ticket = ++tuneTicket;
+        zeesdr::postEngineTask(name, [this, vfo, hz, ticket] {
+            TuneResult r;
+            r.ticket = ticket;
+            r.result = zeesdr::Engine::tuneVfoExact(vfo, hz);
+            auto st = zeesdr::vfos().get(vfo);
+            r.offsetHz = st ? st->offsetHz : NAN;
+            r.centerHz = zeesdr::vfos().viewCenterHz.load();
+            r.ns = qpcNs();
             {
-                std::lock_guard<std::mutex> lck(scanMtx);
-                auto now = std::chrono::high_resolution_clock::now();
+                std::lock_guard<std::mutex> lk(wakeMtx);
+                tuneDone = r;
+            }
+            wakeCv.notify_all();
+        });
+        std::unique_lock<std::mutex> lk(wakeMtx);
+        wakeCv.wait(lk, [&] { return stopReq.load() || tuneDone.ticket == ticket; });
+        if (stopReq) return std::nullopt;
+        return tuneDone;
+    }
 
-                // Enforce tuning
-                if (gui::waterfall.selectedVFO.empty()) {
-                    running = false;
-                    return;
+    // Ends the scan from the worker itself (the thread is joined by the next start, a stop or the destructor).
+    void finish(const std::string& notice) {
+        listening = false;
+        running = false;
+        publish("state", "idle", true);
+        publish("notice", notice, true);
+    }
+
+    void run(Params p) {
+        const std::string vfo = p.vfo;
+        publish("state", "scanning", true);
+        double pos = p.startHz;
+        int passes = 0;
+        int64_t skipped = 0;
+        bool busyNoticed = false;
+        bool haveTune = false;
+        double expOffset = NAN, expCenter = NAN;
+        int64_t retuneNs = 0;
+        enum class Phase { Tune, Search, Confirm, Listen };
+        Phase phase = Phase::Tune, afterTune = Phase::Search;
+        int64_t lastSeq = -1;
+        uint32_t gen = 0;
+        std::vector<float> buf;
+        zse_fft_slot_header hdr{};
+        auto lastActive = std::chrono::steady_clock::now();
+
+        auto wrap = [&] {
+            passes++;
+            publish("passes", passes, true);
+            if (skipped > 0)
+                publish("notice", "Skipped " + std::to_string(skipped) + " frequencies of the range that the radio can't reach now.", true);
+            skipped = 0;
+            busyNoticed = false;
+            pos = p.startHz;
+        };
+        auto advance = [&] {
+            bool wrapped = false;
+            pos = scan::nextPosition(pos, p.startHz, p.stopHz, p.stepHz, wrapped);
+            if (wrapped) wrap();
+        };
+        auto toScanning = [&] {
+            listening = false;
+            publish("state", "scanning", true);
+            afterTune = Phase::Search;
+            phase = Phase::Tune;
+        };
+        // The newest frame that passes the gate (ruling I5); false (after a short pause) when there is none yet.
+        auto frame = [&](scan::Frame& f) {
+            const zse_fft_ring* r = zeesdr::fftRing().header();
+            const uint32_t g = std::atomic_ref<const volatile uint32_t>(r->generation).load();
+            if (g != gen) {  // a reallocated ring: start over in it
+                gen = g;
+                lastSeq = -1;
+            }
+            const int64_t ws = std::atomic_ref<const volatile int64_t>(r->write_seq).load();
+            if (ws >= 0 && ws != lastSeq) {
+                lastSeq = ws;
+                if (zeesdr::FftRing::readFrom(r, ws, buf, hdr) &&
+                    scan::acceptFrame(hdr.center_hz, hdr.timestamp_ns, expCenter, retuneNs, dwellMs.load())) {
+                    f = scan::Frame{ buf.data(), hdr.bins, hdr.center_hz, hdr.sample_rate };
+                    return true;
                 }
-                tuner::normalTuning(gui::waterfall.selectedVFO, current);
+            }
+            pause(20);
+            return false;
+        };
+        // Auto: the noise floor raised to where plain noise peaks over the measured width, plus the margin
+        auto levelFor = [&](const scan::Frame& f, double widthHz) -> float {
+            std::optional<float> squelch;
+            const auto mode = (scan::LevelMode)levelMode.load();
+            if (mode == scan::LevelMode::Squelch) {
+                auto on = zeesdr::settings().get(vfo, "squelchEnabled");
+                auto lvl = zeesdr::settings().get(vfo, "squelchLevel");
+                if (on && on->is_boolean() && on->get<bool>() && lvl && lvl->is_number()) squelch = lvl->get<float>();
+            }
+            const float floorDb = scan::noiseFloor(std::span<const float>(f.bins, f.count));
+            return scan::effectiveLevel(mode, scan::expectedNoisePeak(floorDb, scan::binsIn(f, widthHz)), marginDb.load(),
+                                        squelch, manualDb.load());
+        };
+        // The receiver's signal on a frame: meter::vfoSignalInfo over the measured width at the VFO's passband centre.
+        auto strength = [&](const scan::Frame& f, double widthHz) -> double {
+            auto st = zeesdr::vfos().get(vfo);
+            if (!st) return -INFINITY;
+            const double absCenter = zeesdr::vfos().viewCenterHz.load() + zeesdr::tuning::centerOffsetOf(*st);
+            float s = 0, snr = 0;
+            if (zeesdr::meter::vfoSignalInfo(f.bins, (uint32_t)f.count, f.spanHz, absCenter - f.centerHz, widthHz, s, snr)) return s;
+            return scan::peakIn(f, absCenter - widthHz / 2, absCenter + widthHz / 2);
+        };
 
-                // Check if we are waiting for a tune
-                if (tuning) {
-                    flog::warn("Tuning");
-                    if ((std::chrono::duration_cast<std::chrono::milliseconds>(now - lastTuneTime)).count() > tuningTime) {
-                        tuning = false;
-                    }
-                    continue;
-                }
+        while (!stopReq) {
+            // Stop reasons, checked between steps (our own tunes update the expected offset and centre)
+            if (!zeesdr::Engine::isSourceRunning()) return finish(kStoppedRadio);
+            const auto st = zeesdr::vfos().get(vfo);
+            if (!st) return finish(kStoppedReceiver);
+            if (haveTune && (std::fabs(st->offsetHz - expOffset) > 1.0 || std::fabs(zeesdr::vfos().viewCenterHz.load() - expCenter) > 1.0))
+                return finish(kStoppedByHand);
+            const double width = st->bandwidthHz * passbandRatio.load() / 100.0;
 
-                // Get FFT data
-                int dataWidth = 0;
-                float* data = gui::waterfall.acquireLatestFFT(dataWidth);
-                if (!data) { continue; }
-
-                // Get gather waterfall data
-                double wfCenter = gui::waterfall.getViewOffset() + gui::waterfall.getCenterFrequency();
-                double wfWidth = gui::waterfall.getViewBandwidth();
-                double wfStart = wfCenter - (wfWidth / 2.0);
-                double wfEnd = wfCenter + (wfWidth / 2.0);
-
-                // Gather VFO data
-                double vfoWidth = sigpath::vfoManager.getBandwidth(gui::waterfall.selectedVFO);
-
-                if (receiving) {
-                    flog::warn("Receiving");
-                
-                    float maxLevel = getMaxLevel(data, current, vfoWidth, dataWidth, wfStart, wfWidth);
-                    if (maxLevel >= level) {
-                        lastSignalTime = now;
-                    }
-                    else if ((std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSignalTime)).count() > lingerTime) {
-                        receiving = false;
-                    }
-                }
-                else {
-                    flog::warn("Seeking signal");
-                    double bottomLimit = current;
-                    double topLimit = current;
-                    
-                    // Search for a signal in scan direction
-                    if (findSignal(scanUp, bottomLimit, topLimit, wfStart, wfEnd, wfWidth, vfoWidth, data, dataWidth)) {
-                        gui::waterfall.releaseLatestFFT();
-                        continue;
-                    }
-                    
-                    // Search for signal in the inverse scan direction if direction isn't enforced
-                    if (!reverseLock) {
-                        if (findSignal(!scanUp, bottomLimit, topLimit, wfStart, wfEnd, wfWidth, vfoWidth, data, dataWidth)) {
-                            gui::waterfall.releaseLatestFFT();
+            switch (phase) {
+                case Phase::Tune: {
+                    if (zeesdr::vfos().centerFrequencyLocked.load()) {
+                        // A fixed centre (a recording): positions outside the band are skipped and counted, not tuned
+                        const double c = zeesdr::vfos().viewCenterHz.load(), band = zeesdr::vfos().viewBandwidthHz.load();
+                        const double lo = c - band / 2 + st->bandwidthHz / 2, hi = c + band / 2 - st->bandwidthHz / 2;
+                        if (lo > p.stopHz || hi < p.startHz || hi < lo) return finish(kNothingReachable);
+                        if (pos < lo) {
+                            const double k = std::ceil((lo - pos) / p.stepHz);
+                            skipped += (int64_t)k;
+                            pos += k * p.stepHz;
+                        }
+                        if (pos > hi || pos > p.stopHz) {
+                            if (pos <= p.stopHz) skipped += (int64_t)std::floor((p.stopHz - pos) / p.stepHz) + 1;
+                            wrap();
                             continue;
                         }
                     }
-                    else { reverseLock = false; }
-                    
-
-                    // There is no signal on the visible spectrum, tune in scan direction and retry
-                    if (scanUp) {
-                        current = topLimit + interval;
-                        if (current > stopFreq) { current = startFreq; }
+                    auto r = tune(vfo, pos);
+                    if (!r) return;
+                    if (r->result == zeesdr::Engine::ERR_CENTER_LOCKED) {
+                        skipped++;
+                        advance();
+                        continue;
+                    }
+                    if (r->result != zeesdr::Engine::OK) return finish("Scan stopped: the radio couldn't tune to " + mhz(pos) + ".");
+                    haveTune = true;
+                    expOffset = r->offsetHz;
+                    expCenter = r->centerHz;
+                    retuneNs = r->ns;
+                    publish("currentHz", pos);
+                    phase = afterTune;
+                    break;
+                }
+                case Phase::Search: {
+                    scan::Frame f;
+                    if (!frame(f)) break;
+                    const float lvl = levelFor(f, width);
+                    if (!busyNoticed && scan::allActive(f, p.startHz, p.stopHz, p.stepHz, width, lvl)) {
+                        publish("notice", kBusy, true);
+                        busyNoticed = true;
+                    }
+                    std::vector<double> locks;
+                    {
+                        std::lock_guard<std::mutex> lk(mtx);
+                        locks = lockouts;
+                    }
+                    const scan::Search s = scan::findSignalUp(f, pos, p.stopHz, p.stepHz, width, lvl, locks);
+                    if (s.found) {
+                        const bool here = std::fabs(*s.found - pos) < 0.5;
+                        pos = *s.found;
+                        afterTune = Phase::Confirm;
+                        phase = here ? Phase::Confirm : Phase::Tune;
+                    }
+                    else if (s.reachedStop) {
+                        wrap();
+                        phase = Phase::Tune;
                     }
                     else {
-                        current = bottomLimit - interval;
-                        if (current < startFreq) { current = stopFreq; }
+                        // Nothing more in view: tune past it (the engine retunes the centre)
+                        bool wrapped = false;
+                        pos = scan::nextPosition(std::isnan(s.lastChecked) ? pos : s.lastChecked, p.startHz, p.stopHz, p.stepHz, wrapped);
+                        if (wrapped) wrap();
+                        phase = Phase::Tune;
                     }
-
-                    // If the new current frequency is outside the visible bandwidth, wait for retune
-                    if (current - (vfoWidth/2.0) < wfStart || current + (vfoWidth/2.0) > wfEnd) {
-                        lastTuneTime = now;
-                        tuning = true;
-                    }
+                    break;
                 }
-
-                // Release FFT Data
-                gui::waterfall.releaseLatestFFT();
+                case Phase::Confirm: {
+                    scan::Frame f;
+                    if (!frame(f)) break;
+                    const double sdb = strength(f, width);
+                    if (sdb >= levelFor(f, width)) {
+                        int64_t seq;
+                        {
+                            std::lock_guard<std::mutex> lk(mtx);
+                            hits.push(pos, (float)sdb, (int64_t)std::llround((pos - p.startHz) / p.stepHz), unixMs());
+                            seq = hits.lastSeq();
+                        }
+                        skipReq = false;
+                        lockoutReq = false;
+                        listening = true;
+                        publish("state", "listening", true);
+                        publish("hitSeq", seq, true);
+                        lastActive = std::chrono::steady_clock::now();
+                        phase = Phase::Listen;
+                    }
+                    else {
+                        advance();
+                        toScanning();
+                    }
+                    break;
+                }
+                case Phase::Listen: {
+                    if (lockoutReq.exchange(false)) {
+                        {
+                            std::lock_guard<std::mutex> lk(mtx);
+                            lockouts.push_back(pos);
+                        }
+                        skipReq = false;
+                        advance();
+                        toScanning();
+                        break;
+                    }
+                    if (skipReq.exchange(false)) {
+                        advance();
+                        toScanning();
+                        break;
+                    }
+                    scan::Frame f;
+                    if (!frame(f)) break;
+                    const auto now = std::chrono::steady_clock::now();
+                    if (strength(f, width) >= levelFor(f, width)) lastActive = now;
+                    else if (now - lastActive >= std::chrono::milliseconds(lingerMs.load())) {
+                        advance();
+                        toScanning();
+                    }
+                    break;
+                }
             }
         }
-    }
-
-    bool findSignal(bool scanDir, double& bottomLimit, double& topLimit, double wfStart, double wfEnd, double wfWidth, double vfoWidth, float* data, int dataWidth) {
-        bool found = false;
-        double freq = current;
-        for (freq += scanDir ? interval : -interval;
-            scanDir ? (freq <= stopFreq) : (freq >= startFreq);
-            freq += scanDir ? interval : -interval) {
-
-            // Check if signal is within bounds
-            if (freq - (vfoWidth/2.0) < wfStart) { break; }
-            if (freq + (vfoWidth/2.0) > wfEnd) { break; }
-
-            if (freq < bottomLimit) { bottomLimit = freq; }
-            if (freq > topLimit) { topLimit = freq; }
-            
-            // Check signal level
-            float maxLevel = getMaxLevel(data, freq, vfoWidth * (passbandRatio * 0.01f), dataWidth, wfStart, wfWidth);
-            if (maxLevel >= level) {
-                found = true;
-                receiving = true;
-                current = freq;
-                break;
-            }
-        }
-        return found;
-    }
-
-    float getMaxLevel(float* data, double freq, double width, int dataWidth, double wfStart, double wfWidth) {
-        double low = freq - (width/2.0);
-        double high = freq + (width/2.0);
-        int lowId = std::clamp<int>((low - wfStart) * (double)dataWidth / wfWidth, 0, dataWidth - 1);
-        int highId = std::clamp<int>((high - wfStart) * (double)dataWidth / wfWidth, 0, dataWidth - 1);
-        float max = -INFINITY;
-        for (int i = lowId; i <= highId; i++) {
-            if (data[i] > max) { max = data[i]; }
-        }
-        return max;
     }
 
     std::string name;
     bool enabled = true;
-    
-    bool running = false;
-    //std::string selectedVFO = "Radio";
-    double startFreq = 88000000.0;
-    double stopFreq = 108000000.0;
-    double interval = 100000.0;
-    double current = 88000000.0;
-    double passbandRatio = 10.0;
-    int tuningTime = 250;
-    int lingerTime = 1000.0;
-    float level = -50.0;
-    bool receiving = true;
-    bool tuning = false;
-    bool scanUp = true;
-    bool reverseLock = false;
-    std::chrono::time_point<std::chrono::high_resolution_clock> lastSignalTime;
-    std::chrono::time_point<std::chrono::high_resolution_clock> lastTuneTime;
-    std::thread workerThread;
-    std::mutex scanMtx;
+    bool ownerRegistered = false;
+
+    std::mutex mtx;  // guards params, lockouts and hits; never held while calling the registry or joining
+    Params params;
+    std::vector<double> lockouts;
+    scan::HitRing hits;
+    std::atomic<int> levelMode{ (int)scan::LevelMode::Auto };
+    std::atomic<float> marginDb{ 10 }, manualDb{ -50 };
+    std::atomic<int> dwellMs{ 250 }, lingerMs{ 2000 };
+    std::atomic<double> passbandRatio{ 10 };
+
+    std::mutex optMtx;  // guards knownVfos and optionsPushed
+    std::vector<std::string> knownVfos;
+    bool optionsPushed = false;
+    std::shared_ptr<Alive> alive;
+    uint64_t vfoSub = 0;
+
+    std::thread worker;
+    std::atomic<bool> running{ false }, stopReq{ false }, skipReq{ false }, lockoutReq{ false }, listening{ false };
+    std::mutex wakeMtx;  // guards tuneDone; the worker waits on wakeCv with it
+    std::condition_variable wakeCv;
+    std::atomic<uint64_t> tuneTicket{ 0 };
+    TuneResult tuneDone;
 };
 
 MOD_EXPORT void _INIT_() {
-    // Nothing here
+    config.setPath(core::args["root"].s() + "/scanner_config.json");
+    config.load(json::object());
+    config.enableAutoSave();
 }
 
 MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
@@ -303,5 +857,6 @@ MOD_EXPORT void _DELETE_INSTANCE_(void* instance) {
 }
 
 MOD_EXPORT void _END_() {
-    // Nothing here
+    config.disableAutoSave();
+    config.save();
 }

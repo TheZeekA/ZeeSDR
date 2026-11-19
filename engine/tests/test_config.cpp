@@ -482,7 +482,11 @@ TEST(Config, AddsMissingBundledModules) {
     ASSERT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 0u);
     EXPECT_TRUE(zeesdr::config::ensureBundledModules(c));
     EXPECT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 1u);
-    EXPECT_EQ(c["modules"].back(), "rtl_tcp_source.dll") << "appended after the user's own list";
+    // Appended after the user's own list, in bundling order: rtl_tcp_source (1d), then scanner (3a)
+    ASSERT_GE(c["modules"].size(), 2u);
+    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "rtl_tcp_source.dll") << "appended after the user's own list";
+    EXPECT_EQ(c["modules"].back(), "scanner.dll");
+    EXPECT_EQ(c["moduleInstances"]["Scanner"], (json{{"module", "scanner"}, {"enabled", true}}));
     ASSERT_TRUE(c["moduleInstances"].contains("RTL-TCP Source")) << c["moduleInstances"].dump();
     EXPECT_EQ(c["moduleInstances"]["RTL-TCP Source"], (json{{"module", "rtl_tcp_source"}, {"enabled", true}}));
     // The modules that were listed keep their order and their instances
