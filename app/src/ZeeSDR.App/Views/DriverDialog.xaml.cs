@@ -26,8 +26,31 @@ public sealed partial class DriverDialog : ContentDialog
         vm.PropertyChanged += OnChanged;
         Closed += (_, _) => vm.PropertyChanged -= OnChanged;
         this.log = log;
-        Opened += (_, _) => _ = RefreshAsync();
+        Opened += (_, _) =>
+        {
+            FocusClose();
+            _ = RefreshAsync();
+        };
         SyncFinding();
+    }
+
+    /// <summary>The Close button, once the template has been applied (the self-test checks it has the focus).</summary>
+    internal Button? CloseButtonPart => GetTemplateChild("CloseButton") as Button;
+
+    /// <summary>
+    /// The focus starts on Close, never on the page's Install driver: a stray Enter or Space must not start the UAC
+    /// prompt. Set again a dispatcher turn later, after the dialog's own initial focus has been placed.
+    /// </summary>
+    private void FocusClose()
+    {
+        CloseButtonPart?.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!UiLifetime.IsClosed && IsLoaded)
+            {
+                CloseButtonPart?.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+            }
+        });
     }
 
     private readonly Action<string>? log;

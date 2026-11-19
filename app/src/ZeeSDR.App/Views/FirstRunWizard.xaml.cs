@@ -214,7 +214,10 @@ public sealed partial class FirstRunWizard : UserControl
         Control target = vm.Step switch
         {
             WizardStep.Welcome => NextButton,
-            WizardStep.Radio => NextButton.IsEnabled ? NextButton : BackButton,
+            // While the radio check runs Next is disabled: the rtl_tcp link (the other way on), not Back, so a stray Enter
+            // never leaves the page.
+            WizardStep.Radio => NextButton.IsEnabled ? NextButton
+                : NetworkLink is { Visibility: Visibility.Visible, IsEnabled: true } ? NetworkLink : BackButton,
             WizardStep.Listen => Choices,
             _ => FinishButton,
         };

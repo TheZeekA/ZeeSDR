@@ -53,7 +53,10 @@ public sealed class UiHelpTests
         Keyboard.Type(VirtualKeyShort.F1);
 
         AutomationElement card = s.FindAnywhere(AutomationIds.HelpFlyout, Bounded.Io);
-        s.WaitUntil(() => CardText(card).Contains("Volume", StringComparison.Ordinal), Bounded.Io, "the volume help card");
+        string text = "";
+        s.WaitUntil(() => (text = CardText(card)).Contains("What it does", StringComparison.Ordinal), Bounded.Io,
+            "the volume help card's \"What it does\" section");
+        StringAssert.Contains(text, "Volume", "the card is the volume row's");
         Keyboard.Type(VirtualKeyShort.ESCAPE);
         s.WaitUntil(() => s.TryFindAnywhere(AutomationIds.HelpFlyout) is null, Bounded.Io, "Esc to close the help flyout");
         Assert.AreEqual(0, s.Close(), "exit code after closing");
@@ -83,7 +86,10 @@ public sealed class UiHelpTests
         Assert.AreEqual(0, s.Close(), "exit code after closing");
     }
 
-    /// <summary>R23: in Advanced, the bandwidth card links its related "snapInterval"; choosing it closes the flyout and shows that row.</summary>
+    /// <summary>
+    /// R23: in Advanced, the bandwidth card links its related "snapInterval"; choosing it closes the flyout, shows that row
+    /// and moves the keyboard focus into it (the closing flyout doesn't take the focus back to the ⓘ button).
+    /// </summary>
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]
     public void RelatedLinkRevealsRow()
@@ -99,8 +105,8 @@ public sealed class UiHelpTests
 
         s.WaitUntil(() => s.TryFindAnywhere(AutomationIds.HelpFlyout) is null, Bounded.Io, "the link to close the flyout");
         string snap = AutomationIds.Setting("Radio", "snapInterval");
-        s.WaitUntil(() => s.Window.FindFirstDescendant(cf => cf.ByAutomationId(snap)) is { IsOffscreen: false }, Bounded.Io,
-            "the snap interval row on screen");
+        s.WaitUntil(() => s.Window.FindFirstDescendant(cf => cf.ByAutomationId(snap)) is { IsOffscreen: false } row && HasFocusWithin(row),
+            Bounded.Io, "the snap interval row on screen with the keyboard focus in it");
         Assert.AreEqual(0, s.Close(), "exit code after closing");
     }
 
@@ -115,6 +121,10 @@ public sealed class UiHelpTests
         s.Window.Focus();
         button.Patterns.Invoke.Pattern.Invoke();
     }
+
+    /// <summary>True when <paramref name="e"/> or something inside it has the keyboard focus.</summary>
+    private static bool HasFocusWithin(AutomationElement e) =>
+        e.Properties.HasKeyboardFocus.ValueOrDefault || e.FindAllDescendants().Any(d => d.Properties.HasKeyboardFocus.ValueOrDefault);
 
     /// <summary>The card's text: its name and every text inside it.</summary>
     private static string CardText(AutomationElement card) =>

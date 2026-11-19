@@ -319,11 +319,21 @@ public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
             if (found == RadioFinding.Network)
             {
                 await main.SelectSourceAsync(RtlTcpSource).ConfigureAwait(true);
+                if (disposed)
+                {
+                    return; // closed with the window mid-Finish: nothing more is sent
+                }
+
                 main.Panel.Reveal(new SettingId("source." + RtlTcpSource, "host"));
             }
             else if (found == RadioFinding.Ready && main.SelectedSource != RtlSdrSource)
             {
                 await main.SelectSourceAsync(RtlSdrSource).ConfigureAwait(true);
+            }
+
+            if (disposed)
+            {
+                return;
             }
 
             if (pick is { IsCustom: false } && presets.Get(pick.Id) is { } preset)
@@ -336,7 +346,8 @@ public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
                 }
             }
 
-            if (found == RadioFinding.Ready && main.SelectedSource == RtlSdrSource && main.RunState == RunState.Stopped)
+            // Closed with the window while the source or the preset was applied: never start the engine during shutdown.
+            if (!disposed && found == RadioFinding.Ready && main.SelectedSource == RtlSdrSource && main.RunState == RunState.Stopped)
             {
                 // A failed start still completes the wizard: the start-failed notification takes over.
                 await main.StartStopCommand.ExecuteAsync(null).ConfigureAwait(true);

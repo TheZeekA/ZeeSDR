@@ -67,6 +67,13 @@ public sealed partial class MainWindow : Window
         SetTitleBar(TitleBar); // the whole row: every empty pixel drags the window (P12)
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
+        // The toolbar controls take clicks through the caption; the palette widens that to the whole row (P12). Built
+        // before any handler below that refits the toolbar (and so uses it) is subscribed.
+        titleBarRegions = new TitleBarRegions(AppWindow, TitleBar, InteractiveToolbarParts, () => Composition.Palette.IsOpen)
+        {
+            Log = s => Composition.Log.Warn(s),
+        };
+
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         placement = new WindowPlacement(AppWindow, hwnd);
         placement.Restore(Composition.Store.Current.Window);
@@ -112,30 +119,11 @@ public sealed partial class MainWindow : Window
         };
         AppWindow.Closing += OnClosing;
 
-        // The toolbar controls take clicks through the caption; the palette widens that to the whole row (P12).
-        titleBarRegions = new TitleBarRegions(AppWindow, TitleBar, InteractiveToolbarParts, () => Composition.Palette.IsOpen)
-        {
-            Log = s => Composition.Log.Warn(s),
-        };
-        TitleBar.LayoutUpdated += (_, _) => titleBarRegions.Update();
-        Palette.IsOpenChanged += _ =>
-        {
-            titleBarRegions.Update();
-            if (Composition.Palette.IsOpen)
-            {
-                Onboarding?.Close(); // one thing in front at a time: an open tip (already seen) goes
-            }
-        };
-        RootGrid.Loaded += (_, _) =>
-        {
-            if (RootGrid.XamlRoot is { } xr)
-            {
-                xr.Changed += (_, _) => titleBarRegions.Update(); // a DPI change
-            }
-
-            titleBarRegions.Update();
-        };
+        TitleBar.LayoutUpdated += OnTitleBarLayoutUpdated;
+        Palette.IsOpenChanged += OnPaletteIsOpenChanged;
+        RootGrid.Loaded += OnRootGridFirstLoaded;
         Composition.OpenPresetPicker = OpenPresetPickerAsync;
+        Composition.ChoosePreset = ChoosePresetAsync; // the palette's "Preset: …" goes through the same guarded path
 
         SidePanelThumb.PointerPressed += OnThumbPressed;
         SidePanelThumb.PointerMoved += OnThumbMoved;
@@ -300,6 +288,7 @@ public sealed partial class MainWindow : Window
         {
             Onboarding.Dispose();
             wizard?.ViewModel.Dispose();
+            DetachTitleBarHandlers();
         }
 #pragma warning disable CA1031 // Close regardless.
         catch (Exception e)
@@ -311,6 +300,56 @@ public sealed partial class MainWindow : Window
         closeAllowed = true;
         UiLifetime.MarkClosed(); // queued UI work that runs after this leaves the window alone
         Close();
+    }
+
+    private XamlRoot? watchedRoot;
+
+    /// <summary>
+    /// After every layout pass (Update returns early when the rects are unchanged). Working them out only when marked
+    /// dirty was tried and made a later settings-panel change fail inside WinUI on the self-test, so it stays per pass.
+    /// </summary>
+    private void OnTitleBarLayoutUpdated(object? sender, object e) => titleBarRegions.Update();
+
+    private void OnPaletteIsOpenChanged(bool open)
+    {
+        titleBarRegions.Update();
+        if (Composition.Palette.IsOpen)
+        {
+            Onboarding?.Close(); // one thing in front at a time: an open tip (already seen) goes
+        }
+    }
+
+    /// <summary>The first Loaded only (Loaded fires again whenever the content is re-parented): watch the DPI.</summary>
+    private void OnRootGridFirstLoaded(object sender, RoutedEventArgs e)
+    {
+        RootGrid.Loaded -= OnRootGridFirstLoaded;
+        if (RootGrid.XamlRoot is { } xr && watchedRoot is null)
+        {
+            watchedRoot = xr;
+            xr.Changed += OnXamlRootChanged;
+        }
+
+        titleBarRegions.Update();
+    }
+
+    /// <summary>A DPI change (or the window's visibility): the rects in physical pixels move.</summary>
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
+    {
+        titleBarRegions.Update();
+    }
+
+    /// <summary>The title-bar handlers go before the window does (they would otherwise run against a closed window).</summary>
+    private void DetachTitleBarHandlers()
+    {
+        TitleBar.LayoutUpdated -= OnTitleBarLayoutUpdated;
+        Palette.IsOpenChanged -= OnPaletteIsOpenChanged;
+        RootGrid.Loaded -= OnRootGridFirstLoaded;
+        DialogGate.Closed -= ShowWizardAfterDialog; // a static event: never keep the closed window alive
+        if (watchedRoot is { } xr)
+        {
+            xr.Changed -= OnXamlRootChanged;
+            watchedRoot = null;
+        }
     }
 
     private static string StartLabel(RunState s) => s switch
@@ -1056,8 +1095,26 @@ public sealed partial class MainWindow : Window
     private void OnPresetSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (syncingPreset || !presetArmed || !PresetPicker.IsLoaded || presets is not { } vm
-            || PresetPicker.SelectedItem is not PresetItem item || ReferenceEquals(item, vm.Current))
+            || PresetPicker.SelectedItem is not PresetItem item)
         {
+            return;
+        }
+
+        if (ReferenceEquals(item, vm.Current))
+        {
+            // Picking Custom while the placeholder shows changes nothing: the list goes back to the placeholder (after
+            // this selection change has finished; the list doesn't take a new selection from inside its own event).
+            if (!ReferenceEquals(item, PresetShown))
+            {
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+                {
+                    if (!UiLifetime.IsClosed)
+                    {
+                        SyncPreset();
+                    }
+                });
+            }
+
             return;
         }
 
@@ -1105,17 +1162,20 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>A user's pick (the list or the "More" menu); afterwards the list shows the current preset again (Custom changes nothing).</summary>
+    /// <summary>
+    /// A user's pick (the list, the "More" menu or the palette); afterwards the list shows the current preset again
+    /// (Custom changes nothing). A pick while another is still being applied is ignored.
+    /// </summary>
     private async Task ChoosePresetAsync(PresetItem item)
     {
-        if (presets is not { } vm)
+        if (presets is not { } vm || UiLifetime.IsClosed || closing)
         {
             return;
         }
 
         try
         {
-            if (vm.ChooseCommand.CanExecute(item))
+            if (!vm.IsApplying && vm.ChooseCommand.CanExecute(item))
             {
                 await vm.ChooseCommand.ExecuteAsync(item).ConfigureAwait(true);
             }
@@ -1347,14 +1407,18 @@ public sealed partial class MainWindow : Window
             return null;
         }
 
+        XamlRoot root = RootGrid.XamlRoot;
+        var focusedBefore = FocusManager.GetFocusedElement(root) as Control;
         try
         {
             Composition.Palette.Close();
             Composition.HelpPresenter.Close();
             Onboarding.Close(); // one thing in front at a time: an open tip (already seen) goes
-            dialog.XamlRoot = RootGrid.XamlRoot;
+            dialog.XamlRoot = root;
             dialog.RequestedTheme = RootGrid.ActualTheme;
-            return await DialogGate.ShowAsync(dialog).ConfigureAwait(true);
+            ContentDialogResult? result = await DialogGate.ShowAsync(dialog).ConfigureAwait(true);
+            RestoreFocusAfterDialog(root, focusedBefore);
+            return result;
         }
 #pragma warning disable CA1031 // A dialog that can't open must not take the window down.
         catch (Exception ex)
@@ -1363,6 +1427,48 @@ public sealed partial class MainWindow : Window
             Composition.Log.Warn("dialog failed: " + ex.Message);
             return null;
         }
+    }
+
+    /// <summary>
+    /// After a dialog has closed the focus can be left on one of its own buttons, which are no longer in the window, so
+    /// the keyboard goes nowhere.
+    /// Put it back on what had it before the dialog (when that is still in the window), else on the Start button.
+    /// </summary>
+    private void RestoreFocusAfterDialog(XamlRoot root, Control? before)
+    {
+        if (UiLifetime.IsClosed || closing || DialogGate.IsOpen)
+        {
+            return;
+        }
+
+        if (FocusManager.GetFocusedElement(root) is DependencyObject now && IsInWindow(now))
+        {
+            return; // the dialog gave it back itself
+        }
+
+        if (before is { IsLoaded: true } && IsInWindow(before) && before.Focus(FocusState.Programmatic))
+        {
+            return;
+        }
+
+        if (wizard is null && !(StartButton.IsEnabled && StartButton.Focus(FocusState.Programmatic)))
+        {
+            SidePanelToggle.Focus(FocusState.Programmatic);
+        }
+    }
+
+    /// <summary>True when <paramref name="d"/> lies in the window's content (not in a closed dialog's detached tree).</summary>
+    private bool IsInWindow(DependencyObject d)
+    {
+        for (DependencyObject? p = d; p is not null; p = VisualTreeHelper.GetParent(p))
+        {
+            if (ReferenceEquals(p, RootGrid))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The first-run wizard while it shows, else null.</summary>
@@ -1395,11 +1501,30 @@ public sealed partial class MainWindow : Window
     /// </summary>
     public FirstRunWizard? ShowWizard()
     {
-        if (wizard is not null || closing || UiLifetime.IsClosed || Composition.CreateWizard() is not { } vm)
+        if (wizard is not null || closing || UiLifetime.IsClosed)
         {
             return wizard;
         }
 
+        if (DialogGate.IsOpen)
+        {
+            // Never under a modal dialog: it shows once the dialog has closed.
+            if (!wizardWaitsForDialog)
+            {
+                wizardWaitsForDialog = true;
+                Composition.Log.Info("wizard: waits for the open dialog");
+                DialogGate.Closed += ShowWizardAfterDialog;
+            }
+
+            return null;
+        }
+
+        if (Composition.CreateWizard() is not { } vm)
+        {
+            return null;
+        }
+
+        tipsOnBeforeWizard = Composition.Tips.Enabled;
         Composition.Tips.Enabled = false;
         Onboarding.Close();
         Composition.Palette.Close();
@@ -1413,6 +1538,23 @@ public sealed partial class MainWindow : Window
         return view;
     }
 
+    private bool wizardWaitsForDialog;
+    private bool tipsOnBeforeWizard;
+
+    /// <summary>The wizard asked for while a dialog was open: shown a dispatcher turn after the dialog closed.</summary>
+    private void ShowWizardAfterDialog()
+    {
+        DialogGate.Closed -= ShowWizardAfterDialog;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            wizardWaitsForDialog = false;
+            if (!UiLifetime.IsClosed && !closing)
+            {
+                ShowWizard(); // waits again if another dialog opened meanwhile
+            }
+        });
+    }
+
     /// <summary>The wizard finished or was skipped: it goes, and the tips may show (Finish asks for the tune tip next).</summary>
     private void CloseWizard(FirstRunWizard view)
     {
@@ -1423,12 +1565,27 @@ public sealed partial class MainWindow : Window
 
         wizard = null;
         view.ViewModel.Dispose();
-        Composition.Tips.Enabled = true;
+        // --skip-onboarding keeps the tips off after the wizard too, unless they were on when it opened (the self-test
+        // turns them on to see the tune tip that Finish asks for).
+        Composition.Tips.Enabled = !cl.SkipOnboarding || tipsOnBeforeWizard;
         Composition.Log.Info("wizard: closed");
         if (!UiLifetime.IsClosed)
         {
             WizardHost.Children.Remove(view);
             WizardHost.Visibility = Visibility.Collapsed;
+
+            // The focus was inside the wizard, which has gone: put it somewhere useful (the Start button) rather than
+            // leave it nowhere.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (!UiLifetime.IsClosed && !closing && wizard is null && !DialogGate.IsOpen)
+                {
+                    if (!(StartButton.IsEnabled && StartButton.Focus(FocusState.Programmatic)))
+                    {
+                        SidePanelToggle.Focus(FocusState.Programmatic);
+                    }
+                }
+            });
         }
     }
 
@@ -1488,7 +1645,10 @@ public sealed partial class MainWindow : Window
     private void OnFocusFrequencyAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        FrequencyBox.FocusAndSelectAll();
+        if (wizard is null) // the wizard keeps the keyboard focus while it shows
+        {
+            FrequencyBox.FocusAndSelectAll();
+        }
     }
 
     private void OnStartStopAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -1503,13 +1663,19 @@ public sealed partial class MainWindow : Window
     private void OnSidePanelAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        ToggleSidePanel();
+        if (wizard is null)
+        {
+            ToggleSidePanel();
+        }
     }
 
     private void OnSnapshotAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        _ = Composition.SnapshotAsync();
+        if (wizard is null)
+        {
+            _ = Composition.SnapshotAsync();
+        }
     }
 
     [DllImport("user32.dll")]

@@ -125,6 +125,13 @@ public sealed class SelfTestRunner
             await Step("startup-error-page", TimeSpan.FromSeconds(10), ErrorPageAsync).ConfigureAwait(true);
         }
 
+        if (r.Ok)
+        {
+            // The wizard left open on its radio page through the shutdown and the close: its 2 s re-probe and its queued
+            // focus work are due as the window goes, and must leave it alone (the exit code is the proof).
+            await Step("wizard-open-at-close", TimeSpan.FromSeconds(30), WizardOpenAtCloseAsync).ConfigureAwait(true);
+        }
+
         await Step("shutdown", ShutdownStepTimeout, ShutdownAsync).ConfigureAwait(true);
         QueueUiWorkForClose();
         if (r.Ok)
@@ -181,6 +188,7 @@ public sealed class SelfTestRunner
 #pragma warning restore CA1031
         {
             problem = $"{e.GetType().Name}: {e.Message}";
+            c.Log.Error($"self-test step {name} threw: {e}"); // the stack, for the log only
         }
 
         lock (gate)
@@ -1504,15 +1512,22 @@ public sealed class SelfTestRunner
         Dictionary<string, string> radioBefore = RadioValues(radio);
         string bandPlan = c.Store.Current.Display.BandPlan;
         string? lastPreset = c.Store.Current.LastPreset;
+        // The rtl_tcp path's Finish reveals the host row: it opens the side panel and expands its section (R39: put back).
+        bool panelOpen = c.Store.Current.SidePanelOpen;
+        (SectionViewModel Section, bool Open)[] sections = [.. c.Panel.Sections.Select(s => (s, s.IsExpanded))];
         string? problem = null;
         try
         {
+            // The self-test implies --skip-onboarding: tips on while the wizard opens, so they come back when it closes
+            // and the tune tip Finish asks for can show (put back below).
+            tips.Enabled = true;
             if (w.ShowWizard() is not { } view)
             {
                 return "the wizard didn't open";
             }
 
             FirstRunWizardViewModel vm = view.ViewModel;
+            int sentBefore = c.SettingsSent.Count; // nothing is sent before Finish (P7)
             await vm.NextCommand.ExecuteAsync(null).ConfigureAwait(true);
             if (!await WaitFor(() => vm.Step == WizardStep.Radio && vm.Finding != RadioFinding.Looking, IoWait).ConfigureAwait(true))
             {
@@ -1537,6 +1552,20 @@ public sealed class SelfTestRunner
             if (vm.Step != WizardStep.Ready)
             {
                 return $"the wizard is at {vm.Step}, not Ready";
+            }
+
+            // Back and forward again, as a user who looks back does: still nothing sent.
+            await vm.BackCommand.ExecuteAsync(null).ConfigureAwait(true);
+            await vm.NextCommand.ExecuteAsync(null).ConfigureAwait(true);
+            await Task.Delay(TimeSpan.FromMilliseconds(200)).ConfigureAwait(true); // a control that would echo has had its turn
+            if (vm.Step != WizardStep.Ready)
+            {
+                return $"after Back and Next the wizard is at {vm.Step}, not Ready";
+            }
+
+            if (c.SettingsSent.Count != sentBefore)
+            {
+                return $"the wizard sent {string.Join(", ", c.SettingsSent.Skip(sentBefore))} before Finish";
             }
 
             tips.ForgetLastTipForTest();
@@ -1572,6 +1601,12 @@ public sealed class SelfTestRunner
             tips.ForgetLastTipForTest();
             RestoreTipsSeen(seenBefore);
             c.Store.Update(a => a.FirstRunCompleted = firstRunBefore);
+            foreach ((SectionViewModel section, bool open) in sections)
+            {
+                section.IsExpanded = open;
+            }
+
+            w.SetSidePanelOpen(panelOpen);
             problem ??= await RestoreSourceAsync(sourceBefore, runBefore == RunState.Running, null).ConfigureAwait(true);
             string? restore = await RestoreRadioAsync(radio, radioBefore, bandPlan, lastPreset).ConfigureAwait(true);
             problem ??= restore;
@@ -1625,6 +1660,15 @@ public sealed class SelfTestRunner
             {
                 return $"the installer was launched {c.Installer.LaunchCount} time(s) without a click";
             }
+
+            // A stray Enter must never start the UAC prompt: the focus starts on Close, never on Install driver. (A window
+            // that isn't in the foreground, as under a test runner, may hold no focus at all; that is fine too.)
+            await Task.Delay(TimeSpan.FromMilliseconds(200)).ConfigureAwait(true); // the dialog's own initial focus and ours have landed
+            Write($"INFO driver-dialog focus: Close {dialog.CloseButtonPart?.FocusState}, Install driver {dialog.SetupView.InstallDriverButton.FocusState}");
+            if (dialog.SetupView.InstallDriverButton.FocusState != FocusState.Unfocused)
+            {
+                return $"Install driver has the focus ({dialog.SetupView.InstallDriverButton.FocusState}): a stray Enter would start the UAC prompt";
+            }
         }
         finally
         {
@@ -1645,7 +1689,7 @@ public sealed class SelfTestRunner
     {
         string? sourceBefore = Main.SelectedSource;
         bool wasRunning = Main.RunState == RunState.Running;
-        (string Host, string Port) endpoint = (c.Catalog.ValueOf(new SettingId(RtlTcpOwner, "host")).GetRawText(), c.Catalog.ValueOf(new SettingId(RtlTcpOwner, "port")).GetRawText());
+        (string Host, string Port) endpoint = (RtlTcpValue("host"), RtlTcpValue("port"));
         using var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         using var stop = new CancellationTokenSource();
         server.Start();
@@ -1693,7 +1737,7 @@ public sealed class SelfTestRunner
     {
         string? sourceBefore = Main.SelectedSource;
         bool wasRunning = Main.RunState == RunState.Running;
-        (string Host, string Port) endpoint = (c.Catalog.ValueOf(new SettingId(RtlTcpOwner, "host")).GetRawText(), c.Catalog.ValueOf(new SettingId(RtlTcpOwner, "port")).GetRawText());
+        (string Host, string Port) endpoint = (RtlTcpValue("host"), RtlTcpValue("port"));
         int port;
         using (var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
         {
@@ -1731,6 +1775,21 @@ public sealed class SelfTestRunner
         }
 
         return await RestoreSourceAsync(sourceBefore, wasRunning, endpoint).ConfigureAwait(true) is { } restore ? problem ?? restore : problem;
+    }
+
+    /// <summary>
+    /// The RTL-TCP source's <paramref name="key"/> as JSON, or "" when there is no RTL-TCP source or no such setting yet
+    /// (an engine without it: <see cref="UseRtlTcpAsync"/> then reports the missing source, and nothing is put back).
+    /// </summary>
+    private string RtlTcpValue(string key)
+    {
+        if (!Main.Sources.Contains(RtlTcp))
+        {
+            return "";
+        }
+
+        System.Text.Json.JsonElement v = c.Catalog.ValueOf(new SettingId(RtlTcpOwner, key));
+        return v.ValueKind == System.Text.Json.JsonValueKind.Undefined ? "" : v.GetRawText();
     }
 
     /// <summary>Stops the radio, selects RTL-TCP and points it at 127.0.0.1:<paramref name="port"/>; null when done.</summary>
@@ -1775,7 +1834,7 @@ public sealed class SelfTestRunner
         {
             foreach ((string key, string json) in new[] { ("host", e.Host), ("port", e.Port) })
             {
-                if (json.Length > 0 && c.Catalog.ValueOf(new SettingId(RtlTcpOwner, key)).GetRawText() != json)
+                if (json.Length > 0 && RtlTcpValue(key) != json)
                 {
                     EngineResult r = await c.Engine.SetValueAsync(RtlTcpOwner, key, json).ConfigureAwait(true);
                     if (!r.Ok)
@@ -1845,6 +1904,24 @@ public sealed class SelfTestRunner
         w.Onboarding.QueueUiWorkForCloseTest(w.DispatcherQueue);
         Write("INFO tip work due at close: 2");
         return Task.FromResult<string?>(null);
+    }
+
+    /// <summary>Opens the wizard and moves to its radio page (which polls the radio every 2 s and queues its focus work), and leaves it open.</summary>
+    private async Task<string?> WizardOpenAtCloseAsync()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        if (w.ShowWizard() is not { } view)
+        {
+            return "the wizard didn't open";
+        }
+
+        await view.ViewModel.NextCommand.ExecuteAsync(null).ConfigureAwait(true);
+        Write($"INFO wizard left open at close on {view.ViewModel.Step} ({view.ViewModel.Finding})");
+        return view.ViewModel.Step == WizardStep.Radio ? null : $"the wizard is at {view.ViewModel.Step}, not Radio";
     }
 
     private async Task<string?> ShutdownAsync()

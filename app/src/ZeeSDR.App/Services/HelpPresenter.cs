@@ -148,6 +148,7 @@ public sealed class HelpPresenter : IHelpPresenter
         }
 
         Close(); // one flyout at a time: a second Show replaces the first
+        IsOpen = false; // the replaced flyout's Closed comes later and no longer owns the state
 
         var card = new HelpCard();
         fill(card);
@@ -157,6 +158,7 @@ public sealed class HelpPresenter : IHelpPresenter
             Placement = FitsRight(anchor) ? FlyoutPlacementMode.RightEdgeAlignedTop : FlyoutPlacementMode.Auto,
             ShouldConstrainToRootBounds = true,
         };
+        HelpLink? chosen = null;
         card.LinkChosen += link =>
         {
             if (UiLifetime.IsClosed)
@@ -164,8 +166,10 @@ public sealed class HelpPresenter : IHelpPresenter
                 return;
             }
 
+            // The link runs once the flyout has closed and handed the focus back, so the focus the link moves (a
+            // revealed row, the mode picker) isn't taken back by the closing flyout.
+            chosen = link;
             flyout.Hide();
-            link.Go();
         };
         flyout.Opened += (_, _) =>
         {
@@ -185,6 +189,12 @@ public sealed class HelpPresenter : IHelpPresenter
                 Card = null;
                 IsOpen = false;
             }
+
+            if (chosen is { } go)
+            {
+                chosen = null;
+                RunAfterClose(anchor, go);
+            }
         };
 
         open = flyout;
@@ -197,7 +207,25 @@ public sealed class HelpPresenter : IHelpPresenter
         {
             open = null;
             Card = null;
+            IsOpen = false;
             Log?.Invoke("help: the flyout couldn't open: " + e.Message);
+        }
+    }
+
+    /// <summary>Runs a chosen link at low priority, after the closed flyout has given the focus back.</summary>
+    private static void RunAfterClose(FrameworkElement anchor, HelpLink link)
+    {
+        void Go()
+        {
+            if (!UiLifetime.IsClosed)
+            {
+                link.Go();
+            }
+        }
+
+        if (anchor.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Go) != true)
+        {
+            Go();
         }
     }
 

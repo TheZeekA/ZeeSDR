@@ -139,8 +139,8 @@ public sealed class UiOnboardingTests
 
     /// <summary>
     /// The wizard by keyboard only: Enter through Welcome and the radio page (no RTL-SDR on CI: "Continue without a
-    /// radio"), End picks "Just explore", Enter to Ready, Enter on Finish. Nothing starts without a radio, and the tune tip
-    /// follows. The buttons stay on screen while the presets list is long enough to scroll.
+    /// radio"; with a ready RTL-SDR the rtl_tcp link, so the test never opens a real dongle), End picks "Just explore",
+    /// Enter to Ready, Enter on Finish. Nothing starts, and the tune tip follows. The buttons stay on screen while the presets list is long enough to scroll.
     /// </summary>
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]
@@ -157,6 +157,15 @@ public sealed class UiOnboardingTests
         s.WaitUntil(() => !(finding.Properties.Name.ValueOrDefault ?? "Looking").StartsWith("Looking", StringComparison.Ordinal),
             Bounded.Io, "the radio check to finish");
         bool radioReady = (finding.Properties.Name.ValueOrDefault ?? "").Contains("ready", StringComparison.OrdinalIgnoreCase);
+        if (radioReady)
+        {
+            // A developer's PC with a ready RTL-SDR: take the rtl_tcp path, as the self-test does, so Finish never opens
+            // (and starts) the real dongle.
+            s.FindAnywhere(AutomationIds.WizardNetwork, Bounded.Io).Patterns.Invoke.Pattern.Invoke();
+            s.WaitUntil(() => !(finding.Properties.Name.ValueOrDefault ?? "").Contains("ready", StringComparison.OrdinalIgnoreCase),
+                Bounded.Io, "the rtl_tcp choice to replace the ready radio");
+        }
+
         s.WaitUntil(() => next.IsEnabled && next.Properties.HasKeyboardFocus.ValueOrDefault, Bounded.Io, "Next to be enabled and focused after the radio check");
         Keyboard.Type(VirtualKeyShort.ENTER);
 
@@ -178,10 +187,8 @@ public sealed class UiOnboardingTests
 
         s.WaitUntil(() => s.TryFindAnywhere(AutomationIds.WizardOverlay) is null, Bounded.Io, "the wizard to close");
         s.WaitUntil(() => FindTip(s, TuneText) is not null, Bounded.Io, "the tune tip after Finish");
-        if (!radioReady)
-        {
-            Assert.AreEqual("Start", s.Find(AutomationIds.StartButton, FindTimeout).Name, "without a radio Finish starts nothing");
-        }
+        // Without a radio, or on the rtl_tcp path (the host comes first), Finish starts nothing.
+        Assert.AreEqual("Start", s.Find(AutomationIds.StartButton, FindTimeout).Name, "Finish starts nothing without a ready radio");
 
         Assert.AreEqual(0, s.Close(), "exit code after closing");
     }

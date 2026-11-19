@@ -138,6 +138,46 @@ public class PresetPickerTests
         Assert.AreSame(picker.Custom, picker.Current, "moving away inside the recording leaves the preset");
     }
 
+    /// <summary>
+    /// A second pick (any path: the list, the palette's "Preset: …", the wizard) while one is still applying never starts
+    /// an overlapping apply.
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void PickWhileApplyingIsIgnored()
+    {
+        using var rig = new PresetRig(TestContext);
+        using PresetPickerViewModel picker = NewPicker(rig);
+        var results = new List<PresetResult>();
+        picker.Applied += results.Add;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Engine.SetValueGate = gate.Task;
+
+        Task first = rig.Start(async () =>
+        {
+            await picker.ChooseCommand.ExecuteAsync(picker.Items.Single(i => i.Id == "airband")).ConfigureAwait(true);
+            return 0;
+        });
+        Assert.IsTrue(picker.IsApplying, "the first pick is applying");
+        int sentBefore = rig.Sent().Length;
+
+        rig.Run(() => picker.ChooseCommand.ExecuteAsync(picker.Items.Single(i => i.Id == "fm-broadcast")));
+        PresetResult direct = rig.Run(() => picker.ApplyAsync(rig.Get("fm-broadcast")));
+
+        Assert.AreEqual(PresetOutcome.Failed, direct.Outcome);
+        Assert.AreEqual(PresetPickerViewModel.BusyMessage, direct.Message);
+        Assert.AreEqual(sentBefore, rig.Sent().Length, "nothing more was sent while the first apply runs");
+        Assert.IsTrue(picker.IsApplying, "a refused apply doesn't clear the running one's flag");
+
+        rig.Engine.SetValueGate = null;
+        gate.SetResult();
+        rig.Pump(() => first.IsCompleted, "first pick");
+
+        Assert.HasCount(1, results, "only the first pick was applied");
+        Assert.AreEqual(PresetOutcome.Applied, results[0].Outcome, results[0].Message);
+        Assert.AreEqual("airband", rig.Main.Store.Current.LastPreset);
+        Assert.IsFalse(picker.IsApplying);
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void CurrentBecomesCustomOnModeChange()
     {

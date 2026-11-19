@@ -30,7 +30,7 @@ public sealed class TitleBarRegions
         this.paletteOpen = paletteOpen ?? throw new ArgumentNullException(nameof(paletteOpen));
     }
 
-    /// <summary>The passthrough rects last set, in physical client pixels (the self-test checks them).</summary>
+    /// <summary>The passthrough rects last set (or last refused), in physical client pixels (the self-test checks them).</summary>
     public IReadOnlyList<RectInt32> LastPassthrough => last;
 
     /// <summary>Where a failure to set the regions is reported.</summary>
@@ -39,7 +39,7 @@ public sealed class TitleBarRegions
     /// <summary>
     /// Sets the passthrough rects for what is on screen now: each visible interactive control's bounds, or the whole row
     /// while the palette is open. Does nothing when nothing changed, before the title bar is laid out, or once the window
-    /// has closed.
+    /// has closed. A failure is logged once for each distinct set of rects, not retried on every layout pass.
     /// </summary>
     public void Update()
     {
@@ -79,10 +79,12 @@ public sealed class TitleBarRegions
             return;
         }
 
+        // Recorded first: if Windows refuses these rects, the same rects aren't tried (and logged) again on every layout
+        // pass; the next different set is.
+        last = rects;
         try
         {
             InputNonClientPointerSource.GetForWindowId(window.Id).SetRegionRects(NonClientRegionKind.Passthrough, rects);
-            last = rects;
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {

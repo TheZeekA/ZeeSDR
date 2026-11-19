@@ -53,6 +53,9 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
         Recompute();
     }
 
+    /// <summary>The result <see cref="ApplyAsync"/> gives while another apply is still running.</summary>
+    public const string BusyMessage = "Another preset is still being applied. Please try again in a moment.";
+
     /// <summary>Raised after a user's pick was applied (any outcome but a Custom pick, which does nothing).</summary>
     public event Action<PresetResult>? Applied;
 
@@ -140,6 +143,12 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
     public async Task<PresetResult> ApplyAsync(Preset preset)
     {
         ArgumentNullException.ThrowIfNull(preset);
+        if (isApplying)
+        {
+            // Never two applies at once (their tunes and mode changes would interleave): the one running decides.
+            return new PresetResult(PresetOutcome.Failed, BusyMessage);
+        }
+
         IsApplying = true;
         PresetResult result;
         try
@@ -163,9 +172,9 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
 
     private async Task ChooseAsync(PresetItem? item)
     {
-        if (disposed || item is null || item.IsCustom || catalog.Get(item.Id) is not { } preset)
+        if (disposed || isApplying || item is null || item.IsCustom || catalog.Get(item.Id) is not { } preset)
         {
-            return;
+            return; // a pick while another apply runs (from any path) is ignored
         }
 
         PresetResult result = await ApplyAsync(preset).ConfigureAwait(true);

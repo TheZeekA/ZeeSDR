@@ -14,6 +14,9 @@ public static class DialogGate
     /// <summary>True while a dialog opened through the gate is showing.</summary>
     public static bool IsOpen { get; private set; }
 
+    /// <summary>Raised after a dialog opened through the gate has closed (<see cref="IsOpen"/> is false again).</summary>
+    public static event Action? Closed;
+
     /// <summary>
     /// Shows <paramref name="dialog"/> (its <c>XamlRoot</c> already set) and returns its result, or null without showing
     /// when another dialog is open.
@@ -34,6 +37,7 @@ public static class DialogGate
         finally
         {
             IsOpen = false;
+            Closed?.Invoke();
         }
     }
 }
