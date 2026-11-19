@@ -35,6 +35,9 @@ The portable copy keeps its settings in the same place as the installed one (see
 settings elsewhere (on a USB stick, say), start it with a full path, for example
 `ZeeSDR.exe --config-root E:\ZeeSDR\config` (put that in a shortcut's *Target*). Logs then go to `config\logs`.
 
+The driver helper (section 2) also works from the portable copy, but a program that runs as administrator from a
+folder you can write to is less safe than one in Program Files, so prefer the installer on a shared PC.
+
 ## 2. The RTL-SDR USB driver
 
 Windows doesn't let SDR apps talk to an RTL-SDR dongle until the dongle uses the **WinUSB** driver.
