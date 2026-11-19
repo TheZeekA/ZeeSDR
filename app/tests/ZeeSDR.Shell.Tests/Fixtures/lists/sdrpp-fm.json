@@ -1,0 +1,26 @@
+{
+  "bookmarkDisplayMode": 1,
+  "lists": {
+    "FM": {
+      "bookmarks": {
+        "Hauraki": { "bandwidth": 150000.0, "frequency": 99000000.0, "mode": 1 },
+        "The Rock": { "bandwidth": 150000.0, "frequency": 90200000.0, "mode": 1 }
+      },
+      "showOnWaterfall": true
+    },
+    "Marine": {
+      "bookmarks": {
+        "Ch16": { "bandwidth": 12500.0, "frequency": 156800000.0, "mode": 0 }
+      },
+      "showOnWaterfall": false
+    },
+    "Airband": {
+      "bookmarks": {
+        "Tower": { "bandwidth": 8330.0, "frequency": 118300000.0, "mode": 2 },
+        "Ground": { "bandwidth": 8330.0, "frequency": 121900000.0, "mode": 2 }
+      },
+      "showOnWaterfall": true
+    }
+  },
+  "selectedList": "FM"
+}
