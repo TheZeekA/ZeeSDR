@@ -4,6 +4,8 @@
 <RunSettings>
   <RunConfiguration>
     <TestSessionTimeout>1800000</TestSessionTimeout>
+    <!-- At most two test assemblies at once, so a local run doesn't load every core. -->
+    <MaxCpuCount>2</MaxCpuCount>
   </RunConfiguration>
   <MSTest>
     <TestTimeout>30000</TestTimeout>

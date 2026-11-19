@@ -6,7 +6,10 @@
 param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
-    [switch]$NoNative
+    [switch]$NoNative,
+    # Parallel jobs for the native build (MSBuild gets half). Low by default so the owner's machine stays cool;
+    # ZEESDR_JOBS overrides it.
+    [int]$Jobs = $(if ($env:ZEESDR_JOBS) { [int]$env:ZEESDR_JOBS } else { 6 })
 )
 # Native tools report failure through $LASTEXITCODE (checked after each call). 'Stop' would turn their stderr
 # into a terminating error under Windows PowerShell 5.1 when the caller redirects 2>&1.
@@ -22,14 +25,14 @@ try {
             cmake --preset "all-x64-$cfg"
             if ($LASTEXITCODE -ne 0) { throw "cmake --preset all-x64-$cfg failed ($LASTEXITCODE)" }
         }
-        cmake --build "build/all-x64-$cfg"
+        cmake --build "build/all-x64-$cfg" -j $Jobs
         if ($LASTEXITCODE -ne 0) { throw "cmake --build build/all-x64-$cfg failed ($LASTEXITCODE)" }
     }
 
     # dotnet resolves global.json from the current directory, so run it from app/ for the SDK pin to apply.
     Push-Location (Join-Path $repo 'app')
     try {
-        dotnet build ZeeSDR.sln -c $Configuration -p:Platform=x64
+        dotnet build ZeeSDR.sln -c $Configuration -p:Platform=x64 "-m:$([Math]::Max(1, [int][Math]::Floor($Jobs / 2)))"
         if ($LASTEXITCODE -ne 0) { throw "dotnet build app/ZeeSDR.sln -c $Configuration failed ($LASTEXITCODE)" }
     }
     finally {
