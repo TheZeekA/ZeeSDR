@@ -6,7 +6,7 @@
 param(
     [string]$Preset = 'windows-x64-debug',
     [string]$BuildDir = '',
-    [string[]]$Targets = @('zeesdr_core', 'zeesdr_support', 'file_source', 'rtl_sdr_source', 'radio', 'audio_sink', 'scanner')
+    [string[]]$Targets = @('zeesdr_core', 'zeesdr_support', 'file_source', 'rtl_sdr_source', 'radio', 'audio_sink', 'scanner', 'recorder')
 )
 $ErrorActionPreference = 'Stop'
 
