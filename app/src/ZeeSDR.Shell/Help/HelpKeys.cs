@@ -17,6 +17,7 @@ public static class HelpKeys
 
     // Driver page (plan P8, R4, R21).
     public const string DriverExplain = "driver.explain";
+    public const string DriverExplainNoDevice = "driver.explainNoDevice";
     public const string DriverZadigSteps = "driver.zadigSteps";
     public const string DriverProbeSlow = "driver.probeSlow";
     public const string DriverStartFailedNeedsDriver = "driver.startFailedNeedsDriver";
@@ -53,6 +54,7 @@ public static class HelpKeys
     public const string WizardRadioNeedsDriver = "wizard.radioNeedsDriver";
     public const string WizardRadioNotFound = "wizard.radioNotFound";
     public const string WizardRadioNetwork = "wizard.radioNetwork";
+    public const string WizardRadioTitle = "wizard.radioTitle";
     public const string WizardListenTitle = "wizard.listenTitle";
     public const string WizardReadyTitle = "wizard.readyTitle";
     public const string WizardSkipConfirm = "wizard.skipConfirm";

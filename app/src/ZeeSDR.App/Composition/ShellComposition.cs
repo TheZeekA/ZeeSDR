@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using ZeeSDR.App.Services;
+using ZeeSDR.Native.Devices;
 using ZeeSDR.Native.Engine;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
@@ -162,7 +164,46 @@ public sealed class ShellComposition
             ChoosePreset = () => OpenPresetPicker is { } open ? open() : NotReady("preset picker"),
         };
         Coach.Fired += rule => Log.Info("coach: " + rule);
+
+        // 6. The RTL-SDR driver page (plan P8, P9): one view-model for the wizard, the driver dialog and the start-failure
+        // offer. Nothing elevates unless the user clicks Install driver; the self-test never launches the real helper.
+        Installer = cl.SelfTestSeconds > 0
+            ? new ElevatedDriverInstaller(Path.Combine(AppContext.BaseDirectory, ElevatedDriverInstaller.HelperFileName), SelfTestLaunch, ElevatedDriverInstaller.DefaultTimeout)
+            : ElevatedDriverInstaller.ForApp();
+        DriverSetup = new DriverSetupViewModel(new UsbProbe(), Installer, HelpPack, Ui, Time)
+        {
+            Log = s => Log.Info(s),
+            RefreshEngineDevices = async () =>
+            {
+                EngineResult r = await Engine.InvokeActionAsync("source." + FirstRunWizardViewModel.RtlSdrSource, "refresh").ConfigureAwait(true);
+                if (!r.Ok)
+                {
+                    Log.Warn($"driver: the engine could not list the RTL-SDRs again: {r.Status} {r.Message}");
+                }
+            },
+        };
+        Main.RtlNeedsDriverAsync = DriverSetup.NeedsDriverAsync;
+        Main.ShowDriverSetup = () => ShowDriverSetup is { } show ? show() : NotReady("driver dialog");
+
+        // The tips wait while the wizard is pending (it shows once startup has finished, plan P1).
+        if (FirstRunWizardViewModel.ShouldShowAtStartup(Store.Current, cl.SkipOnboarding))
+        {
+            Tips.Enabled = false;
+        }
     }
+
+    /// <summary>The self-test's stand-in for the elevated launch: it never starts a process and answers "declined".</summary>
+    private static (int Win32Error, int? ExitCode, SafeHandle? Process) SelfTestLaunch(string exe, string args, nint ownerHwnd, TimeSpan timeout) =>
+        (1223, null, null);
+
+    /// <summary>
+    /// A new first-run wizard (plan P7), or null before the presets exist (startup hasn't succeeded). The window shows it
+    /// and disposes it when it closes.
+    /// </summary>
+    public FirstRunWizardViewModel? CreateWizard() =>
+        PresetPicker is not { } picker || !ready
+            ? null
+            : new FirstRunWizardViewModel(Main, DriverSetup, Presets, picker, Tips, Store, HelpPack, Ui, Time) { Log = s => Log.Info(s) };
 
     public IUiDispatcher Ui { get; }
 
@@ -199,6 +240,18 @@ public sealed class ShellComposition
 
     /// <summary>Live coaching in the status bar and notifications (plan P5).</summary>
     public Coach Coach { get; }
+
+    /// <summary>Launches the elevated driver helper, only from Install driver (under the self-test a stand-in that never launches).</summary>
+    public ElevatedDriverInstaller Installer { get; }
+
+    /// <summary>The driver page: the wizard's radio check, the driver dialog and the start-failure offer share it.</summary>
+    public DriverSetupViewModel DriverSetup { get; }
+
+    /// <summary>Opens the driver dialog (set by the window).</summary>
+    public Func<Task>? ShowDriverSetup { get; set; }
+
+    /// <summary>Opens the first-run wizard again (set by the window; the palette's "Run the setup again").</summary>
+    public Func<Task>? ShowWizard { get; set; }
 
     public SettingsPanelViewModel Panel { get; }
 
@@ -564,6 +617,8 @@ public sealed class ShellComposition
         Power.Dispose();
         Coach.Dispose();
         Tips.Dispose();
+        DriverSetup.Dispose();
+        Installer.Dispose();
         PresetPicker?.Dispose();
         Main.Dispose();
         Panel.Dispose();
@@ -684,6 +739,8 @@ public sealed class ShellComposition
             OpenFolder(Paths.Root);
             return Task.CompletedTask;
         }),
+        new("Run the setup again", "setup wizard first run welcome start again onboarding radio", () => ShowWizard is { } show ? show() : NotReady("setup")),
+        new("Install the RTL-SDR driver", "driver winusb zadig rtl-sdr usb dongle install setup", () => ShowDriverSetup is { } show ? show() : NotReady("driver dialog")),
         new("Show the tips again", "tips help teaching hints coaching reset again onboarding",
             () => HelpBackend.InvokeAsync(new SettingId(AppHelpSchema.Owner, AppHelpSchema.ResetTipsKey))),
         new("About ZeeSDR", "about version credits licence license", () => ShowAbout is { } show ? show() : NotReady("about")),

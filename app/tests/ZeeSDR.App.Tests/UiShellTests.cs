@@ -116,6 +116,7 @@ public sealed partial class UiShellTests
             Assert.AreEqual(0, proc.ExitCode, "the second instance exits cleanly");
             Assert.IsFalse(first.Process.HasExited, "the first instance keeps running");
             Assert.IsNotNull(first.Find(AutomationIds.MainWindow, FindTimeout));
+            Assert.AreEqual(0, first.Close(), "the first instance exits cleanly (R32)");
         }
         finally
         {
@@ -155,6 +156,7 @@ public sealed partial class UiShellTests
             Assert.IsNotNull(second);
             Process proc = second;
             Bounded.Wait(() => first.Process.HasExited, TimeSpan.FromSeconds(45), "the first instance to finish shutting down", ct);
+            Assert.AreEqual(0, first.Process.ExitCode, "the first instance exits cleanly (R32)");
             Assert.IsFalse(firstWindow != 0 && IsWindowVisible(firstWindow), "the dying window was not shown again");
             Bounded.Wait(() =>
             {
@@ -162,6 +164,12 @@ public sealed partial class UiShellTests
                 proc.Refresh();
                 return proc.MainWindowHandle != 0 && IsWindowVisible(proc.MainWindowHandle);
             }, TimeSpan.FromSeconds(60), "the relaunched instance's window", ct);
+
+            // The relaunch has no --skip-onboarding, so its fresh root shows the first-run wizard: it must close cleanly
+            // with the wizard open (R32).
+            proc.CloseMainWindow();
+            Bounded.Wait(() => proc.HasExited, TimeSpan.FromSeconds(30), "the relaunched instance to close", ct);
+            Assert.AreEqual(0, proc.ExitCode, "the relaunched instance exits cleanly with the wizard open (R32)");
         }
         finally
         {

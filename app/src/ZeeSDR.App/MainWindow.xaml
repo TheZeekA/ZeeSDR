@@ -202,6 +202,12 @@
         <!-- The Ctrl+K command palette, over everything (collapsed while closed). -->
         <views:CommandPalette x:Name="Palette" Grid.Row="0" Grid.RowSpan="3" Canvas.ZIndex="10" />
 
+        <!--
+          The first-run wizard (plan P7), over the whole window including the title bar's controls. The title bar's empty
+          pixels stay a drag area under it (R27).
+        -->
+        <Grid x:Name="WizardHost" Grid.Row="0" Grid.RowSpan="3" Canvas.ZIndex="20" Visibility="Collapsed" />
+
         <!-- The first-use tips (plan P4): one at a time, shown by OnboardingHost at the tip's target. -->
         <TeachingTip x:Name="Tip" Grid.Row="1"
                      CloseButtonContent="Got it"

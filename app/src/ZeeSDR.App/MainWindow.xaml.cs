@@ -118,7 +118,14 @@ public sealed partial class MainWindow : Window
             Log = s => Composition.Log.Warn(s),
         };
         TitleBar.LayoutUpdated += (_, _) => titleBarRegions.Update();
-        Palette.IsOpenChanged += _ => titleBarRegions.Update();
+        Palette.IsOpenChanged += _ =>
+        {
+            titleBarRegions.Update();
+            if (Composition.Palette.IsOpen)
+            {
+                Onboarding?.Close(); // one thing in front at a time: an open tip (already seen) goes
+            }
+        };
         RootGrid.Loaded += (_, _) =>
         {
             if (RootGrid.XamlRoot is { } xr)
@@ -138,7 +145,16 @@ public sealed partial class MainWindow : Window
         SetUpToolbarHelp();
 
         // First-use tips; coaching's "Choose a preset" opens the picker (or the "More" menu's submenu).
-        Onboarding = new OnboardingHost(this, Composition.Tips, Composition.HelpPack);
+        Onboarding = new OnboardingHost(this, Composition.Tips, Composition.HelpPack) { WizardOpen = () => wizard is not null };
+
+        // The first-run wizard and the driver dialog (plan P7, P8); the UAC prompt is owned by this window.
+        Composition.DriverSetup.OwnerWindow = hwnd;
+        Composition.ShowDriverSetup = ShowDriverDialogAsync;
+        Composition.ShowWizard = () =>
+        {
+            ShowWizard();
+            return Task.CompletedTask;
+        };
 
         ApplyTheme();
         ApplySidePanel();
@@ -215,6 +231,10 @@ public sealed partial class MainWindow : Window
                 SyncTier();
                 SyncSources();
                 UpdateStartButton();
+                if (FirstRunWizardViewModel.ShouldShowAtStartup(Composition.Store.Current, cl.SkipOnboarding))
+                {
+                    ShowWizardWhenLoaded();
+                }
             }
 
             if (selfTest is not null)
@@ -274,10 +294,12 @@ public sealed partial class MainWindow : Window
             Composition.Log.Error("shutdown failed: " + e);
         }
 
-        // The tips stop before the window goes (the composition's shutdown has disposed the scheduler and the coach).
+        // The tips and the wizard stop before the window goes (the composition's shutdown has disposed the scheduler,
+        // the coach and the driver page).
         try
         {
             Onboarding.Dispose();
+            wizard?.ViewModel.Dispose();
         }
 #pragma warning disable CA1031 // Close regardless.
         catch (Exception e)
@@ -1329,6 +1351,7 @@ public sealed partial class MainWindow : Window
         {
             Composition.Palette.Close();
             Composition.HelpPresenter.Close();
+            Onboarding.Close(); // one thing in front at a time: an open tip (already seen) goes
             dialog.XamlRoot = RootGrid.XamlRoot;
             dialog.RequestedTheme = RootGrid.ActualTheme;
             return await DialogGate.ShowAsync(dialog).ConfigureAwait(true);
@@ -1342,10 +1365,113 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>The palette opens only when no dialog is open (keyboard accelerators can still fire under one).</summary>
+    /// <summary>The first-run wizard while it shows, else null.</summary>
+    public FirstRunWizard? Wizard => wizard;
+
+    private FirstRunWizard? wizard;
+
+    /// <summary>Shows the wizard at startup once the window has loaded.</summary>
+    private void ShowWizardWhenLoaded()
+    {
+        if (RootGrid.IsLoaded)
+        {
+            ShowWizard();
+            return;
+        }
+
+        void OnLoaded(object s, RoutedEventArgs e)
+        {
+            RootGrid.Loaded -= OnLoaded;
+            ShowWizard();
+        }
+
+        RootGrid.Loaded += OnLoaded;
+    }
+
+    /// <summary>
+    /// Opens the first-run wizard over the window (at startup on a first run, or "Run the setup again"). The tips wait
+    /// while it shows and come on when it closes; nothing else is changed until its Finish. Returns it, or null when it
+    /// can't open now (one already shows, the window is closing, startup hasn't succeeded).
+    /// </summary>
+    public FirstRunWizard? ShowWizard()
+    {
+        if (wizard is not null || closing || UiLifetime.IsClosed || Composition.CreateWizard() is not { } vm)
+        {
+            return wizard;
+        }
+
+        Composition.Tips.Enabled = false;
+        Onboarding.Close();
+        Composition.Palette.Close();
+        Composition.HelpPresenter.Close();
+        var view = new FirstRunWizard(vm, Composition.HelpPack, ConfirmSkipAsync);
+        wizard = view;
+        vm.Closed += () => CloseWizard(view);
+        WizardHost.Children.Add(view);
+        WizardHost.Visibility = Visibility.Visible;
+        Composition.Log.Info("wizard: shown");
+        return view;
+    }
+
+    /// <summary>The wizard finished or was skipped: it goes, and the tips may show (Finish asks for the tune tip next).</summary>
+    private void CloseWizard(FirstRunWizard view)
+    {
+        if (!ReferenceEquals(wizard, view))
+        {
+            return;
+        }
+
+        wizard = null;
+        view.ViewModel.Dispose();
+        Composition.Tips.Enabled = true;
+        Composition.Log.Info("wizard: closed");
+        if (!UiLifetime.IsClosed)
+        {
+            WizardHost.Children.Remove(view);
+            WizardHost.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>"Skip the setup? …" with Yes and No, through <see cref="DialogGate"/>.</summary>
+    private async Task<bool> ConfirmSkipAsync()
+    {
+        var ask = new ContentDialog
+        {
+            Content = new TextBlock { Text = Composition.HelpPack.Text(HelpKeys.WizardSkipConfirm), TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = "Yes",
+            CloseButtonText = "No",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        AutomationProperties.SetName(ask, "Skip the setup?");
+        return await ShowDialogAsync(ask).ConfigureAwait(true) == ContentDialogResult.Primary;
+    }
+
+    /// <summary>Opens the driver dialog (the start-failure offer, the palette), only through <see cref="DialogGate"/>.</summary>
+    public async Task ShowDriverDialogAsync()
+    {
+        if (CanShowDialog)
+        {
+            await ShowDialogAsync(new DriverDialog(Composition.DriverSetup, Composition.HelpPack, s => Composition.Log.Warn(s))).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>The driver dialog, for the self-test's <c>driver-dialog</c> step: shown through the gate and returned so the step can close it.</summary>
+    internal DriverDialog? ShowDriverDialogForTest()
+    {
+        if (!CanShowDialog)
+        {
+            return null;
+        }
+
+        var dialog = new DriverDialog(Composition.DriverSetup, Composition.HelpPack, s => Composition.Log.Warn(s));
+        _ = ShowDialogAsync(dialog);
+        return dialog;
+    }
+
+    /// <summary>The palette opens only when no dialog or wizard is open (keyboard accelerators can still fire under one).</summary>
     private void OpenPalette()
     {
-        if (!DialogGate.IsOpen)
+        if (!DialogGate.IsOpen && wizard is null)
         {
             Composition.Palette.Open();
         }
@@ -1368,7 +1494,7 @@ public sealed partial class MainWindow : Window
     private void OnStartStopAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        if (radioReady && Main.StartStopCommand.CanExecute(null))
+        if (radioReady && wizard is null && Main.StartStopCommand.CanExecute(null))
         {
             Main.StartStopCommand.Execute(null);
         }
