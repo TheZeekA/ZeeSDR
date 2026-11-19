@@ -41,7 +41,7 @@ public interface IDriverSetup : INotifyPropertyChanged
 /// <summary>
 /// The first-run wizard (plan P7, §6.6): Welcome, Your radio, What are you listening to?, Ready. Nothing is sent to the
 /// engine or saved before Finish, except the radio probes. Finish selects the radio (RTL-SDR, or RTL-TCP and its host
-/// row), applies the chosen preset, starts a ready RTL-SDR, marks the first run complete, closes and asks for the
+/// row), applies the chosen preset through the picker (so the picker shows it), starts a ready RTL-SDR, marks the first run complete, closes and asks for the
 /// <c>tune</c> tip. Skip only marks the first run complete. UI thread only; the look-again timer posts to the UI dispatcher.
 /// </summary>
 public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
@@ -54,7 +54,7 @@ public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
 
     private readonly MainViewModel main;
     private readonly PresetCatalog presets;
-    private readonly PresetApplier applier;
+    private readonly PresetPickerViewModel picker;
     private readonly TipScheduler tips;
     private readonly AppSettingsStore store;
     private readonly HelpPack help;
@@ -75,13 +75,13 @@ public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
     private bool done;
     private bool disposed;
 
-    public FirstRunWizardViewModel(MainViewModel main, IDriverSetup driver, PresetCatalog presets, PresetApplier applier, TipScheduler tips,
+    public FirstRunWizardViewModel(MainViewModel main, IDriverSetup driver, PresetCatalog presets, PresetPickerViewModel picker, TipScheduler tips,
         AppSettingsStore store, HelpPack help, IUiDispatcher ui, TimeProvider time)
     {
         this.main = main ?? throw new ArgumentNullException(nameof(main));
         Driver = driver ?? throw new ArgumentNullException(nameof(driver));
         this.presets = presets ?? throw new ArgumentNullException(nameof(presets));
-        this.applier = applier ?? throw new ArgumentNullException(nameof(applier));
+        this.picker = picker ?? throw new ArgumentNullException(nameof(picker));
         this.tips = tips ?? throw new ArgumentNullException(nameof(tips));
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         this.help = help ?? throw new ArgumentNullException(nameof(help));
@@ -268,6 +268,12 @@ public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
             StopLooking();
         }
 
+        if (to == WizardStep.Radio && finding == RadioFinding.Network)
+        {
+            // Coming back to the page looks for a USB dongle again; "on another computer" can be chosen again.
+            Finding = RadioFinding.Looking;
+        }
+
         Step = to;
         if (to == WizardStep.Radio)
         {
@@ -288,7 +294,7 @@ public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
 
     private Task SkipAsync()
     {
-        if (!done)
+        if (!done && !disposed)
         {
             Complete(finished: false);
         }
@@ -298,7 +304,7 @@ public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
 
     private async Task FinishAsync()
     {
-        if (done || step != WizardStep.Ready)
+        if (done || disposed || step != WizardStep.Ready)
         {
             return;
         }
@@ -322,12 +328,9 @@ public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
 
             if (pick is { IsCustom: false } && presets.Get(pick.Id) is { } preset)
             {
-                PresetResult r = await applier.ApplyAsync(preset).ConfigureAwait(true);
-                if (r.Outcome is PresetOutcome.Applied or PresetOutcome.AppliedNotTuned)
-                {
-                    store.Update(a => a.LastPreset = preset.Id);
-                }
-                else
+                // Through the picker, so LastPreset is saved and the picker shows the preset (R9 included) as after a pick.
+                PresetResult r = await picker.ApplyAsync(preset).ConfigureAwait(true);
+                if (r.Outcome is not (PresetOutcome.Applied or PresetOutcome.AppliedNotTuned))
                 {
                     Log?.Invoke($"wizard: preset {preset.Id}: {r.Outcome} {r.Message}");
                 }
@@ -357,6 +360,11 @@ public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
     /// <summary>Marks the first run complete, closes, and (after Finish) asks for the tune tip.</summary>
     private void Complete(bool finished)
     {
+        if (disposed)
+        {
+            return; // closed with the window: nothing more is raised
+        }
+
         done = true;
         StopLooking();
         store.Update(a => a.FirstRunCompleted = true);
