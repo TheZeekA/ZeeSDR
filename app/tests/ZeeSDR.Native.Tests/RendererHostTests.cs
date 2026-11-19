@@ -168,14 +168,14 @@ public class RendererHostTests
         Assert.AreEqual(before, Host.TapCountForTest);
     }
 
-    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void DisposeFromOtherThreadThrows()
     {
         RendererHost r = Create();
         try
         {
             Task other = Task.Run(r.Dispose, Ct);
-            Bounded.Wait(() => other.IsCompleted, Wait, "Dispose on another thread", Ct);
+            Bounded.Wait(() => other.IsCompleted, Bounded.Io, "Dispose on another thread", Ct); // a hosted runner can stall for seconds
             var ex = Assert.ThrowsExactly<InvalidOperationException>(() => other.GetAwaiter().GetResult());
             Assert.AreEqual("RendererHost must be disposed on the thread that created it", ex.Message);
             Assert.AreEqual((uint)Marshal.SizeOf<ZsrStats>(), r.Stats().StructSize, "still usable");

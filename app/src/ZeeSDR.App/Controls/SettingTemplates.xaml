@@ -172,6 +172,7 @@
                      ToolTipService.ToolTip="{x:Bind controls:SettingTemplates.NullIfEmpty(TextValue), Mode=OneWay}"
                      GotFocus="OnFileGotFocus"
                      SizeChanged="OnFileSizeChanged"
+                     TextChanged="OnFileTextChanged"
                      KeyDown="OnTextKeyDown"
                      LostFocus="OnTextLostFocus"
                      Loaded="OnControlLoaded"
