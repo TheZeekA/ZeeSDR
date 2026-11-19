@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using ZeeSDR.App.Services;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.ViewModels;
 using DispatcherQueuePriority = Microsoft.UI.Dispatching.DispatcherQueuePriority;
@@ -49,11 +50,15 @@ public sealed partial class SettingRow : UserControl
     private bool resyncForce;
     private bool updatingPin;
     private DispatcherQueueTimer? flashTimer;
+    private Button? helpButton;
+    private readonly ToolTip rowTip = new();
 
     public SettingRow()
     {
         InitializeComponent();
-        KeyDown += OnKeyDown;
+        rowTip.Opened += OnRowToolTipOpened;
+        ToolTipService.SetToolTip(RootGrid, rowTip);
+        AddHandler(KeyDownEvent, new KeyEventHandler(OnKeyDown), handledEventsToo: true); // F1, even if the control took the key
         Loaded += (_, _) => Subscribe();
         Unloaded += OnUnloaded;
     }
@@ -338,12 +343,78 @@ public sealed partial class SettingRow : UserControl
         }
 
         LabelText.Text = vm.Label;
+        string shortHelp = HelpResolver.Resolve(vm.Descriptor, ShellServices.HelpPack).Short;
         AutomationProperties.SetName(this, vm.Label);
-        AutomationProperties.SetHelpText(this, vm.Help.Short);
-        ToolTipService.SetToolTip(LabelText, string.IsNullOrEmpty(vm.Help.Short) ? null : vm.Help.Short);
+        AutomationProperties.SetHelpText(this, shortHelp);
+        UpdateHelpButton(vm, shortHelp);
+        rowTip.Content = vm.Label; // replaced by the full text when it opens
         string pinName = vm.IsPinned ? $"Unpin {vm.Label} from Simple" : $"Pin {vm.Label} to Simple";
         AutomationProperties.SetName(PinButton, pinName);
         ToolTipService.SetToolTip(PinButton, vm.IsPinned ? "Unpin from Simple" : "Pin to Simple: show it in Simple too");
+    }
+
+    /// <summary>The ⓘ button in <c>HelpSlot</c>: shown when the setting has short help (plan P3).</summary>
+    private void UpdateHelpButton(SettingViewModel vm, string shortHelp)
+    {
+        if (shortHelp.Length == 0)
+        {
+            HelpSlot.Content = null;
+            return;
+        }
+
+        if (helpButton is null)
+        {
+            helpButton = new Button
+            {
+                Width = 24,
+                Height = 24,
+                Padding = new Thickness(0),
+                MinWidth = 0,
+                MinHeight = 0,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Content = new FontIcon { Glyph = "", FontSize = 13 },
+            };
+            AutomationProperties.SetAutomationId(helpButton, AutomationIds.SettingHelp);
+            helpButton.Click += OnHelpClick;
+        }
+
+        AutomationProperties.SetName(helpButton, "Help for " + vm.Label);
+        ToolTipService.SetToolTip(helpButton, "Help for " + vm.Label + " (F1)");
+        HelpSlot.Content = helpButton;
+    }
+
+    private void OnHelpClick(object sender, RoutedEventArgs e)
+    {
+        if (!UiLifetime.IsClosed && attached is { } vm && ShellServices.HelpPresenter is { } help)
+        {
+            help.Show(vm, this); // beside the row, so the card never covers the row's own control
+        }
+    }
+
+    /// <summary>
+    /// The row's hover text (plan P3): label, short help, then "Now: value — meaning". Built when the tooltip opens, so
+    /// the value is current.
+    /// </summary>
+    public string? BuildTooltipText() =>
+        attached is { } vm ? TooltipText.Build(vm.Descriptor, vm.EngineValue, ShellServices.HelpPack) : null;
+
+    private void OnRowToolTipOpened(object sender, RoutedEventArgs e)
+    {
+        if (UiLifetime.IsClosed || sender is not ToolTip tip)
+        {
+            return;
+        }
+
+        string? text = BuildTooltipText();
+        if (text is null)
+        {
+            tip.IsOpen = false;
+            return;
+        }
+
+        tip.Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 320 };
     }
 
     private void UpdateError()
@@ -406,7 +477,7 @@ public sealed partial class SettingRow : UserControl
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.F1 && attached is { } vm && ShellServices.HelpPresenter is { } help)
+        if (e.Key == VirtualKey.F1 && !UiLifetime.IsClosed && attached is { } vm && ShellServices.HelpPresenter is { } help)
         {
             e.Handled = true;
             help.Show(vm, this);

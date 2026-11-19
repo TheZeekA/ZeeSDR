@@ -37,6 +37,15 @@ public static class AutomationIds
     public const string SettingPin = "SettingPin";
     public const string SettingError = "SettingError";
 
+    /// <summary>A setting row's ⓘ help button.</summary>
+    public const string SettingHelp = "SettingHelp";
+
+    /// <summary>The help card inside a help flyout (ⓘ, F1).</summary>
+    public const string HelpFlyout = "HelpFlyout";
+
+    /// <summary>A help card's "Related" link to the setting <paramref name="key"/> (same owner).</summary>
+    public static string HelpLink(string key) => "HelpLink:" + key;
+
     /// <summary>A hidden 1×1 text in the waterfall whose name is <c>frames=&lt;n&gt; ingested=&lt;n&gt;</c> (renderer stats, refreshed every second; for the UI tests).</summary>
     public const string Stats = "ZeeSDR.Stats";
     public const string StatusBar = "StatusBar";

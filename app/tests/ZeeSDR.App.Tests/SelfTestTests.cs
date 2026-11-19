@@ -30,7 +30,7 @@ public sealed class SelfTestTests
         foreach (string step in new[]
         {
             "startup", "waterfall-attached", "sources", "settings-untouched", "start", "tune", "mode-picker", "palette", "palette-search", "tier", "waterfall-frames",
-            "waterfall-resize", "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "settings-reorder",
+            "waterfall-resize", "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "help-flyout", "tooltip-text", "settings-reorder",
             "frequency-box", "bookmark", "toolbar-narrow", "import", "palette-persist", "shutdown",
         })
         {

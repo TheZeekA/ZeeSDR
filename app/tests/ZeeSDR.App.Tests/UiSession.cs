@@ -140,6 +140,37 @@ internal sealed class UiSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// One search for <paramref name="automationId"/> in the window and, in case a popup (a flyout, a menu) is its own
+    /// top-level element, in ZeeSDR's other top-level elements. Null when absent.
+    /// </summary>
+    public AutomationElement? TryFindAnywhere(string automationId)
+    {
+        if (Window.FindFirstDescendant(cf => cf.ByAutomationId(automationId)) is { } inWindow)
+        {
+            return inWindow;
+        }
+
+        int pid = Process.Id;
+        foreach (AutomationElement top in Window.Automation.GetDesktop().FindAllChildren(cf => cf.ByProcessId(pid)))
+        {
+            if (top.FindFirstDescendant(cf => cf.ByAutomationId(automationId)) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Waits (bounded) for <see cref="TryFindAnywhere"/> to find <paramref name="automationId"/>.</summary>
+    public AutomationElement FindAnywhere(string automationId, TimeSpan timeout)
+    {
+        AutomationElement? found = null;
+        WaitUntil(() => (found = TryFindAnywhere(automationId)) is not null, timeout, $"the element '{automationId}' (window or popup)");
+        return found!;
+    }
+
     /// <summary>Waits (bounded) until <paramref name="cond"/> holds, failing early if the app exits.</summary>
     public void WaitUntil(Func<bool> cond, TimeSpan timeout, string what) =>
         Bounded.Wait(() =>
