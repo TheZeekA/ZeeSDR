@@ -71,6 +71,7 @@ inline bool isIpv4(std::string_view s) {
             i++;
         }
         if (i == start || v > 255) return false;
+        if (i - start > 1 && s[start] == '0') return false;  // "020": Windows resolvers read it as octal
         parts++;
         if (i == s.size()) break;
         if (s[i] != '.' || parts == 4) return false;

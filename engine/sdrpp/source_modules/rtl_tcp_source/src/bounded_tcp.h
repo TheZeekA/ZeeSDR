@@ -33,6 +33,18 @@ std::string notRtlTcpText(std::string_view host, int port);
 // A command send failed after the greeting (Task 3, R34).
 std::string setupFailedText(std::string_view host, int port);
 
+// How long one address may take to connect: an even share of what is left (remaining / addrsLeft), but at least
+// kMinConnectSliceMs and never more than remaining. Keeps a blackholed first address (often IPv6) from eating the
+// whole budget before the next one is tried. Pure, so the tests can check it.
+constexpr int64_t kMinConnectSliceMs = 1500;
+inline int64_t connectSliceMs(int64_t remainingMs, int addrsLeft) {
+    if (remainingMs <= 0) return 0;
+    if (addrsLeft < 1) addrsLeft = 1;
+    int64_t slice = remainingMs / addrsLeft;
+    if (slice < kMinConnectSliceMs) slice = kMinConnectSliceMs;
+    return slice < remainingMs ? slice : remainingMs;
+}
+
 class BoundedTcp {
 public:
     BoundedTcp();
