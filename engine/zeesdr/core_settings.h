@@ -17,6 +17,11 @@
 //   "fft.window" enum "rectangular"|"blackman"|"nuttall" -> Engine::setFFTWindow, config "fftWindow" (0/1/2)
 // A successful change is applied to the engine and written to the config; while the engine is not running the
 // FFT handlers reject (SetResult::Rejected).
+// IQ front end (SDR++'s source menu), always present, advanced tier, group "Source":
+//   "iq.dcBlock"    bool                         -> Engine::setIqDcBlocking, config "iqCorrection"
+//   "iq.invert"     bool                         -> Engine::setIqInvert,     config "invertIQ"
+//   "iq.decimation" enum "1"|"2"|"4".."64"       -> Engine::setDecimation,   config "decimation" (int)
+// Applied and written like the FFT settings; rejected while the engine is not running.
 // Tuning, always present, advanced tier: "tuning.mode" enum "normal"|"center" -> tuningMode(), config "centerTuning".
 // UI, always present, simple tier: "ui.tier" enum "simple"|"advanced" -> registry context "@tier", config "uiTier".
 namespace zeesdr::core_settings {
@@ -43,6 +48,10 @@ ZEESDR_API void setSinkProviders(const std::vector<std::string>& providers);
 // Registers owner "core" if needed and reflects the FFT values the engine runs with (no handler call).
 // window: 0 rectangular, 1 blackman, 2 nuttall. Called by Engine::init after loading the config.
 ZEESDR_API void fftChanged(int size, double rate, int window);
+
+// Registers owner "core" if needed and reflects the IQ front end values the engine runs with (no handler call).
+// decimation: 1, 2, 4 ... 64 (anything else shows "1"). Called by Engine::init after loading the config.
+ZEESDR_API void iqChanged(bool dcBlock, bool invert, int decimation);
 
 // Click-to-tune behaviour (SDR++'s tuning mode, Engine::tuneVfo). Core setting "tuning.mode": Enum "normal"|"center",
 // advanced tier, default "normal", persisted as SDR++'s config key "centerTuning" (bool), as upstream's main window.

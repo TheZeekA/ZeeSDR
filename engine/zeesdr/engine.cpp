@@ -739,16 +739,14 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
 
     // Sinks (upstream sinkmenu::init)
     std::string selectedSource;
-    bool iqCorrection, invertIQ;
-    int decimation;
+    config::IqConfig iq;
     {
         ConfigLock cfg;
         sigpath::sinkManager.loadSinksFromConfig();
         selectedSource = cfg.conf()["source"].get<std::string>();  // types guaranteed by config::repair
-        iqCorrection = cfg.conf()["iqCorrection"].get<bool>();
-        invertIQ = cfg.conf()["invertIQ"].get<bool>();
-        decimation = validDecimation(cfg.conf()["decimation"]);
+        iq = config::loadIqConfig(cfg.conf());
     }
+    for (const std::string& w : iq.warnings) { flog::warn("{0}", w); }  // LOG events (logForwarder)
 
     // Source and front end settings (upstream sourcemenu::init; frequency offsets are not ported yet)
     std::vector<std::string> sources = sigpath::sourceManager.getSourceNames();
@@ -771,9 +769,10 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
         std::lock_guard<std::recursive_mutex> slk(sourceMtx);
         syncSourceContextLocked();  // "" when no source is registered
     }
-    sigpath::iqFrontEnd.setDCBlocking(iqCorrection);
-    sigpath::iqFrontEnd.setInvertIQ(invertIQ);
-    sigpath::iqFrontEnd.setDecimation(decimation);
+    sigpath::iqFrontEnd.setDCBlocking(iq.dcBlock);
+    sigpath::iqFrontEnd.setInvertIQ(iq.invert);
+    sigpath::iqFrontEnd.setDecimation(iq.decimation);
+    core_settings::iqChanged(iq.dcBlock, iq.invert, iq.decimation);  // core iq.* reflect the loaded values
     // A source with a fixed centre (file source) has tuned itself on selection; retuning would mislabel the view
     if (!vfos().centerFrequencyLocked.load()) { sigpath::sourceManager.tune(frequency); }
     return ringGen;
@@ -784,6 +783,23 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
 namespace config {
 json defaultConfig() { return ::zeesdr::defaultConfig(); }
 bool repair(json& conf, const json& defConfig) { return repairConfigImpl(conf, defConfig); }
+IqConfig loadIqConfig(const json& conf) {
+    IqConfig c;
+    if (!conf.is_object()) { return c; }
+    auto flag = [&](const char* key) {
+        auto it = conf.find(key);
+        return it != conf.end() && it->is_boolean() && it->get<bool>();
+    };
+    c.dcBlock = flag("iqCorrection");
+    c.invert = flag("invertIQ");
+    auto it = conf.find("decimation");
+    if (it != conf.end()) {
+        c.decimation = validDecimation(*it);
+        const bool kept = it->is_number_integer() && it->get<long long>() == c.decimation;
+        if (!kept) { c.warnings.push_back("Invalid decimation " + it->dump() + " in config, using 1 (off)"); }
+    }
+    return c;
+}
 }  // namespace config
 
 std::string instanceNameProblem(const std::string& name) {
@@ -892,6 +908,31 @@ int Engine::setFFTWindow(int window) {
     if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
     if (window < 0 || window > 2) { return ERR_INVALID_ARG; }
     sigpath::iqFrontEnd.setFFTWindow(fftWindowFromConfig(window));
+    return OK;
+}
+
+int Engine::setIqDcBlocking(bool enabled) {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
+    sigpath::iqFrontEnd.setDCBlocking(enabled);
+    return OK;
+}
+
+int Engine::setIqInvert(bool enabled) {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
+    sigpath::iqFrontEnd.setInvertIQ(enabled);
+    return OK;
+}
+
+int Engine::setDecimation(int ratio) {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
+    if (validDecimation(ratio) != ratio) { return ERR_INVALID_ARG; }
+    // Nothing else to do: upstream setDecimation ends with core::setInputSampleRate, which announces the new
+    // effective rate (SAMPLE_RATE_CHANGED) and re-clamps the VFOs / resets the view (detail::onSampleRateChanged, which
+    // takes neither engineMtx nor the API mutex; Engine::init runs the same call with engineMtx held).
+    sigpath::iqFrontEnd.setDecimation(ratio);
     return OK;
 }
 

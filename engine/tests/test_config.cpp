@@ -422,3 +422,42 @@ TEST(ConfigManagerLoad, OnlyStampedBackupsArePruned) {
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+// ---- Core IQ front end settings (pure config load; the live settings are in test_core_iq.cpp) ----
+
+TEST(CoreIqConfig, LoadsSdrppValues) {
+    const zeesdr::config::IqConfig c =
+        zeesdr::config::loadIqConfig({{"decimation", 8}, {"invertIQ", true}, {"iqCorrection", true}});
+    EXPECT_TRUE(c.dcBlock);
+    EXPECT_TRUE(c.invert);
+    EXPECT_EQ(c.decimation, 8);
+    EXPECT_TRUE(c.warnings.empty()) << c.warnings.front();
+
+    const zeesdr::config::IqConfig d = zeesdr::config::loadIqConfig(defaultConfig());
+    EXPECT_FALSE(d.dcBlock);
+    EXPECT_FALSE(d.invert);
+    EXPECT_EQ(d.decimation, 1);
+    EXPECT_TRUE(d.warnings.empty());
+}
+
+TEST(CoreIqConfig, BadDecimationRepaired) {
+    const zeesdr::config::IqConfig c = zeesdr::config::loadIqConfig({{"decimation", 3}});
+    EXPECT_EQ(c.decimation, 1);
+    ASSERT_EQ(c.warnings.size(), 1u);
+    EXPECT_NE(c.warnings.front().find("decimation"), std::string::npos) << c.warnings.front();
+
+    for (const json& bad : {json{{"decimation", "x"}}, json::object(), json{{"decimation", 128}}, json{{"decimation", 0}},
+                            json{{"decimation", -4}}, json{{"decimation", 4.5}}}) {
+        EXPECT_EQ(zeesdr::config::loadIqConfig(bad).decimation, 1) << bad.dump();
+    }
+    // Every power of two SDR++ offers is kept
+    for (int d : {1, 2, 4, 8, 16, 32, 64}) {
+        const zeesdr::config::IqConfig ok = zeesdr::config::loadIqConfig({{"decimation", d}});
+        EXPECT_EQ(ok.decimation, d);
+        EXPECT_TRUE(ok.warnings.empty()) << d;
+    }
+    // Wrong-typed flags are off (config::repair has normally replaced them already)
+    const zeesdr::config::IqConfig flags = zeesdr::config::loadIqConfig({{"invertIQ", 1}, {"iqCorrection", "yes"}});
+    EXPECT_FALSE(flags.invert);
+    EXPECT_FALSE(flags.dcBlock);
+}

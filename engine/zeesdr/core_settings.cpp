@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -106,6 +107,74 @@ void appendFftDescriptors(std::vector<SettingDescriptor>& descs) {
     descs.push_back(std::move(window));
 }
 
+// ---- IQ front end (SDR++'s source menu) ----
+const char* const kIqDcBlock = "iq.dcBlock";
+const char* const kIqInvert = "iq.invert";
+const char* const kIqDecimation = "iq.decimation";
+const int kDecimations[] = {1, 2, 4, 8, 16, 32, 64};  // upstream sourcemenu's list
+
+void appendIqDescriptors(std::vector<SettingDescriptor>& descs) {
+    SettingDescriptor dc;
+    dc.key = kIqDcBlock;
+    dc.group = "Source";
+    dc.label = "Remove the centre spike";
+    dc.type = SettingType::Bool;
+    dc.defaultValue = false;
+    dc.tier = Tier::Advanced;
+    dc.help = {"Hide the steady spike many receivers show in the middle of the band",
+               "Many receivers, RTL-SDR sticks among them, add a small constant offset to the signal. It shows up as "
+               "a sharp line exactly in the middle of the spectrum that is not a real station. This setting filters "
+               "that offset out. It is the setting SDR++ calls \"IQ correction\".",
+               "When on, the spike in the middle of the spectrum disappears. A real signal sitting exactly on the "
+               "centre frequency is weakened too.",
+               "Turn it on if a line in the very middle of the waterfall gets in the way. Leave it off for recordings "
+               "or if you listen to a signal right at the centre."};
+    descs.push_back(std::move(dc));
+
+    SettingDescriptor inv;
+    inv.key = kIqInvert;
+    inv.group = "Source";
+    inv.label = "Swap I and Q (mirror the spectrum)";
+    inv.type = SettingType::Bool;
+    inv.defaultValue = false;
+    inv.tier = Tier::Advanced;
+    inv.help = {"Flip the spectrum left to right",
+                "The receiver delivers the signal as two parts, called I and Q. If a device or recording has them "
+                "the wrong way round, every station appears on the mirror side of the centre frequency.",
+                "When on, the spectrum is mirrored around its centre: a station shown above the centre moves the "
+                "same distance below it, and upper and lower sideband swap.",
+                "Turn it on only if stations show up at the wrong frequencies, mirrored around the centre (for "
+                "example a recording made with I and Q swapped). Leave it off otherwise."};
+    descs.push_back(std::move(inv));
+
+    SettingDescriptor dec;
+    dec.key = kIqDecimation;
+    dec.group = "Source";
+    dec.label = "Decimation";
+    dec.type = SettingType::Enum;
+    for (int d : kDecimations) {
+        const std::string v = std::to_string(d);
+        if (d == 1) {
+            dec.options.push_back({v, "Off", "The full width the source delivers, the most CPU load (default)"});
+        }
+        else {
+            dec.options.push_back({v, v + "×", "Shows 1/" + v + " of the full width. Each step halves the visible "
+                                                 "width and lowers the CPU load"});
+        }
+    }
+    dec.defaultValue = "1";
+    dec.tier = Tier::Advanced;
+    dec.help = {"Narrow the band you see, to lower the CPU load and see more detail",
+                "Decimation keeps only the middle part of the band the source delivers and lowers the sample rate to "
+                "match. 2× keeps half of it, 4× a quarter, and so on.",
+                "Each step halves the visible width and lowers the CPU load. The spectrum shows finer detail with "
+                "the same FFT size. Markers that fall outside the narrower band are moved back inside it.",
+                "Use it when the computer struggles with a high sample rate, or to look closely at a narrow part of "
+                "the band. Leave it Off to see everything the source receives."};
+    dec.related = {kFftSize};
+    descs.push_back(std::move(dec));
+}
+
 // ---- Tuning mode ----
 const char* const kTuningMode = "tuning.mode";
 std::atomic<TuningMode> currentTuningMode{TuningMode::Normal};
@@ -188,6 +257,29 @@ bool onFftSet(const std::string& key, const nlohmann::json& value) {
     return false;
 }
 
+// Handler for the iq.* keys (values are already validated against the descriptors).
+bool onIqSet(const std::string& key, const nlohmann::json& value) {
+    if (key == kIqDcBlock) {
+        const bool on = value.get<bool>();
+        if (Engine::setIqDcBlocking(on) != Engine::OK) return false;
+        persist("iqCorrection", on);
+        return true;
+    }
+    if (key == kIqInvert) {
+        const bool on = value.get<bool>();
+        if (Engine::setIqInvert(on) != Engine::OK) return false;
+        persist("invertIQ", on);
+        return true;
+    }
+    if (key == kIqDecimation) {
+        const int ratio = std::stoi(value.get<std::string>());
+        if (Engine::setDecimation(ratio) != Engine::OK) return false;
+        persist("decimation", ratio);
+        return true;
+    }
+    return false;
+}
+
 // Upstream's default config sends streams to "Audio"; loadStreamConfig falls back to the first provider ("None").
 std::string defaultProvider(const std::vector<std::string>& providers) {
     if (std::find(providers.begin(), providers.end(), "Audio") != providers.end()) return "Audio";
@@ -198,6 +290,7 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
                                                 const std::vector<std::string>& providers) {
     std::vector<SettingDescriptor> descs;
     appendFftDescriptors(descs);
+    appendIqDescriptors(descs);
     appendTuningDescriptors(descs);
     appendUiDescriptors(descs);
     for (const auto& [name, apply] : streams) {
@@ -261,6 +354,7 @@ std::vector<SettingDescriptor> buildDescriptors(const std::map<std::string, Stre
 // Registry change handler for owner "core".
 bool onSet(const std::string& key, nlohmann::json& value) {
     if (key.rfind("fft.", 0) == 0) return onFftSet(key, value);
+    if (key.rfind("iq.", 0) == 0) return onIqSet(key, value);
     if (key == kUiTier) {  // "simple" or "advanced" (validated against the options)
         // Applied before the registry stores the value, like the other core handlers. Safe: after a handler returns
         // true, set() can only fail to store if the owner was unregistered meanwhile (UnknownOwner) or a coerced
@@ -376,6 +470,18 @@ void fftChanged(int size, double rate, int window) {
     settings().setFromModule(kOwner, kFftSize, std::to_string(size));
     settings().setFromModule(kOwner, kFftRate, rate);
     settings().setFromModule(kOwner, kFftWindow, kWindowNames[window < 0 ? 0 : window > 2 ? 2 : window]);
+}
+
+void iqChanged(bool dcBlock, bool invert, int decimation) {
+    State& s = state();
+    {
+        std::lock_guard<std::recursive_mutex> pub(s.publishMtx);
+        if (!s.registered) publishSchema(s);
+    }
+    const bool known = std::find(std::begin(kDecimations), std::end(kDecimations), decimation) != std::end(kDecimations);
+    settings().setFromModule(kOwner, kIqDcBlock, dcBlock);
+    settings().setFromModule(kOwner, kIqInvert, invert);
+    settings().setFromModule(kOwner, kIqDecimation, std::to_string(known ? decimation : 1));
 }
 
 TuningMode tuningMode() { return currentTuningMode.load(); }
