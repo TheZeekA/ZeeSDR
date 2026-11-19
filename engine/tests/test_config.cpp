@@ -530,3 +530,27 @@ TEST(Config, DeletedInstanceOfListedModuleStaysDeleted) {
     EXPECT_FALSE(zeesdr::config::ensureBundledModules(c));
     EXPECT_FALSE(c["moduleInstances"].contains("RTL-TCP Source"));
 }
+
+// ABI v3: zse_select_vfo saves "selectedVfo"; zse_init selects it again when that VFO exists.
+TEST(AbiV3, SelectedVfoRestoredAtInit) {
+    using zeesdr::config::selectedVfoToRestore;
+    json conf = defaultConfig();
+    ASSERT_TRUE(conf.contains("selectedVfo"));
+    EXPECT_EQ(conf["selectedVfo"], "");
+    conf["selectedVfo"] = "Radio 2";
+    repair(conf, defaultConfig());
+    EXPECT_EQ(conf["selectedVfo"], "Radio 2") << "repair must keep selectedVfo (a known config key)";
+
+    const std::vector<std::string> vfos = {"Radio", "Radio 2"};
+    conf["selectedVfo"] = "Radio 2";
+    EXPECT_EQ(selectedVfoToRestore(conf, vfos), std::optional<std::string>("Radio 2"));
+    conf["selectedVfo"] = "Gone";
+    EXPECT_EQ(selectedVfoToRestore(conf, vfos), std::nullopt);  // an absent VFO leaves the default
+    conf["selectedVfo"] = "";
+    EXPECT_EQ(selectedVfoToRestore(conf, vfos), std::nullopt);
+    conf["selectedVfo"] = 5;
+    EXPECT_EQ(selectedVfoToRestore(conf, vfos), std::nullopt);
+    conf.erase("selectedVfo");
+    EXPECT_EQ(selectedVfoToRestore(conf, vfos), std::nullopt);
+    EXPECT_EQ(selectedVfoToRestore(json::array(), vfos), std::nullopt);
+}

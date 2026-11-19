@@ -130,4 +130,11 @@ private:
 
 ZEESDR_API SettingsRegistry& settings();  // process-wide instance
 
+// ABI v3, SettingType::Folder: why `path` is not an acceptable folder value, or "" if it is. Accepted: at most
+// kMaxFolderPathBytes of valid UTF-8 without NUL, a local drive path (^[A-Za-z]:\, so no UNC and no \\?\ prefix; ruling
+// I3 of Phase 3a) with no ".." segment ('\' and '/' both separate segments). The registry refuses any other string with
+// SetResult::OutOfRange. Pure; does not touch the file system.
+inline constexpr size_t kMaxFolderPathBytes = 1024;
+ZEESDR_API std::string folderPathProblem(const std::string& path);
+
 } // namespace zeesdr

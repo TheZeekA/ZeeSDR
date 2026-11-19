@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <json.hpp>
@@ -123,6 +124,12 @@ public:
     // it already); a module's disable() joins its DSP threads on this thread.
     static int enableInstance(const std::string& name, bool enabled);
 
+    // ABI v3 (zse_select_vfo): makes `vfo` the selected VFO. VfoRegistry::select emits onChanged for the old and the
+    // new one (ZSE_EVT_VFO_CHANGED for each); conf["selectedVfo"] is saved and Engine::init selects it again when that
+    // VFO exists (config::selectedVfoToRestore). Selecting the selected VFO is OK and changes nothing.
+    // ERR_UNKNOWN_VFO, ERR_NOT_RUNNING. Callers hold apiMutex() (the C ABI does).
+    static int selectVfo(const std::string& vfo);
+
     // Process-wide call lock (recursive). The C ABI holds it for the whole body of every serialised zse_* call; the
     // engine task thread (device-lost handling) takes it too, so engine-initiated source changes serialise with
     // those calls. Module worker/DSP threads must never wait for it.
@@ -133,6 +140,22 @@ public:
     // is stopped here anyway), so it may be called with apiMutex() held, as zse_shutdown does.
     static void shutdown();
 };
+
+// ---- Engine tasks (Phase 3a ruling B1) ----
+// Module worker and DSP threads never take Engine::apiMutex(). Work that must serialise with the C ABI (a retune, a
+// per-channel mode or bandwidth change, an auto-stop, a recording's rate-change rollover) is posted here instead: `fn`
+// runs later on the engine task thread with Engine::apiMutex() held, tasks in the order they were posted. Never waits;
+// callable from any thread, also with module locks held. `owner` names who posted it (a module instance name, the
+// settings owner); "" is the engine's own. A task that throws is logged and dropped. Tasks still pending at
+// Engine::shutdown are dropped; a task posted before Engine::init runs once the engine is up.
+ZEESDR_API void postEngineTask(const std::string& owner, std::function<void()> fn);
+// Drops every pending task of `owner` (not "" : the engine's own tasks are never cancelled), including one the task
+// thread has already taken and is waiting to run. A task of that owner that is running on the task thread at the
+// moment is waited for, unless the caller is that task itself; never call this while holding a lock such a task
+// takes. Tasks posted after it returns run as usual. MethodRegistry::unregisterOwner calls it, so module destructors
+// that call methods().unregisterOwner(name) get it for free. With Engine::apiMutex() held (the C ABI, module
+// destructors) no task can be running, so it never waits there.
+ZEESDR_API void cancelEngineTasks(const std::string& owner);
 
 // Source modules call this from their start handler (SourceManager's startHandler, which runs synchronously inside
 // Engine::startSource) when the device cannot be started -- upstream SDR++ sources just log and return. The engine

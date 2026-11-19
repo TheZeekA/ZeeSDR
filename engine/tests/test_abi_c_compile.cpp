@@ -4,5 +4,5 @@
 extern "C" int abi_c_compile_check(void);  // abi_c_compile.c, compiled as C
 
 TEST(EngineAbiHeader, CompilesAsC) {
-    EXPECT_EQ(abi_c_compile_check(), 12);
+    EXPECT_EQ(abi_c_compile_check(), 15);
 }

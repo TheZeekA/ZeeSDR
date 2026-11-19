@@ -205,3 +205,18 @@ TEST(Lint, FileExtensionsRules) {
     num.fileExtensions = {".wav"};
     EXPECT_TRUE(hasError(lintOwner("m", {num}), "n", "fileExtensions"));
 }
+
+TEST(Lint, FolderRules) {
+    auto folder = good("dir");
+    folder.type = SettingType::Folder;
+    folder.defaultValue = "C:\\Rec";
+    EXPECT_TRUE(lintOwner("m", {folder}).empty());
+
+    auto ro = folder;
+    ro.readOnly = true;
+    EXPECT_TRUE(hasError(lintOwner("m", {ro}), "dir", "folder setting cannot be read-only"));
+
+    auto ext = folder;
+    ext.fileExtensions = {".wav"};
+    EXPECT_TRUE(hasError(lintOwner("m", {ext}), "dir", "fileExtensions"));
+}

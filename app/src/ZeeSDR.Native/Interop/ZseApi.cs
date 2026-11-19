@@ -48,9 +48,17 @@ internal static unsafe partial class ZseApi
 {
     private const string Lib = "zeesdr_core";
 
-    /// <summary>Quick, any thread: the ABI version (2).</summary>
+    /// <summary>Quick, any thread: the ABI version (3).</summary>
     [LibraryImport(Lib)]
     public static partial uint zse_abi_version();
+
+    /// <summary>
+    /// ABI v3. Quick (methods return within 100 ms): worker only. Runs the method once per call: on
+    /// <see cref="ZseStatus.BufferTooSmall"/> it HAS run, so fetch the kept result with <see cref="zse_last_call_result"/>;
+    /// never retry zse_call with a bigger buffer (no generic retry helper). A null <paramref name="paramsJson"/> is JSON null.
+    /// </summary>
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial ZseStatus zse_call(string owner, string method, string? paramsJson, byte* buf, nuint cap, out nuint needed);
 
     /// <summary>Quick: worker only.</summary>
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
@@ -120,6 +128,10 @@ internal static unsafe partial class ZseApi
     [LibraryImport(Lib)]
     public static partial ZseStatus zse_list_sources(byte* buf, nuint cap, out nuint needed);
 
+    /// <summary>ABI v3. Quick: worker only (the same thread as the zse_call it reads). The usual buffer protocol.</summary>
+    [LibraryImport(Lib)]
+    public static partial ZseStatus zse_last_call_result(byte* buf, nuint cap, out nuint needed);
+
     /// <summary>Quick: worker only.</summary>
     [LibraryImport(Lib)]
     public static partial ZseStatus zse_list_vfos(byte* buf, nuint cap, out nuint needed);
@@ -132,6 +144,10 @@ internal static unsafe partial class ZseApi
     [LibraryImport(Lib)]
     public static partial ZseStatus zse_set_event_callback(
         delegate* unmanaged[Cdecl]<int, byte*, byte*, void*, void> cb, void* user);
+
+    /// <summary>ABI v3. Quick: worker only. Emits VFO_CHANGED for the old and the new selection; saved in config.json.</summary>
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial ZseStatus zse_select_vfo(string vfo);
 
     /// <summary>May block up to seconds (a source's device/refresh settings): worker only.</summary>
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]

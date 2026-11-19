@@ -6,7 +6,7 @@
 
 namespace zeesdr {
 
-enum class SettingType { Bool, Int, Float, Enum, Frequency, String, File, Action, Color };
+enum class SettingType { Bool, Int, Float, Enum, Frequency, String, File, Action, Color, Folder };  // Folder: ABI v3
 enum class Tier { Simple, Advanced };
 
 struct Help {

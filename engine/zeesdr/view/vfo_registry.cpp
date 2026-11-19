@@ -2,6 +2,7 @@
 #include <zeesdr/view/vfo_registry.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace zeesdr {
 
@@ -86,12 +87,14 @@ std::optional<std::string> VfoRegistry::selected() const {
 }
 
 void VfoRegistry::select(const std::string& name) {
+    std::optional<std::string> previous;
     {
         std::lock_guard<std::mutex> lk(mtx_);
         bool known = std::any_of(vfos_.begin(), vfos_.end(), [&](const VfoState& v) { return v.name == name; });
         if (!known || selected_ == name) return;
-        selected_ = name;
+        previous = std::exchange(selected_, name);
     }
+    if (previous) onChanged.emit(*previous);  // its "selected" flag went false (ABI v3)
     onChanged.emit(name);
 }
 

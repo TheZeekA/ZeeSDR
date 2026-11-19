@@ -25,6 +25,7 @@ std::vector<LintError> lintOwner(const std::string& owner, const std::vector<Set
         }
 
         if (d.readOnly && d.type == SettingType::Action) add(d.key, "an action cannot be read-only");
+        if (d.readOnly && d.type == SettingType::Folder) add(d.key, "a folder setting cannot be read-only");
         if (!d.fileExtensions.empty() && d.type != SettingType::File)
             add(d.key, "fileExtensions is only allowed on File settings");
         for (const auto& ext : d.fileExtensions) {

@@ -42,7 +42,7 @@ namespace ZeeSDR.App.Composition;
 public sealed class ShellComposition
 {
     /// <summary>The engine ABI this app is built for (<c>zse_abi_version</c>).</summary>
-    public const uint EngineAbi = 2;
+    public const uint EngineAbi = 3;
 
     /// <summary>The renderer ABI this app is built for (<c>zsr_abi_version</c>).</summary>
     public const uint RendererAbi = 1;

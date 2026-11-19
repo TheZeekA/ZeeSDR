@@ -554,3 +554,41 @@ TEST(SettingsRegistry, RejectReasonReachesCaller) {
     EXPECT_EQ(reg.set("t", "gain", 12), SetResult::Ok);
     EXPECT_EQ(SettingsRegistry::lastRejectReason(), "");
 }
+
+// ABI v3 / ruling I3: a "folder" setting holds an absolute local drive path (no UNC, no \\?\), at most 1024 bytes of
+// valid UTF-8, no NUL and no ".." segment. Anything else that is a string is out of range; a non-string is a type
+// mismatch.
+TEST(Registry, FolderValidation) {
+    SettingsRegistry reg;
+    SettingDescriptor d;
+    d.key = "folder";
+    d.label = "Folder";
+    d.type = SettingType::Folder;
+    d.defaultValue = "C:\\Rec";
+    d.help.shortText = "Where recordings go";
+    reg.registerOwner("t", {d}, [](const std::string&, nlohmann::json&) { return true; });
+    EXPECT_EQ(reg.set("t", "folder", "C:\\Rec"), SetResult::Ok);
+    EXPECT_EQ(reg.set("t", "folder", "d:\\Recordings\\Radio 1"), SetResult::Ok);
+    EXPECT_EQ(reg.set("t", "folder", "C:\\"), SetResult::Ok);
+    EXPECT_EQ(reg.set("t", "folder", "C:\\Users\\T\xC3\xABst\\\xE7\x94\xA8"), SetResult::Ok);  // non-ASCII
+    EXPECT_EQ(reg.set("t", "folder", "C:\\a..b\\c"), SetResult::Ok);  // ".." inside a name is not a segment
+
+    EXPECT_EQ(reg.set("t", "folder", "rec"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", ""), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "C:rec"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "\\\\nas\\share\\rec"), SetResult::OutOfRange);  // UNC: not in 3a (I3)
+    EXPECT_EQ(reg.set("t", "folder", "\\\\?\\C:\\rec"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "C:\\a\\..\\b"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "C:\\a\\.."), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "C:/a/../b"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", std::string("C:\\a\0b", 7)), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "C:\\" + std::string(1022, 'a')), SetResult::OutOfRange);  // 1025 bytes
+    EXPECT_EQ(reg.set("t", "folder", "C:\\" + std::string(1021, 'a')), SetResult::Ok);          // 1024 bytes
+    EXPECT_EQ(reg.set("t", "folder", "C:\\\xFF"), SetResult::OutOfRange);                        // not UTF-8
+    EXPECT_EQ(reg.set("t", "folder", 5), SetResult::TypeMismatch);
+    EXPECT_EQ(reg.schema("t")["settings"][0]["type"], "folder");
+    EXPECT_FALSE(reg.schema("t")["settings"][0].contains("fileExtensions"));
+
+    EXPECT_EQ(folderPathProblem("C:\\Rec"), "");
+    EXPECT_NE(folderPathProblem("\\\\nas\\share"), "");
+}
