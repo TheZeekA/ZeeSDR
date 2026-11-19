@@ -10,8 +10,9 @@ include(GoogleTest)
 add_executable(zeesdr_tests
     test_smoke.cpp test_signal.cpp test_registry.cpp test_visible_when.cpp test_lint.cpp
     test_vfo_registry.cpp test_engine_init.cpp test_fft_ring.cpp test_event_bus.cpp test_config.cpp test_log_forwarder.cpp
-    test_tuner.cpp test_telemetry.cpp test_ring_buffer.cpp test_frame_buffer.cpp test_scan_logic.cpp test_recorder_logic.cpp)
-target_link_libraries(zeesdr_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
+    test_tuner.cpp test_telemetry.cpp test_ring_buffer.cpp test_frame_buffer.cpp test_scan_logic.cpp test_recorder_logic.cpp
+    test_net_policy.cpp test_net_listener.cpp)
+target_link_libraries(zeesdr_tests PRIVATE zeesdr_core zeesdr_net GTest::gtest GTest::gtest_main)
 # Pure logic headers that live with their (unported upstream layout) module sources
 target_include_directories(zeesdr_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/misc_modules/scanner/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/misc_modules/recorder/src)

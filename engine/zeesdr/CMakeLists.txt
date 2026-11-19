@@ -108,3 +108,5 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfig
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfig.cmake"
               "${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfigVersion.cmake"
         DESTINATION lib/cmake/ZeeSDREngine COMPONENT engine)
+
+add_subdirectory(net)

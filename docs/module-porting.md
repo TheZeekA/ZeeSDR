@@ -291,3 +291,23 @@ order: (1) stop and join every thread of the module that posts tasks; (2) call `
 `cancelEngineTasks(name)`; (3) call `cancelEngineTasks(name)` once more after the join as a backstop. Only then may the
 members that tasks capture go away. Capture values where you can; a captured `this` is safe only under this rule. Every
 module that posts tasks has a test that deletes its instance while its worker is posting.
+
+## Network modules (Phase 3b)
+
+Every module that listens or sends follows the Security baseline of the Phase 3b plan. In short: off by default,
+`127.0.0.1` unless the user turns on `allowLan` ("Allow other computers"; the shell asks first), bounded connections,
+input size limits and timeouts, no crash on malformed input (pure parsers with seeded fuzz tests), and plain sentences
+for failures (`zeesdr::net::portInUseText`, `bindFailedText`).
+
+- Use `zeesdr_net` (`engine/zeesdr/net/`: `policy.h`, `listener.h`), never upstream's `utils/networking.h` or `net.h`.
+  Link the static library `zeesdr_net`.
+- `TcpListener` runs each connection on its own thread; the handler reads with `Connection::recvSome` (timeouts in
+  slices of at most 200 ms) and writes with `sendAll` (3 s budget). `stop()` joins everything; `cancelAll()` only
+  cancels (use it from settings handlers, ruling B2), and `Connection::cancelled()` tells a handler to finish.
+- Connection threads never take `Engine::apiMutex()`: they post engine tasks (see "Engine tasks") and wait for the
+  answer with a deadline, in slices of at most 50 ms that also check `cancelled()` and the module's stop flag.
+- Tests never bind a non-loopback address: `Scope::Network` binds `0.0.0.0`, but in a Debug (`ZEESDR_TESTING`) build the
+  environment variable `ZEESDR_TEST_NETWORK_BIND` (e.g. `127.0.0.2`) replaces it (ruling B4). Never use a fixed port in
+  a test: `engine/tests/support/free_port.h`.
+- Logging: commands are not logged at info; invalid input at most once a second per connection, escaped (`\xNN`) and
+  cut at 80 bytes (ruling I4).
