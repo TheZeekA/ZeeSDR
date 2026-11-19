@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!--
   Copies the native superbuild output (build/all-x64-<config>/bin) next to the importing project's output:
-  the root DLLs (not gtest*), modules\*.dll into modules\, and SDR++'s band plans into bandplans\.
+  the root DLLs (not gtest*), zeesdr-driver-helper.exe, modules\*.dll into modules\, and SDR++'s band plans into bandplans\.
   Imported by ZeeSDR.App, ZeeSDR.Native.Tests and ZeeSDR.App.Tests.
   Override the source folder with the ZeeSdrNativeBin property or the ZEESDR_NATIVE_BIN environment variable.
 -->
@@ -16,6 +16,9 @@
   <ItemGroup>
     <None Include="$(ZeeSdrNativeBin)*.dll" Exclude="$(ZeeSdrNativeBin)gtest*.dll"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <!-- Phase 1d Task 5: the elevated WinUSB driver helper sits next to ZeeSDR.exe (1e installs it per-machine). -->
+    <None Include="$(ZeeSdrNativeBin)zeesdr-driver-helper.exe"
+          Link="zeesdr-driver-helper.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="$(ZeeSdrNativeBin)modules\*.dll"
           Link="modules\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="$(ZeeSdrBandPlans)*.json"
