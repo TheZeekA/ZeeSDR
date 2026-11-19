@@ -237,6 +237,45 @@ public sealed partial class UiShellTests
         }
     }
 
+    /// <summary>
+    /// The window drags by the toolbar's gaps (P12): a drag that starts on the pixel just right of the mode picker (in its
+    /// 8 DIP margin, not on a control) moves the window.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void WindowDragsByToolbarGap()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiToolbar.WaitReady(s);
+
+        System.Drawing.Rectangle mode = s.Find(AutomationIds.ModePicker, FindTimeout).BoundingRectangle;
+        System.Drawing.Rectangle before = s.Window.BoundingRectangle;
+        double scale = ScaleOf(s);
+        var from = new System.Drawing.Point(mode.Right + (int)Math.Max(1, Math.Round(2 * scale)), mode.Top + (mode.Height / 2));
+        var to = new System.Drawing.Point(from.X + (int)Math.Round(60 * scale), from.Y + (int)Math.Round(40 * scale));
+        s.Window.Focus();
+        FlaUI.Core.Input.Mouse.Drag(from, to);
+
+        System.Drawing.Rectangle now = before;
+        s.WaitUntil(() => (now = s.Window.BoundingRectangle).Location != before.Location, Bounded.Io,
+            $"the window to move after a drag from ({from.X},{from.Y}) beside the mode picker {mode} (window {before})");
+        Assert.AreEqual(0, s.Close(), "exit code after closing");
+    }
+
+    /// <summary>The caption buttons' width the title bar leaves free (its <c>CaptionColumn</c>'s default).</summary>
+    internal const double CaptionButtonsDip = 138;
+
+    /// <summary>
+    /// UIA pixels per DIP for the session's window, from the Start button's fixed 36 DIP height: in the same coordinates as
+    /// <c>BoundingRectangle</c> and the mouse, whatever this test process's DPI awareness.
+    /// </summary>
+    internal static double ScaleOf(UiSession s)
+    {
+        double h = s.Find(AutomationIds.StartButton, FindTimeout).BoundingRectangle.Height;
+        return h > 0 ? h / 36.0 : 1;
+    }
+
     [GeneratedRegex(@"^\d+\.\d{3} \d{3} MHz$")]
     private static partial Regex ToolbarFrequency();
 

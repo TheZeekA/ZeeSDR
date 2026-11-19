@@ -38,6 +38,9 @@ public sealed partial class CommandPalette : UserControl
         AutomationProperties.GetControlledPeers(PaletteBox).Add(PaletteResults);
     }
 
+    /// <summary>Raised after the overlay was shown (true) or hidden (false); the title bar widens its click-through area while it shows.</summary>
+    public event Action<bool>? IsOpenChanged;
+
     /// <summary>A failed command is logged here.</summary>
     public Action<string>? Log { get; set; }
 
@@ -121,6 +124,7 @@ public sealed partial class CommandPalette : UserControl
             Animate();
             FocusBox();
             SyncSelection();
+            IsOpenChanged?.Invoke(true);
         }
         else
         {
@@ -132,6 +136,8 @@ public sealed partial class CommandPalette : UserControl
             {
                 back.Focus(FocusState.Programmatic);
             }
+
+            IsOpenChanged?.Invoke(false);
         }
     }
 

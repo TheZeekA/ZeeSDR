@@ -84,6 +84,28 @@ public sealed class UiPaletteTests
         WaitClosed(s);
     }
 
+    /// <summary>
+    /// A click on the title-bar row (40 DIP left of the caption buttons, where the window would otherwise drag) closes the
+    /// palette: while it is open the whole row passes clicks through to its smoke layer (P12).
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void TitleBarClickCloses()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiSettingsTests.WaitReady(s);
+
+        Open(s);
+        System.Drawing.Rectangle client = s.Find(AutomationIds.MainWindow, FindTimeout).BoundingRectangle;
+        double scale = UiShellTests.ScaleOf(s);
+        int captionLeft = client.Right - (int)Math.Round(UiShellTests.CaptionButtonsDip * scale);
+        var point = new System.Drawing.Point(captionLeft - (int)Math.Round(40 * scale), client.Top + (int)Math.Round(24 * scale));
+        Mouse.Click(point);
+        WaitClosed(s);
+        Assert.AreEqual(0, s.Close(), "exit code after closing");
+    }
+
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]
     public void ArrowKeysAnnounceTheSelection()

@@ -17,6 +17,7 @@ using ZeeSDR.App.Services;
 using ZeeSDR.App.Views;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Import;
+using ZeeSDR.Shell.Presets;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.ViewModels;
@@ -42,6 +43,10 @@ public sealed partial class MainWindow : Window
     private bool dialogOpen;
     private double resizeStartX;
     private double resizeStartWidth;
+    private readonly TitleBarRegions titleBarRegions;
+    private PresetPickerViewModel? presets;
+    private bool presetArmed;
+    private bool syncingPreset;
 
     public MainWindow(CommandLine cl)
     {
@@ -60,7 +65,7 @@ public sealed partial class MainWindow : Window
         }
 
         ExtendsContentIntoTitleBar = true;
-        SetTitleBar(DragRegion);
+        SetTitleBar(TitleBar); // the whole row: every empty pixel drags the window (P12)
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -97,6 +102,7 @@ public sealed partial class MainWindow : Window
         RootGrid.SizeChanged += (_, _) => FitToolbar();
         SourcePicker.SizeChanged += OnToolbarItemSizeChanged; // the selected source's name sets its width
         ModePicker.SizeChanged += OnToolbarItemSizeChanged;
+        PresetPicker.SizeChanged += OnToolbarItemSizeChanged; // a long preset name widens it
         StartButton.SizeChanged += OnToolbarItemSizeChanged; // "Starting…" is wider than "Start"
         AppWindow.Changed += (_, a) =>
         {
@@ -106,6 +112,24 @@ public sealed partial class MainWindow : Window
             }
         };
         AppWindow.Closing += OnClosing;
+
+        // The toolbar controls take clicks through the caption; the palette widens that to the whole row (P12).
+        titleBarRegions = new TitleBarRegions(AppWindow, TitleBar, InteractiveToolbarParts, () => Composition.Palette.IsOpen)
+        {
+            Log = s => Composition.Log.Warn(s),
+        };
+        TitleBar.LayoutUpdated += (_, _) => titleBarRegions.Update();
+        Palette.IsOpenChanged += _ => titleBarRegions.Update();
+        RootGrid.Loaded += (_, _) =>
+        {
+            if (RootGrid.XamlRoot is { } xr)
+            {
+                xr.Changed += (_, _) => titleBarRegions.Update(); // a DPI change
+            }
+
+            titleBarRegions.Update();
+        };
+        Composition.OpenPresetPicker = OpenPresetPickerAsync;
 
         SidePanelThumb.PointerPressed += OnThumbPressed;
         SidePanelThumb.PointerMoved += OnThumbMoved;
@@ -135,6 +159,12 @@ public sealed partial class MainWindow : Window
     /// <summary>The toolbar's mode picker (the self-test drives it).</summary>
     public ComboBox ToolbarModePicker => ModePicker;
 
+    /// <summary>The toolbar's preset picker (the self-test reads it).</summary>
+    public ComboBox ToolbarPresetPicker => PresetPicker;
+
+    /// <summary>The title bar's click-through areas (the self-test checks them).</summary>
+    public TitleBarRegions TitleBarRegions => titleBarRegions;
+
     /// <summary>The waterfall view (the self-test reads the size it sent to the renderer).</summary>
     public Controls.WaterfallView WaterfallView => Waterfall;
 
@@ -160,6 +190,7 @@ public sealed partial class MainWindow : Window
             }
             else
             {
+                AttachPresets();
                 SetRadioControlsEnabled(true);
                 SyncTier();
                 SyncSources();
@@ -243,6 +274,8 @@ public sealed partial class MainWindow : Window
         StartButton.IsEnabled = on;
         FrequencyBox.IsEnabled = on;
         ModePicker.IsEnabled = on;
+        PresetPicker.IsEnabled = on && presets is not null;
+        OverflowPresets.IsEnabled = on && presets is not null;
         TierToggle.IsEnabled = on;
         OverflowSimple.IsEnabled = on;
         OverflowAdvanced.IsEnabled = on;
@@ -329,7 +362,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnOverflowOpening(object? sender, object e) => SyncTier();
+    private void OnOverflowOpening(object? sender, object e)
+    {
+        SyncTier();
+        SyncOverflowPresets();
+    }
 
     private void OnTierSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -563,7 +600,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>The most compact toolbar step (see <see cref="ApplyToolbarStep"/>).</summary>
-    private const int MostCompactToolbar = 4;
+    private const int MostCompactToolbar = 5;
 
     /// <summary>The drag area the title bar always keeps (its column's MinWidth).</summary>
     private const double MinDragWidth = 32;
@@ -615,12 +652,15 @@ public sealed partial class MainWindow : Window
         {
             fittingToolbar = false;
         }
+
+        titleBarRegions.Update();
     }
 
     /// <summary>
     /// 0 everything; 1 without the "ZeeSDR" name; 2 the Simple|Advanced toggle moves into the "More" menu; 3 the search
     /// button moves there too and the source and mode pickers narrow; 4 Start shows only its icon (its name and tooltip
-    /// still say Start or Stop) and the frequency box narrows to what its longest text needs. An 800 DIP window needs 4.
+    /// still say Start or Stop) and the frequency box narrows to what its longest text needs; 5 the preset picker moves
+    /// into the "More" menu as a submenu. The preset picker narrows from step 3. An 800 DIP window needs 5.
     /// </summary>
     private void ApplyToolbarStep(int step)
     {
@@ -635,6 +675,10 @@ public sealed partial class MainWindow : Window
         FrequencyBox.Width = step >= 4 ? 220 : 240;
         SourcePicker.MinWidth = step >= 3 ? 96 : 120;
         ModePicker.MinWidth = step >= 3 ? 80 : 96;
+        PresetPicker.MinWidth = step >= 3 ? 120 : 168;
+        PresetPicker.Visibility = step >= 5 ? Visibility.Collapsed : Visibility.Visible;
+        OverflowPresets.Visibility = step >= 5 ? Visibility.Visible : Visibility.Collapsed;
+        OverflowPresetsSeparator.Visibility = OverflowPresets.Visibility;
     }
 
     /// <summary>The toolbar controls, left to right (the self-test checks their bounds).</summary>
@@ -642,7 +686,7 @@ public sealed partial class MainWindow : Window
     [
         (SidePanelToggle, "the settings-panel button"), (Brand, "the ZeeSDR name"), (StartButton, "the Start button"),
         (SourcePicker, "the source picker"), (FrequencyBox, "the frequency box"), (ModePicker, "the mode picker"),
-        (PresetSlot, "the preset slot"), (TierToggle, "the Simple|Advanced toggle"), (PaletteButton, "the search button"),
+        (PresetPicker, "the preset picker"), (TierToggle, "the Simple|Advanced toggle"), (PaletteButton, "the search button"),
         (ToolbarOverflow, "the More button"),
     ];
 
@@ -709,6 +753,11 @@ public sealed partial class MainWindow : Window
             return $"search is neither on the toolbar nor in the More menu (step {ToolbarStep})";
         }
 
+        if (PresetPicker.Visibility != Visibility.Visible && !(more && OverflowPresets.Visibility == Visibility.Visible))
+        {
+            return $"the preset choice is neither on the toolbar nor in the More menu (step {ToolbarStep})";
+        }
+
         return null;
     }
 
@@ -728,6 +777,9 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(OverflowAdvanced, Short(ToolbarHelpIds.Tier));
         ToolTipService.SetToolTip(PaletteButton, Short(ToolbarHelpIds.Search) + " (Ctrl+K)");
         ToolTipService.SetToolTip(OverflowSearch, Short(ToolbarHelpIds.Search));
+        ToolTipService.SetToolTip(PresetPicker, Short(ToolbarHelpIds.Preset)); // R22: the picker exists from Task 14
+        ToolTipService.SetToolTip(OverflowPresets, Short(ToolbarHelpIds.Preset));
+        PresetPicker.PlaceholderText = pack.Text(HelpKeys.PresetPlaceholder);
 
         var modeTip = new ToolTip { Content = "Mode" };
         modeTip.Opened += (_, _) =>
@@ -753,7 +805,7 @@ public sealed partial class MainWindow : Window
     private IEnumerable<(FrameworkElement Element, string? HelpId)> ToolbarHelpTargets() =>
     [
         (StartButton, ToolbarHelpIds.Start), (SourcePicker, ToolbarHelpIds.Source), (FrequencyBox, ToolbarHelpIds.Frequency),
-        (ModePicker, null), (TierToggle, ToolbarHelpIds.Tier), (PaletteButton, ToolbarHelpIds.Search),
+        (ModePicker, null), (PresetPicker, ToolbarHelpIds.Preset), (TierToggle, ToolbarHelpIds.Tier), (PaletteButton, ToolbarHelpIds.Search),
     ];
 
     /// <summary>F1 while focus is inside a toolbar control opens that control's help.</summary>
@@ -786,6 +838,291 @@ public sealed partial class MainWindow : Window
                 return;
             }
         }
+    }
+
+    /// <summary>The toolbar controls that take clicks (the brand is not one: it drags the window, P12).</summary>
+    private IEnumerable<FrameworkElement> InteractiveToolbarParts() =>
+        ToolbarParts().Select(p => p.Element).Where(e => !ReferenceEquals(e, Brand));
+
+    /// <summary>
+    /// For the self-test: null when every shown interactive toolbar control lies inside a click-through rect and no rect
+    /// reaches into the caption buttons' column (or, while the palette is open, one rect covers the row up to the caption
+    /// buttons); otherwise what is wrong.
+    /// </summary>
+    public string? TitleBarProblem()
+    {
+        titleBarRegions.Update();
+        if (RootGrid.XamlRoot is not { } root)
+        {
+            return "no XAML root";
+        }
+
+        double scale = root.RasterizationScale > 0 ? root.RasterizationScale : 1;
+        IReadOnlyList<Windows.Graphics.RectInt32> rects = titleBarRegions.LastPassthrough;
+        string Describe() => string.Join(" ", rects.Select(r => $"[{r.X},{r.Y} {r.Width}x{r.Height}]"));
+        double captionLeft = (RootGrid.ActualWidth - CaptionColumn.ActualWidth) * scale; // the caption buttons' column is the row's last
+        foreach (Windows.Graphics.RectInt32 r in rects)
+        {
+            if (r.X + r.Width > captionLeft + 1)
+            {
+                return $"a click-through rect ends at {r.X + r.Width} px, inside the caption buttons (from {captionLeft:0} px): {Describe()}";
+            }
+        }
+
+        if (Composition.Palette.IsOpen)
+        {
+            double rowPx = TitleBar.ActualHeight * scale;
+            return rects.Count == 1 && rects[0].X <= 1 && rects[0].Y <= 1 && rects[0].Height >= rowPx - 1 && rects[0].X + rects[0].Width >= captionLeft - 2
+                ? null
+                : $"with the palette open the row is not one click-through rect: {Describe()} (row {rowPx:0} px high, caption buttons from {captionLeft:0} px)";
+        }
+
+        foreach ((FrameworkElement e, string name) in ToolbarParts())
+        {
+            if (ReferenceEquals(e, Brand) || e.Visibility != Visibility.Visible || e.ActualWidth <= 0)
+            {
+                continue;
+            }
+
+            Windows.Foundation.Rect b = e.TransformToVisual(RootGrid).TransformBounds(new Windows.Foundation.Rect(0, 0, e.ActualWidth, e.ActualHeight));
+            double left = b.X * scale, top = b.Y * scale, right = b.Right * scale, bottom = b.Bottom * scale;
+            if (!rects.Any(r => r.X <= left + 1 && r.Y <= top + 1 && r.X + r.Width >= right - 1 && r.Y + r.Height >= bottom - 1))
+            {
+                return $"{name} ({left:0},{top:0}-{right:0},{bottom:0} px) is not inside a click-through rect: {Describe()}";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Hooks up the preset picker once startup has built it: the toolbar list, the "More" menu's submenu, and the result
+    /// of a pick. The list follows <see cref="PresetPickerViewModel.Current"/> one way; it sends a pick only once it has
+    /// loaded and shown the current preset (armed), and never for its own programmatic selection.
+    /// </summary>
+    private void AttachPresets()
+    {
+        if (presets is not null || Composition.PresetPicker is not { } vm)
+        {
+            return;
+        }
+
+        presets = vm;
+        vm.PropertyChanged += OnPresetsChanged;
+        vm.Applied += OnPresetApplied;
+
+        syncingPreset = true;
+        try
+        {
+            PresetPicker.ItemsSource = vm.Items;
+        }
+        finally
+        {
+            syncingPreset = false;
+        }
+
+        SyncPreset();
+        OverflowPresets.Items.Clear();
+        foreach (PresetItem item in vm.Items)
+        {
+            var mi = new RadioMenuFlyoutItem { Text = item.Label, GroupName = "Preset", Tag = item };
+            AutomationProperties.SetAutomationId(mi, AutomationIds.OverflowPreset(item.Id));
+            if (item.Description.Length > 0)
+            {
+                ToolTipService.SetToolTip(mi, item.Description);
+            }
+
+            mi.Click += OnOverflowPreset;
+            OverflowPresets.Items.Add(mi);
+        }
+
+        if (PresetPicker.IsLoaded)
+        {
+            ArmPresetPicker();
+        }
+        else
+        {
+            PresetPicker.Loaded += (_, _) => ArmPresetPicker();
+        }
+    }
+
+    /// <summary>Arms the list a dispatcher turn after it loaded and showed the current preset, so its own settling events are not taken for a pick.</summary>
+    private void ArmPresetPicker()
+    {
+        SyncPreset();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!UiLifetime.IsClosed && presets is not null)
+            {
+                SyncPreset();
+                presetArmed = true;
+            }
+        });
+    }
+
+    private void OnPresetsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!UiLifetime.IsClosed && e.PropertyName is nameof(PresetPickerViewModel.Current) or nameof(PresetPickerViewModel.IsApplying))
+        {
+            SyncPreset();
+        }
+    }
+
+    /// <summary>
+    /// What the list shows: the current preset, or nothing (its placeholder, "What are you listening to?") while no preset
+    /// has ever been chosen and the radio is therefore simply set up by hand. Null before the presets exist.
+    /// </summary>
+    public PresetItem? PresetShown =>
+        presets is not { } vm ? null : vm.Current.IsCustom && Composition.Store.Current.LastPreset is null ? null : vm.Current;
+
+    /// <summary>Shows the current preset in the list (sends nothing).</summary>
+    private void SyncPreset()
+    {
+        if (presets is null)
+        {
+            return;
+        }
+
+        syncingPreset = true;
+        try
+        {
+            PresetItem? shown = PresetShown;
+            if (!ReferenceEquals(PresetPicker.SelectedItem, shown))
+            {
+                PresetPicker.SelectedItem = shown;
+            }
+        }
+        finally
+        {
+            syncingPreset = false;
+        }
+    }
+
+    /// <summary>The user picked in the list: only a loaded, armed list's own change is sent.</summary>
+    private void OnPresetSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingPreset || !presetArmed || !PresetPicker.IsLoaded || presets is not { } vm
+            || PresetPicker.SelectedItem is not PresetItem item || ReferenceEquals(item, vm.Current))
+        {
+            return;
+        }
+
+        _ = ChoosePresetAsync(item);
+    }
+
+    /// <summary>Each item's tooltip is its description (set once the list's items exist).</summary>
+    private void OnPresetDropDownOpened(object? sender, object e)
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (UiLifetime.IsClosed || presets is not { } vm)
+            {
+                return;
+            }
+
+            foreach (PresetItem item in vm.Items)
+            {
+                if (item.Description.Length > 0 && PresetPicker.ContainerFromItem(item) is ComboBoxItem c)
+                {
+                    ToolTipService.SetToolTip(c, item.Description);
+                }
+            }
+        });
+    }
+
+    private void OnOverflowPreset(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PresetItem item })
+        {
+            _ = ChoosePresetAsync(item);
+        }
+    }
+
+    /// <summary>The "More" menu's submenu marks the current preset.</summary>
+    private void SyncOverflowPresets()
+    {
+        PresetItem? current = PresetShown;
+        foreach (MenuFlyoutItemBase i in OverflowPresets.Items)
+        {
+            if (i is RadioMenuFlyoutItem r)
+            {
+                r.IsChecked = ReferenceEquals(r.Tag, current);
+            }
+        }
+    }
+
+    /// <summary>A user's pick (the list or the "More" menu); afterwards the list shows the current preset again (Custom changes nothing).</summary>
+    private async Task ChoosePresetAsync(PresetItem item)
+    {
+        if (presets is not { } vm)
+        {
+            return;
+        }
+
+        try
+        {
+            if (vm.ChooseCommand.CanExecute(item))
+            {
+                await vm.ChooseCommand.ExecuteAsync(item).ConfigureAwait(true);
+            }
+        }
+#pragma warning disable CA1031 // A failed apply is reported by the result; this only guards the UI.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Composition.Log.Warn("preset failed: " + ex.Message);
+        }
+
+        if (!UiLifetime.IsClosed)
+        {
+            SyncPreset();
+        }
+    }
+
+    private const string PresetInfoId = "preset-info";
+
+    /// <summary>A pick's result: a 6 s status message, or for an information-only preset a notification with its text.</summary>
+    private void OnPresetApplied(PresetResult r)
+    {
+        if (UiLifetime.IsClosed)
+        {
+            return;
+        }
+
+        Composition.Log.Info($"preset: {r.Outcome}: {r.Message}");
+        if (r.Outcome == PresetOutcome.InfoOnly)
+        {
+            string title = presets?.Items.FirstOrDefault(i => i.Description == r.Message)?.Label ?? Composition.HelpPack.Text(HelpKeys.PresetPlaceholder);
+            Main.Notifications.Show(new ShellNotification(PresetInfoId, NotificationSeverity.Informational, title, r.Message, []));
+            return;
+        }
+
+        StatusPriority priority = r.Outcome == PresetOutcome.Applied ? StatusPriority.Info : StatusPriority.Warning;
+        Main.Status.PostMessage(r.Message, priority, TimeSpan.FromSeconds(6));
+    }
+
+    /// <summary>The palette's "What are you listening to?": opens the list, or the "More" menu when the list is in it.</summary>
+    private Task OpenPresetPickerAsync()
+    {
+        // After the palette has closed and given the focus back, which would close a list opened at once.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (UiLifetime.IsClosed || closing || presets is null)
+            {
+                return;
+            }
+
+            if (PresetPicker.Visibility == Visibility.Visible)
+            {
+                PresetPicker.Focus(FocusState.Programmatic);
+                PresetPicker.IsDropDownOpen = true;
+            }
+            else if (ToolbarOverflow.Visibility == Visibility.Visible)
+            {
+                OverflowMenu.ShowAt(ToolbarOverflow);
+            }
+        });
+        return Task.CompletedTask;
     }
 
     private void ApplySidePanel()

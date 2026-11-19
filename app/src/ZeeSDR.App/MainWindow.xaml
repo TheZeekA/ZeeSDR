@@ -31,7 +31,8 @@
         </Grid.KeyboardAccelerators>
 
         <!--
-          Row 0: the title bar. Only DragRegion drags the window; the controls stay clickable. Each toolbar control
+          Row 0: the title bar. The whole row is the caption, so every empty pixel drags the window; the controls stay
+          clickable through TitleBarRegions' click-through rects (plan P12). Each toolbar control
           carries its own 8 DIP right margin (no ColumnSpacing), so a collapsed one takes no room. In a narrow window
           MainWindow.FitToolbar collapses the toolbar step by step (the name, then the tier and search into the "More"
           menu, then the Start label, then narrower boxes) so nothing slides under the caption buttons.
@@ -104,11 +105,16 @@
                       AutomationProperties.Name="Mode" />
 
             <!--
-              1d's preset picker ("What are you listening to?") goes here, with its own 8 DIP right margin, and it joins
-              MainWindow.FitToolbar's steps (the toolbar must still fit an 800 DIP window).
+              "What are you listening to?" (plan P6): a preset sets the radio up for a kind of station. Items, tooltip and
+              F1 come from code (MainWindow.AttachPresets); the most compact toolbar step moves it into the "More" menu.
             -->
-            <ContentPresenter x:Name="PresetSlot" Grid.Column="6" VerticalAlignment="Center"
-                              AutomationProperties.AutomationId="PresetSlot" />
+            <ComboBox x:Name="PresetPicker" Grid.Column="6" MinWidth="168" VerticalAlignment="Center" Margin="0,0,8,0"
+                      DisplayMemberPath="Label"
+                      IsEnabled="False"
+                      SelectionChanged="OnPresetSelectionChanged"
+                      DropDownOpened="OnPresetDropDownOpened"
+                      AutomationProperties.AutomationId="PresetPicker"
+                      AutomationProperties.Name="What are you listening to?" />
 
             <RadioButtons x:Name="TierToggle" Grid.Column="7" MaxColumns="2" VerticalAlignment="Center" Margin="0,0,8,0"
                           SelectionChanged="OnTierSelectionChanged"
@@ -148,6 +154,9 @@
                                 <FontIcon Glyph="&#xE721;" />
                             </MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
+                        <MenuFlyoutSeparator x:Name="OverflowPresetsSeparator" Visibility="Collapsed" />
+                        <MenuFlyoutSubItem x:Name="OverflowPresets" Text="What are you listening to?" Visibility="Collapsed"
+                                           AutomationProperties.AutomationId="OverflowPresets" />
                     </MenuFlyout>
                 </Button.Flyout>
             </Button>
