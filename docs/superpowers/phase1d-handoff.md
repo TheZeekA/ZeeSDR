@@ -16,8 +16,8 @@ reviewers', not repeated here):
 - The app self-test takes about 10 s of its 160 s budget.
 
 ## What shipped
-- **Help pack, ⓘ, tooltips, F1** (Tasks 6, 13). A help pack in JSON (not `.resw`; `WithCulture=false`) with a resolver, value
-  meanings ("Now: ... , ...") and a coverage test (`HelpCoverage.EveryRowSettingHasFullHelp`). Every setting row has an ⓘ
+- **Help pack, â“˜, tooltips, F1** (Tasks 6, 13). A help pack in JSON (not `.resw`; `WithCulture=false`) with a resolver, value
+  meanings ("Now: ... , ...") and a coverage test (`HelpCoverage.EveryRowSettingHasFullHelp`). Every setting row has an â“˜
   button and a tooltip; F1 opens the same flyout for rows and toolbar controls (`HelpPresenter`).
 - **Presets and the "What are you listening to?" picker** (Tasks 8, 9, 14). Ten shipped presets in `presets\`: FM broadcast,
   airband, shortwave broadcast, HF ham SSB, ham 2 m / 70 cm, marine VHF, pagers, PMR446/FRS, weather satellites and ADS-B,
@@ -50,12 +50,29 @@ reviewers', not repeated here):
   TeachingTips and the help paths.
 
 ## Final fix wave
-A last wave of fixes from the final reviews is landing separately; commit hashes are in the final reconciliation. It is
-the set of items A1-A4, B1-B6, C1-C2, D and E1-E10 from the review results below. These include the wizard focus trap and
-accelerators reaching the toolbar behind the overlay (the blocking item), libusbK/libusb0 (Zadig) counting as ready, the
-driver view-model's off-UI-thread reads, the `TitleBarRegions` log flood, the palette preset overlap guard, and the
-keyboard-only wizard test no longer able to open a real dongle.
+Landed in 9a271e71 (A1-A4: driver), ee277185 (C1, C2, D: CI-tolerant waits, File path re-fit) and 0edd4613 (B1-B6,
+E1-E10). Highlights:
+- **Driver:** a dongle already on Zadig's libusbK or libusb0 counts as ready, and the probe state is read on the UI thread.
+- **Wizard:** the focus trap is fixed. Tab cycles inside the card, the window's shortcuts are blocked while it shows, the
+  focus goes to Start when it closes, and it never opens under a dialog.
+- **Presets:** a second preset apply is refused while one is running.
+- **Keyboard-only test:** the keyboard-only wizard test takes the rtl_tcp path when a real RTL-SDR is plugged in.
 
+Not taken:
+- **B1's "update only when dirty"** for the title-bar regions. It made later settings-panel changes fail inside WinUI during
+  the self-test, so it was reverted and the regions are still recomputed on every layout pass.
+- **Failing-first tests** for E1, E4, B4 and B5. These would need new UI-automation scenarios.
+
+Verification after the wave:
+- **Shell tests:** 488 passed, 2 skipped.
+- **Native tests:** 76/76 passed.
+- **SelfTestTests:** 7/7 passed.
+- **Packaged release:** passed `--self-test` (`scripts/package.ps1`).
+- **App UI tests:** 58/59. The keyboard-driven tests (`WizardKeyboardOnly`, sometimes `InfoButtonOpensFlyout`) failed on the
+  dev desktop at a different keypress on each run, because the test window wasn't in the foreground (Windows Search /
+  Explorer held it). Rerun them on an idle desktop or in CI.
+- **CI:** the CI run for 05861d42 did not start, because the GitHub account's billing or spending limit blocked Actions.
+  Once that is fixed, rerun it.
 ## Review rounds and outcomes (from the ledger)
 - **Pre-flight:** 2 blocking (the helper's bare VID/PID match could WinUSB the composite parent; rtl_tcp would become the
   default source on a fresh config), 15 important, 26 minor. All proposed rulings R1-R40 and D1-D3 were accepted and
@@ -122,7 +139,7 @@ From the worktree after `. scripts/devshell.ps1`, `cmake --build build/all-x64-r
    again and answer **Yes**: "Driver installed", then Start listening plays. If it fails, note the message and follow the
    Zadig steps (they must work as written).
 3. **In use elsewhere:** with SDR++ holding the dongle, press Start: the message says it is in use, with no driver offer.
-4. **Tooltips and help:** hover Gain, Bandwidth, Squelch level and Volume (tooltip after about half a second); ⓘ on
+4. **Tooltips and help:** hover Gain, Bandwidth, Squelch level and Volume (tooltip after about half a second); â“˜ on
    Bandwidth (the animation plays, and stands still with Animation effects off); F1 in the frequency box.
 5. **Coaching:** clipping at maximum manual Gain; squelch dragged to the top (after 20 s); no antenna on an empty frequency,
    Stop and Start (after 30 s, the checklist; "Don't show this again" survives a restart).
@@ -134,7 +151,7 @@ From the worktree after `. scripts/devshell.ps1`, `cmake --build build/all-x64-r
    Start. Try a second PC on your network.
 9. **IQ settings:** "Remove the centre spike" removes the middle spike; Decimation 2x halves the visible width; "Swap I and Q"
    mirrors the spectrum.
-10. **Title bar:** drag by the gaps between controls and by the name; at minimum width the picker is in the "⋯" menu; a
+10. **Title bar:** drag by the gaps between controls and by the name; at minimum width the picker is in the "â‹¯" menu; a
     title-bar click closes Ctrl+K.
 11. **Waterfall labels:** the VFO chip reads in full; the VFO line does not cross the axis numbers.
 12. **Narrator:** reads the tip, the flyout and every wizard page; the wizard works with Tab, Enter and Esc only.
