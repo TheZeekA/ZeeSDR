@@ -602,4 +602,11 @@ TEST(Registry, FolderValidation) {
     for (const char* good : {"C:\\COM10", "C:\\console", "C:\\LPT0", "C:\\a\\\\b", "C:\\Rec\\", "C:\\.hidden",
                              "C:\\my.recordings", "C:\\a b\\c"})
         EXPECT_EQ(reg.set("t", "folder", good), SetResult::Ok) << good;
+
+    // Shell parity: Windows trims spaces before the extension ("NUL .txt" is NUL), and CONIN$ / CONOUT$ are devices
+    for (const char* bad : {"C:\\NUL .txt", "C:\\con  .log\\x", "C:\\COM3 .wav", "C:\\CONIN$", "C:\\conout$", "C:\\CONIN$.txt",
+                            "C:\\x\\CONOUT$ .log"})
+        EXPECT_EQ(reg.set("t", "folder", bad), SetResult::OutOfRange) << bad;
+    for (const char* good : {"C:\\NULL .txt", "C:\\CONIN", "C:\\CONIN$x", "C:\\my NUL.txt"})
+        EXPECT_EQ(reg.set("t", "folder", good), SetResult::Ok) << good;
 }

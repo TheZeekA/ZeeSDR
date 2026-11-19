@@ -80,6 +80,9 @@ TEST(RecorderLogic, ReservedNames) {
     EXPECT_EQ(safeFileName("LPT9"), "_LPT9");
     EXPECT_EQ(safeFileName("COM10"), "COM10");
     EXPECT_EQ(safeFileName("console"), "console");
+    EXPECT_EQ(safeFileName("NUL .x"), "_NUL .x") << "Windows trims spaces before the extension";
+    EXPECT_EQ(safeFileName("CONIN$"), "_CONIN$");
+    EXPECT_EQ(safeFileName("conout$.log"), "_conout$.log");
     EXPECT_EQ(safeFileName("name. . "), "name");
     EXPECT_EQ(safeFileName(" . "), "recording");
     EXPECT_EQ(expandName("$n", fields("AUX")), "_AUX");

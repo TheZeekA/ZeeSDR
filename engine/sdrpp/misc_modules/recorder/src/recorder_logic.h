@@ -83,9 +83,11 @@ inline std::string safeFileName(std::string s) {
     while (!s.empty() && s.front() == ' ') s.erase(s.begin());
     if (s.empty()) return "recording";
     std::string base = s.substr(0, s.find('.'));
+    while (!base.empty() && base.back() == ' ') base.pop_back();  // Windows trims spaces before the extension
     for (char& c : base) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     const bool numbered = base.size() == 4 && (base.rfind("COM", 0) == 0 || base.rfind("LPT", 0) == 0) && base[3] >= '1' && base[3] <= '9';
-    if (base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || numbered) s = "_" + s;
+    if (base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || base == "CONIN$" || base == "CONOUT$" || numbered)
+        s = "_" + s;
     return s;
 }
 
