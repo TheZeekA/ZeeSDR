@@ -36,6 +36,13 @@ zse_status hook(const nlohmann::json& p) {
     size_t n = 0;
     return zse_call(kOwner, "_test", p.dump().c_str(), b, sizeof b, &n);
 }
+// A test-only hook; the test skips in a Release build, which has none (Phase 3b security review).
+#define RIG_HOOK(...)                                                                          \
+    do {                                                                                       \
+        const zse_status hookStatus = hook(__VA_ARGS__);                                       \
+        if (hookStatus == ZSE_ERR_NOT_FOUND) GTEST_SKIP() << "Release build: no test hooks";   \
+        ASSERT_EQ(hookStatus, ZSE_OK);                                                         \
+    } while (0)
 
 nlohmann::json tel() {
     std::string buf(512, '\0');
@@ -431,11 +438,11 @@ TEST(RigctlServer, TimeoutThenLateTaskNoCrash) {
     REQUIRE_ENGINE();
     RigFixture fx;
     Client c(fx.port);
-    ASSERT_EQ(hook({{"taskDelayMs", 2500}}), ZSE_OK);
+    RIG_HOOK({{"taskDelayMs", 2500}});
     const auto t0 = std::chrono::steady_clock::now();
     EXPECT_EQ(c.ask("f\n"), "RPRT 1\n") << "the 2 s wait ran out";
     EXPECT_LT(std::chrono::steady_clock::now() - t0, 2600ms);
-    ASSERT_EQ(hook({{"taskDelayMs", 0}}), ZSE_OK);
+    RIG_HOOK({{"taskDelayMs", 0}});
     EXPECT_EQ(c.ask("f\n", 1).back(), '\n');
     EXPECT_EQ(c.ask("v\n"), "VFO\n");
 }
@@ -464,7 +471,7 @@ TEST(RigctlServer, AllowLanToggleWhileTaskQueuedReturnsFast) {
 TEST(RigctlServer, PartialLineDoesNotHoldSlot) {
     REQUIRE_ENGINE();
     RigFixture fx;
-    ASSERT_EQ(hook({{"idleMs", 800}, {"partialMs", 300}}), ZSE_OK);
+    RIG_HOOK({{"idleMs", 800}, {"partialMs", 300}});
     Client c(fx.port);
     ASSERT_TRUE(c.ok());
     const auto t0 = std::chrono::steady_clock::now();
@@ -519,4 +526,39 @@ TEST(RigctlServer, DeleteWhileClientsPostingNoCrash) {
         ASSERT_EQ(zse_create_instance("rigctl_server", kOwner), ZSE_OK) << zse_last_error();
     }
     EXPECT_TRUE(zeesdr::settings().hasOwner(kOwner));
+}
+
+// Security review: a command a client queued before the server was turned off never runs afterwards.
+TEST(RigctlServer, RevokedClientsQueuedCommandNeverRuns) {
+    REQUIRE_ENGINE();
+    RigFixture fx;
+    Client c(fx.port);
+    ASSERT_EQ(c.ask("F 100100000\n"), "RPRT 0\n");
+    const double before = radioHz();
+    {
+        std::lock_guard<std::recursive_mutex> api(zeesdr::Engine::apiMutex());  // the task cannot run meanwhile
+        ASSERT_TRUE(c.send("F 100300000\n"));
+        std::this_thread::sleep_for(150ms);  // the connection posted its task, which now waits for the API mutex
+        ASSERT_EQ(set("enabled", false), ZSE_OK);
+    }
+    std::this_thread::sleep_for(300ms);
+    EXPECT_NEAR(radioHz(), before, 1.0) << "the revoked client's queued tune ran";
+}
+
+// Security review: the listener comes back after disable()/enable() when the user left the server on.
+TEST(RigctlServer, ReEnableInstanceListensAgain) {
+    REQUIRE_ENGINE();
+    RigFixture fx;
+    struct ReEnable {
+        ~ReEnable() { zse_enable_instance(kOwner, 1); }
+    } reEnable;
+    ASSERT_EQ(zse_enable_instance(kOwner, 0), ZSE_OK) << zse_last_error();
+    {
+        Client off(fx.port);
+        EXPECT_FALSE(off.ok());
+    }
+    ASSERT_EQ(zse_enable_instance(kOwner, 1), ZSE_OK) << zse_last_error();
+    Client on(fx.port);
+    ASSERT_TRUE(on.ok());
+    EXPECT_EQ(on.ask("v\n"), "VFO\n");
 }

@@ -186,6 +186,9 @@ TcpListener::Started TcpListener::start(Scope scope, int port, ListenerLimits li
     st.address = addr + ":" + std::to_string(st.boundPort);
     st.ok = true;
 
+    // Non-blocking, so a connection that vanishes between the poll and accept() cannot block the loop (security review)
+    u_long nonBlocking = 1;
+    ioctlsocket(ls, FIONBIO, &nonBlocking);
     listenSock_ = static_cast<uintptr_t>(ls);
     limits_ = limits;
     if (limits_.maxConnections < 1) limits_.maxConnections = 1;
@@ -215,11 +218,20 @@ void TcpListener::acceptLoop() {
             std::lock_guard<std::mutex> lk(mtx_);
             reapLocked();
         }
-        if (r <= 0 || stop_) continue;
+        if (r < 0) {
+            std::this_thread::sleep_for(kSlice);  // a poll error must not spin (security review)
+            continue;
+        }
+        if (r == 0 || stop_) continue;
         sockaddr_in peer{};
         int len = sizeof peer;
         SOCKET c = accept(s(listenSock_), reinterpret_cast<sockaddr*>(&peer), &len);
-        if (c == INVALID_SOCKET) continue;
+        if (c == INVALID_SOCKET) {
+            std::this_thread::sleep_for(kSlice);
+            continue;
+        }
+        u_long blocking = 0;  // accepted sockets inherit non-blocking mode; recvSome/sendAll poll first anyway
+        ioctlsocket(c, FIONBIO, &blocking);
         bool full;
         {
             std::lock_guard<std::mutex> lk(mtx_);
@@ -246,14 +258,21 @@ void TcpListener::acceptLoop() {
         Slot& slot = slots_.emplace_back();
         slot.conn = std::make_shared<Connection>(static_cast<uintptr_t>(c), peerOf(peer), limits_);
         Slot* sp = &slot;
-        slot.thread = std::thread([this, sp] {
-            try {
-                handler_(*sp->conn);
-            }
-            catch (...) {
-            }
-            sp->done = true;
-        });
+        try {
+            slot.thread = std::thread([this, sp] {
+                try {
+                    handler_(*sp->conn);
+                }
+                catch (...) {
+                }
+                sp->done = true;
+            });
+        }
+        catch (...) {
+            // No thread (out of resources): drop the slot; the connection closes abortively (security review)
+            sp->conn->cancel();
+            slots_.pop_back();
+        }
     }
 }
 

@@ -264,6 +264,7 @@ public:
             return ZSE_OK;
         });
         // Test-only hooks, registered only when the test harness sets ZEESDR_RECORDER_TEST_HOOKS=1 before zse_init.
+#ifdef ZEESDR_TESTING  // test hooks exist only in Debug builds (security review of 3b)
         char flag[4] = {};
         if (GetEnvironmentVariableA("ZEESDR_RECORDER_TEST_HOOKS", flag, sizeof flag) == 1 && flag[0] == '1') {
             zeesdr::methods().registerMethod(name, "_test", [this](const json& p, json&) {
@@ -278,6 +279,7 @@ public:
                 return ZSE_OK;
             });
         }
+#endif
         publishIdle("");
 
         srHandler.ctx = this;

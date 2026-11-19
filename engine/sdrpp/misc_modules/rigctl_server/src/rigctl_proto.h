@@ -61,10 +61,9 @@ public:
     }
     // A line has started but not ended (ruling I5: the server drops it after 30 s).
     bool hasPartial() const { return !cur_.empty() || discarding_; }
-    void dropPartial() {
-        cur_.clear();
-        discarding_ = false;
-    }
+    // Drops the started line. An over-long line keeps being discarded up to its newline (security review): its tail
+    // must never be read as a command.
+    void dropPartial() { cur_.clear(); }
 
 private:
     std::string cur_;

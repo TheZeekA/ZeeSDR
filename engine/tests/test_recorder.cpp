@@ -39,6 +39,13 @@ zse_status call(const char* method, const nlohmann::json& p) {
     size_t n = 0;
     return zse_call(kOwner, method, p.dump().c_str(), buf, sizeof buf, &n);
 }
+// A test-only hook; the test skips in a Release build, which has none (Phase 3b security review).
+#define TEST_HOOK(...)                                                                         \
+    do {                                                                                       \
+        const zse_status hookStatus = call("_test", __VA_ARGS__);                              \
+        if (hookStatus == ZSE_ERR_NOT_FOUND) GTEST_SKIP() << "Release build: no test hooks";   \
+        ASSERT_EQ(hookStatus, ZSE_OK);                                                         \
+    } while (0)
 
 nlohmann::json tel() {
     std::string buf(512, '\0');
@@ -112,7 +119,7 @@ struct RecFixture {
         std::error_code ec;
         fs::remove_all(dir, ec);
         act("stop");
-        EXPECT_EQ(call("_test", {{"maxDataBytes", 0xF0000000ull}, {"freeBytes", nullptr}, {"failWrites", false}}), ZSE_OK);
+        call("_test", {{"maxDataBytes", 0xF0000000ull}, {"freeBytes", nullptr}, {"failWrites", false}});  // absent in Release builds (no test hooks)
         EXPECT_EQ(zse_select_source("File"), ZSE_OK) << zse_last_error();
         EXPECT_EQ(zse_set_value("source.File", "float32", "false"), ZSE_OK);
         EXPECT_EQ(zse_set_value("source.File", "path", nlohmann::json(u8(recording())).dump().c_str()), ZSE_OK) << zse_last_error();
@@ -276,7 +283,7 @@ TEST(Recorder, RateChangeStartsNewPart) {
 TEST(Recorder, RollsOverBeforeWavLimit) {
     REQUIRE_ENGINE();
     RecFixture fx("rollover", "baseband");
-    ASSERT_EQ(call("_test", {{"maxDataBytes", 1 << 20}}), ZSE_OK);
+    TEST_HOOK({{"maxDataBytes", 1 << 20}});
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     EXPECT_TRUE(waitUntil([&] { return wavsIn(fx.dir).size() >= 2; }, 5s));
     ASSERT_EQ(act("stop"), ZSE_OK);
@@ -292,7 +299,7 @@ TEST(Recorder, DiskFullStopsAndKeepsValidFile) {
     RecFixture fx("diskfull");
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     const std::string path = telStr("filePath");
-    ASSERT_EQ(call("_test", {{"freeBytes", 100ll << 20}}), ZSE_OK);
+    TEST_HOOK({{"freeBytes", 100ll << 20}});
     EXPECT_TRUE(waitUntil([] { return !recordingNow(); }, 5s));
     EXPECT_EQ(telStr("lastStop"), "Recording stopped: the drive is almost full. What was recorded is saved in " + path + ".");
     const auto files = wavsIn(fx.dir);
@@ -308,7 +315,7 @@ TEST(Recorder, WriteFailureStopsWithSentence) {
     RecFixture fx("writefail");
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     const std::string path = telStr("filePath");
-    ASSERT_EQ(call("_test", {{"failWrites", true}}), ZSE_OK);
+    TEST_HOOK({{"failWrites", true}});
     EXPECT_TRUE(waitUntil([] { return !recordingNow(); }, 5s));
     EXPECT_EQ(telStr("lastStop"), "Recording stopped: ZeeSDR couldn't write to " + path + ". Was the drive removed?");
 }
@@ -421,18 +428,18 @@ TEST(Recorder, AutoStopRacesUserStop) {
         RecFixture fx("race");
         for (int i = 0; i < 4; i++) {
             ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
-            ASSERT_EQ(call("_test", {{"freeBytes", 100ll << 20}}), ZSE_OK);
+            TEST_HOOK({{"freeBytes", 100ll << 20}});
             std::this_thread::sleep_for(std::chrono::milliseconds(500 * i + 1700));  // around the 2 s tick
             ASSERT_EQ(act("stop"), ZSE_OK);
             EXPECT_FALSE(recordingNow());
-            ASSERT_EQ(call("_test", {{"freeBytes", nullptr}}), ZSE_OK);
+            TEST_HOOK({{"freeBytes", nullptr}});
         }
         for (const auto& f : wavsIn(fx.dir)) EXPECT_TRUE(finalised(readWav(f))) << u8(f);
         // Delete the instance mid-recording (a write-failure post may be in flight), then recreate it
         ASSERT_EQ(set("mode", "baseband"), ZSE_OK);
         for (int i = 0; i < 3; i++) {
             ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
-            ASSERT_EQ(call("_test", {{"failWrites", true}}), ZSE_OK);
+            TEST_HOOK({{"failWrites", true}});
             std::this_thread::sleep_for(std::chrono::milliseconds(20 * i));
             ASSERT_EQ(zse_delete_instance(kOwner), ZSE_OK) << zse_last_error();
             ASSERT_EQ(zse_create_instance("recorder", kOwner), ZSE_OK) << zse_last_error();
@@ -506,7 +513,7 @@ TEST(Recorder, LongFolderPathAndParts) {
     fs::path dir = fx.dir;
     while (u8(dir).size() < 240) dir /= "deep_folder_name";
     ASSERT_EQ(set("folder", u8(dir)), ZSE_OK) << zse_last_error();
-    ASSERT_EQ(call("_test", {{"maxDataBytes", 1 << 20}}), ZSE_OK);
+    TEST_HOOK({{"maxDataBytes", 1 << 20}});
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     EXPECT_TRUE(waitUntil([&] { return wavsIn(lp(dir)).size() >= 2; }, 5s));
     ASSERT_EQ(act("stop"), ZSE_OK);
@@ -561,7 +568,7 @@ TEST(Recorder, MonoAudio) {
 TEST(Recorder, FramesContinueAcrossParts) {
     REQUIRE_ENGINE();
     RecFixture fx("continuity", "baseband");
-    ASSERT_EQ(call("_test", {{"maxDataBytes", 1 << 20}}), ZSE_OK);
+    TEST_HOOK({{"maxDataBytes", 1 << 20}});
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     std::this_thread::sleep_for(1500ms);
     ASSERT_EQ(act("stop"), ZSE_OK);
@@ -641,7 +648,7 @@ TEST(Recorder, PartsKeepTheUniqueSuffix) {
     ASSERT_EQ(set("nameTemplate", "$t_fixed_$f"), ZSE_OK);
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     ASSERT_EQ(act("stop"), ZSE_OK);
-    ASSERT_EQ(call("_test", {{"maxDataBytes", 1 << 20}}), ZSE_OK);
+    TEST_HOOK({{"maxDataBytes", 1 << 20}});
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     EXPECT_TRUE(waitUntil([&] { return fs::exists(fx.dir / "baseband_fixed_100000000Hz (2)_part2.wav"); }, 5s));
     ASSERT_EQ(act("stop"), ZSE_OK);
@@ -656,7 +663,7 @@ TEST(Recorder, FileReadableAfterWriteFailure) {
     RecFixture fx("readable", "baseband");
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     std::this_thread::sleep_for(2500ms);  // one header patch
-    ASSERT_EQ(call("_test", {{"failWrites", true}}), ZSE_OK);
+    TEST_HOOK({{"failWrites", true}});
     EXPECT_TRUE(waitUntil([] { return !recordingNow(); }, 5s));
     const auto files = wavsIn(fx.dir);
     ASSERT_EQ(files.size(), 1u);

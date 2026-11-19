@@ -217,8 +217,10 @@ public:
         loadConfigLocked(config.conf);
         config.release(true);
 
+#ifdef ZEESDR_TESTING  // test hooks exist only in Debug builds (security review)
         char flag[4] = {};
         testHooks = GetEnvironmentVariableA("ZEESDR_RIGCTL_TEST_HOOKS", flag, sizeof flag) == 1 && flag[0] == '1';
+#endif
 
         knownVfos = vfoNames();
         ownerRegistered = zeesdr::settings().registerOwner(name, makeDescriptors(knownVfos),
@@ -236,16 +238,22 @@ public:
             listener.cancelAll();  // only cancels (ruling B2)
             return ZSE_OK;
         });
+#ifdef ZEESDR_TESTING
         if (testHooks) {
-            // Test-only (ZEESDR_RIGCTL_TEST_HOOKS=1 before zse_init): shorter idle/partial-line limits, a task delay
+            // Test-only (Debug build and ZEESDR_RIGCTL_TEST_HOOKS=1 before zse_init): shorter idle/partial-line limits,
+            // a task delay. Values are clamped to at least 1 ms (the delay to 0..5000 ms).
             zeesdr::methods().registerMethod(name, "_test", [this](const json& p, json&) {
                 if (!p.is_object()) return ZSE_ERR_TYPE_MISMATCH;
-                if (p.contains("idleMs") && p["idleMs"].is_number_integer()) idleMs = p["idleMs"].get<int>();
-                if (p.contains("partialMs") && p["partialMs"].is_number_integer()) partialMs = p["partialMs"].get<int>();
-                if (p.contains("taskDelayMs") && p["taskDelayMs"].is_number_integer()) taskDelayMs = p["taskDelayMs"].get<int>();
+                auto ms = [&](const char* k, std::atomic<int>& out, int lo, int hi) {
+                    if (p.contains(k) && p[k].is_number_integer()) out = static_cast<int>(std::clamp<long long>(p[k].get<long long>(), lo, hi));
+                };
+                ms("idleMs", idleMs, 1, 300000);
+                ms("partialMs", partialMs, 1, 30000);
+                ms("taskDelayMs", taskDelayMs, 0, 5000);
                 return ZSE_OK;
             });
         }
+#endif
         alive = std::make_shared<Alive>();
         alive->self = this;
         vfoSub = zeesdr::vfos().onChanged.subscribe([a = alive](const std::string&) {
@@ -290,7 +298,15 @@ public:
             saveConfig();
         }
     }
-    void enable() { instanceEnabled = true; }
+    void enable() {
+        instanceEnabled = true;
+        // After disable(), listen again if the user left the server on (a failure turns it off with the sentence)
+        if (ownerRegistered && enabled && !listener.running() && !start()) {
+            enabled = false;
+            zeesdr::settings().setFromModule(name, "enabled", false);
+            saveConfig();
+        }
+    }
     void disable() {
         // Same order as the destructor (ruling B2)
         stop();
@@ -424,6 +440,7 @@ private:
         net::ListenerLimits lim;
         lim.maxConnections = kMaxConnections;
         lim.keepAlive = true;  // idle and partial lines are timed by the handler on complete lines (ruling I5)
+        lim.firstByteTimeout = seconds(30);  // a connection that never sends anything frees its slot (security review)
         const auto st = listener.start(scope, port, lim, [this](net::Connection& c) { handle(c); },
                                        [this](const std::string& n) { publishNotice(n); });
         if (!st.ok) {
@@ -441,6 +458,8 @@ private:
     void stop() {
         moduleStop = true;
         listener.stop();
+        // A revoked client's queued command never runs (security review): the posters are joined, so drop their tasks
+        zeesdr::cancelEngineTasks(name);
         publishClients(0);
         publish("status", net::statusOff(), true);
         publish("address", "", true);
@@ -510,7 +529,8 @@ private:
                 lines.clear();
                 splitter.feed(std::span<const uint8_t>(buf, static_cast<size_t>(n)), lines);
                 for (auto& [kind, line] : lines) {
-                    lastLine = now;  // ruling I5: only complete lines count
+                    if (kind == rig::LineSplitter::Kind::Overlong || !line.empty()) lastLine = now;  // ruling I5: only
+                                                                                               // complete, non-empty lines
                     if (kind == rig::LineSplitter::Kind::Overlong) {
                         if (!sendText(conn, "RPRT 1\n")) return finishConn();
                         continue;
@@ -571,7 +591,9 @@ private:
         guard->p = inflight;
         const rig::Request req = r;
         zeesdr::postEngineTask(name, [this, guard, req] {
+#ifdef ZEESDR_TESTING
             if (const int d = taskDelayMs.load()) std::this_thread::sleep_for(milliseconds(d));  // test hook
+#endif
             guard->p->finish(run(req));
         });
         guard.reset();  // the task holds the only guard now

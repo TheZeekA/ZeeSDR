@@ -310,6 +310,7 @@ public:
             });
             // Test-only hook, registered only when the test harness sets ZEESDR_SCANNER_TEST_HOOKS=1 before zse_init:
             // "tuneWaitDelayMs" widens the window between tune()'s predicate check and its wait (review C1).
+#ifdef ZEESDR_TESTING  // test hooks exist only in Debug builds (security review of 3b)
             char flag[4] = {};
             if (GetEnvironmentVariableA("ZEESDR_SCANNER_TEST_HOOKS", flag, sizeof flag) == 1 && flag[0] == '1') {
                 zeesdr::methods().registerMethod(name, "_test", [this](const json& p, json&) {
@@ -320,6 +321,7 @@ public:
                     return ZSE_OK;
                 });
             }
+#endif
             publish("state", "idle", true);
             publish("notice", "", true);
             publish("hitSeq", 0, true);
@@ -667,9 +669,13 @@ private:
         // timeout, so a lost wakeup hangs the test instead of being hidden by the 100 ms backstop.
         std::unique_lock<std::mutex> lk(wakeMtx);
         while (!(stopReq.load() || tuneDone.ticket == ticket)) {
+#ifdef ZEESDR_TESTING
             if (const int d = tuneWaitDelayMs.load()) std::this_thread::sleep_for(std::chrono::milliseconds(d));
             if (noBackstop) wakeCv.wait(lk);
             else wakeCv.wait_for(lk, std::chrono::milliseconds(100));
+#else
+            wakeCv.wait_for(lk, std::chrono::milliseconds(100));
+#endif
         }
         if (stopReq) return std::nullopt;
         return tuneDone;

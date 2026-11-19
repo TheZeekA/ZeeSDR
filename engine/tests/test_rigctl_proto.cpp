@@ -3,6 +3,7 @@
 // Phase 3b byte rules, and seeded fuzz tests (std::mt19937 rng(0x3B); a failure prints the seed and the input in hex).
 #include <gtest/gtest.h>
 #include "rigctl_proto.h"
+#include <algorithm>
 #include <cmath>
 #include <random>
 #include <sstream>
@@ -222,13 +223,21 @@ TEST(RigctlProto, FuzzNeverCrashes) {
                 break;
             }
         }
+        // Fed in random chunk sizes, with random dropPartial calls between chunks (security review)
         LineSplitter s;
         std::vector<std::pair<LineSplitter::Kind, std::string>> lines;
-        s.feed(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(in.data()), in.size()), lines);
+        for (size_t at = 0; at < in.size();) {
+            const size_t chunk = std::min<size_t>(in.size() - at, 1 + rng() % 300);
+            s.feed(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(in.data()) + at, chunk), lines);
+            at += chunk;
+            if (rng() % 8 == 0) s.dropPartial();
+        }
         for (const auto& [kind, line] : lines) {
             ASSERT_LE(line.size(), kMaxLine) << "seed 0x3B, iteration " << iter << ", input " << hex(in);
             if (kind != LineSplitter::Kind::Line) continue;
-            for (const Request& r : parseLine(line)) {
+            const auto reqs = parseLine(line);
+            ASSERT_LE(reqs.size(), kMaxCompound) << "seed 0x3B, iteration " << iter << ", input " << hex(in);
+            for (const Request& r : reqs) {
                 ASSERT_TRUE(std::isfinite(r.hz)) << "seed 0x3B, iteration " << iter << ", input " << hex(in);
                 if (r.op == Op::SetFreq) ASSERT_TRUE(r.hz > 0 && r.hz <= 1e12) << hex(in);
                 if (r.op == Op::SetMode) ASSERT_TRUE(r.bandwidth >= 0 && r.bandwidth <= kMaxBandwidth) << hex(in);
@@ -254,4 +263,19 @@ TEST(RigctlReply, FuzzNeverCrashes) {
         if (f) ASSERT_TRUE(std::isfinite(*f) && *f > 0 && *f <= 1e12) << "seed 0x3B, iteration " << iter << ", input " << hex(in);
         (void)parseReport(in);
     }
+}
+
+// Security review: dropping a partial line does not end the discarding of an over-long one, so its tail is never read.
+TEST(RigctlProto, DropPartialKeepsDiscardingOverlong) {
+    LineSplitter s;
+    std::vector<std::pair<LineSplitter::Kind, std::string>> out;
+    const std::string big(2000, 'a');
+    s.feed(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(big.data()), big.size()), out);
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].first, LineSplitter::Kind::Overlong);
+    s.dropPartial();
+    const std::string tail = "\\stop\nf\n";
+    s.feed(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(tail.data()), tail.size()), out);
+    ASSERT_EQ(out.size(), 2u) << "the tail \"\\stop\" belongs to the over-long line";
+    EXPECT_EQ(out[1].second, "f");
 }
