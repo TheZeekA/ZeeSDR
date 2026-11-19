@@ -14,10 +14,11 @@ namespace ZeeSDR.Shell.Presets;
 /// Applies a preset to the selected radio (P6), in this order:
 /// <list type="number">
 /// <item>mode, then a wait (at most 2 s) until the catalog shows the new mode, so visibility has caught up (R17); when it
-/// never does, the mode-dependent bandwidth and de-emphasis are left alone, logged, and the result says so;</item>
+/// never does, the mode-dependent bandwidth, de-emphasis and RDS are left alone, logged, and the result says so;</item>
 /// <item>bandwidth, if visible for that mode;</item>
 /// <item>step (<c>snapInterval</c>);</item>
 /// <item>de-emphasis, if visible;</item>
+/// <item>RDS decoding (<c>rds</c>), if visible (the radio shows it in WFM only);</item>
 /// <item>tune, only when the current frequency is outside the preset's ranges, so a station you're on survives;</item>
 /// <item>band plan: the default <c>General</c> becomes the region's plan; any other choice, <c>None</c> included, is kept.</item>
 /// </list>
@@ -157,6 +158,24 @@ public sealed class PresetApplier
                 }
 
                 applied.Add("set the de-emphasis");
+            }
+        }
+
+        if (p.Rds is { } rds)
+        {
+            if (!modeConfirmed)
+            {
+                skipped.Add("RDS setting");
+            }
+            else if (IsVisible(radio, "rds"))
+            {
+                EngineResult r = await engine.SetValueAsync(radio, "rds", rds ? "true" : "false").ConfigureAwait(true);
+                if (!r.Ok)
+                {
+                    return FailedAfter(applied, "RDS decoding", r);
+                }
+
+                applied.Add(rds ? "turned on RDS" : "turned off RDS");
             }
         }
 

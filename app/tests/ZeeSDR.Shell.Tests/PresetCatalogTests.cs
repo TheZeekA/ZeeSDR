@@ -62,6 +62,7 @@ public class PresetCatalogTests
         Assert.AreEqual("WFM", fm.Mode);
         Assert.AreEqual(150_000, fm.BandwidthHz);
         Assert.AreEqual(100_000, fm.StepHz!.For("DE"));
+        Assert.IsTrue(fm.Rds, "FM broadcast turns RDS on so the station name shows");
 
         Preset pmr = c.Get("pmr446-frs")!;
         Assert.AreEqual(462_562_500, pmr.TuneHz!.For("US"));
@@ -80,6 +81,7 @@ public class PresetCatalogTests
         Assert.AreEqual(1000, air.StepHz!.For("US"));
         Assert.AreEqual(125_000_000, air.TuneHz!.For("US"));
         Assert.IsNull(air.Deemphasis);
+        Assert.IsNull(air.Rds, "a preset without the field leaves RDS alone");
 
         Assert.AreEqual(5000, c.Get("ham-2m-70cm")!.StepHz!.For("CA"));
         Assert.AreEqual("none", c.Get("weather-satellites")!.Deemphasis!.For("US"));
@@ -97,6 +99,23 @@ public class PresetCatalogTests
         Refused(Json(",\"gain\":40"), "gain");
         Refused(Json(",\"modulesDirectory\":\"x\""), "modulesDirectory");
         Refused(Json(",\"tuneHz\":{\"default\":150000000,\"extra\":1}"), "extra");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ParsesOptionalRds()
+    {
+        Preset? on = PresetCatalog.Parse(Json(",\"rds\":true"), false, out string? p1);
+        Assert.IsNotNull(on, p1);
+        Assert.IsTrue(on.Rds);
+        Preset? off = PresetCatalog.Parse(Json(",\"rds\":false"), false, out string? p2);
+        Assert.IsNotNull(off, p2);
+        Assert.IsFalse(off.Rds);
+        Assert.IsNull(PresetCatalog.Parse(Json(), false, out _)!.Rds);
+
+        Refused(Json(",\"rds\":\"true\""), "rds must be true or false");
+        Refused(Json(",\"rds\":1"), "rds must be true or false");
+        Refused(Json(",\"rds\":null"), "rds must be true or false");
+        Refused(Json(",\"infoOnly\":true,\"rds\":true"), "infoOnly preset can't set rds");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

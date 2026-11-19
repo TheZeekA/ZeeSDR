@@ -9,5 +9,6 @@
   "mode": "WFM",
   "bandwidthHz": 150000,
   "stepHz": 100000,
-  "deemphasis": { "default": "50us", "regions": { "US": "75us", "CA": "75us", "MX": "75us", "KR": "75us", "TW": "75us", "PH": "75us", "BR": "75us" } }
+  "deemphasis": { "default": "50us", "regions": { "US": "75us", "CA": "75us", "MX": "75us", "KR": "75us", "TW": "75us", "PH": "75us", "BR": "75us" } },
+  "rds": true
 }

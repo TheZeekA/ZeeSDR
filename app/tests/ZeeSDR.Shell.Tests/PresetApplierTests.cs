@@ -179,6 +179,60 @@ public class PresetApplierTests
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void FmBroadcastTurnsOnRds()
+    {
+        using var rig = new PresetRig(TestContext);
+        Assert.AreEqual("false", rig.ValueOf("Radio", "rds"), "RDS starts off");
+
+        PresetResult r = rig.Apply("fm-broadcast");
+
+        Assert.AreEqual(PresetOutcome.Applied, r.Outcome, r.Message);
+        string[] sent = rig.Sent();
+        int de = Array.IndexOf(sent, "SetValueAsync(Radio, deemphasis, \"50us\")");
+        int rds = Array.IndexOf(sent, "SetValueAsync(Radio, rds, true)");
+        Assert.IsGreaterThanOrEqualTo(0, rds, string.Join(" | ", sent));
+        Assert.IsGreaterThan(de, rds, "RDS comes after the de-emphasis: " + string.Join(" | ", sent));
+        rig.Main.Ui.RunAll();
+        Assert.AreEqual("true", rig.ValueOf("Radio", "rds"));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void RdsOnlyWhenVisibleAndReportsFailure()
+    {
+        using (var rig = new PresetRig(TestContext))
+        {
+            Preset amWithRds = Parse("{\"schema\":\"zeesdr-preset/1\",\"id\":\"am-rds\",\"label\":\"AM\",\"description\":\"x\"," +
+                "\"rangesHz\":[[118000000,137000000]],\"mode\":\"AM\",\"rds\":true}");
+            PresetResult r = rig.Apply(amWithRds);
+            Assert.AreEqual(PresetOutcome.Applied, r.Outcome, r.Message);
+            Assert.IsFalse(rig.Sent().Any(c => c.Contains("rds", StringComparison.Ordinal)), "RDS is hidden outside WFM: " + string.Join(" | ", rig.Sent()));
+        }
+
+        using (var rig = new PresetRig(TestContext))
+        {
+            rig.SetRadio("mode", "\"AM\"");
+            bool armed = false;
+            rig.Main.Catalog.Changed += c =>
+            {
+                if (!armed && c.Kind == SettingsChangeKind.Values && c.Keys.Contains("mode") && rig.ValueOf("Radio", "mode") == "\"WFM\"")
+                {
+                    armed = true;
+                    rig.Engine.FailNext("SetValueAsync", EngineStatus.Rejected, "no RDS here");
+                }
+            };
+            rig.Engine.ClearCalls();
+            Preset wfmRds = Parse("{\"schema\":\"zeesdr-preset/1\",\"id\":\"wfm-rds\",\"label\":\"FM\",\"description\":\"x\"," +
+                "\"rangesHz\":[[87500000,108000000]],\"tuneHz\":100000000,\"mode\":\"WFM\",\"rds\":true}");
+
+            PresetResult r = rig.Apply(wfmRds);
+
+            Assert.AreEqual(PresetOutcome.Failed, r.Outcome);
+            Assert.AreEqual("Changed the mode to WFM, but couldn't set RDS decoding: no RDS here", r.Message);
+            Assert.AreEqual("false", rig.ValueOf("Radio", "rds"));
+        }
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void DeemphasisOnlyWhenVisible()
     {
         using (var rig = new PresetRig(TestContext))

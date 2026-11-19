@@ -9,13 +9,16 @@ public readonly record struct HzRange(double Low, double High)
 
 /// <summary>
 /// A "What are you listening to?" preset (schema <c>zeesdr-preset/1</c>, spec §6.5). It can set only these fields: the
-/// radio's mode, bandwidth, tuning step (<c>Radio/snapInterval</c>) and de-emphasis, and a frequency to tune to. An
-/// <see cref="InfoOnly"/> preset only shows its description.
+/// radio's mode, bandwidth, tuning step (<c>Radio/snapInterval</c>), de-emphasis and RDS decoding (<c>Radio/rds</c>), and a
+/// frequency to tune to. An <see cref="InfoOnly"/> preset only shows its description.
 /// </summary>
 public sealed record Preset(string Id, int Order, string Label, string Description, Regional<IReadOnlyList<HzRange>> Ranges,
     Regional<double>? TuneHz, string? Mode, double? BandwidthHz, Regional<int>? StepHz, Regional<string>? Deemphasis,
     string? Note, bool InfoOnly, bool Shipped)
 {
+    /// <summary>Turns RDS decoding (<c>Radio/rds</c>, shown in WFM only) on or off; null leaves it alone.</summary>
+    public bool? Rds { get; init; }
+
     /// <summary>True when <paramref name="hz"/> lies inside one of the preset's ranges for <paramref name="region"/>.</summary>
     public bool Covers(double hz, string region) => Ranges.For(region).Any(r => r.Contains(hz));
 }
