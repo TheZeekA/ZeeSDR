@@ -66,6 +66,13 @@ internal sealed class FakeEngine : IEngineClient
     /// <summary>When set, <see cref="SetValueAsync"/> applies its value (and echoes it) only after this task completes.</summary>
     public Task? SetValueGate { get; set; }
 
+    /// <summary>
+    /// Where asynchronous events go (the rig's UI dispatcher, like the app's event pump). When set, a radio <c>mode</c>
+    /// change delivers its SettingChanged and VisibilityChanged here, after the set has returned (R17). When null they are
+    /// raised at once, as before.
+    /// </summary>
+    public Action<Action>? Post { get; set; }
+
     public TimeSpan SelectDelay { get; set; }
 
     public double CenterHz { get; set; } = 100_000_000;
@@ -392,21 +399,49 @@ internal sealed class FakeEngine : IEngineClient
             return Task.FromResult(new EngineResult(EngineStatus.InvalidArg, "hz must be finite"));
         }
 
+        // Like zse_tune_vfo: hz is absolute and snapped to the VFO's snap interval. Inside the band only the VFO moves;
+        // outside it a free centre follows (FREQUENCY_CHANGED, VFO on the centre) and a locked centre refuses.
+        var batch = new List<EngineEvent>();
         lock (gate)
         {
+            JsonObject? found = null;
             foreach (JsonNode? n in vfos)
             {
                 var o = (JsonObject)n!;
                 if (vfo is null ? o["selected"]!.GetValue<bool>() : o["name"]!.GetValue<string>() == vfo)
                 {
-                    o["offsetHz"] = hz;
-                    EventsReceived?.Invoke([new EngineEvent(EngineEventType.VfoChanged, o["name"]!.GetValue<string>(), o.ToJsonString())]);
-                    return Task.FromResult(EngineResult.Success);
+                    found = o;
+                    break;
                 }
             }
+
+            if (found is null)
+            {
+                return Task.FromResult(new EngineResult(EngineStatus.NotFound, "no such VFO"));
+            }
+
+            double snap = found["snapInterval"]?.GetValue<double>() ?? 0;
+            double target = snap > 0 ? Math.Round(hz / snap) * snap : hz;
+            double offset = target - CenterHz;
+            if (Math.Abs(offset) > EffectiveSampleRate / 2.0)
+            {
+                if (CenterLocked)
+                {
+                    return Task.FromResult(new EngineResult(EngineStatus.Rejected, "the centre is fixed and the frequency is outside the band"));
+                }
+
+                CenterHz = target;
+                offset = 0;
+                batch.Add(new EngineEvent(EngineEventType.FrequencyChanged, "core",
+                    $"{{\"hz\":{target.ToString("R", CultureInfo.InvariantCulture)},\"locked\":false}}"));
+            }
+
+            found["offsetHz"] = offset;
+            batch.Add(new EngineEvent(EngineEventType.VfoChanged, found["name"]!.GetValue<string>(), found.ToJsonString()));
         }
 
-        return Task.FromResult(new EngineResult(EngineStatus.NotFound, "no such VFO"));
+        EventsReceived?.Invoke(batch);
+        return Task.FromResult(EngineResult.Success);
     }
 
     public Task<EngineResult<string>> GetTelemetryJsonAsync(string owner)
@@ -474,6 +509,7 @@ internal sealed class FakeEngine : IEngineClient
         }
 
         EngineEvent evt;
+        EngineEvent[]? deferred = null;
         lock (gate)
         {
             if (!descriptors.TryGetValue(owner, out Dictionary<string, JsonObject>? d) || !d.TryGetValue(key, out JsonObject? s))
@@ -544,9 +580,137 @@ internal sealed class FakeEngine : IEngineClient
 
             values[(owner, key)] = v;
             evt = new EngineEvent(EngineEventType.SettingChanged, owner, $"{{\"key\":{JsonSerializer.Serialize(key)},\"value\":{v.GetRawText()}}}");
+            if (key == "snapInterval")
+            {
+                foreach (JsonNode? n in vfos)
+                {
+                    if (n!["name"]!.GetValue<string>() == owner)
+                    {
+                        n["snapInterval"] = v.GetDouble();
+                    }
+                }
+            }
+
+            if (key == "mode")
+            {
+                // The engine re-evaluates visibleWhen with the value change and sends both events together; they reach
+                // the shell later, through the event pump (R17).
+                var flips = new JsonObject();
+                foreach (KeyValuePair<string, JsonObject> kv in d)
+                {
+                    string when = kv.Value["visibleWhen"]?.GetValue<string>() ?? "";
+                    if (when.Contains("mode", StringComparison.Ordinal))
+                    {
+                        flips[kv.Key] = VisibleWhen.Evaluate(when, k => values.TryGetValue((owner, k), out JsonElement x) ? x : null);
+                    }
+                }
+
+                EngineEvent[] both = [evt, new EngineEvent(EngineEventType.VisibilityChanged, owner, new JsonObject { ["visible"] = flips }.ToJsonString())];
+                Action<Action>? post = Post;
+                if (post is not null)
+                {
+                    post(() => EventsReceived?.Invoke(both));
+                    return EngineResult.Success;
+                }
+
+                deferred = both;
+            }
         }
 
-        EventsReceived?.Invoke([evt]);
+        EventsReceived?.Invoke(deferred ?? [evt]);
         return EngineResult.Success;
+    }
+
+    /// <summary>A minimal evaluator of the engine's <c>visibleWhen</c> grammar: <c>||</c>, <c>&amp;&amp;</c>, <c>!</c>, parentheses, <c>key=='text'</c> and bare boolean keys.</summary>
+    internal static class VisibleWhen
+    {
+        public static bool Evaluate(string expr, Func<string, JsonElement?> value)
+        {
+            int i = 0;
+            bool r = Or(expr, ref i, value);
+            Skip(expr, ref i);
+            return i == expr.Length ? r : throw new FormatException($"unexpected text at {i} in '{expr}'");
+        }
+
+        private static bool Or(string s, ref int i, Func<string, JsonElement?> value)
+        {
+            bool r = And(s, ref i, value);
+            while (Eat(s, ref i, "||"))
+            {
+                r |= And(s, ref i, value);
+            }
+
+            return r;
+        }
+
+        private static bool And(string s, ref int i, Func<string, JsonElement?> value)
+        {
+            bool r = Atom(s, ref i, value);
+            while (Eat(s, ref i, "&&"))
+            {
+                r &= Atom(s, ref i, value);
+            }
+
+            return r;
+        }
+
+        private static bool Atom(string s, ref int i, Func<string, JsonElement?> value)
+        {
+            if (Eat(s, ref i, "!"))
+            {
+                return !Atom(s, ref i, value);
+            }
+
+            if (Eat(s, ref i, "("))
+            {
+                bool r = Or(s, ref i, value);
+                return Eat(s, ref i, ")") ? r : throw new FormatException($"missing ')' in '{s}'");
+            }
+
+            Skip(s, ref i);
+            int start = i;
+            while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] is '_' or '.'))
+            {
+                i++;
+            }
+
+            string key = s[start..i];
+            JsonElement? v = value(key);
+            if (Eat(s, ref i, "=="))
+            {
+                Skip(s, ref i);
+                if (i >= s.Length || s[i] != '\'')
+                {
+                    throw new FormatException($"expected a quoted value in '{s}'");
+                }
+
+                int end = s.IndexOf('\'', i + 1);
+                string text = s[(i + 1)..end];
+                i = end + 1;
+                return v is { ValueKind: JsonValueKind.String } str && str.GetString() == text;
+            }
+
+            return v is { ValueKind: JsonValueKind.True };
+        }
+
+        private static bool Eat(string s, ref int i, string token)
+        {
+            Skip(s, ref i);
+            if (string.CompareOrdinal(s, i, token, 0, token.Length) == 0)
+            {
+                i += token.Length;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static void Skip(string s, ref int i)
+        {
+            while (i < s.Length && s[i] == ' ')
+            {
+                i++;
+            }
+        }
     }
 }
