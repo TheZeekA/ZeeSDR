@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <vector>
+#include <volk/volk.h>
 #include "recorder_logic.h"
 
 namespace zeesdr::rec {
@@ -28,12 +29,15 @@ public:
     WavFile& operator=(const WavFile&) = delete;
     ~WavFile() { close(); }
 
-    // Creates `path` (never replaces it) and writes a header with zero sizes.
+    // Creates `path` (never replaces it) and writes a header with zero sizes. The path goes through longPath, so a deep
+    // folder plus a long name may pass MAX_PATH.
     OpenResult open(const std::filesystem::path& path, uint32_t rate, int channels, SampleType type) {
         close();
-        h_ = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        lastError_ = 0;
+        h_ = CreateFileW(longPath(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h_ == INVALID_HANDLE_VALUE) {
             const DWORD e = GetLastError();
+            lastError_ = e;
             return (e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS) ? OpenResult::Exists : OpenResult::Failed;
         }
         rate_ = rate;
@@ -56,16 +60,18 @@ public:
     bool write(const float* samples, size_t frames) {
         if (!isOpen()) return false;
         const size_t n = frames * static_cast<size_t>(channels_);
+        // NaN and infinities become 0 (a WAV player cannot take them); then float32 as is, or int16 through volk, which
+        // saturates (upstream wav::Writer uses the same conversion)
+        clean_.assign(samples, samples + n);
+        for (float& v : clean_)
+            if (!std::isfinite(v)) v = 0.0f;
         if (type_ == SampleType::Float32) {
-            if (!writeAll(samples, n * sizeof(float))) return false;
+            if (!writeAll(clean_.data(), n * sizeof(float))) return false;
             dataBytes_ += n * sizeof(float);
             return true;
         }
         buf_.resize(n);
-        for (size_t i = 0; i < n; i++) {
-            const float v = std::isfinite(samples[i]) ? std::clamp(samples[i], -1.0f, 1.0f) : 0.0f;
-            buf_[i] = static_cast<int16_t>(std::lround(v * 32767.0f));
-        }
+        volk_32f_s32f_convert_16i(buf_.data(), clean_.data(), 32767.0f, static_cast<unsigned int>(n));
         if (!writeAll(buf_.data(), n * sizeof(int16_t))) return false;
         dataBytes_ += n * sizeof(int16_t);
         return true;
@@ -103,6 +109,19 @@ public:
     // Test hook (recorder "_test" method): every later write fails as if the drive had gone.
     void failWrites(bool f) { failWrites_ = f; }
 
+    // The Win32 error of the last failed open or write (0 if none or a simulated failure).
+    DWORD lastError() const { return lastError_; }
+    bool diskFull() const { return lastError_ == ERROR_DISK_FULL || lastError_ == ERROR_HANDLE_DISK_FULL; }
+
+    // An absolute drive path as "\\?\C:\...", so the file system takes it past MAX_PATH (260); other paths unchanged.
+    static std::filesystem::path longPath(const std::filesystem::path& p) {
+        std::error_code ec;
+        const std::wstring s = std::filesystem::absolute(p, ec).lexically_normal().wstring();
+        if (ec || s.rfind(L"\\\\?\\", 0) == 0) return ec ? p : std::filesystem::path(s);
+        if (s.size() >= 3 && s[1] == L':' && s[2] == L'\\') return std::filesystem::path(L"\\\\?\\" + s);
+        return p;
+    }
+
 private:
     bool writeAll(const void* p, size_t n) {
         if (failWrites_) return false;
@@ -110,7 +129,10 @@ private:
         while (n > 0) {
             const DWORD chunk = static_cast<DWORD>(std::min<size_t>(n, 1u << 30));
             DWORD done = 0;
-            if (!WriteFile(h_, b, chunk, &done, nullptr) || done == 0) return false;
+            if (!WriteFile(h_, b, chunk, &done, nullptr) || done == 0) {
+                lastError_ = GetLastError();
+                return false;
+            }
             b += done;
             n -= done;
         }
@@ -143,6 +165,8 @@ private:
     SampleType type_ = SampleType::Int16;
     uint64_t dataBytes_ = 0;
     std::vector<int16_t> buf_;
+    std::vector<float> clean_;
+    DWORD lastError_ = 0;
     bool failWrites_ = false;
 };
 

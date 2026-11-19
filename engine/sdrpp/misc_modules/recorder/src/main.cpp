@@ -8,6 +8,12 @@
 // tasks (ruling B1); the monitor thread only posts them. A part rolls over before the WAV size limit and when the sample
 // rate changes. Upstream's module interface (modComManager) and RF64 container are not ported. See
 // docs/module-porting.md and docs/upstream-sync.md.
+//
+// Ruling (review of Task 9, I1; it overrides the pre-flight wording that every rate-change rollover is an engine
+// task): the rate-change rollover runs on the DSP thread, in writeBlock, under the writer mutex, the moment a block
+// arrives at a new rate (the audio stream's srChange, or the IQ front end's effective rate), so no sample lands in a part
+// labelled with the wrong rate. It is allowed there because it only closes one file and opens the next: it touches no
+// API state, no DSP topology and no other module.
 #define NOMINMAX
 #include <module.h>
 #include <config.h>
@@ -66,6 +72,10 @@ constexpr const char* kRefuseSource = "Press Start first: there's nothing to rec
 constexpr const char* kRefuseFolder = "ZeeSDR can't save recordings in \xE2\x80\x9C{folder}\xE2\x80\x9D. Pick another folder in the Recorder settings.";
 constexpr const char* kRefuseSpace = "There's less than 200 MB free on the drive with \xE2\x80\x9C{folder}\xE2\x80\x9D. Free up space or pick another folder.";
 constexpr const char* kRefuseNoAudio = "Add a receiver first: there is no sound to record.";
+constexpr const char* kRefuseDisabled = "The recorder is turned off. Turn it on first.";
+constexpr const char* kRefuseRate = "ZeeSDR can't record right now: the radio reports no sample rate. Press Stop, then Start, and try again.";
+constexpr int kMaxNameAttempts = 100;
+constexpr const char* kRefuseNames = "There are already 100 recordings with this name in \xE2\x80\x9C{folder}\xE2\x80\x9D. Change the File name setting or pick another folder.";
 constexpr const char* kStopFirst = "Stop the recording before changing this.";
 constexpr const char* kBadTemplate = "File names can't contain \\ / : * ? \" < > | and are at most 200 characters.";
 constexpr const char* kStopDiskFull = "Recording stopped: the drive is almost full. What was recorded is saved in {file}.";
@@ -270,6 +280,8 @@ public:
         }
         publishIdle("");
 
+        srHandler.ctx = this;
+        srHandler.handler = [](float sr, void* ctx) { static_cast<RecorderModule*>(ctx)->audioRate = sr; };
         regHandler.ctx = this;
         regHandler.handler = [](std::string, void* ctx) { static_cast<RecorderModule*>(ctx)->refreshStreams(); };
         unregHandler.ctx = this;
@@ -450,17 +462,22 @@ private:
         return o >= 0 ? o : freeBytesAt(f);
     }
 
-    // Creates the next file: <base><suffix>.wav, never replacing one (" (2)", " (3)"...). Caller holds writerMtx.
-    rec::WavFile::OpenResult openPart(const std::string& baseName, uint32_t rate) {
-        for (int attempt = 1; attempt <= 100; attempt++) {
-            const std::string fileName = rec::uniqueName(baseName, attempt) + ".wav";
-            const fs::path p = partFolder / fromU8(fileName);
+    // Creates the next file <name><suffix>.wav, never replacing one (" (2)", " (3)" ... up to kMaxNameAttempts). On Ok,
+    // sets partPath and `used` (the name taken, without ".wav"); Exists means every attempt was taken. Caller holds
+    // writerMtx.
+    rec::WavFile::OpenResult openPart(const std::string& baseName, uint32_t rate, std::string& used) {
+        for (int attempt = 1; attempt <= kMaxNameAttempts; attempt++) {
+            const std::string n = rec::uniqueName(baseName, attempt);
+            const fs::path p = partFolder / fromU8(n + ".wav");
             const auto r = file.open(p, rate, partChannels, partType);
             if (r == rec::WavFile::OpenResult::Exists) continue;
-            if (r == rec::WavFile::OpenResult::Ok) partPath = u8(p);
+            if (r == rec::WavFile::OpenResult::Ok) {
+                partPath = u8(p);
+                used = n;
+            }
             return r;
         }
-        return rec::WavFile::OpenResult::Failed;
+        return rec::WavFile::OpenResult::Exists;
     }
 
     bool refuse(const char* sentence, const fs::path& f) {
@@ -471,6 +488,10 @@ private:
     bool startRecording() {
         std::lock_guard<std::recursive_mutex> lk(recMtx);
         if (recording) return true;
+        if (!enabled) {
+            zeesdr::SettingsRegistry::rejectReason(kRefuseDisabled);
+            return false;
+        }
         if (!zeesdr::Engine::isSourceRunning()) {
             zeesdr::SettingsRegistry::rejectReason(kRefuseSource);
             return false;
@@ -487,14 +508,19 @@ private:
             }
             rate = sigpath::sinkManager.getStreamSampleRate(stream);
         }
+        // The rate before the folder (review M5): nothing is created for a recording that cannot start
+        if (!(rate > 0) || !std::isfinite(rate) || rate > 1e9) {
+            zeesdr::SettingsRegistry::rejectReason(kRefuseRate);
+            return false;
+        }
         const fs::path dir = folderPath();
         if (dir.empty() || !zeesdr::folderPathProblem(u8(dir)).empty()) return refuse(kRefuseFolder, dir);
         std::error_code ec;
-        fs::create_directories(dir, ec);  // only here, never in the constructor (ruling I3)
-        if (!fs::is_directory(dir, ec)) return refuse(kRefuseFolder, dir);
+        const fs::path longDir = rec::WavFile::longPath(dir);  // review I2: deep folders pass MAX_PATH
+        fs::create_directories(longDir, ec);                    // only here, never in the constructor (ruling I3)
+        if (!fs::is_directory(longDir, ec)) return refuse(kRefuseFolder, dir);
         const int64_t free = probeFree(dir);
         if (free >= 0 && static_cast<uint64_t>(free) < rec::kMinFreeBytes) return refuse(kRefuseSpace, dir);
-        if (!(rate > 0) || !std::isfinite(rate)) return refuse(kRefuseFolder, dir);
 
         // Name: the VFO's frequency for audio, the centre for baseband (which always carries $f)
         double hz = zeesdr::vfos().viewCenterHz.load();
@@ -511,7 +537,6 @@ private:
         {
             std::lock_guard<std::mutex> wl(writerMtx);
             partFolder = dir;
-            partBase = baseName;
             partNumber = 1;
             partChannels = bb || stereo ? 2 : 1;
             partType = float32 ? rec::SampleType::Float32 : rec::SampleType::Int16;
@@ -519,7 +544,11 @@ private:
             secondsBefore = 0;
             writeFailed = false;
             file.failWrites(failWrites);
-            if (openPart(baseName, partRate) != rec::WavFile::OpenResult::Ok) return refuse(kRefuseFolder, dir);
+            std::string used;
+            const auto r = openPart(baseName, partRate, used);
+            if (r == rec::WavFile::OpenResult::Exists) return refuse(kRefuseNames, dir);
+            if (r != rec::WavFile::OpenResult::Ok) return refuse(kRefuseFolder, dir);
+            partBase = used;  // later parts are named after part 1's actual name (review M2)
         }
 
         const uint64_t id = ++session;
@@ -536,11 +565,17 @@ private:
             sigpath::iqFrontEnd.bindIQStream(iqStream);
         }
         else {
+            audioRate = rate;
+            srBound = sigpath::sinkManager.bindStreamSrChange(stream, &srHandler);
             audioStreamPtr = sigpath::sinkManager.bindStream(stream);
             audioSink.setInput(audioStreamPtr);
             audioSink.start();
         }
-        monitorStop = false;
+        if (monitor.joinable()) monitor.join();  // review M10: never reassign a joinable thread
+        {
+            std::lock_guard<std::mutex> ml(monitorMtx);
+            monitorStop = false;
+        }
         monitor = std::thread([this, id] { monitorLoop(id); });
         publish("lastStop", "");
         publish("filePath", partPath);
@@ -568,14 +603,18 @@ private:
             audioSink.stop();
             if (audioStreamPtr) sigpath::sinkManager.unbindStream(recStream, audioStreamPtr);
             audioStreamPtr = nullptr;
+            if (srBound) sigpath::sinkManager.unbindStreamSrChange(recStream, &srHandler);
+            srBound = false;
         }
         {
             std::lock_guard<std::mutex> ml(monitorMtx);
             monitorStop = true;
         }
         monitorCv.notify_all();
-        if (monitor.joinable() && monitor.get_id() != std::this_thread::get_id()) monitor.join();
-        zeesdr::cancelEngineTasks(name);  // from inside our own tick task too: it drops the rest without waiting
+        if (monitor.joinable()) monitor.join();  // the monitor never calls this, so it is never the current thread
+        // recMtx is held here, but every caller holds the API mutex or is a task of this owner on the task thread, so
+        // the cancel never waits (no task of ours can be running elsewhere) and cannot deadlock (review M4).
+        zeesdr::cancelEngineTasks(name);
         std::string path;
         double secs;
         uint64_t bytes;
@@ -603,7 +642,8 @@ private:
         }
     }
 
-    // Every 2 s while recording (engine task): stop reasons, rate-change rollover, header patch, telemetry.
+    // Every 2 s while recording (engine task): stop reasons, header patch, telemetry. (Rate changes roll over at once
+    // in writeBlock.)
     void tick(uint64_t id) {
         std::lock_guard<std::recursive_mutex> lk(recMtx);
         if (!recording || session != id) return;
@@ -611,22 +651,20 @@ private:
         const int64_t free = probeFree(partFolder);
         if (free >= 0) publish("freeBytes", free, false);
         if (free >= 0 && static_cast<uint64_t>(free) < rec::kMinFreeBytes) return stopRecording(kStopDiskFull);
-        const double rate = recBaseband ? sigpath::iqFrontEnd.getSampleRate() : sigpath::sinkManager.getStreamSampleRate(recStream);
         double secs;
         uint64_t bytes;
         std::string path;
+        bool failed, full = false;
         {
             std::lock_guard<std::mutex> wl(writerMtx);
-            if (rate > 0 && std::isfinite(rate) && static_cast<uint32_t>(std::llround(rate)) != partRate && !writeFailed) {
-                partRate = static_cast<uint32_t>(std::llround(rate));
-                if (!nextPartLocked()) writeFailed = true;
-            }
             if (!writeFailed && !file.patchHeader()) writeFailed = true;  // ruling I1: sizes valid every 2 s
+            failed = writeFailed;
+            full = file.diskFull();
             secs = secondsBefore + file.seconds();
             bytes = file.dataBytes() + 44;
             path = partPath;
         }
-        if (writeFailed) return stopRecording(kStopWriteFailed);
+        if (failed) return stopRecording(full ? kStopDiskFull : kStopWriteFailed);
         publish("elapsedSec", std::round(secs * 10) / 10, false);
         publish("fileBytes", bytes, false);
         publish("filePath", path, false);
@@ -639,43 +677,59 @@ private:
         secondsBefore += file.seconds();
         file.close();
         partNumber++;
-        return openPart(rec::partName(partBase, partNumber), partRate) == rec::WavFile::OpenResult::Ok;
+        std::string used;
+        return openPart(rec::partName(partBase, partNumber), partRate, used) == rec::WavFile::OpenResult::Ok;
     }
 
-    // DSP threads: write, roll over before the size limit, and post a stop when a write fails.
-    void writeBlock(const float* data, size_t frames) {
+    // DSP threads. Rolls a part over when the rate differs from the part's (review I1, ruling recorded at the top:
+    // a file-only rollover on the DSP thread), and before a block would take the part past the size limit; posts a
+    // stop when a write fails.
+    void writeBlock(const float* data, size_t frames, double rateNow) {
         std::lock_guard<std::mutex> wl(writerMtx);
         if (writeFailed || !file.isOpen()) return;
-        // Roll over before a block would take the part past the limit (a part never exceeds it)
-        const uint64_t bytes = frames * static_cast<uint64_t>(partChannels) * (partType == rec::SampleType::Float32 ? 4u : 2u);
         bool ok = true;
-        if (file.dataBytes() > 0 && file.dataBytes() + bytes > maxDataBytes.load()) ok = nextPartLocked();
+        if (rateNow > 0 && std::isfinite(rateNow) && rateNow <= 1e9 && static_cast<uint32_t>(std::llround(rateNow)) != partRate) {
+            partRate = static_cast<uint32_t>(std::llround(rateNow));
+            ok = nextPartLocked();
+        }
+        const uint64_t bytes = frames * static_cast<uint64_t>(partChannels) * (partType == rec::SampleType::Float32 ? 4u : 2u);
+        if (ok && file.dataBytes() > 0 && file.dataBytes() + bytes > maxDataBytes.load()) ok = nextPartLocked();
         if (ok) ok = file.write(data, frames);
         if (!ok) {
             writeFailed = true;
+            const char* reason = file.diskFull() ? kStopDiskFull : kStopWriteFailed;  // review M1
             const uint64_t id = session.load();
-            zeesdr::postEngineTask(name, [this, id] {
+            zeesdr::postEngineTask(name, [this, id, reason] {
                 std::lock_guard<std::recursive_mutex> lk(recMtx);
-                if (recording && session == id) stopRecording(kStopWriteFailed);
+                if (recording && session == id) stopRecording(reason);
             });
         }
+    }
+
+    void notePeak(float m) {
+        float prev = peak.load();
+        while (m > prev && !peak.compare_exchange_weak(prev, m)) {}
     }
 
     static void audioHandler(dsp::stereo_t* data, int count, void* ctx) {
         auto* self = static_cast<RecorderModule*>(ctx);
         float m = 0;
         for (int i = 0; i < count; i++) m = std::max({ m, std::fabs(data[i].l), std::fabs(data[i].r) });
-        float prev = self->peak.load();
-        while (m > prev && !self->peak.compare_exchange_weak(prev, m)) {}
+        self->notePeak(m);
         if (self->recSkipSilence && m < kSilence) return;
-        if (self->recStereo) return self->writeBlock(reinterpret_cast<const float*>(data), static_cast<size_t>(count));
+        const double rate = self->audioRate.load();
+        if (self->recStereo) return self->writeBlock(reinterpret_cast<const float*>(data), static_cast<size_t>(count), rate);
         self->mono.resize(static_cast<size_t>(count));
         for (int i = 0; i < count; i++) self->mono[static_cast<size_t>(i)] = (data[i].l + data[i].r) * 0.5f;
-        self->writeBlock(self->mono.data(), static_cast<size_t>(count));
+        self->writeBlock(self->mono.data(), static_cast<size_t>(count), rate);
     }
 
     static void iqHandler(dsp::complex_t* data, int count, void* ctx) {
-        static_cast<RecorderModule*>(ctx)->writeBlock(reinterpret_cast<const float*>(data), static_cast<size_t>(count));
+        auto* self = static_cast<RecorderModule*>(ctx);
+        float m = 0;  // review M8: the level of the raw signal too
+        for (int i = 0; i < count; i++) m = std::max({ m, std::fabs(data[i].re), std::fabs(data[i].im) });
+        self->notePeak(m);
+        self->writeBlock(reinterpret_cast<const float*>(data), static_cast<size_t>(count), sigpath::iqFrontEnd.getSampleRate());
     }
 
     std::string name;
@@ -724,6 +778,11 @@ private:
     // Test hooks ("_test" method)
     std::atomic<uint64_t> maxDataBytes{ rec::kMaxWavDataBytes };
     std::atomic<int64_t> freeOverride{ -1 };
+
+    // The audio stream's rate (its srChange, bound while recording) for the rollover check in writeBlock
+    std::atomic<double> audioRate{ 0 };
+    EventHandler<float> srHandler;
+    bool srBound = false;
 
     EventHandler<std::string> regHandler, unregHandler, unregdHandler;
 };

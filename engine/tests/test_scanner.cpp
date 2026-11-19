@@ -456,7 +456,7 @@ TEST(Scanner, SettingsPersist) {
 }
 
 // Ruling B1 and review I1: stopping while a retune task is pending never deadlocks, and deleting the instance while its
-// worker is posting tasks is safe (ctest runs this with --repeat until-fail:20).
+// worker is posting tasks is safe. Run it with ctest --repeat until-fail:20 after changing the scanner's threading.
 TEST(Scanner, StopWhileRetunePendingNoDeadlock) {
     REQUIRE_ENGINE();
     {
@@ -465,7 +465,7 @@ TEST(Scanner, StopWhileRetunePendingNoDeadlock) {
         // mutex was lost
         size_t n = 0;
         char out[16];
-        ASSERT_EQ(zse_call(kOwner, "_test", R"({"tuneWaitDelayMs":20})", out, sizeof out, &n), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(zse_call(kOwner, "_test", R"({"tuneWaitDelayMs":20,"noBackstop":true})", out, sizeof out, &n), ZSE_OK) << zse_last_error();
         const auto t0 = std::chrono::steady_clock::now();
         for (int i = 0; i < 20; i++) {
             ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();

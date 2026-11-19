@@ -11,6 +11,7 @@
 #include <ctime>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace zeesdr::rec {
 
@@ -98,9 +99,11 @@ inline std::string expandName(std::string_view templ, const NameFields& f) {
         return std::string(b);
     };
     std::string out;
+    std::vector<bool> token;  // per character of out: it came from an expanded token (review M3: never cut those)
     for (size_t i = 0; i < templ.size(); i++) {
         if (templ[i] != '$' || i + 1 >= templ.size()) {
             out.push_back(templ[i]);
+            token.push_back(false);
             continue;
         }
         const char k = templ[i + 1];
@@ -128,7 +131,10 @@ inline std::string expandName(std::string_view templ, const NameFields& f) {
             case 'n':
                 v = f.label;
                 if (v.empty()) {
-                    if (!out.empty() && (out.back() == '_' || out.back() == '-')) out.pop_back();
+                    if (!out.empty() && (out.back() == '_' || out.back() == '-')) {
+                        out.pop_back();
+                        token.pop_back();
+                    }
                     else if (i + 2 < templ.size() && (templ[i + 2] == '_' || templ[i + 2] == '-')) i++;
                 }
                 break;
@@ -136,13 +142,37 @@ inline std::string expandName(std::string_view templ, const NameFields& f) {
         }
         if (!known) {
             out.push_back('$');
+            token.push_back(false);
             continue;
         }
         out += v;
+        token.insert(token.end(), v.size(), true);
         i++;
     }
     for (char& c : out)
         if (!fileNameChar(c)) c = '_';
+    // Over the limit: shorten literal template text only, from the end of its longest run, so the frequency and time
+    // survive (the File source reads "<Hz>Hz" back) and short separators between tokens stay; only tokens longer than
+    // the limit on their own are cut.
+    while (out.size() > kMaxNameChars) {
+        size_t bestEnd = 0, bestLen = 0;
+        for (size_t i = 0; i < out.size();) {
+            if (token[i]) {
+                i++;
+                continue;
+            }
+            size_t j = i;
+            while (j < out.size() && !token[j]) j++;
+            if (j - i > bestLen) {
+                bestLen = j - i;
+                bestEnd = j;
+            }
+            i = j;
+        }
+        if (bestLen == 0) break;
+        out.erase(bestEnd - 1, 1);
+        token.erase(token.begin() + static_cast<std::ptrdiff_t>(bestEnd - 1));
+    }
     if (out.size() > kMaxNameChars) out.resize(kMaxNameChars);
     return safeFileName(out);
 }

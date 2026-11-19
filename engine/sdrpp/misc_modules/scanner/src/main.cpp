@@ -316,6 +316,7 @@ public:
                     if (!p.is_object()) return ZSE_ERR_TYPE_MISMATCH;
                     if (p.contains("tuneWaitDelayMs") && p["tuneWaitDelayMs"].is_number_integer())
                         tuneWaitDelayMs = std::clamp(p["tuneWaitDelayMs"].get<int>(), 0, 1000);
+                    if (p.contains("noBackstop") && p["noBackstop"].is_boolean()) noBackstop = p["noBackstop"].get<bool>();
                     return ZSE_OK;
                 });
             }
@@ -471,16 +472,29 @@ private:
             stopWorker();
             return true;
         }
+        // `listening` and the request flags are read and written under wakeMtx on both sides (review S2), so a request
+        // is accepted only while the worker is listening and cannot survive into the scan.
         if (key == "skip") {
-            if (listening) wake(skipReq);  // ignored while scanning (review I2): there is nothing to move on from
+            {
+                std::lock_guard<std::mutex> lk(wakeMtx);
+                if (!listening) return true;  // ignored while scanning (review I2): there is nothing to move on from
+                skipReq = true;
+            }
+            wakeCv.notify_all();
             return true;
         }
         if (key == "lockout") {
-            if (!listening) {
+            bool accepted;
+            {
+                std::lock_guard<std::mutex> lk(wakeMtx);
+                accepted = listening;
+                if (accepted) lockoutReq = true;
+            }
+            if (!accepted) {
                 zeesdr::SettingsRegistry::rejectReason(kNothingToLockOut);
                 return false;
             }
-            wake(lockoutReq);
+            wakeCv.notify_all();
             return true;
         }
         const bool geometry = key == "startHz" || key == "stopHz" || key == "stepHz" || key == "vfo" || key == "target";
@@ -567,7 +581,10 @@ private:
             scannedVfo = p.vfo;
             vfoGone = false;
         }
-        listening = false;
+        {
+            std::lock_guard<std::mutex> lk(wakeMtx);
+            listening = false;
+        }
         running = true;
         publish("notice", "", true);
         publish("passes", 0, true);
@@ -644,11 +661,15 @@ private:
             wakeCv.notify_all();
         });
         // Every wake flag is set under wakeMtx (wake()), so no notify is lost; the 100 ms timeout is a backstop
-        // (review C1). The test hook widens the window between the check and the wait.
+        // (review C1). Test hooks: tuneWaitDelayMs sleeps between the predicate check and the wait WITH wakeMtx held.
+        // That is the window a lost wakeup needs: a stop set without the mutex lands in it and its notify is lost, while
+        // with wake() the setter blocks on wakeMtx until the wait has released it. noBackstop waits without the
+        // timeout, so a lost wakeup hangs the test instead of being hidden by the 100 ms backstop.
         std::unique_lock<std::mutex> lk(wakeMtx);
         while (!(stopReq.load() || tuneDone.ticket == ticket)) {
             if (const int d = tuneWaitDelayMs.load()) std::this_thread::sleep_for(std::chrono::milliseconds(d));
-            wakeCv.wait_for(lk, std::chrono::milliseconds(100));
+            if (noBackstop) wakeCv.wait(lk);
+            else wakeCv.wait_for(lk, std::chrono::milliseconds(100));
         }
         if (stopReq) return std::nullopt;
         return tuneDone;
@@ -656,7 +677,10 @@ private:
 
     // Ends the scan from the worker itself (the thread is joined by the next start, a stop or the destructor).
     void finish(const std::string& notice) {
-        listening = false;
+        {
+            std::lock_guard<std::mutex> lk(wakeMtx);
+            listening = false;
+        }
         running = false;
         publish("state", "idle", true);
         publish("notice", notice, true);
@@ -715,10 +739,10 @@ private:
         auto toScanning = [&] {
             {
                 std::lock_guard<std::mutex> lk(wakeMtx);
-                skipReq = false;  // review I2: no stale request survives into the scan
+                listening = false;  // first, under the same lock the handlers check it with (review S2)
+                skipReq = false;    // review I2: no stale request survives into the scan
                 lockoutReq = false;
             }
-            listening = false;
             publish("state", "scanning", true);
             afterTune = Phase::Search;
             phase = Phase::Tune;
@@ -869,7 +893,10 @@ private:
                             seq = hits.lastSeq();
                         }
                         // Skip and lock-out are accepted only while listening, so none is pending here (review M6)
-                        listening = true;
+                        {
+                            std::lock_guard<std::mutex> lk(wakeMtx);
+                            listening = true;
+                        }
                         publish("state", "listening", true);
                         publish("hitSeq", seq, true);
                         lastActive = std::chrono::steady_clock::now();
@@ -934,7 +961,8 @@ private:
 
     std::mutex workerMtx;  // guards starting and joining `worker` (review M7)
     std::thread worker;
-    std::atomic<int> tuneWaitDelayMs{ 0 };  // test hook ("_test" method)
+    std::atomic<int> tuneWaitDelayMs{ 0 };  // test hooks ("_test" method)
+    std::atomic<bool> noBackstop{ false };
     std::atomic<bool> running{ false }, stopReq{ false }, skipReq{ false }, lockoutReq{ false }, listening{ false };
     std::mutex wakeMtx;  // guards tuneDone; the worker waits on wakeCv with it
     std::condition_variable wakeCv;
