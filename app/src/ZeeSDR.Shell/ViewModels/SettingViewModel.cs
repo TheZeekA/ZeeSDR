@@ -224,11 +224,15 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         set
         {
             value ??= "";
-            if (SetProperty(ref textValue, value) && !applying && Kind is ControlKind.Text or ControlKind.File or ControlKind.Color)
+            if (SetProperty(ref textValue, value) && !applying && Kind is ControlKind.Text or ControlKind.File or ControlKind.Folder or ControlKind.Color)
             {
                 if (Kind == ControlKind.File)
                 {
                     SubmitFile(value);
+                }
+                else if (Kind == ControlKind.Folder)
+                {
+                    SubmitFolder(value);
                 }
                 else
                 {
@@ -243,6 +247,29 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     /// The existence check runs off the UI thread, bounded by <see cref="FileCheckTimeout"/>; only the latest path is
     /// sent. A refused path shows a plain message and the owner's path again; nothing is sent.
     /// </summary>
+    /// <summary>
+    /// A typed or picked folder: checked with the engine's own rules (<see cref="FolderPath"/>) and sent only when it
+    /// passes; <c>""</c> goes back to the default folder. A refused folder shows why and the owner's folder again. The
+    /// folder need not exist: the module creates it when it first needs it.
+    /// </summary>
+    private void SubmitFolder(string raw)
+    {
+        string path = raw.Trim();
+        if (FolderPath.Problem(path) is { } problem)
+        {
+            Error = FolderPath.Sentence(problem);
+            Show(EngineValue);
+            return;
+        }
+
+        if (!string.Equals(path, raw, StringComparison.Ordinal))
+        {
+            Apply(() => TextValue = path);
+        }
+
+        Edit(WriteString(path));
+    }
+
     private void SubmitFile(string raw)
     {
         int ticket = ++fileCheck;
@@ -566,7 +593,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
 
     private async Task BrowseAsync()
     {
-        if (Kind != ControlKind.File)
+        if (Kind is not (ControlKind.File or ControlKind.Folder))
         {
             return;
         }
@@ -575,7 +602,9 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         string? path;
         try
         {
-            path = await picker.PickFileAsync(descriptor.FileExtensions).ConfigureAwait(true);
+            path = Kind == ControlKind.Folder
+                ? await picker.PickFolderAsync().ConfigureAwait(true)
+                : await picker.PickFileAsync(descriptor.FileExtensions).ConfigureAwait(true);
         }
 #pragma warning disable CA1031 // A picker can throw (for example COMException without a window): report it, send nothing.
         catch (Exception)

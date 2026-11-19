@@ -185,6 +185,30 @@
         </Grid>
     </DataTemplate>
 
+    <!-- An ABI 3 folder (the recorder's folder): a typed folder path, checked with the engine's rules before it is sent
+         (SettingViewModel.SubmitFolder), or Browse… for the folder picker. Empty means the default folder. -->
+    <DataTemplate x:Key="FolderTemplate" x:DataType="vm:SettingViewModel">
+        <Grid Tag="Folder" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox Text="{x:Bind TextValue, Mode=OneTime}"
+                     IsSpellCheckEnabled="False"
+                     PlaceholderText="The default folder (or type one, or choose Browse…)"
+                     ToolTipService.ToolTip="{x:Bind controls:SettingTemplates.NullIfEmpty(TextValue), Mode=OneWay}"
+                     KeyDown="OnTextKeyDown"
+                     LostFocus="OnTextLostFocus"
+                     Loaded="OnControlLoaded"
+                     AutomationProperties.AutomationId="SettingControl"
+                     AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                     AutomationProperties.HelpText="{x:Bind Help.Short, Mode=OneWay}" />
+            <Button Grid.Column="1" Content="Browse…"
+                    Command="{x:Bind BrowseCommand}"
+                    AutomationProperties.Name="{x:Bind controls:SettingTemplates.BrowseName(Label), Mode=OneWay}" />
+        </Grid>
+    </DataTemplate>
+
     <DataTemplate x:Key="ActionTemplate" x:DataType="vm:SettingViewModel">
         <Grid Tag="Action">
             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -247,6 +271,7 @@
                                       Frequency="{StaticResource FrequencyTemplate}"
                                       Text="{StaticResource TextTemplate}"
                                       File="{StaticResource FileTemplate}"
+                                      Folder="{StaticResource FolderTemplate}"
                                       Action="{StaticResource ActionTemplate}"
                                       Color="{StaticResource ColorTemplate}"
                                       Readout="{StaticResource ReadoutTemplate}"

@@ -40,8 +40,8 @@ public class ControlKindMapperTests
         Assert.AreEqual(ControlKind.Unsupported, ControlKindMapper.Map(b with { Type = SettingType.Unknown }));
         Assert.AreEqual(ControlKind.Choice, ControlKindMapper.Map(b with { Type = SettingType.Enum, Options = [] }));
         Assert.AreEqual(ControlKind.Text, ControlKindMapper.Map(b with { Type = SettingType.String }));
-        // ABI 3 "folder" (the Recorder's folder): a typed path until the folder picker of Task 11.
-        Assert.AreEqual(ControlKind.Text, ControlKindMapper.Map(b with { Type = SettingType.Folder }));
+        // ABI 3 "folder" (the Recorder's folder): a path box with a folder picker.
+        Assert.AreEqual(ControlKind.Folder, ControlKindMapper.Map(b with { Type = SettingType.Folder }));
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

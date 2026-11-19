@@ -316,7 +316,7 @@ public sealed partial class SettingRow : UserControl
     private void PlaceParts(ControlKind kind)
     {
         bool above = kind is ControlKind.Slider or ControlKind.Percent or ControlKind.Choice or ControlKind.Text
-            or ControlKind.File or ControlKind.Frequency;
+            or ControlKind.File or ControlKind.Folder or ControlKind.Frequency;
         if (above)
         {
             Grid.SetRow(ControlHost, 1);
@@ -560,7 +560,7 @@ public sealed partial class SettingRow : UserControl
         ControlKind.Choice => FindControl<ComboBox>(ControlHost),
         ControlKind.Segmented => FindControl<RadioButtons>(ControlHost),
         ControlKind.Frequency => FindControl<FrequencyBox>(ControlHost),
-        ControlKind.Text or ControlKind.File => FindControl<TextBox>(ControlHost),
+        ControlKind.Text or ControlKind.File or ControlKind.Folder => FindControl<TextBox>(ControlHost),
         _ => null,
     };
 

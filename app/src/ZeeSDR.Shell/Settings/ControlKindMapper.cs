@@ -32,8 +32,9 @@ public static class ControlKindMapper
             case SettingType.Frequency:
                 return ControlKind.Frequency;
             case SettingType.String:
-            case SettingType.Folder: // a typed path until the folder picker (Phase 3a Task 11)
                 return ControlKind.Text;
+            case SettingType.Folder:
+                return ControlKind.Folder;
             case SettingType.File:
                 return ControlKind.File;
             case SettingType.Color:

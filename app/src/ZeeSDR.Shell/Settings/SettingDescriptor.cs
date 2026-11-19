@@ -60,6 +60,7 @@ public enum ControlKind
     Frequency,
     Text,
     File,
+    Folder,
     Action,
     Color,
     Readout,
