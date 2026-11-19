@@ -12,6 +12,8 @@
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
     <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
     <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" LinkBase="Fixtures" />
+    <!-- The driver helper's shared accept/reject table (R1), read by DriverClassifier.SharedCaseTable. -->
+    <None Include="..\..\..\tools\zeesdr-driver-helper\tests\id_cases.txt" Link="Fixtures\id_cases.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\ZeeSDR.Shell\ZeeSDR.Shell.csproj" />

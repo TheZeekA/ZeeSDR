@@ -67,4 +67,23 @@ public class InteropLayoutTests
         Assert.AreEqual(2, ZsrConst.TargetSwapchainPanel);
         Assert.AreEqual(120f, ZsrConst.WheelDelta);
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ShellExecuteInfoSize()
+    {
+        // SHELLEXECUTEINFOW on x64 (shellapi.h).
+        Assert.AreEqual(112, Marshal.SizeOf<ShellExecuteInfo>());
+        Off<ShellExecuteInfo>(0, "CbSize"); Off<ShellExecuteInfo>(4, "FMask"); Off<ShellExecuteInfo>(8, "Hwnd");
+        Off<ShellExecuteInfo>(16, "LpVerb"); Off<ShellExecuteInfo>(24, "LpFile"); Off<ShellExecuteInfo>(32, "LpParameters");
+        Off<ShellExecuteInfo>(40, "LpDirectory"); Off<ShellExecuteInfo>(48, "NShow"); Off<ShellExecuteInfo>(56, "HInstApp");
+        Off<ShellExecuteInfo>(88, "DwHotKey"); Off<ShellExecuteInfo>(96, "HIconOrMonitor"); Off<ShellExecuteInfo>(104, "HProcess");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SpDevInfoDataSize()
+    {
+        // SP_DEVINFO_DATA on x64 (setupapi.h).
+        Assert.AreEqual(32, Marshal.SizeOf<SpDevInfoData>());
+        Off<SpDevInfoData>(4, "ClassGuid"); Off<SpDevInfoData>(20, "DevInst"); Off<SpDevInfoData>(24, "Reserved");
+    }
 }
