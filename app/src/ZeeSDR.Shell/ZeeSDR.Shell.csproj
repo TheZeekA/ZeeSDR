@@ -11,4 +11,8 @@
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- WithCulture="false": the "en-US" in the name would otherwise move it into a satellite assembly. -->
+    <EmbeddedResource Include="Help\help.en-US.json" LogicalName="ZeeSDR.Help.en-US.json" WithCulture="false" />
+  </ItemGroup>
 </Project>

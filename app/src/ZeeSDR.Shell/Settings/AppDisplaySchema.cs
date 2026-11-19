@@ -50,49 +50,126 @@ public static class AppDisplaySchema
                 "On: the background stays dark and signals stand out without adjusting anything. Off: you set the dB range yourself.",
                 "Leave it on. Turn it off only to compare signal levels over time with a fixed scale."));
         Add(s, v, "bandPlan", "Band plan", "Band plan", SettingType.Enum, Tier.Advanced, Json(c.BandPlan), Json(d.BandPlan),
-            Short("Shows which services use which frequencies, as a strip along the spectrum."), options: plans);
+            new SettingHelp(
+                "Shows which services use which frequencies, as a strip along the spectrum.",
+                "A band plan names the parts of the radio spectrum: FM broadcast, aircraft, ham radio and so on. Each country has its own.",
+                "The strip along the spectrum shows the names for the frequencies you are looking at. It doesn't change what you hear.",
+                "Pick your country's plan to see what you are looking at. Choose None to hide the strip."),
+            options: plans);
         Add(s, v, "minDb", "Waterfall", "Lowest level", SettingType.Float, Tier.Advanced, Json(c.MinDb), Json(d.MinDb),
-            Short("The weakest signal level the waterfall shows, as the darkest colour."), unit: "dB", min: MinDbLowest, max: MinDbHighest, step: 1,
+            new SettingHelp(
+                "The weakest signal level the waterfall shows, as the darkest colour.",
+                "Everything at or below this level is drawn in the darkest colour. It is only used while Automatic brightness is off.",
+                "Raising it makes the background noise darker; lowering it shows fainter signals but brings up the noise too.",
+                "Raise it until the background noise is just dark."),
+            unit: "dB", min: MinDbLowest, max: MinDbHighest, step: 1,
             visibleWhen: "autoLevels==false", visible: !c.AutoLevels);
         Add(s, v, "maxDb", "Waterfall", "Highest level", SettingType.Float, Tier.Advanced, Json(c.MaxDb), Json(d.MaxDb),
-            Short("The strongest signal level the waterfall shows, as the brightest colour."), unit: "dB", min: MaxDbLowest, max: MaxDbHighest, step: 1,
+            new SettingHelp(
+                "The strongest signal level the waterfall shows, as the brightest colour.",
+                "Everything at or above this level is drawn in the brightest colour. It is only used while Automatic brightness is off.",
+                "Lowering it makes signals look brighter; raising it keeps strong signals from all looking the same.",
+                "Lower it until the signals you care about are bright, but strong ones still show detail."),
+            unit: "dB", min: MaxDbLowest, max: MaxDbHighest, step: 1,
             visibleWhen: "autoLevels==false", visible: !c.AutoLevels);
         Add(s, v, "contrast", "Waterfall", "Contrast", SettingType.Float, Tier.Advanced, Json(c.Contrast), Json(d.Contrast),
-            Short("Makes weak signals stand out more (above 1) or less (below 1)."), min: 0.25, max: 4, step: 0.05);
+            new SettingHelp(
+                "Makes weak signals stand out more (above 1) or less (below 1).",
+                "Contrast bends the colour scale: above 1 spreads out the weak end, below 1 spreads out the strong end.",
+                "Higher values make faint signals easier to spot; lower values show more detail in strong signals.",
+                "Raise it when you hunt for weak signals; leave it at 1 otherwise."),
+            min: 0.25, max: 4, step: 0.05);
         Add(s, v, "reduction", "Waterfall", "Waterfall detail", SettingType.Enum, Tier.Advanced, Json(c.Reduction), Json(d.Reduction),
-            Short("How several spectrum values are combined into one waterfall pixel."),
+            new SettingHelp(
+                "How several spectrum values are combined into one waterfall pixel.",
+                "When you zoom out, many spectrum values fall on one pixel. Peak keeps the strongest; Average uses the mean.",
+                "Peak keeps short or narrow signals visible; Average looks smoother and calmer.",
+                "Use Peak to spot brief signals; use Average for a cleaner picture."),
             options: [new("peak", "Peak", "Keep the strongest value, so short signals stay visible"), new("average", "Average", "Use the mean, which looks smoother")]);
         Add(s, v, "spectrumHeight", "Spectrum", "Spectrum height", SettingType.Float, Tier.Advanced, Json(c.SpectrumHeight), Json(d.SpectrumHeight),
-            Short("How much of the height the spectrum graph takes. 0 hides it and shows only the waterfall."), min: 0, max: 0.8, step: 0.05);
+            new SettingHelp(
+                "How much of the height the spectrum graph takes. 0 hides it and shows only the waterfall.",
+                "The display is split between the spectrum graph on top and the waterfall below.",
+                "A taller spectrum shows signal levels more clearly; a shorter one leaves more room for the waterfall's history.",
+                "Make it taller to compare signal strengths; make it smaller (or 0) to see more history."),
+            min: 0, max: 0.8, step: 0.05);
 
-        (string Key, string Label, string Help, bool Value, bool Def)[] effects =
+        (string Key, string Label, SettingHelp Help, bool Value, bool Def)[] effects =
         [
-            ("glow", "Glow", "Soft glow under the spectrum line.", c.Glow, d.Glow),
-            ("fill", "Fill", "Fill the area under the spectrum line.", c.Fill, d.Fill),
-            ("peakHold", "Peak hold", "Show a line that remembers the strongest recent level.", c.PeakHold, d.PeakHold),
-            ("persistence", "Persistence", "Let the spectrum fade out gradually instead of changing at once.", c.Persistence, d.Persistence),
-            ("bloom", "Bloom", "Add a soft light around bright signals. Uses more power, so it is switched off on battery.", c.Bloom, d.Bloom),
-            ("timeTicks", "Time marks", "Show time marks along the waterfall.", c.TimeTicks, d.TimeTicks),
-            ("vignette", "Vignette", "Darken the corners slightly.", c.Vignette, d.Vignette),
-            ("bandStrip", "Band strip", "Show the band plan strip along the spectrum.", c.BandStrip, d.BandStrip),
-            ("bookmarkChips", "Bookmark labels", "Show your bookmarks as labels on the spectrum.", c.BookmarkChips, d.BookmarkChips),
-            ("crosshair", "Crosshair", "Show a crosshair that follows the mouse with its frequency.", c.Crosshair, d.Crosshair),
+            ("glow", "Glow", new SettingHelp("Soft glow under the spectrum line.",
+                "Draws a soft halo under the spectrum line.",
+                "Makes the line easier to follow. It doesn't change what you hear.",
+                "Turn it off if you prefer a plain line."), c.Glow, d.Glow),
+            ("fill", "Fill", new SettingHelp("Fill the area under the spectrum line.",
+                "Shades the area between the spectrum line and the bottom of the graph.",
+                "Makes the shape of signals easier to see at a glance.",
+                "Turn it off for a cleaner, line-only graph."), c.Fill, d.Fill),
+            ("peakHold", "Peak hold", new SettingHelp("Show a line that remembers the strongest recent level.",
+                "A second line stays at the highest level each frequency reached, then slowly falls back.",
+                "Short bursts leave a mark you can still see after they end.",
+                "Turn it on to catch signals that come and go quickly."), c.PeakHold, d.PeakHold),
+            ("persistence", "Persistence", new SettingHelp("Let the spectrum fade out gradually instead of changing at once.",
+                "Earlier spectrum lines stay visible for a moment and fade out.",
+                "The graph looks calmer and shows where signals were a moment ago.",
+                "Turn it off if you want the graph to show only the present moment."), c.Persistence, d.Persistence),
+            ("bloom", "Bloom", new SettingHelp("Add a soft light around bright signals. Uses more power, so it is switched off on battery.",
+                "Bright signals get a soft glow around them on the waterfall.",
+                "Strong signals stand out more, at the cost of extra graphics work.",
+                "Turn it on for looks when the computer is plugged in."), c.Bloom, d.Bloom),
+            ("timeTicks", "Time marks", new SettingHelp("Show time marks along the waterfall.",
+                "Small marks along the side of the waterfall show how long ago each line was drawn.",
+                "You can tell when a signal appeared.",
+                "Turn it off if you don't need timing and want a cleaner picture."), c.TimeTicks, d.TimeTicks),
+            ("vignette", "Vignette", new SettingHelp("Darken the corners slightly.",
+                "Shades the edges of the display a little.",
+                "Draws the eye to the middle. It is purely cosmetic.",
+                "Turn it off if you prefer even brightness."), c.Vignette, d.Vignette),
+            ("bandStrip", "Band strip", new SettingHelp("Show the band plan strip along the spectrum.",
+                "A strip with the names of the bands from the chosen band plan.",
+                "You can see which service uses the frequencies on screen.",
+                "Turn it off to save space; pick the plan itself under Band plan."), c.BandStrip, d.BandStrip),
+            ("bookmarkChips", "Bookmark labels", new SettingHelp("Show your bookmarks as labels on the spectrum.",
+                "Each saved bookmark shows its name above its frequency.",
+                "You can see and click your favourite stations right on the spectrum.",
+                "Turn it off when many bookmarks crowd the display."), c.BookmarkChips, d.BookmarkChips),
+            ("crosshair", "Crosshair", new SettingHelp("Show a crosshair that follows the mouse with its frequency.",
+                "Lines follow the mouse pointer over the display, with the frequency under it.",
+                "You can read exact frequencies before you click to tune.",
+                "Turn it off if the lines distract you."), c.Crosshair, d.Crosshair),
         ];
-        foreach ((string key, string label, string help, bool value, bool def) in effects)
+        foreach ((string key, string label, SettingHelp help, bool value, bool def) in effects)
         {
-            Add(s, v, key, "Effects", label, SettingType.Bool, Tier.Advanced, Json(value), Json(def), Short(help));
+            Add(s, v, key, "Effects", label, SettingType.Bool, Tier.Advanced, Json(value), Json(def), help);
         }
 
         Add(s, v, "spectrumAveraging", "Spectrum", "Spectrum smoothing", SettingType.Float, Tier.Advanced, Json(c.SpectrumAveraging), Json(d.SpectrumAveraging),
-            Short("Smooths the spectrum line over time. Higher is calmer but slower to react."), min: 0, max: 0.95, step: 0.05);
+            new SettingHelp(
+                "Smooths the spectrum line over time. Higher is calmer but slower to react.",
+                "Each new spectrum line is blended with the previous ones.",
+                "Higher values hide flicker and make weak steady signals easier to see, but changes show up later.",
+                "Raise it if the line jumps around too much; lower it to see quick changes."),
+            min: 0, max: 0.95, step: 0.05);
         Add(s, v, "peakHoldDecay", "Spectrum", "Peak hold fall rate", SettingType.Float, Tier.Advanced, Json(c.PeakHoldDecay), Json(d.PeakHoldDecay),
-            Short("How quickly the peak hold line falls back down."), unit: "dB/s", min: 0, max: 200, step: 1);
+            new SettingHelp(
+                "How quickly the peak hold line falls back down.",
+                "The peak hold line drops by this many dB every second after a signal ends.",
+                "Lower values keep the marks of past signals longer; higher values clear them sooner.",
+                "Lower it to catch rare bursts; raise it if old peaks clutter the graph."),
+            unit: "dB/s", min: 0, max: 200, step: 1);
         Add(s, v, "maxFps", "Performance", "Frame rate limit", SettingType.Enum, Tier.Advanced, Json(c.MaxFps), Json(d.MaxFps),
-            Short("Limits how often the display redraws. A lower rate saves power."),
+            new SettingHelp(
+                "Limits how often the display redraws. A lower rate saves power.",
+                "The waterfall and spectrum redraw up to this many times per second. Match the display uses your screen's rate.",
+                "A lower rate uses less power and graphics work; motion looks a little less smooth.",
+                "Pick 30 or 60 on a laptop on battery or a slow computer."),
             options: [new("0", "Match the display", ""), new("30", "30 fps", ""), new("60", "60 fps", ""), new("90", "90 fps", ""),
                 new("120", "120 fps", ""), new("144", "144 fps", "")]);
         Add(s, v, "theme", "Appearance", "Theme", SettingType.Enum, Tier.Advanced, Json(c.Theme), Json(d.Theme),
-            Short("Light or dark appearance. System follows Windows."),
+            new SettingHelp(
+                "Light or dark appearance. System follows Windows.",
+                "Changes the colours of the window, toolbar and panels. The waterfall stays dark in both.",
+                "Only the look changes.",
+                "Pick the one that is easiest on your eyes; Same as Windows follows your Windows setting."),
             options: [new("system", "Same as Windows", ""), new("dark", "Dark", ""), new("light", "Light", "")]);
         return (s, v);
     }
@@ -131,8 +208,6 @@ public static class AppDisplaySchema
             c.Reduction == "average" ? 1 : 0, split, f, (float)c.SpectrumAveraging, (float)c.PeakHoldDecay,
             int.Parse(c.MaxFps, CultureInfo.InvariantCulture), theme);
     }
-
-    private static SettingHelp Short(string text) => new(text, "", "", "");
 
     private static void Add(List<SettingDescriptor> s, Dictionary<string, JsonElement> v, string key, string group, string label,
         SettingType type, Tier tier, JsonElement value, JsonElement def, SettingHelp help,
