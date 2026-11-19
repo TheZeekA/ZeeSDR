@@ -220,6 +220,34 @@ public class FirstRunWizardViewModelTests
         CollectionAssert.AreEqual((string[])["closed", "tip:tune"], rig.Events);
     }
 
+    /// <summary>The window closing (the wizard disposed) while Finish applies the preset: the engine is never started.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ClosedMidFinishNeverStarts()
+    {
+        using var rig = new WizardRig(TestContext);
+        rig.Next();
+        rig.Next();
+        rig.Next();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Engine.SetValueGate = gate.Task;
+
+        Task finish = rig.Presets.Start(async () =>
+        {
+            await rig.Wizard.FinishCommand.ExecuteAsync(null).ConfigureAwait(true);
+            return 0;
+        });
+        rig.Presets.Pump(() => rig.Engine.CountCalls("SetValueAsync") > 0, "the preset to start applying");
+
+        rig.Wizard.Dispose(); // the window closes
+        rig.Engine.SetValueGate = null;
+        gate.SetResult();
+        rig.Presets.Pump(() => finish.IsCompleted, "Finish");
+
+        Assert.AreEqual(0, rig.Engine.CountCalls("StartAsync"), string.Join(" | ", rig.MutatingCalls()));
+        Assert.AreEqual(RunState.Stopped, rig.Main.Main.RunState);
+        Assert.IsFalse(rig.Events.Contains("closed"), "a disposed wizard raises nothing");
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void JustExploreStartsWithoutPreset()
     {

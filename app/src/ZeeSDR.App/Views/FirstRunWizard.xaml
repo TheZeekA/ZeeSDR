@@ -22,7 +22,8 @@
                 Padding="28,24" CornerRadius="8" BorderThickness="1"
                 Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
                 BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}">
-            <Grid RowSpacing="16">
+            <!-- Tab stays inside the card while the wizard shows (Cycle): the window behind it is not reachable. -->
+            <Grid RowSpacing="16" TabFocusNavigation="Cycle">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />

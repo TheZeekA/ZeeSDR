@@ -161,7 +161,7 @@ public sealed class ShellComposition
         AppBackends.Register(AppHelpSchema.Owner, HelpBackend);
         Coach = new Coach(Main, Catalog, Store, HelpPack, Ui, Time)
         {
-            ChoosePreset = () => OpenPresetPicker is { } open ? open() : NotReady("preset picker"),
+            ChoosePreset = OpenPresetPickerOrNotReady,
         };
         Coach.Fired += rule => Log.Info("coach: " + rule);
 
@@ -284,6 +284,16 @@ public sealed class ShellComposition
 
     /// <summary>Opens the preset picker (set by the window; the palette's "What are you listening to?").</summary>
     public Func<Task>? OpenPresetPicker { get; set; }
+
+    /// <summary>
+    /// A user's pick of a preset (set by the window): the palette's "Preset: …" actions go the same way as the toolbar
+    /// list, so its guards (no overlapping applies) and its resync apply to them too.
+    /// </summary>
+    public Func<PresetItem, Task>? ChoosePreset { get; set; }
+
+    /// <summary>"What are you listening to?" (the palette, coaching): the picker, once the presets exist and the window has hooked it up.</summary>
+    private Task OpenPresetPickerOrNotReady() =>
+        PresetPicker is null || OpenPresetPicker is not { } open ? NotReady("preset picker") : open();
 
     /// <summary>The shipped presets' folder: <c>&lt;exe&gt;\presets</c>.</summary>
     public static string ShippedPresetsDir => Path.Combine(AppContext.BaseDirectory, "presets");
@@ -710,14 +720,14 @@ public sealed class ShellComposition
         {
             PresetItem chosen = item;
             actions.Add(new PaletteAction("Preset: " + item.Label, "preset listen listening station " + item.Label,
-                () => PresetPicker is { } picker ? picker.ChooseCommand.ExecuteAsync(chosen) : Task.CompletedTask));
+                () => PresetPicker is null || ChoosePreset is not { } pick ? NotReady("preset picker") : pick(chosen)));
         }
     }
 
     private List<PaletteAction> BuildActions() =>
     [
         new("Start / Stop", "start stop play run", () => Main.StartStopCommand.ExecuteAsync(null)),
-        new("What are you listening to?", "preset listen listening station what kind", () => OpenPresetPicker is { } open ? open() : NotReady("preset picker")),
+        new("What are you listening to?", "preset listen listening station what kind", OpenPresetPickerOrNotReady),
         new("Show only the essential settings (Simple)", "simple basic tier view less", () => Main.SetTierAsync(Tier.Simple)),
         new("Show all settings (Advanced)", "advanced expert tier view more", () => Main.SetTierAsync(Tier.Advanced)),
         new("Import settings from SDR++…", "import sdr++ sdrpp migrate settings bookmarks", () => ShowImport is { } show ? show() : NotReady("import")),
