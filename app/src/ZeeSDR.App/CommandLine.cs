@@ -55,6 +55,14 @@ public sealed class CommandLine
     /// <summary><c>--mute</c> (test only): the radio's audio goes to the "None" sink right after startup.</summary>
     public bool Mute { get; private set; }
 
+    /// <summary>
+    /// <c>--skip-onboarding</c> (test only): no first-run wizard and no TeachingTips (coaching still runs, plan P1).
+    /// <c>--self-test</c> implies it; its onboarding steps open the wizard and the tips explicitly.
+    /// </summary>
+    public bool SkipOnboarding => skipOnboarding || SelfTestSeconds > 0;
+
+    private bool skipOnboarding;
+
     /// <summary>The longest test-only delay, in milliseconds.</summary>
     public const int MaxTestDelayMs = 120_000;
 
@@ -122,6 +130,9 @@ public sealed class CommandLine
                     break;
                 case "--mute":
                     cl.Flag(name, inline, () => cl.Mute = true);
+                    break;
+                case "--skip-onboarding":
+                    cl.Flag(name, inline, () => cl.skipOnboarding = true);
                     break;
                 case "--test-startup-delay":
                     if (cl.Value(args, ref i, name, inline) is { } startDelay && cl.DelayMs(name, startDelay) is { } s)

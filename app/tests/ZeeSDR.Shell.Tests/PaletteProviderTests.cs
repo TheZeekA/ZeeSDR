@@ -65,6 +65,28 @@ public class PaletteProviderTests
         Assert.AreEqual(0, r[0].KindRank);
     }
 
+    /// <summary>
+    /// "Show the tips again" is both the app.help action setting and a palette action: it is listed once, as the action,
+    /// so choosing it resets the tips instead of only showing the row (Task 15).
+    /// </summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ActionSettingWithSameNamedActionListedOnce()
+    {
+        int ran = 0;
+        using var rig = new PaletteRig(TestContext, [new("Show the tips again", "tips", () => { ran++; return Task.CompletedTask; })]);
+        Assert.IsNotNull(rig.Main.Panel.Find(new SettingId("app.help", "resetTips")), "the action setting exists");
+
+        PaletteItem[] r = [.. rig.Provider.Search("Show the tips again").Where(i => i.Title == "Show the tips again")];
+        Assert.HasCount(1, r, string.Join(", ", r.Select(i => i.Kind)));
+        Assert.AreEqual(PaletteItemKind.Action, r[0].Kind);
+        r[0].Execute().GetAwaiter().GetResult();
+        Assert.AreEqual(1, ran);
+
+        using var without = new PaletteRig(TestContext, []);
+        Assert.IsTrue(without.Provider.Search("Show the tips again").Any(i => i.Kind == PaletteItemKind.Setting && i.Title == "Show the tips again"),
+            "with no such action the setting is still found");
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void ModeFirstAndNotDuplicated()
     {

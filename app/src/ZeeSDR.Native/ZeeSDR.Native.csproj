@@ -12,7 +12,7 @@
     </AssemblyAttribute>
     <InternalsVisibleTo Include="ZeeSDR.Native.Tests" />
     <!-- The app's self-test reads ElevatedDriverInstaller.LaunchCount (R18). -->
-    <InternalsVisibleTo Include="ZeeSDR.App" />
+    <InternalsVisibleTo Include="ZeeSDR" /><!-- the app project's assembly is ZeeSDR.exe -->
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ZeeSDR.Shell\ZeeSDR.Shell.csproj" />

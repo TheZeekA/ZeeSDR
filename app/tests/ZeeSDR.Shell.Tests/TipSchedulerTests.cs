@@ -160,6 +160,25 @@ public class TipSchedulerTests
         Assert.AreEqual(HelpPack.Embedded.Tip(TipIds.Mode), mode.Text);
     }
 
+    /// <summary>
+    /// A frequency change while no source runs is no user's tune (Task 15: the engine reporting its first frequency at
+    /// startup asked for the mode tip before anything was on screen).
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void TuneWhileStoppedAsksForNothing()
+    {
+        using var rig = new TipRig(TestContext);
+        rig.Main.Store.Update(a => a.TipsSeen.Add(TipIds.Tune)); // so a tune would ask for vfo too
+        rig.Tune(130_000_000);
+        rig.Tune(90_000_000);
+        rig.Seconds(30);
+        Assert.IsEmpty(rig.Requests, string.Join(",", rig.Ids));
+
+        rig.Start();
+        rig.Tune(95_000_000); // a real tune while running, more than 2 MHz away
+        CollectionAssert.Contains(rig.Ids, TipIds.Vfo, string.Join(",", rig.Ids));
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NeverTwoAtOnce()
     {

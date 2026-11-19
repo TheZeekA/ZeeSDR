@@ -79,6 +79,27 @@ public static class AutomationIds
     // About.
     public const string AboutDialog = "AboutDialog";
 
+    /// <summary>The window's one first-use TeachingTip (plan P4).</summary>
+    public const string TeachingTip = "TeachingTip";
+
+    // The first-run wizard (plan P7).
+    public const string WizardOverlay = "WizardOverlay";
+    public const string WizardNext = "WizardNext";
+    public const string WizardBack = "WizardBack";
+    public const string WizardSkip = "WizardSkip";
+    public const string WizardFinish = "WizardFinish";
+    public const string WizardChoices = "WizardChoices";
+    public const string WizardFinding = "WizardFinding";
+    public const string WizardNetwork = "WizardNetwork";
+
+    // The driver page and dialog (plan P8).
+    public const string DriverDialog = "DriverDialog";
+    public const string DriverExplanation = "DriverExplanation";
+    public const string DriverInstallButton = "DriverInstallButton";
+    public const string DriverGuidanceButton = "DriverGuidanceButton";
+    public const string DriverGuidance = "DriverGuidance";
+    public const string DriverResult = "DriverResult";
+
     /// <summary>A setting row: <c>"Setting:" + owner + "/" + key</c>.</summary>
     public static string Setting(string owner, string key) => "Setting:" + owner + "/" + key;
 }

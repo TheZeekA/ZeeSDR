@@ -166,6 +166,12 @@ public sealed class TipScheduler : IDisposable
         ShowRequested?.Invoke(new TipRequest(id, TipTargets.SidePanelToggle, new TipText(t.Title, help.Text(HelpKeys.TipFallbackPrefix) + t.Text), true));
     }
 
+    /// <summary>
+    /// For the app's self-test (one tip right after another): forgets when the last tip showed, so the next one doesn't
+    /// wait <see cref="MinGap"/>.
+    /// </summary>
+    internal void ForgetLastTipForTest() => lastAt = null;
+
     /// <summary>"Show the tips again": forgets which tips were seen and which coaching rules were muted.</summary>
     public void ResetSeen() => store.Update(a =>
     {
@@ -306,7 +312,10 @@ public sealed class TipScheduler : IDisposable
         double hz = main.TunedHz;
         double moved = Math.Abs(hz - lastTunedHz);
         lastTunedHz = hz;
-        if (moved == 0)
+
+        // Only a tune while a source runs counts: the frequency the engine reports as it starts up (0 → 100 MHz) is no
+        // user's tune, and would ask for the mode tip before anything is on screen.
+        if (moved == 0 || main.RunState != RunState.Running)
         {
             return;
         }

@@ -63,16 +63,18 @@ internal sealed class UiSession : IDisposable
     /// Launches ZeeSDR with <c>--config-root &lt;temp&gt; --adapter warp --mute --iq-file &lt;temp wav&gt;</c> plus
     /// <paramref name="extraArgs"/> and waits up to 60 s for the element <c>ZeeSDR.Main</c>.
     /// <paramref name="configRoot"/> reuses a config root (a restart, which keeps its saved window size); a fresh session
-    /// is narrowed to <see cref="TestWidthDip"/> first.
+    /// is narrowed to <see cref="TestWidthDip"/> first. <c>--skip-onboarding</c> is added (no first-run wizard, no
+    /// TeachingTips) unless <paramref name="onboarding"/> asks for them.
     /// </summary>
-    public static UiSession Start(string extraArgs, CancellationToken ct, string? configRoot = null)
+    public static UiSession Start(string extraArgs, CancellationToken ct, string? configRoot = null, bool onboarding = false)
     {
         string root = configRoot ?? TestPaths.NewTempDir("ui");
+        string skip = onboarding ? "" : " --skip-onboarding";
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(TestPaths.AppExe)!,
-            Arguments = $"--config-root \"{root}\" --adapter warp --mute --iq-file \"{WavPath}\" {extraArgs}",
+            Arguments = $"--config-root \"{root}\" --adapter warp --mute --iq-file \"{WavPath}\"{skip} {extraArgs}",
         };
 
         Process p = Process.Start(psi) ?? throw new AssertFailedException("Process.Start returned null");

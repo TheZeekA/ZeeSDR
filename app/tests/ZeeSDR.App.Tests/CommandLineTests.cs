@@ -124,4 +124,19 @@ public sealed class CommandLineTests
         Assert.HasCount(1, CommandLine.Parse(["--screenshot", "--mute"]).Errors, "a flag is not a file");
         Assert.HasCount(1, CommandLine.Parse(["--screenshot="]).Errors, "an empty file name");
     }
+
+    /// <summary><c>--skip-onboarding</c> turns the wizard and the tips off; <c>--self-test</c> implies it (plan P1).</summary>
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = true)]
+    public void ParsesSkipOnboarding()
+    {
+        CommandLine cl = CommandLine.Parse(["--skip-onboarding"]);
+        Assert.IsEmpty(cl.Errors, string.Join("; ", cl.Errors));
+        Assert.IsTrue(cl.SkipOnboarding);
+
+        Assert.IsFalse(CommandLine.Parse([]).SkipOnboarding, "onboarding runs by default");
+        Assert.IsTrue(CommandLine.Parse(["--self-test", "60"]).SkipOnboarding, "the self-test implies it");
+        Assert.IsFalse(CommandLine.Parse(["--self-test", "0"]).SkipOnboarding, "--self-test 0 is no self-test");
+        Assert.HasCount(1, CommandLine.Parse(["--skip-onboarding=yes"]).Errors, "it takes no value");
+    }
 }

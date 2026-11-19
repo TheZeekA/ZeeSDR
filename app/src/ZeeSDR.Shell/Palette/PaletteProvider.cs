@@ -733,6 +733,13 @@ public sealed class PaletteProvider
                         continue;
                     }
 
+                    // An action setting that a palette action of the same name does (app.help "Show the tips again") is
+                    // listed once, as the action: choosing it does the thing instead of only showing its row.
+                    if (d.Type == SettingType.Action && actions.Any(a => string.Equals(a.Title, row.Label, StringComparison.Ordinal)))
+                    {
+                        continue;
+                    }
+
                     SearchEntry entry = SearchOf(row, section.Title, group.Title);
                     SettingId id = d.Id;
                     if (ScoreOf(q, row.Label, entry.Text) is int s)
