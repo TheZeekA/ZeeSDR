@@ -8,6 +8,7 @@ using ZeeSDR.Native.Engine;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Import;
 using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Settings;
@@ -135,6 +136,12 @@ public sealed class ShellComposition
             () => ImportTargets.FromCatalog(Catalog, [.. Main.Sources], Bands.ShippedNames, Waterfall.PaletteNames));
         PaletteProvider = new PaletteProvider(Main, Catalog, Panel, Bands, BuildActions()) { Log = s => Log.Warn(s) };
         Palette = new PaletteViewModel(PaletteProvider);
+
+        // 4. Help: the bundled pack, and the flyout the rows' ⓘ and F1 open (the window sets its mode-picker focus).
+        HelpPack = HelpPack.Embedded;
+        ShellServices.HelpPack = HelpPack;
+        HelpPresenter = new HelpPresenter(HelpPack, Panel, Catalog) { Log = s => Log.Warn(s) };
+        ShellServices.HelpPresenter = HelpPresenter;
     }
 
     public IUiDispatcher Ui { get; }
@@ -174,6 +181,12 @@ public sealed class ShellComposition
     public PaletteProvider PaletteProvider { get; }
 
     public PaletteViewModel Palette { get; }
+
+    /// <summary>The help pack: toolbar help, tips, coaching and other shell copy (P2).</summary>
+    public HelpPack HelpPack { get; }
+
+    /// <summary>The help flyout (ⓘ, F1); also <see cref="ShellServices.HelpPresenter"/>.</summary>
+    public HelpPresenter HelpPresenter { get; }
 
     /// <summary>
     /// Under <c>--self-test</c>, every setting a control has sent a value for since startup, in order (at most

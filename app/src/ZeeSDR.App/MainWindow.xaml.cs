@@ -10,10 +10,12 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using ZeeSDR.App.Composition;
 using ZeeSDR.App.SelfTest;
 using ZeeSDR.App.Services;
 using ZeeSDR.App.Views;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Import;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
@@ -109,6 +111,8 @@ public sealed partial class MainWindow : Window
         SidePanelThumb.PointerMoved += OnThumbMoved;
         SidePanelThumb.PointerReleased += OnThumbReleased;
         SidePanelThumb.PointerCaptureLost += OnThumbCaptureLost;
+
+        SetUpToolbarHelp();
 
         ApplyTheme();
         ApplySidePanel();
@@ -706,6 +710,82 @@ public sealed partial class MainWindow : Window
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Toolbar help (plan P3): each control's tooltip is its help-pack <c>short</c> (plus its shortcut), and F1 while
+    /// focus is in the toolbar opens that control's help. The mode picker uses the <c>Radio/mode</c> descriptor (R20).
+    /// </summary>
+    private void SetUpToolbarHelp()
+    {
+        HelpPack pack = Composition.HelpPack;
+        string Short(string id) => pack.Toolbar(id).Short;
+        ToolTipService.SetToolTip(StartButton, Short(ToolbarHelpIds.Start) + " (F5)");
+        ToolTipService.SetToolTip(SourcePicker, Short(ToolbarHelpIds.Source));
+        ToolTipService.SetToolTip(FrequencyBox, Short(ToolbarHelpIds.Frequency) + "\nType one like 100.3 or 7074k and press Enter (Ctrl+L).");
+        ToolTipService.SetToolTip(TierToggle, Short(ToolbarHelpIds.Tier));
+        ToolTipService.SetToolTip(OverflowSimple, Short(ToolbarHelpIds.Tier));
+        ToolTipService.SetToolTip(OverflowAdvanced, Short(ToolbarHelpIds.Tier));
+        ToolTipService.SetToolTip(PaletteButton, Short(ToolbarHelpIds.Search) + " (Ctrl+K)");
+        ToolTipService.SetToolTip(OverflowSearch, Short(ToolbarHelpIds.Search));
+
+        var modeTip = new ToolTip { Content = "Mode" };
+        modeTip.Opened += (_, _) =>
+        {
+            if (!UiLifetime.IsClosed && Main.Mode is { } mode)
+            {
+                modeTip.Content = new TextBlock { Text = TooltipText.Build(mode.Descriptor, mode.EngineValue, pack), TextWrapping = TextWrapping.Wrap, MaxWidth = 320 };
+            }
+        };
+        ToolTipService.SetToolTip(ModePicker, modeTip);
+
+        TitleBar.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnToolbarKeyDown), handledEventsToo: true);
+        Composition.HelpPresenter.FocusModePicker = () =>
+        {
+            if (!UiLifetime.IsClosed)
+            {
+                ModePicker.Focus(FocusState.Programmatic);
+            }
+        };
+    }
+
+    /// <summary>The toolbar controls with help, and their help id (null: the mode picker, which uses its descriptor).</summary>
+    private IEnumerable<(FrameworkElement Element, string? HelpId)> ToolbarHelpTargets() =>
+    [
+        (StartButton, ToolbarHelpIds.Start), (SourcePicker, ToolbarHelpIds.Source), (FrequencyBox, ToolbarHelpIds.Frequency),
+        (ModePicker, null), (TierToggle, ToolbarHelpIds.Tier), (PaletteButton, ToolbarHelpIds.Search),
+    ];
+
+    /// <summary>F1 while focus is inside a toolbar control opens that control's help.</summary>
+    private void OnToolbarKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.F1 || UiLifetime.IsClosed || ShellServices.HelpPresenter is not { } help)
+        {
+            return;
+        }
+
+        for (var d = e.OriginalSource as DependencyObject; d is not null && !ReferenceEquals(d, TitleBar); d = VisualTreeHelper.GetParent(d))
+        {
+            foreach ((FrameworkElement element, string? id) in ToolbarHelpTargets())
+            {
+                if (!ReferenceEquals(d, element))
+                {
+                    continue;
+                }
+
+                e.Handled = true;
+                if (id is not null)
+                {
+                    help.ShowToolbar(id, element);
+                }
+                else if (Main.Mode is { } mode)
+                {
+                    help.Show(mode, element);
+                }
+
+                return;
+            }
+        }
     }
 
     private void ApplySidePanel()

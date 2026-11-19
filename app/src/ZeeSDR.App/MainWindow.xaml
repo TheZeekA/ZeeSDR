@@ -72,7 +72,6 @@
             <Button x:Name="StartButton" Grid.Column="2" MinWidth="104" Height="36" Margin="0,0,8,0"
                     Command="{x:Bind Main.StartStopCommand}"
                     Style="{StaticResource AccentButtonStyle}"
-                    ToolTipService.ToolTip="Start or stop the radio (F5)"
                     AutomationProperties.AutomationId="StartButton">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon x:Name="StartGlyph" Glyph="&#xE768;" FontSize="14" />
@@ -85,7 +84,6 @@
                       PlaceholderText="Source"
                       ItemsSource="{x:Bind Main.Sources}"
                       SelectionChanged="OnSourceSelectionChanged"
-                      ToolTipService.ToolTip="Where the radio signal comes from"
                       AutomationProperties.AutomationId="SourcePicker"
                       AutomationProperties.Name="Source" />
 
@@ -93,7 +91,6 @@
                                    IsToolbar="True"
                                    Value="{x:Bind Main.TunedHz, Mode=OneWay}"
                                    Committed="OnFrequencyCommitted"
-                                   ToolTipService.ToolTip="Type a frequency like 100.3 or 7074k, then press Enter (Ctrl+L). Up/Down or the mouse wheel step the digit."
                                    BoxAutomationId="FrequencyBox"
                                    BoxName="Frequency" />
 
@@ -103,7 +100,6 @@
                       SelectedItem="{x:Bind Main.Mode.SelectedOption, Mode=OneWay}"
                       SelectionChanged="OnModeSelectionChanged"
                       DisplayMemberPath="Label"
-                      ToolTipService.ToolTip="How the signal is turned into sound"
                       AutomationProperties.AutomationId="ModePicker"
                       AutomationProperties.Name="Mode" />
 
@@ -116,7 +112,6 @@
 
             <RadioButtons x:Name="TierToggle" Grid.Column="7" MaxColumns="2" VerticalAlignment="Center" Margin="0,0,8,0"
                           SelectionChanged="OnTierSelectionChanged"
-                          ToolTipService.ToolTip="Simple shows the essential settings; Advanced shows them all"
                           AutomationProperties.AutomationId="TierToggle"
                           AutomationProperties.Name="Settings shown">
                 <x:String>Simple</x:String>
@@ -125,7 +120,6 @@
 
             <Button x:Name="PaletteButton" Grid.Column="8" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
                     Background="Transparent" BorderThickness="0" Click="OnPaletteButton"
-                    ToolTipService.ToolTip="Search (Ctrl+K)"
                     AutomationProperties.AutomationId="PaletteButton"
                     AutomationProperties.Name="Search">
                 <FontIcon Glyph="&#xE721;" FontSize="16" />

@@ -87,6 +87,8 @@ public sealed class SelfTestRunner
             await Step("waterfall-snapshot", TimeSpan.FromSeconds(10), SnapshotAsync).ConfigureAwait(true);
             await Step("settings-render", TimeSpan.FromSeconds(12), SettingsRenderAsync).ConfigureAwait(true);
             await Step("settings-controls", TimeSpan.FromSeconds(8), SettingsControlsAsync).ConfigureAwait(true);
+            await Step("help-flyout", TimeSpan.FromSeconds(60), HelpFlyoutAsync).ConfigureAwait(true);
+            await Step("tooltip-text", TimeSpan.FromSeconds(5), TooltipTextAsync).ConfigureAwait(true);
             await Step("settings-reorder", TimeSpan.FromSeconds(5), SettingsReorderAsync).ConfigureAwait(true);
             await Step("frequency-box", TimeSpan.FromSeconds(8), FrequencyBoxAsync).ConfigureAwait(true);
             await Step("bookmark", TimeSpan.FromSeconds(5), BookmarkAsync).ConfigureAwait(true);
@@ -662,6 +664,79 @@ public sealed class SelfTestRunner
         string shownPath = $"'{pathBox.Text}' ({SettingTemplates.TextWidth(pathBox, pathBox.Text):0} px of {SettingTemplates.PathArea(pathBox):0} px)";
         Write($"INFO settings-controls path box shows {shownPath}");
         return fits ? null : $"{file.Id}'s path doesn't fit its box: {shownPath}";
+    }
+
+    /// <summary>The bound of each self-test wait that may stall on a slow runner (R14).</summary>
+    private static readonly TimeSpan IoWait = TimeSpan.FromSeconds(25);
+
+    /// <summary>
+    /// Help opens and sends nothing: the bandwidth help flyout opens with the descriptor's detail on its card, then opens
+    /// and closes five more times, and no control sent a value meanwhile.
+    /// </summary>
+    private async Task<string?> HelpFlyoutAsync()
+    {
+        if (c.Window is not MainWindow { SidePanelView: { } view })
+        {
+            return "the window has no side panel";
+        }
+
+        if (c.Panel.Find(new SettingId("Radio", "bandwidth")) is not { } bw)
+        {
+            return "Radio/bandwidth has no row";
+        }
+
+        Services.HelpPresenter help = c.HelpPresenter;
+        FrameworkElement anchor = view.RowOf(bw) is { IsLoaded: true } row ? row : view;
+        int sent = c.SettingsSent.Count;
+        string detail = bw.Descriptor.Help.Detail;
+        help.Show(bw, anchor);
+        if (!await WaitFor(() => help.IsOpen && help.Card is { } card && card.Text.Contains(detail, StringComparison.Ordinal), IoWait).ConfigureAwait(true))
+        {
+            return $"the flyout is {(help.IsOpen ? "open" : "not open")}, its card says '{OneLine(help.Card?.Text ?? "nothing")}'";
+        }
+
+        for (int i = 0; i < 5; i++)
+        {
+            help.Close();
+            if (!await WaitFor(() => !help.IsOpen, IoWait).ConfigureAwait(true))
+            {
+                return $"close {i + 1}: the flyout stayed open";
+            }
+
+            help.Show(bw, anchor);
+            if (!await WaitFor(() => help.IsOpen, IoWait).ConfigureAwait(true))
+            {
+                return $"open {i + 2}: the flyout did not open";
+            }
+        }
+
+        help.Close();
+        if (!await WaitFor(() => !help.IsOpen, IoWait).ConfigureAwait(true))
+        {
+            return "the last close left the flyout open";
+        }
+
+        Write($"INFO help-flyout opened={help.OpenedCount} sent={sent}->{c.SettingsSent.Count}");
+        return c.SettingsSent.Count == sent ? null : $"help sent {string.Join(", ", c.SettingsSent.Skip(sent))}";
+    }
+
+    /// <summary>The realised bandwidth row's hover text says what its value is now ("Now: …").</summary>
+    private Task<string?> TooltipTextAsync()
+    {
+        if (c.Window is not MainWindow { SidePanelView: { } view })
+        {
+            return Task.FromResult<string?>("the window has no side panel");
+        }
+
+        if (c.Panel.Find(new SettingId("Radio", "bandwidth")) is not { } bw || view.RowOf(bw) is not { } row)
+        {
+            return Task.FromResult<string?>("Radio/bandwidth has no realised row");
+        }
+
+        string? text = row.BuildTooltipText();
+        return Task.FromResult(text is not null && text.Contains("Now: ", StringComparison.Ordinal) && text.StartsWith(bw.Label, StringComparison.Ordinal)
+            ? null
+            : $"the bandwidth row's tooltip is '{OneLine(text ?? "nothing")}'");
     }
 
     /// <summary>
