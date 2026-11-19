@@ -7,7 +7,7 @@ using ZeeSDR.Shell.Engine;
 namespace ZeeSDR.Shell.Tests.Fakes;
 
 /// <summary>
-/// An in-memory engine for tests, loaded from <c>Fixtures/schema-v2.json</c> (the engine's own schema dump). Calls
+/// An in-memory engine for tests, loaded from <c>Fixtures/schema-v3.json</c> (the engine's own schema dump). Calls
 /// complete synchronously unless a delay or gate is set. <see cref="Emit"/> raises <see cref="EventsReceived"/> on the
 /// calling thread. Method names in <see cref="Calls"/> and <see cref="FailNext"/> are the <see cref="IEngineClient"/>
 /// member names.
@@ -31,7 +31,7 @@ internal sealed class FakeEngine : IEngineClient
     public FakeEngine(TimeProvider? timeProvider = null)
     {
         time = timeProvider ?? TimeProvider.System;
-        using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "schema-v2.json")));
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "schema-v3.json")));
         owners = doc.RootElement.GetProperty("owners").EnumerateArray().Select(e => e.GetString()!).ToList();
         foreach (JsonProperty p in doc.RootElement.GetProperty("schemas").EnumerateObject())
         {

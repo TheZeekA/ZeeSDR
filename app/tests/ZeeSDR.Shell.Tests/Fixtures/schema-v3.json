@@ -1,6 +1,8 @@
 {
   "owners": [
     "Radio",
+    "Recorder",
+    "Scanner",
     "core",
     "sink.Radio.Audio",
     "source.File",
@@ -1240,6 +1242,997 @@
         }
       ]
     },
+    "Recorder": {
+      "owner": "Recorder",
+      "settings": [
+        {
+          "default": "audio",
+          "group": "Recorder",
+          "help": {
+            "detail": "The sound you hear is a normal audio file any player opens. The raw radio signal (IQ) keeps the whole band the radio receives, so you can tune around in it later with ZeeSDR's File source; it is large, about 35 GB per hour at the usual rate.",
+            "effect": "Decides what the next recording contains. It cannot change while recording.",
+            "short": "Whether to record the sound you hear or the raw radio signal (IQ).",
+            "whenToChange": "Leave it on the sound you hear unless you want to explore a recording later."
+          },
+          "key": "mode",
+          "label": "What to record",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Records what the receiver plays, as an audio file.",
+              "label": "The sound you hear",
+              "value": "audio"
+            },
+            {
+              "help": "Records everything the radio receives, to play back in ZeeSDR later.",
+              "label": "The raw radio signal (IQ)",
+              "value": "baseband"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "audio",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "",
+          "group": "Recorder",
+          "help": {
+            "detail": "Empty means the ZeeSDR Recordings folder in your user folder. It is created the first time you record. Recordings never leave your PC.",
+            "effect": "New recordings go into this folder. It cannot change while recording.",
+            "short": "The folder where recordings are saved.",
+            "whenToChange": "When you want recordings on another drive, for example one with more free space."
+          },
+          "key": "folder",
+          "label": "Recordings folder",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "folder",
+          "unit": "",
+          "value": "",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "",
+          "group": "Recorder",
+          "help": {
+            "detail": "With more than one receiver, each plays its own sound; this picks the one to record.",
+            "effect": "The next recording takes its sound from this receiver.",
+            "short": "Which receiver's sound is recorded.",
+            "whenToChange": "Leave it on The selected receiver unless you use more than one receiver."
+          },
+          "key": "audioStream",
+          "label": "Receiver",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Records whichever receiver is selected when recording starts.",
+              "label": "The selected receiver",
+              "value": ""
+            },
+            {
+              "help": "",
+              "label": "Radio",
+              "value": "Radio"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "",
+          "visible": true,
+          "visibleWhen": "mode=='audio'"
+        },
+        {
+          "default": true,
+          "group": "Recorder",
+          "help": {
+            "detail": "FM broadcast can be stereo; most other signals are the same on both channels, so mono halves the size.",
+            "effect": "Stereo files are twice as large as mono ones.",
+            "short": "Records two channels (stereo) instead of one (mono).",
+            "whenToChange": "Turn it off to save space when you record voice channels."
+          },
+          "key": "stereo",
+          "label": "Stereo",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": true,
+          "visible": true,
+          "visibleWhen": "mode=='audio'"
+        },
+        {
+          "default": "int16",
+          "group": "Recorder",
+          "help": {
+            "detail": "16-bit is what audio players expect and is plenty for an RTL-SDR, whose own samples are 8-bit. 32-bit float keeps more detail but doubles the size.",
+            "effect": "Changes the size and precision of the next recording.",
+            "short": "How each sample is stored in the file.",
+            "whenToChange": "Leave it on 16-bit."
+          },
+          "key": "sampleType",
+          "label": "Sample format",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Compact; fine for listening and for IQ from an RTL-SDR.",
+              "label": "16-bit",
+              "value": "int16"
+            },
+            {
+              "help": "Twice the size; keeps every detail of the signal.",
+              "label": "32-bit float",
+              "value": "float32"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "int16",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Recorder",
+          "help": {
+            "detail": "While the squelch (the level that mutes noise) keeps the sound off, nothing is written, so a long recording of a quiet channel keeps only the talk.",
+            "effect": "The file is shorter than the time spent recording.",
+            "short": "Leaves silent stretches out of an audio recording.",
+            "whenToChange": "Turn it on for channels that are silent most of the time, with the squelch on."
+          },
+          "key": "skipSilence",
+          "label": "Skip silence",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": "mode=='audio'"
+        },
+        {
+          "default": "$t_$y-$M-$d_$h-$m-$s_$f_$n",
+          "group": "Recorder",
+          "help": {
+            "detail": "Codes are replaced: $t the kind (audio or baseband), $f the frequency in Hz, $y $M $d the date, $h $m $s the time, $n the station name. Raw radio signal (IQ) files always contain the frequency, so ZeeSDR can play them back at the right place.",
+            "effect": "Names the next recording. An existing file is never replaced: a number is added instead.",
+            "short": "How recording files are named.",
+            "whenToChange": "Only if you want a different naming scheme."
+          },
+          "key": "nameTemplate",
+          "label": "File name",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": "$t_$y-$M-$d_$h-$m-$s_$f_$n",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "local",
+          "group": "Recorder",
+          "help": {
+            "detail": "Radio logs are often kept in UTC, which does not change with daylight saving.",
+            "effect": "Changes the date and time written into file names.",
+            "short": "Whether the time in file names is your local time or UTC.",
+            "whenToChange": "Choose UTC if you log what you hear for others."
+          },
+          "key": "timezone",
+          "label": "Time in names",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Your PC's clock.",
+              "label": "Local time",
+              "value": "local"
+            },
+            {
+              "help": "Coordinated Universal Time.",
+              "label": "UTC",
+              "value": "utc"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "local",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "A new file is created in the recordings folder.",
+            "effect": "Everything from now on is saved.",
+            "short": "Starts recording.",
+            "whenToChange": "When you hear something you want to keep."
+          },
+          "key": "start",
+          "label": "Record",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "The file can be played as soon as it is stopped.",
+            "effect": "Nothing more is saved.",
+            "short": "Stops recording and finishes the file.",
+            "whenToChange": "When you have what you wanted."
+          },
+          "key": "stop",
+          "label": "Stop recording",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "On while a recording is running.",
+            "whenToChange": ""
+          },
+          "key": "recording",
+          "label": "Recording",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How long the current recording is.",
+            "whenToChange": ""
+          },
+          "key": "elapsedSec",
+          "label": "Recorded",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "s",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How large the current recording is, in bytes.",
+            "whenToChange": ""
+          },
+          "key": "fileBytes",
+          "label": "File size",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "B",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Free space on the drive with the recordings folder.",
+            "whenToChange": ""
+          },
+          "key": "freeBytes",
+          "label": "Free space",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "B",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The file being recorded.",
+            "whenToChange": ""
+          },
+          "key": "filePath",
+          "label": "File",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How loud the recorded sound is (signal level).",
+            "whenToChange": ""
+          },
+          "key": "levelDb",
+          "label": "Level",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "dBFS",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Why the last recording ended, if it was not you who stopped it.",
+            "whenToChange": ""
+          },
+          "key": "lastStop",
+          "label": "Last stop",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "Scanner": {
+      "owner": "Scanner",
+      "settings": [
+        {
+          "default": "range",
+          "group": "Scanner",
+          "help": {
+            "detail": "The scanner moves a receiver through the frequencies you choose and stops where it hears something. In this version it scans a frequency range; scanning a list of your bookmarks comes later.",
+            "effect": "Decides which frequencies the scan visits.",
+            "short": "What the scanner steps through.",
+            "whenToChange": "Leave it on A frequency range."
+          },
+          "key": "target",
+          "label": "What to scan",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Steps through every frequency between Start and End.",
+              "label": "A frequency range",
+              "value": "range"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "range",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 88000000.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "The scan begins here, climbs in steps of Step up to End, then starts again from here.",
+            "effect": "The scan never goes below this frequency.",
+            "short": "The lowest frequency of the range to scan.",
+            "whenToChange": "Set it to the bottom of the band you want to search, for example 118 MHz for airband."
+          },
+          "key": "startHz",
+          "label": "Start",
+          "max": 1000000000000.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "stopHz",
+            "stepHz"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "frequency",
+          "unit": "Hz",
+          "value": 88000000.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 108000000.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "When the scan passes this frequency it goes back to Start and begins a new pass.",
+            "effect": "The scan never goes above this frequency.",
+            "short": "The highest frequency of the range to scan.",
+            "whenToChange": "Set it to the top of the band you want to search. It must be above Start."
+          },
+          "key": "stopHz",
+          "label": "End",
+          "max": 1000000000000.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "startHz",
+            "stepHz"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "frequency",
+          "unit": "Hz",
+          "value": 108000000.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 100000.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "Stations in a band sit on a grid: FM broadcast every 100 kHz (200 kHz in the Americas), airband every 25 kHz or 8.33 kHz, marine VHF every 25 kHz. Use the band's spacing so every station is checked.",
+            "effect": "A smaller step checks more frequencies and a pass takes longer.",
+            "short": "How far apart the frequencies the scanner checks are.",
+            "whenToChange": "Match it to the channel spacing of the band you scan."
+          },
+          "key": "stepHz",
+          "label": "Step",
+          "max": 10000000.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "startHz",
+            "stopHz"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "Hz",
+          "value": 100000.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "",
+          "group": "Scanner",
+          "help": {
+            "detail": "The scanner moves one receiver's frequency and listens with it. With several receivers you can keep one on a favourite station and let another scan.",
+            "effect": "That receiver follows the scan; you hear what it stops on.",
+            "short": "Which receiver the scanner tunes.",
+            "whenToChange": "Leave it on The selected receiver unless you use more than one receiver."
+          },
+          "key": "vfo",
+          "label": "Receiver",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Scans with whichever receiver is selected when the scan starts.",
+              "label": "The selected receiver",
+              "value": ""
+            },
+            {
+              "help": "",
+              "label": "Radio",
+              "value": "Radio"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "auto",
+          "group": "Scanner",
+          "help": {
+            "detail": "Automatic measures the background noise in view and stops on anything Margin above it. The squelch choice uses the level that mutes noise on the receiver (when its squelch is off it works like automatic). The last choice uses a fixed signal level you set.",
+            "effect": "Changes which signals make the scan stop. Takes effect at once, also while scanning.",
+            "short": "How the scanner decides that a frequency has a signal on it.",
+            "whenToChange": "Leave it on automatic. If the scan stops on noise or on strong neighbouring stations, raise Margin."
+          },
+          "key": "levelMode",
+          "label": "Stop when",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Stops when a signal is Margin above the noise.",
+              "label": "Above the noise (automatic)",
+              "value": "auto"
+            },
+            {
+              "help": "Uses the receiver's squelch level while its squelch is on.",
+              "label": "The squelch opens",
+              "value": "squelch"
+            },
+            {
+              "help": "Stops when a signal is stronger than Level.",
+              "label": "Above a level I set",
+              "value": "manual"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "marginDb",
+            "level"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "auto",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 10.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "Measured in decibels (dB) above the noise floor, the level of the hiss between stations. Because plain noise has random peaks, the automatic level also adds 11 to 15 dB on top of floor and margin.",
+            "effect": "A larger margin stops only on strong signals; a smaller one also on faint ones, and sometimes on noise.",
+            "short": "How much stronger than the background noise a signal must be to stop the scan.",
+            "whenToChange": "Raise it when the scan stops on empty frequencies; lower it when it skips stations you can hear."
+          },
+          "key": "marginDb",
+          "label": "Margin",
+          "max": 30.0,
+          "min": 3.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "levelMode"
+          ],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "dB",
+          "value": 10.0,
+          "visible": true,
+          "visibleWhen": "levelMode!='manual'"
+        },
+        {
+          "default": -50.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "0 dBFS is the loudest signal the radio can measure; real signals are far below, around -20 to -100.",
+            "effect": "Any frequency whose signal level reaches this value stops the scan.",
+            "short": "The signal level that stops the scan, in dBFS (signal level relative to the strongest the radio can take).",
+            "whenToChange": "Watch the signal level of a station you want and set Level a little below it."
+          },
+          "key": "level",
+          "label": "Level",
+          "max": 0.0,
+          "min": -150.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "levelMode"
+          ],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "dBFS",
+          "value": -50.0,
+          "visible": false,
+          "visibleWhen": "levelMode=='manual'"
+        },
+        {
+          "default": 250,
+          "group": "Scanner",
+          "help": {
+            "detail": "After a retune the radio needs a moment before the spectrum shows the new frequencies.",
+            "effect": "Longer is slower but avoids reacting to stale measurements.",
+            "short": "How long the scanner waits after tuning before it measures.",
+            "whenToChange": "Raise it if the scan misses signals right after it jumps; otherwise leave it."
+          },
+          "key": "dwellMs",
+          "label": "Settle time",
+          "max": 2000.0,
+          "min": 50.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 10.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "ms",
+          "value": 250,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 2000,
+          "group": "Scanner",
+          "help": {
+            "detail": "Voice channels pause between sentences; lingering keeps you on the conversation instead of moving on at the first pause.",
+            "effect": "The scan resumes this long after the signal falls below the level.",
+            "short": "How long the scanner stays on a frequency after its signal ends.",
+            "whenToChange": "Raise it for slow conversations; lower it to move on faster."
+          },
+          "key": "lingerMs",
+          "label": "Linger time",
+          "max": 10000.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 100.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "ms",
+          "value": 2000,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 10.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "The scanner looks for the strongest point in the middle part of the receiver's bandwidth. A small share keeps a strong station next door from stopping the scan.",
+            "effect": "A larger share stops on signals that are slightly off the step; a smaller share is pickier.",
+            "short": "How much of the receiver's bandwidth is checked for a signal, in percent.",
+            "whenToChange": "Leave it at 10 % unless stations are missed because they sit between steps."
+          },
+          "key": "passbandRatio",
+          "label": "Measured width",
+          "max": 100.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "%",
+          "value": 10.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "The receiver jumps through the range and stops where it hears a signal.",
+            "effect": "The receiver's frequency starts changing on its own.",
+            "short": "Starts scanning.",
+            "whenToChange": "When the radio is running and you want to find what is on the air."
+          },
+          "key": "start",
+          "label": "Start scan",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "The receiver stays on the frequency it is on.",
+            "effect": "The receiver stops changing frequency.",
+            "short": "Stops scanning.",
+            "whenToChange": "When you have found what you want to hear."
+          },
+          "key": "stop",
+          "label": "Stop scan",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "The scan continues with the next frequency.",
+            "effect": "The receiver jumps on at once.",
+            "short": "Moves on from the frequency the scan stopped on.",
+            "whenToChange": "When the scan stopped on something you do not want to hear."
+          },
+          "key": "skip",
+          "label": "Skip",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "Useful for a frequency that is always busy, such as a data signal or interference.",
+            "effect": "The scan moves on and never stops here again during this scan.",
+            "short": "Skips this frequency until the scan stops.",
+            "whenToChange": "When the same unwanted frequency keeps stopping the scan."
+          },
+          "key": "lockout",
+          "label": "Lock out",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "What the scanner is doing: idle, scanning or listening.",
+            "whenToChange": ""
+          },
+          "key": "state",
+          "label": "Status",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The frequency the scanner is on.",
+            "whenToChange": ""
+          },
+          "key": "currentHz",
+          "label": "Now checking",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "frequency",
+          "unit": "Hz",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Counts up each time the scan stops on a signal.",
+            "whenToChange": ""
+          },
+          "key": "hitSeq",
+          "label": "Signals found",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many times the scan has gone through the whole range.",
+            "whenToChange": ""
+          },
+          "key": "passes",
+          "label": "Passes",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Why the scan stopped, or advice such as raising the level.",
+            "whenToChange": ""
+          },
+          "key": "notice",
+          "label": "Message",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
     "core": {
       "owner": "core",
       "settings": [
@@ -1910,7 +2903,13 @@
           "label": "RTL-SDR dongle",
           "max": 0.0,
           "min": 0.0,
-          "options": [],
+          "options": [
+            {
+              "help": "",
+              "label": "No RTL-SDR found. Plug one in and use Refresh devices.",
+              "value": ""
+            }
+          ],
           "readOnly": false,
           "related": [
             "refresh"

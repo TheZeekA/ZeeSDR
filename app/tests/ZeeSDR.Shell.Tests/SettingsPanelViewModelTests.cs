@@ -340,13 +340,15 @@ public class SettingsPanelViewModelTests
     {
         using var rig = new Rig(TestContext);
         SettingsPanelViewModel p = rig.Panel;
-        CollectionAssert.AreEqual(SectionIds.DefaultOrder.ToArray(), p.Sections.Select(s => s.Id).ToArray());
+        // The fixed sections in their default order, then one per other engine owner (the ABI 3 dump has Recorder and Scanner).
+        string[] owners = [SectionIds.OwnerPrefix + "Recorder", SectionIds.OwnerPrefix + "Scanner"];
+        CollectionAssert.AreEqual(SectionIds.DefaultOrder.Concat(owners).ToArray(), p.Sections.Select(s => s.Id).ToArray());
         Assert.AreEqual("\uE704", Section(p, SectionIds.Radio).Glyph);
         Assert.AreEqual("Radio", Section(p, SectionIds.Radio).Title);
 
         p.MoveSection(0, 2); // Radio after Audio
 
-        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.General];
+        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.General, .. owners];
         CollectionAssert.AreEqual(moved, p.Sections.Select(s => s.Id).ToArray());
         CollectionAssert.AreEqual(moved, rig.Store.Current.SectionOrder.Take(moved.Length).ToArray());
 
@@ -372,25 +374,25 @@ public class SettingsPanelViewModelTests
     {
         using var rig = new Rig(TestContext);
         SettingsPanelViewModel p = rig.Panel;
-        rig.Engine.SetSchema("Recorder",
-            "{\"owner\":\"Recorder\",\"settings\":[{\"key\":\"folder\",\"type\":\"string\",\"label\":\"Folder\",\"group\":\"Recorder\"," +
+        rig.Engine.SetSchema("Logbook",
+            "{\"owner\":\"Logbook\",\"settings\":[{\"key\":\"folder\",\"type\":\"string\",\"label\":\"Folder\",\"group\":\"Logbook\"," +
             "\"tier\":\"simple\",\"value\":\"rec\",\"help\":{\"short\":\"Where recordings go.\"}}]}");
 
         rig.Engine.Emit(new EngineEvent(EngineEventType.ModulesChanged, "", "{}"));
-        Bounded.Wait(() => p.Sections.Any(s => s.Title == "Recorder"), Wait, "Recorder section", TestContext.CancellationToken);
+        Bounded.Wait(() => p.Sections.Any(s => s.Title == "Logbook"), Wait, "Logbook section", TestContext.CancellationToken);
 
-        SectionViewModel rec = p.Sections.Single(s => s.Title == "Recorder");
-        Assert.AreEqual(SectionIds.OwnerPrefix + "Recorder", rec.Id);
+        SectionViewModel rec = p.Sections.Single(s => s.Title == "Logbook");
+        Assert.AreEqual(SectionIds.OwnerPrefix + "Logbook", rec.Id);
         Assert.AreEqual("\uE74C", rec.Glyph);
         Assert.AreEqual(p.Sections.Count - 1, p.Sections.IndexOf(rec), "unknown ids are appended");
         Assert.IsTrue(rec.IsShown);
         Assert.AreEqual("", rec.Groups.Single().Title);
-        Assert.AreEqual("rec", p.Find(new SettingId("Recorder", "folder"))!.TextValue);
+        Assert.AreEqual("rec", p.Find(new SettingId("Logbook", "folder"))!.TextValue);
 
-        rig.Engine.Owners.Remove("Recorder");
+        rig.Engine.Owners.Remove("Logbook");
         rig.Engine.Emit(new EngineEvent(EngineEventType.ModulesChanged, "", "{}"));
-        Bounded.Wait(() => !p.Sections.Any(s => s.Title == "Recorder"), Wait, "Recorder section removed", TestContext.CancellationToken);
-        Assert.IsNull(p.Find(new SettingId("Recorder", "folder")));
+        Bounded.Wait(() => !p.Sections.Any(s => s.Title == "Logbook"), Wait, "Logbook section removed", TestContext.CancellationToken);
+        Assert.IsNull(p.Find(new SettingId("Logbook", "folder")));
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]

@@ -7,7 +7,7 @@ namespace ZeeSDR.Shell.Tests;
 [TestClass]
 public class SchemaParserTests
 {
-    internal static string FixturePath => Path.Combine(AppContext.BaseDirectory, "Fixtures", "schema-v2.json");
+    internal static string FixturePath => Path.Combine(AppContext.BaseDirectory, "Fixtures", "schema-v3.json");
 
     internal static (IReadOnlyList<string> Owners, Dictionary<string, string> Schemas) LoadFixture()
     {
@@ -28,7 +28,8 @@ public class SchemaParserTests
     public void ParsesEveryOwnerOfTheRealDump()
     {
         (IReadOnlyList<string> owners, Dictionary<string, string> schemas) = LoadFixture();
-        Assert.HasCount(6, owners);
+        Assert.HasCount(8, owners);
+        CollectionAssert.IsSubsetOf((string[])["Recorder", "Scanner"], owners.ToList());
         CollectionAssert.Contains(owners.ToList(), "source.RTL-TCP");
         var parsed = owners.ToDictionary(o => o, o => SchemaParser.Parse(schemas[o]));
         foreach (KeyValuePair<string, ParsedSchema> kv in parsed)
@@ -61,7 +62,8 @@ public class SchemaParserTests
         SettingDescriptor path = Find(parsed["source.File"], "path");
         Assert.AreEqual(SettingType.File, path.Type);
         CollectionAssert.AreEqual(new List<string> { ".wav" }, path.FileExtensions.ToArray());
-        Assert.IsEmpty(Find(parsed["source.RTL-SDR"], "device").Options);
+        Assert.AreEqual("", Find(parsed["source.RTL-SDR"], "device").Options.Single().Value, "no dongle: the engine's one placeholder choice");
+        Assert.AreEqual(SettingType.Folder, Find(parsed["Recorder"], "folder").Type);
 
         SettingDescriptor host = Find(parsed["source.RTL-TCP"], "host");
         Assert.AreEqual(SettingType.String, host.Type);

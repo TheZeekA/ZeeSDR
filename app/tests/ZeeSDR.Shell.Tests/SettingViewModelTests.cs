@@ -236,12 +236,20 @@ public class SettingViewModelTests
         panel.SelectedSource = "RTL-SDR";
         SettingViewModel? device = panel.Find(new SettingId("source.RTL-SDR", "device"));
         Assert.IsNotNull(device);
-        Assert.IsEmpty(device.Options);
         Assert.AreEqual(ControlKind.Choice, device.Kind);
-        StringAssert.Contains(device.EmptyStateText, "Refresh");
+        Assert.IsTrue(device.OwnerHasRefresh, "the panel sees the owner's refresh action");
+        // Since the ABI 3 dump the engine lists one placeholder choice that explains itself ("No RTL-SDR found…").
+        Assert.AreEqual("", device.Options.Single().Value);
+
+        // A choice the owner sends with no options at all gets the shell's own hint.
+        using var none = new SettingViewModel(device.Descriptor with { Options = [] }, Json("\"\""), rig.Backend, rig.Picker, rig.Ui, rig.Time)
+        {
+            OwnerHasRefresh = true,
+        };
+        StringAssert.Contains(none.EmptyStateText, "Refresh");
 
         // An owner without a refresh action has nothing to press.
-        SettingDescriptor d = device.Descriptor with { Id = new SettingId("Recorder", "device") };
+        SettingDescriptor d = device.Descriptor with { Id = new SettingId("Recorder", "device"), Options = [] };
         using var lone = new SettingViewModel(d, Json("\"\""), rig.Backend, rig.Picker, rig.Ui, rig.Time);
         Assert.AreEqual("Nothing available", lone.EmptyStateText);
     }

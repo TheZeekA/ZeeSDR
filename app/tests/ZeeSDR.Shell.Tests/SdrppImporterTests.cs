@@ -19,7 +19,7 @@ public class SdrppImporterTests
 
     internal static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 
-    /// <summary>The targets of the fake engine's schema (<c>Fixtures/schema-v2.json</c>): sources File and RTL-SDR, General shipped, the 7 built-in palettes.</summary>
+    /// <summary>The targets of the fake engine's schema (<c>Fixtures/schema-v3.json</c>): sources File and RTL-SDR, General shipped, the 7 built-in palettes.</summary>
     internal static ImportTargets Targets()
     {
         var engine = new FakeEngine();
