@@ -337,6 +337,7 @@ public sealed class AppSettingsStore : IDisposable
                 case "lastPreset": result.LastPreset = one.LastPreset; break;
                 case "coaching": result.Coaching = one.Coaching; break;
                 case "coachingMuted": result.CoachingMuted = one.CoachingMuted; break;
+                case "starterListsOffered": result.StarterListsOffered = one.StarterListsOffered; break;
                 default:
                     if (one.Extra is { } extra)
                     {

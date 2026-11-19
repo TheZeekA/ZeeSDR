@@ -218,6 +218,19 @@ public class AppSettingsStoreTests
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StarterListsOfferedLoadsFieldByField()
+    {
+        var r = new Rig();
+        Assert.IsFalse(new AppSettings().StarterListsOffered, "offered once, by default not yet");
+        r.Seed("{\"sidePanelWidth\":\"wide\",\"starterListsOffered\":true}");
+        r.Store.Load();
+        Assert.IsTrue(r.Store.Current.StarterListsOffered, "a wrong-typed neighbour costs only itself");
+        r.Seed("{\"starterListsOffered\":\"yes\"}");
+        r.Store.Load();
+        Assert.IsFalse(r.Store.Current.StarterListsOffered);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NonFiniteValuesAreRepairedOnUpdate()
     {
         var r = new Rig();

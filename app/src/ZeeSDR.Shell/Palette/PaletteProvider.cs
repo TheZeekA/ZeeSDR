@@ -830,6 +830,40 @@ public sealed class PaletteProvider
                 hits.Add((ActionItem(a), s, 0));
             }
         }
+
+        foreach (PaletteAction a in BookmarkActions())
+        {
+            if (ScoreOf(q, a.Title, a.Title + " " + a.Keywords) is int s)
+            {
+                hits.Add((ActionItem(a), s, 0));
+            }
+        }
+    }
+
+    /// <summary>The bookmark list commands (Task 7): import, export, starter lists, and show or hide each list.</summary>
+    private IEnumerable<PaletteAction> BookmarkActions()
+    {
+        BookmarksViewModel b = main.Bookmarks;
+        Help.HelpPack h = b.Help;
+        yield return new(h.Text(Help.HelpKeys.BookmarksPaletteImport), "bookmarks list import open csv sdr++ frequency manager stations channels",
+            () => Run(b.RequestImport));
+        yield return new(h.Text(Help.HelpKeys.BookmarksPaletteExport), "bookmarks list export save csv sdr++ backup share",
+            () => Run(b.RequestExport));
+        yield return new(h.Text(Help.HelpKeys.BookmarksPaletteStarter), "bookmarks starter list channels marine cb walkie ready-made",
+            () => Run(b.RequestStarterLists));
+        foreach (BookmarkListItem l in b.Lists)
+        {
+            string name = l.Name;
+            string title = h.Text(l.Shown ? Help.HelpKeys.BookmarksPaletteHideList : Help.HelpKeys.BookmarksPaletteShowList)
+                .Replace("{list}", name, StringComparison.Ordinal);
+            yield return new(title, "bookmarks list waterfall labels chips show hide " + name, () => Run(() => b.ToggleShownCommand.Execute(name)));
+        }
+
+        static Task Run(Action a)
+        {
+            a();
+            return Task.CompletedTask;
+        }
     }
 
     private void AddBookmarks(FuzzyQuery q, List<(PaletteItem, int, double)> hits)

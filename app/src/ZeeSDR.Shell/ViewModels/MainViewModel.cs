@@ -137,7 +137,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Panel.FollowsEngineTier = false;
         tier = Panel.Tier;
         Status = new StatusBarViewModel(ui, time);
-        Bookmarks = new BookmarksViewModel(bookmarks, this);
+        Bookmarks = new BookmarksViewModel(bookmarks, this, store);
         // Enabled exactly when RunState says Start or Stop (CanStartStop), not also by whether a previous click is still
         // executing: SOURCE_STARTED can make the button read "Stop" before zse_start has returned, and a disabled "Stop"
         // would contradict its label. Such a click waits on the source gate, so it is queued behind the start, not lost;

@@ -1122,6 +1122,13 @@ public class MainViewModelTests
             Assert.IsLessThanOrEqualTo(900_000, Encoding.UTF8.GetByteCount(json), $"hints {hints}");
             using JsonDocument doc = JsonDocument.Parse(json);
             Assert.AreEqual(target.Name, doc.RootElement[0].GetProperty("name").GetString());
+            Assert.IsLessThanOrEqualTo(4096, doc.RootElement.GetArrayLength(), "the renderer refuses more than 4096 bookmarks");
         }
+
+        // The writer caps on its own too, whatever it is given.
+        WaterfallBookmark[] many = [.. Enumerable.Range(0, 5000).Select(i => new WaterfallBookmark("b" + i, 1e6 + i, null, i == 0 ? 9 : 0, null))];
+        using JsonDocument capped = JsonDocument.Parse(WaterfallBookmarkJson.Write(many, true));
+        Assert.AreEqual(4096, capped.RootElement.GetArrayLength());
+        Assert.AreEqual("b0", capped.RootElement[0].GetProperty("name").GetString());
     }
 }

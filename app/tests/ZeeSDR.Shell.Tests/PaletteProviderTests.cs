@@ -250,6 +250,28 @@ public class PaletteProviderTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ListsAndBookmarkActionsSearchable()
+    {
+        using var rig = new PaletteRig(TestContext);
+        rig.Main.Bookmarks.MergeImported([new BookmarkList("Airband", false, [new Bookmark("Tower", 118_300_000, 8_330, "AM", "Airband")])]);
+        var seen = new List<string>();
+        rig.Main.Main.Bookmarks.ImportRequested += () => seen.Add("import");
+        rig.Main.Main.Bookmarks.ExportRequested += () => seen.Add("export");
+        rig.Main.Main.Bookmarks.StarterListsRequested += () => seen.Add("starter");
+
+        rig.Main.Complete(rig.Provider.Search("import a bookmark").First(i => i.Title == "Import a bookmark list…").Execute());
+        rig.Main.Complete(rig.Provider.Search("export bookmarks").First(i => i.Title == "Export bookmarks…").Execute());
+        rig.Main.Complete(rig.Provider.Search("starter").First(i => i.Title == "Add a starter list…").Execute());
+        CollectionAssert.AreEqual((string[])["import", "export", "starter"], seen);
+
+        PaletteItem show = rig.Provider.Search("airband").First(i => i.Kind == PaletteItemKind.Action);
+        Assert.AreEqual("Show list ‘Airband’ on the waterfall", show.Title);
+        rig.Main.Complete(show.Execute());
+        Assert.IsTrue(rig.Main.Bookmarks.GetList("Airband")!.Shown);
+        Assert.AreEqual("Hide list ‘Airband’ on the waterfall", rig.Provider.Search("airband").First(i => i.Kind == PaletteItemKind.Action).Title);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void SearchIsFast()
     {
         string imported = TestPaths.NewTempDir("bigplan");

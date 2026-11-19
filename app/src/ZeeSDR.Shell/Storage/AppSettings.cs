@@ -56,6 +56,9 @@ public sealed partial class AppSettings
     /// <summary>The coaching rules muted with "Don't show this again" (<c>CoachRules</c> ids; distinct, at most 16).</summary>
     public List<string> CoachingMuted { get; set; } = [];
 
+    /// <summary>The starter-list offer of the empty Bookmarks section was dismissed or used (Phase 3a P15).</summary>
+    public bool StarterListsOffered { get; set; }
+
     /// <summary>Keys this version does not know (a newer ZeeSDR wrote them). They are written back unchanged.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }

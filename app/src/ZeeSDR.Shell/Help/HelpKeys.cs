@@ -76,6 +76,30 @@ public static class HelpKeys
     // Station lists (Phase 3a P3): {list} and {name} are substituted.
     public const string StationListsChipHint = "stationLists.chipHint";
     public const string StationListsInYourList = "stationLists.inYourList";
+    public const string StationListsDeleteConfirm = "stationLists.deleteConfirm";
+    public const string StationListsRenameTaken = "stationLists.renameTaken";
+    public const string StationListsRenameEmpty = "stationLists.renameEmpty";
+
+    // Bookmarks (Phase 3a Task 7): {n}, {bookmarks}, {lists}, {file} and {list} are substituted.
+    public const string BookmarksCountMany = "bookmarks.countMany";
+    public const string BookmarksCountOne = "bookmarks.countOne";
+    public const string BookmarksListsMany = "bookmarks.listsMany";
+    public const string BookmarksListsOne = "bookmarks.listsOne";
+    public const string BookmarksImportAdded = "bookmarks.importAdded";
+    public const string BookmarksImportSkippedMany = "bookmarks.importSkippedMany";
+    public const string BookmarksImportSkippedOne = "bookmarks.importSkippedOne";
+    public const string BookmarksImportNothingNew = "bookmarks.importNothingNew";
+    public const string BookmarksExportDone = "bookmarks.exportDone";
+    public const string BookmarksExportFailed = "bookmarks.exportFailed";
+    public const string BookmarksEditNameEmpty = "bookmarks.editNameEmpty";
+    public const string BookmarksEditBadFrequency = "bookmarks.editBadFrequency";
+    public const string BookmarksEditBadBandwidth = "bookmarks.editBadBandwidth";
+    public const string BookmarksEditDuplicate = "bookmarks.editDuplicate";
+    public const string BookmarksPaletteImport = "bookmarks.paletteImport";
+    public const string BookmarksPaletteExport = "bookmarks.paletteExport";
+    public const string BookmarksPaletteStarter = "bookmarks.paletteStarter";
+    public const string BookmarksPaletteShowList = "bookmarks.paletteShowList";
+    public const string BookmarksPaletteHideList = "bookmarks.paletteHideList";
 }
 
 /// <summary>
