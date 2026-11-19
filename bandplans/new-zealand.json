@@ -5,7 +5,7 @@
     "author_name": "ZeeSDR",
     "author_url": "",
     "bands": [
-        { "name": "Medium Wave Broadcast", "type": "broadcast", "start": 526500, "end": 1606500 },
+        { "name": "Medium Wave Broadcast", "type": "broadcast", "start": 526500, "end": 1705000 },
         { "name": "160m Ham Band", "type": "amateur", "start": 1800000, "end": 1950000 },
         { "name": "80m Ham Band", "type": "amateur", "start": 3500000, "end": 3900000 },
         { "name": "40m Ham Band", "type": "amateur", "start": 7000000, "end": 7300000 },
@@ -16,6 +16,7 @@
         { "name": "12m Ham Band", "type": "amateur", "start": 24890000, "end": 24990000 },
         { "name": "CB Radio (27 MHz)", "type": "comms", "start": 26960000, "end": 27410000 },
         { "name": "10m Ham Band", "type": "amateur", "start": 28000000, "end": 29700000 },
+        { "name": "6m Ham Band", "type": "amateur", "start": 50000000, "end": 54000000 },
         { "name": "FM Broadcast", "type": "broadcast", "start": 88000000, "end": 108000000 },
         { "name": "Aviation Navigation", "type": "aviation", "start": 108000000, "end": 117975000 },
         { "name": "Aviation Voice", "type": "aviation", "start": 118000000, "end": 137000000 },

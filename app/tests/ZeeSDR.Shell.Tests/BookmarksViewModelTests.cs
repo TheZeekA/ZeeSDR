@@ -201,6 +201,12 @@ public class BookmarksViewModelTests
         File.WriteAllText(path, "name,frequency_mhz\nOnly,103\n");
         Assert.AreEqual("Added 1 bookmark to 1 list.", rig.Complete(b.ImportFileAsync(path)).Text);
         Assert.IsNotNull(rig.Bookmarks.GetList("mixed"), "no list column: named after the file");
+
+        File.WriteAllText(path, "name,frequency_mhz,list\nC1,104,Three\nC2,105,Three\nbad,x,Three\n");
+        ImportSummary one = rig.Complete(b.ImportFileAsync(path));
+        Assert.AreEqual("Added 2 bookmarks to 1 list. 1 row was skipped.", one.Text);
+        Assert.AreEqual(2, one.Added);
+        Assert.AreEqual(1, one.Skipped);
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
@@ -247,6 +253,20 @@ public class BookmarksViewModelTests
         ExportResult bad = rig.Complete(b.ExportFileAsync(Path.Combine(dir, "missing-folder", "x.csv"), BookmarkFileFormat.Csv, null));
         Assert.IsFalse(bad.Ok);
         Assert.IsFalse(string.IsNullOrWhiteSpace(bad.Text));
+        Assert.IsEmpty(Directory.GetFiles(dir, "*.zeesdr-tmp"), "no temp file is left behind");
+
+        string gone = Path.Combine(dir, "gone.csv");
+        ExportResult deleted = rig.Complete(b.ExportFileAsync(gone, BookmarkFileFormat.Csv, "No such list"));
+        Assert.IsFalse(deleted.Ok, "a deleted list is an error, not an empty file");
+        Assert.IsFalse(File.Exists(gone));
+        rig.Bookmarks.CreateList("Empty", null);
+        Assert.IsFalse(rig.Complete(b.ExportFileAsync(gone, BookmarkFileFormat.Csv, "Empty")).Ok);
+        Assert.IsFalse(File.Exists(gone));
+
+        // Over an existing file: replaced whole.
+        File.WriteAllText(csv, "old");
+        Assert.IsTrue(rig.Complete(b.ExportFileAsync(csv, BookmarkFileFormat.Csv, null)).Ok);
+        StringAssert.Contains(File.ReadAllText(csv), "Hauraki");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
@@ -396,6 +416,27 @@ public class BookmarkEditorViewModelTests
         Assert.IsNull(e.Save());
         StringAssert.Contains(e.Error, "already");
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void EditingNotesKeepsTheExactFrequency()
+    {
+        var pmr = new Bookmark("PMR 1", 446_006_250, 12_500, "NFM", "PMR");
+        var e = new BookmarkEditorViewModel(pmr, ["PMR"], "PMR") { Notes = "Busy at weekends" };
+        Bookmark saved = e.Save()!;
+        Assert.AreEqual(446_006_250d, saved.FrequencyHz, "the box shows 446.006 MHz, but the frequency is unchanged");
+        Assert.AreEqual(12_500d, saved.BandwidthHz);
+        Assert.AreEqual("Busy at weekends", saved.Notes);
+
+        e.FrequencyText = "446.1";
+        Assert.AreEqual(446_100_000d, e.Save()!.FrequencyHz, "a typed frequency is taken as typed");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NewFromTemplateKeepsTheExactFrequency()
+    {
+        var e = new BookmarkEditorViewModel(null, ["L"], "L", template: new Bookmark("476.4375 MHz NFM", 476_437_500, null, "NFM", "L"));
+        Assert.AreEqual(476_437_500d, e.Save()!.FrequencyHz, "UHF CB channel 41 is not rounded to 476.438 MHz");
+    }
 }
 
 [TestClass]
@@ -460,6 +501,36 @@ public class StarterListCatalogTests
         CollectionAssert.AreEqual((string[])["NZ", "AU"], uhf.Regions.ToArray());
         Assert.AreEqual("#F59E0B", uhf.List.Color);
         Assert.IsEmpty(logs, string.Join("\n", logs));
+    }
+
+    /// <summary>A link is skipped with a log line (a stand-in attribute reader, so the test runs without the symlink privilege).</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SkipsAReparsePoint()
+    {
+        string dir = TestPaths.NewTempDir("starter");
+        File.WriteAllText(Path.Combine(dir, "good.json"), List("Good", ""));
+        File.WriteAllText(Path.Combine(dir, "link.json"), List("Link", ""));
+        var logs = new List<string>();
+        StarterListCatalog c = StarterListCatalog.Load(dir, logs.Add,
+            p => Path.GetFileName(p) == "link.json" ? FileAttributes.ReparsePoint | FileAttributes.Archive : FileAttributes.Archive);
+        CollectionAssert.AreEqual((string[])["good"], c.For("NZ").Select(s => s.Id).ToArray());
+        Assert.IsTrue(logs.Any(l => l.Contains("link.json", StringComparison.Ordinal)), string.Join("\n", logs));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ReadsAtMost32Files()
+    {
+        string dir = TestPaths.NewTempDir("starter");
+        for (int i = 0; i < 40; i++)
+        {
+            File.WriteAllText(Path.Combine(dir, $"l{i:00}.json"), List("List " + i.ToString("00", System.Globalization.CultureInfo.InvariantCulture), ""));
+        }
+
+        var logs = new List<string>();
+        StarterListCatalog c = StarterListCatalog.LoadAsync(dir, logs.Add).GetAwaiter().GetResult();
+        Assert.HasCount(32, c.All);
+        Assert.AreEqual("l00", c.For("")[0].Id, "the first 32 by file name");
+        Assert.IsTrue(logs.Any(l => l.Contains("32", StringComparison.Ordinal)), string.Join("\n", logs));
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

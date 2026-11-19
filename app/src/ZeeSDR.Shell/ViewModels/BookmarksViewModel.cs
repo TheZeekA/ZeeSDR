@@ -226,13 +226,34 @@ public sealed class BookmarksViewModel : ObservableObject, IDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         IReadOnlyList<BookmarkList> lists = list is null ? store.Lists : store.GetList(list) is { } one ? [one] : [];
-        string text = BookmarkFiles.Write(lists, format);
         string file = Path.GetFileName(path);
         HelpPack h = Help;
+        if (lists.Sum(l => l.Bookmarks.Count) == 0)
+        {
+            return new ExportResult(false, h.Text(HelpKeys.BookmarksExportNothing)); // a deleted or empty list: no empty file
+        }
+
+        string text = BookmarkFiles.Write(lists, format);
         try
         {
-            // Not AtomicFile: it would create a missing folder, and this path is the user's own choice.
-            await Task.Run(() => File.WriteAllText(path, text, new UTF8Encoding(false))).ConfigureAwait(true);
+            // Not AtomicFile (it would create a missing folder, and this path is the user's own choice): a temp file in the
+            // same folder, then moved over the target, so a failed write never leaves half a file.
+            await Task.Run(() =>
+            {
+                string temp = path + ".zeesdr-tmp";
+                try
+                {
+                    File.WriteAllText(temp, text, new UTF8Encoding(false));
+                    File.Move(temp, path, overwrite: true);
+                }
+                finally
+                {
+                    if (File.Exists(temp))
+                    {
+                        File.Delete(temp);
+                    }
+                }
+            }).ConfigureAwait(true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
                                       or System.Security.SecurityException)
@@ -328,13 +349,8 @@ public sealed class BookmarksViewModel : ObservableObject, IDisposable
         BookmarkEditorViewModel editor;
         if (existing is null)
         {
-            editor = new BookmarkEditorViewModel(null, names, selectedList ?? DefaultList, Commit, Help);
-            if (Current() is { } fresh)
-            {
-                editor.Name = fresh.Name;
-                editor.FrequencyText = FrequencyText.Short(fresh.FrequencyHz);
-                editor.Mode = fresh.Mode ?? "";
-            }
+            // The tuned frequency as a template: kept exact while its box is unchanged (review I1).
+            editor = new BookmarkEditorViewModel(null, names, selectedList ?? DefaultList, Commit, Help, template: Current());
         }
         else
         {

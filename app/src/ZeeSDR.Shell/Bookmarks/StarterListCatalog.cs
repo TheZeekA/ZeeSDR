@@ -33,7 +33,7 @@ public sealed class StarterListCatalog
     {
         ArgumentNullException.ThrowIfNull(dir);
         ArgumentNullException.ThrowIfNull(log);
-        return Task.Run(() => Load(dir, log));
+        return Task.Run(() => Load(dir, log, File.GetAttributes));
     }
 
     /// <summary>The lists tagged with <paramref name="region"/> first (by title), then the rest (by title).</summary>
@@ -47,7 +47,8 @@ public sealed class StarterListCatalog
         ];
     }
 
-    private static StarterListCatalog Load(string dir, Action<string> log)
+    /// <summary>Reads <paramref name="dir"/> now. <paramref name="attributes"/> reads a file's attributes (tests stand in a link).</summary>
+    internal static StarterListCatalog Load(string dir, Action<string> log, Func<string, FileAttributes> attributes)
     {
         var found = new List<StarterList>();
         string[] files;
@@ -77,7 +78,7 @@ public sealed class StarterListCatalog
             string name = Path.GetFileName(path);
             try
             {
-                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                if ((attributes(path) & FileAttributes.ReparsePoint) != 0)
                 {
                     log($"starter lists: skipped a link: {name}");
                     continue;

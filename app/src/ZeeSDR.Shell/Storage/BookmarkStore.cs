@@ -283,7 +283,7 @@ public sealed class BookmarkStore
                 return false;
             }
 
-            if (to is not null && to.Items.Where((x, j) => !(to == from && j == i)).Any(x => Same(x, clean)))
+            if (to is not null && to.Items.HasDuplicate(clean, to == from ? from.Items[i] : null))
             {
                 return false;
             }
@@ -685,7 +685,7 @@ public sealed class BookmarkStore
         }
 
         Bookmark clean = CleanBookmark(b, l.Name);
-        if (l.Items.Any(x => Same(x, clean)))
+        if (l.Items.HasDuplicate(clean, null))
         {
             return false;
         }
@@ -774,8 +774,9 @@ public sealed class BookmarkStore
         }
 
         // A newer layout may carry fields this version drops on save: keep a copy first.
-        bool newer = doc.RootElement.TryGetProperty("version", out JsonElement ver) && ver.ValueKind == JsonValueKind.Number
-            && (!ver.TryGetInt32(out int v) || v > FileVersion);
+        // A version this build can't read as a number ("3.0", a string) is treated as newer too.
+        bool newer = doc.RootElement.TryGetProperty("version", out JsonElement ver)
+            && (ver.ValueKind != JsonValueKind.Number || !ver.TryGetInt32(out int v) || v > FileVersion);
         int skipped = 0;
         foreach (JsonElement le in arr.EnumerateArray())
         {
@@ -943,6 +944,99 @@ public sealed class BookmarkStore
 
         public string? Color { get; set; }
 
-        public List<Bookmark> Items { get; } = [];
+        public BookmarkItems Items { get; } = new();
+    }
+
+    /// <summary>
+    /// A list's bookmarks in order, with an index by whole Hz, so the duplicate check (same name, within 1 Hz) looks at
+    /// three buckets instead of the whole list (adding n bookmarks was O(n²); review minor 3).
+    /// </summary>
+    private sealed class BookmarkItems : IEnumerable<Bookmark>
+    {
+        private readonly List<Bookmark> items = [];
+        private readonly Dictionary<long, List<Bookmark>> buckets = [];
+
+        public int Count => items.Count;
+
+        public Bookmark this[int index]
+        {
+            get => items[index];
+            set
+            {
+                Unindex(items[index]);
+                items[index] = value;
+                Index(value);
+            }
+        }
+
+        public void Add(Bookmark b)
+        {
+            items.Add(b);
+            Index(b);
+        }
+
+        public void RemoveAt(int index)
+        {
+            Unindex(items[index]);
+            items.RemoveAt(index);
+        }
+
+        public void Clear()
+        {
+            items.Clear();
+            buckets.Clear();
+        }
+
+        public int FindIndex(Predicate<Bookmark> match) => items.FindIndex(match);
+
+        /// <summary>Whether another bookmark than <paramref name="except"/> (by reference) has b's name and is within 1 Hz.</summary>
+        public bool HasDuplicate(Bookmark b, Bookmark? except)
+        {
+            long key = Key(b.FrequencyHz);
+            for (long k = key - 1; k <= key + 1; k++)
+            {
+                if (buckets.TryGetValue(k, out List<Bookmark>? bucket) && bucket.Any(x => !ReferenceEquals(x, except) && Same(x, b)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public IEnumerator<Bookmark> GetEnumerator() => items.GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+        private static long Key(double hz) => (long)Math.Floor(hz);
+
+        private void Index(Bookmark b)
+        {
+            long k = Key(b.FrequencyHz);
+            if (!buckets.TryGetValue(k, out List<Bookmark>? bucket))
+            {
+                buckets[k] = bucket = [];
+            }
+
+            bucket.Add(b);
+        }
+
+        private void Unindex(Bookmark b)
+        {
+            long k = Key(b.FrequencyHz);
+            if (buckets.TryGetValue(k, out List<Bookmark>? bucket))
+            {
+                int i = bucket.FindIndex(x => ReferenceEquals(x, b));
+                if (i >= 0)
+                {
+                    bucket.RemoveAt(i);
+                }
+
+                if (bucket.Count == 0)
+                {
+                    buckets.Remove(k);
+                }
+            }
+        }
     }
 }

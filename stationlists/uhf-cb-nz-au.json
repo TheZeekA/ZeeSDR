@@ -14,25 +14,29 @@
                                             "name":  "Ch 1",
                                             "frequency":  476425000,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 2",
                                             "frequency":  476450000,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 3",
                                             "frequency":  476475000,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 4",
                                             "frequency":  476500000,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 5",
@@ -45,19 +49,22 @@
                                             "name":  "Ch 6",
                                             "frequency":  476550000,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 7",
                                             "frequency":  476575000,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 8",
                                             "frequency":  476600000,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 9",
@@ -141,13 +148,15 @@
                                             "name":  "Ch 22",
                                             "frequency":  476950000,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Telemetry and data only, no voice"
                                         },
                                         {
                                             "name":  "Ch 23",
                                             "frequency":  476975000,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Telemetry and data only, no voice"
                                         },
                                         {
                                             "name":  "Ch 24",
@@ -263,49 +272,57 @@
                                             "name":  "Ch 41",
                                             "frequency":  476437500,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 42",
                                             "frequency":  476462500,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 43",
                                             "frequency":  476487500,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 44",
                                             "frequency":  476512500,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 45",
                                             "frequency":  476537500,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 46",
                                             "frequency":  476562500,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 47",
                                             "frequency":  476587500,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 48",
                                             "frequency":  476612500,
                                             "bandwidth":  12500,
-                                            "mode":  "NFM"
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
                                         },
                                         {
                                             "name":  "Ch 49",

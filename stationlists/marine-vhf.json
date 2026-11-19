@@ -3,7 +3,7 @@
     "lists":  [
                   {
                       "name":  "Marine VHF channels",
-                      "description":  "International marine VHF channels (ITU Radio Regulations, Appendix 18): ships, harbours and coast radio. Channel 16 is for distress and calling.",
+                      "description":  "International marine VHF channels (ITU Radio Regulations, Appendix 18), 25 kHz apart: ships, harbours and coast radio. Channel 16 is for distress and calling.",
                       "regions":  [
 
                                   ],
@@ -268,7 +268,7 @@
                                             "frequency":  156525000,
                                             "bandwidth":  12500,
                                             "mode":  "NFM",
-                                            "notes":  "Digital calling (DSC) â€” data, not voice"
+                                            "notes":  "Digital calling (DSC) — data, not voice"
                                         },
                                         {
                                             "name":  "Ch 71",
@@ -374,6 +374,32 @@
                                             "bandwidth":  12500,
                                             "mode":  "NFM",
                                             "notes":  "Ships transmit here; the coast station answers on 161.925 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 87",
+                                            "frequency":  157375000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 88",
+                                            "frequency":  157425000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "AIS 1",
+                                            "frequency":  161975000,
+                                            "bandwidth":  25000,
+                                            "mode":  "NFM",
+                                            "notes":  "Ship positions (AIS) — data, not voice"
+                                        },
+                                        {
+                                            "name":  "AIS 2",
+                                            "frequency":  162025000,
+                                            "bandwidth":  25000,
+                                            "mode":  "NFM",
+                                            "notes":  "Ship positions (AIS) — data, not voice"
                                         }
                                     ]
                   }

@@ -213,6 +213,31 @@ public class BookmarkFilesTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CsvGuardRoundTripsAQuoteBeforeAFormulaStart()
+    {
+        BookmarkList l = new("L", true, [new Bookmark("'=x", 1e6, null, null, "L"), new Bookmark("'-2", 2e6, null, null, "L")]);
+        string csv = BookmarkFiles.Write([l], BookmarkFileFormat.Csv);
+        string[] lines = csv.TrimStart('﻿').Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        StringAssert.StartsWith(lines[1], "''=x,");
+        StringAssert.StartsWith(lines[2], "''-2,");
+        CollectionAssert.AreEqual((string[])["'=x", "'-2"], BookmarkFiles.Parse(csv, BookmarkFileFormat.Csv, "x").Lists[0].Bookmarks.Select(b => b.Name).ToArray());
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CsvNumberSeparators()
+    {
+        static double Hz(string cell, string column = "frequency_hz") =>
+            BookmarkFiles.Parse($"name;{column}\nA;{cell}\n", BookmarkFileFormat.Csv, "x").Lists[0].Bookmarks[0].FrequencyHz;
+
+        Assert.AreEqual(7_100_000d, Hz("7,100,000"), "several commas group thousands");
+        Assert.AreEqual(7_100_000d, Hz("7.100.000"), "several dots group thousands");
+        Assert.AreEqual(1_234_500d, Hz("1,234.5", "frequency_khz"), "both: the last (.) is the decimal separator");
+        Assert.AreEqual(1_234_500d, Hz("1.234,5", "frequency_khz"), "both: the last (,) is the decimal separator");
+        Assert.AreEqual(99_500_000d, Hz("99,5", "frequency_mhz"), "one comma is a decimal comma");
+        Assert.AreEqual(99_500_000d, Hz("99.5", "frequency_mhz"));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void NamesLoseControlAndBidiCharacters()
     {
         BookmarkImport r = BookmarkFiles.Read(Fixture("huge-names.json"), "x");

@@ -75,6 +75,9 @@ public static class HelpKeys
 
     // Station lists (Phase 3a P3): {list} and {name} are substituted.
     public const string StationListsChipHint = "stationLists.chipHint";
+    public const string StationLabelFromLists = "stationLabel.fromLists";
+    public const string StationLabelFromStation = "stationLabel.fromStation";
+    public const string StationLabelWithTip = "stationLabel.withTip";
     public const string StationListsInYourList = "stationLists.inYourList";
     public const string StationListsDeleteConfirm = "stationLists.deleteConfirm";
     public const string StationListsRenameTaken = "stationLists.renameTaken";
@@ -91,6 +94,7 @@ public static class HelpKeys
     public const string BookmarksImportNothingNew = "bookmarks.importNothingNew";
     public const string BookmarksExportDone = "bookmarks.exportDone";
     public const string BookmarksExportFailed = "bookmarks.exportFailed";
+    public const string BookmarksExportNothing = "bookmarks.exportNothing";
     public const string BookmarksEditNameEmpty = "bookmarks.editNameEmpty";
     public const string BookmarksEditBadFrequency = "bookmarks.editBadFrequency";
     public const string BookmarksEditBadBandwidth = "bookmarks.editBadBandwidth";

@@ -83,6 +83,8 @@ public class BandHintsTests
         Assert.IsTrue(nz.Bands.Any(b => b.StartHz == 476_412_500), "UHF CB");
         Assert.IsTrue(nz.Bands.Any(b => b.Type == "ism" && b.StartHz == 433_050_000), "ISM 433");
         Assert.IsTrue(nz.Bands.Any(b => b.Type == "satellite" && b.StartHz == 137_000_000), "weather satellites");
+        Assert.AreEqual(1_705_000d, nz.Bands.Single(b => b.Name == "Medium Wave Broadcast").EndHz);
+        Assert.IsTrue(nz.Bands.Any(b => b.Type == "amateur" && b.StartHz == 50_000_000 && b.EndHz == 54_000_000), "6 m");
         Assert.AreEqual("New Zealand", RegionBandPlan.Pick("NZ", c.Names));
         Assert.IsEmpty(log.Where(l => l.Contains("new-zealand", StringComparison.OrdinalIgnoreCase)), string.Join("\n", log));
     }
@@ -151,8 +153,21 @@ public class ShippedStarterListTests
         At(byId["frs-gmrs-us"], 462.5625);
         At(byId["frs-gmrs-us"], 467.5625);
         At(byId["frs-gmrs-us"], 462.725);
-        Assert.HasCount(7, byId["noaa-weather-us"].List.Bookmarks);
-        Assert.AreEqual(162_550_000d, byId["noaa-weather-us"].List.Bookmarks[^1].FrequencyHz);
+        // The published NOAA channel numbers (review I2).
+        StarterList wx = byId["noaa-weather-us"];
+        Assert.HasCount(7, wx.List.Bookmarks);
+        (string Name, double Mhz)[] noaa = [("WX1", 162.550), ("WX2", 162.400), ("WX3", 162.475), ("WX4", 162.425), ("WX5", 162.450), ("WX6", 162.500), ("WX7", 162.525)];
+        foreach ((string n, double mhz) in noaa)
+        {
+            Assert.AreEqual(n, At(wx, mhz).Name, $"{mhz} MHz");
+        }
+
+        Assert.AreEqual("Ch 87", At(marine, 157.375).Name);
+        Assert.AreEqual("Ch 88", At(marine, 157.425).Name);
+        StringAssert.Contains(At(marine, 161.975).Notes, "data, not voice");
+        Assert.AreEqual("AIS 2", At(marine, 162.025).Name);
+        StringAssert.Contains(At(cb, 476.950).Notes, "no voice", "UHF CB channel 22");
+        StringAssert.Contains(At(cb, 476.425).Notes, "Repeater output", "UHF CB channel 1");
         Assert.AreEqual("CB 1", At(byId["cb-27mhz"], 26.965).Name);
         StringAssert.Contains(At(byId["cb-27mhz"], 27.065).Notes, "Emergency");
         Assert.AreEqual("CB 19", At(byId["cb-27mhz"], 27.185).Name);
@@ -161,6 +176,32 @@ public class ShippedStarterListTests
         At(byId["time-signals"], 7.850);
         At(byId["aprs-and-iss"], 144.575);
         At(byId["aprs-and-iss"], 145.800);
+    }
+
+    /// <summary>Review I3: no shipped list or band plan carries UTF-8 text mis-decoded as ANSI ("â€", "Ã").</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ShippedDataHasNoMojibake()
+    {
+        string[] files = [.. Directory.GetFiles(Path.Combine(TestPaths.RepoRoot, "stationlists"), "*.json"),
+            .. Directory.GetFiles(Path.Combine(TestPaths.RepoRoot, "bandplans"), "*.json")];
+        Assert.IsNotEmpty(files);
+        foreach (string f in files)
+        {
+            // JSON escapes too: parse, then look at every string value.
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(f));
+            foreach (string s in Strings(doc.RootElement))
+            {
+                Assert.IsFalse(s.Contains("â€", StringComparison.Ordinal) || s.Contains('Ã'), $"{Path.GetFileName(f)}: '{s}'");
+            }
+        }
+
+        static IEnumerable<string> Strings(JsonElement e) => e.ValueKind switch
+        {
+            JsonValueKind.String => [e.GetString()!],
+            JsonValueKind.Object => e.EnumerateObject().SelectMany(p => Strings(p.Value)),
+            JsonValueKind.Array => e.EnumerateArray().SelectMany(Strings),
+            _ => [],
+        };
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

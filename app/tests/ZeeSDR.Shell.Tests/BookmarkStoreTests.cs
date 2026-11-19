@@ -388,6 +388,41 @@ public class BookmarkStoreTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void StringVersionCountsAsNewer()
+    {
+        AppPaths p = Paths();
+        Directory.CreateDirectory(p.Root);
+        const string original = "{\"version\":\"3.0\",\"lists\":[{\"name\":\"L\",\"bookmarks\":[{\"name\":\"keep\",\"frequency\":7000000}]}]}";
+        File.WriteAllText(p.BookmarksJson, original);
+        var s = new BookmarkStore(p, _ => { });
+        Assert.AreEqual("keep", s.Shown.Single().Name);
+        s.Add(new Bookmark("new", 14e6, null, null, "L"));
+        s.Flush();
+        Assert.AreEqual(original, File.ReadAllText(Directory.GetFiles(p.Root, "bookmarks.json.corrupt-*").Single()), "copied aside before the first save");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AddingManyToOneListIsFastAndStillDeDuplicates()
+    {
+        var s = new BookmarkStore(Paths(), _ => { });
+        var items = new Bookmark[16384];
+        for (int i = 0; i < items.Length; i++)
+        {
+            items[i] = new Bookmark("b" + i, 1e6 + (i * 0.5), null, null, "Big"); // neighbours within 1 Hz, different names
+        }
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Assert.AreEqual(16384, s.AddList(new BookmarkList("Big", true, items), false));
+        sw.Stop();
+        Assert.IsLessThan(2000, sw.ElapsedMilliseconds, $"16 384 adds took {sw.ElapsedMilliseconds} ms");
+        Assert.AreEqual(0, s.AddList(new BookmarkList("Big", true, [new Bookmark("B5", 1e6 + 2.5 + 0.9, null, null, "Big")]), false),
+            "same name (any case) within 1 Hz of b5 is a duplicate");
+        Bookmark b10 = s.GetList("Big")!.Bookmarks[10];
+        Assert.IsTrue(s.Update(b10, b10 with { Notes = "n" }), "an update in place doesn't collide with itself");
+        Assert.IsFalse(s.Update(b10, b10 with { Name = "b11", FrequencyHz = 1e6 + 5.5 }), "but does with another");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void InvalidColourRefused()
     {
         var s = new BookmarkStore(Paths(), _ => { });

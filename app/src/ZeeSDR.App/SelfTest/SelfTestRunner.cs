@@ -1152,7 +1152,21 @@ public sealed class SelfTestRunner
     private async Task<string?> StationLabelAsync()
     {
         const string name = "Self-test station";
-        var bm = new Shell.Waterfall.Bookmark(name, Main.TunedHz, null, null, "Self-test labels");
+        if (!c.Store.Current.Display.StationNames)
+        {
+            Write("INFO station-label: skipped (Name stations from your lists is off)");
+            return null;
+        }
+
+        // A frequency of its own (100 kHz up, on the snap grid), so no bookmark of the user's names it first.
+        double back = Main.TunedHz;
+        EngineResult tuned = await Main.TuneAsync(back + 100_000).ConfigureAwait(true);
+        if (!tuned.Ok)
+        {
+            return $"couldn't tune for the check: {tuned.Message}";
+        }
+
+        var bm = new Shell.Waterfall.Bookmark(name, Main.TunedHz, null, "RAW", "Self-test labels"); // RAW: exact match only
         c.Bookmarks.Add(bm);
         try
         {
@@ -1177,6 +1191,7 @@ public sealed class SelfTestRunner
         finally
         {
             c.Bookmarks.DeleteList("Self-test labels");
+            await Main.TuneAsync(back).ConfigureAwait(true);
         }
     }
 

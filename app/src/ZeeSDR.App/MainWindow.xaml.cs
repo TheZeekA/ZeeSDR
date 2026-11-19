@@ -437,8 +437,15 @@ public sealed partial class MainWindow : Window
         StationGlyph.Text = fromList ? "" : "";
         string tip = Main.StationLabelTooltip ?? Composition.HelpPack.Toolbar(ToolbarHelpIds.Station).Short;
         ToolTipService.SetToolTip(StationLabel, name is null ? null : tip);
-        string source = fromList ? "from your lists" : "sent by the station";
-        AutomationProperties.SetHelpText(StationLabel, name is null ? "" : Main.StationLabelTooltip is { } t ? $"{name} ({source}): {t}" : $"{name} ({source})");
+        string spoken = name is null ? "" : Composition.HelpPack.Text(fromList ? HelpKeys.StationLabelFromLists : HelpKeys.StationLabelFromStation)
+            .Replace("{name}", name, StringComparison.Ordinal);
+        if (name is not null && Main.StationLabelTooltip is { } t)
+        {
+            spoken = Composition.HelpPack.Text(HelpKeys.StationLabelWithTip).Replace("{label}", spoken, StringComparison.Ordinal)
+                .Replace("{tip}", t, StringComparison.Ordinal);
+        }
+
+        AutomationProperties.SetHelpText(StationLabel, spoken);
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitToolbar);
     }
 

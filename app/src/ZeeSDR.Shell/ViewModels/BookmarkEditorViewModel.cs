@@ -26,13 +26,21 @@ public sealed partial class BookmarkEditorViewModel : ObservableObject
     private string? error;
     private bool refused;
 
+    // The boxes show frequencies rounded (FrequencyText.Short); while a box still shows its first text, the exact value
+    // it came from is kept, so 476.4375 MHz is not saved as 476.438 (review I1, the class of 1c's 38191e7d).
+    private readonly string initialFrequencyText;
+    private readonly double? initialHz;
+    private readonly string initialBandwidthText;
+    private readonly double? initialBandwidthHz;
+
     /// <param name="existing">The bookmark being edited; null for a new one.</param>
     /// <param name="listNames">The lists to pick from.</param>
     /// <param name="defaultList">The list used when none is typed.</param>
     /// <param name="commit">Applies (existing, saved) to the store; false when it refused (a duplicate). Null: just validate.</param>
     /// <param name="help">The shell copy; the embedded pack when null.</param>
+    /// <param name="template">For a new bookmark: the fields to start from (the tuned frequency), kept exact while unchanged.</param>
     public BookmarkEditorViewModel(Bookmark? existing, IReadOnlyList<string> listNames, string defaultList,
-        Func<Bookmark?, Bookmark, bool>? commit = null, HelpPack? help = null)
+        Func<Bookmark?, Bookmark, bool>? commit = null, HelpPack? help = null, Bookmark? template = null)
     {
         ArgumentNullException.ThrowIfNull(listNames);
         Existing = existing;
@@ -40,12 +48,15 @@ public sealed partial class BookmarkEditorViewModel : ObservableObject
         this.defaultList = string.IsNullOrWhiteSpace(defaultList) ? "General" : defaultList;
         this.commit = commit;
         this.help = help ?? HelpPack.Embedded;
-        name = existing?.Name ?? "";
-        frequencyText = existing is null ? "" : Text.FrequencyText.Short(existing.FrequencyHz);
-        mode = existing?.Mode ?? "";
-        bandwidthText = existing?.BandwidthHz is { } bw ? Text.FrequencyText.Short(bw) : "";
+        Bookmark? start = existing ?? template;
+        name = start?.Name ?? "";
+        initialHz = start?.FrequencyHz;
+        frequencyText = initialFrequencyText = start is null ? "" : Text.FrequencyText.Short(start.FrequencyHz);
+        mode = start?.Mode ?? "";
+        initialBandwidthHz = start?.BandwidthHz;
+        bandwidthText = initialBandwidthText = start?.BandwidthHz is { } bw ? Text.FrequencyText.Short(bw) : "";
         list = existing?.List ?? this.defaultList;
-        notes = existing?.Notes ?? "";
+        notes = start?.Notes ?? "";
         Validate();
     }
 
@@ -170,6 +181,16 @@ public sealed partial class BookmarkEditorViewModel : ObservableObject
             }
 
             bw = b;
+        }
+
+        if (initialHz is double exact && string.Equals(frequencyText, initialFrequencyText, StringComparison.Ordinal))
+        {
+            hz = exact;
+        }
+
+        if (initialBandwidthHz is double exactBw && string.Equals(bandwidthText, initialBandwidthText, StringComparison.Ordinal))
+        {
+            bw = exactBw;
         }
 
         string target = string.IsNullOrWhiteSpace(list) ? defaultList : list.Trim();

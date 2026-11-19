@@ -136,15 +136,23 @@ public static class CsvCodec
 
     private static bool Dangerous(char c) => c is '=' or '+' or '-' or '@' or '\t' or '\r';
 
-    /// <summary>A cell as written: a leading <c>'</c> before a formula start, then RFC 4180 quoting when needed.</summary>
+    /// <summary>
+    /// A cell as written: a leading <c>'</c> before a formula start, and before text that already starts with <c>'</c>
+    /// and a formula start (so import, which strips one, gives the same text back); then RFC 4180 quoting when needed.
+    /// </summary>
     private static string Guard(string s)
     {
-        string v = s.Length > 0 && Dangerous(s[0]) ? "'" + s : s;
+        bool guarded = s.Length > 0 && (Dangerous(s[0]) || (s.Length >= 2 && s[0] == '\'' && Dangerous(s[1])));
+        string v = guarded ? "'" + s : s;
         return v.AsSpan().IndexOfAny(",\"\r\n;") >= 0 ? "\"" + v.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : v;
     }
 
-    /// <summary>Strips one formula guard (a <c>'</c> before <c>= + - @</c>, tab or CR).</summary>
-    private static string Unguard(string s) => s.Length >= 2 && s[0] == '\'' && Dangerous(s[1]) ? s[1..] : s;
+    /// <summary>
+    /// Strips one formula guard: a <c>'</c> before <c>= + - @</c>, tab or CR, or before another <c>'</c> and one of them
+    /// (the guard <see cref="Guard"/> adds to text that already starts with <c>'</c> and a formula start).
+    /// </summary>
+    private static string Unguard(string s) =>
+        s.Length >= 2 && s[0] == '\'' && (Dangerous(s[1]) || (s.Length >= 3 && s[1] == '\'' && Dangerous(s[2]))) ? s[1..] : s;
 
     private static bool TryFrequency(string cell, FreqKind kind, out double hz)
     {
@@ -168,7 +176,11 @@ public static class CsvCodec
         return true;
     }
 
-    /// <summary>A plain non-negative number; a lone <c>,</c> is a decimal comma, otherwise commas group thousands.</summary>
+    /// <summary>
+    /// A plain non-negative number. When both <c>.</c> and <c>,</c> appear, the last one is the decimal separator and the
+    /// other groups thousands (<c>1,234.5</c>, <c>1.234,5</c>). With only one kind, a single one is the decimal separator
+    /// (<c>99,5</c>, <c>99.5</c>) and several group thousands (<c>7,100,000</c>).
+    /// </summary>
     private static bool TryNumber(string cell, out decimal value)
     {
         value = 0;
@@ -178,8 +190,29 @@ public static class CsvCodec
             return false;
         }
 
-        t = t.Contains('.', StringComparison.Ordinal) ? t.Replace(",", "", StringComparison.Ordinal) : t.Replace(',', '.');
-        return decimal.TryParse(t, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value);
+        int lastDot = t.LastIndexOf('.'), lastComma = t.LastIndexOf(',');
+        char? decimalSep = (lastDot >= 0, lastComma >= 0) switch
+        {
+            (true, true) => lastDot > lastComma ? '.' : ',',
+            (true, false) => t.Count(c => c == '.') == 1 ? '.' : null,
+            (false, true) => t.Count(c => c == ',') == 1 ? ',' : null,
+            _ => null,
+        };
+        var sb = new StringBuilder(t.Length);
+        for (int i = 0; i < t.Length; i++)
+        {
+            char c = t[i];
+            if (c is not ('.' or ','))
+            {
+                sb.Append(c);
+            }
+            else if (decimalSep == c && i == (c == '.' ? lastDot : lastComma))
+            {
+                sb.Append('.'); // the decimal separator; any other is a thousands separator, dropped
+            }
+        }
+
+        return decimal.TryParse(sb.ToString(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value);
     }
 
     /// <summary>Reads one RFC 4180 record from <paramref name="pos"/>; null at the end of the text.</summary>

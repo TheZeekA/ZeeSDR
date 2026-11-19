@@ -4,7 +4,7 @@
     "broadcast": "Radio stations. FM broadcast needs WFM; medium wave and shortwave stations need AM.",
     "aviation": "Aircraft and airports. Listen with AM; conversations are short, so let the scanner wait for them.",
     "aircraft": "Aircraft and airports. Listen with AM; conversations are short, so let the scanner wait for them.",
-    "marine": "Ships and harbours. Use NFM with 12.5 kHz; channel 16 is for calling and distress.",
+    "marine": "Ships and harbours. Use NFM; the channels are 25 kHz apart and channel 16 is for calling and distress.",
     "amateur": "Licensed radio amateurs. Voice is NFM on VHF and UHF, and USB or LSB on shortwave.",
     "satellite": "Satellites. Weather satellites send pictures that need a decoder; most signals here are data.",
     "utility": "Services such as time signals, weather and pagers. Many are data; try AM or USB for voice.",
@@ -25,7 +25,7 @@
   },
   "names": {
     "FM Broadcast": "FM radio stations. Use WFM; click a bright band on the waterfall to tune to a station.",
-    "Marine VHF": "Ships and harbours. Use NFM with 12.5 kHz; channel 16 (156.8 MHz) is for calling and distress.",
+    "Marine VHF": "Ships and harbours. Use NFM; the channels are 25 kHz apart and channel 16 (156.8 MHz) is for calling and distress.",
     "UHF CB": "Licence-free UHF CB walkie-talkies. Use NFM 12.5 kHz; channel 5 is for emergencies."
   }
 }

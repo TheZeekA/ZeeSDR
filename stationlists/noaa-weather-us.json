@@ -11,44 +11,44 @@
                       "color":  "#22D3EE",
                       "bookmarks":  [
                                         {
-                                            "name":  "WX 1",
+                                            "name":  "WX1",
+                                            "frequency":  162550000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "WX2",
                                             "frequency":  162400000,
                                             "bandwidth":  12500,
                                             "mode":  "NFM"
                                         },
                                         {
-                                            "name":  "WX 2",
-                                            "frequency":  162425000,
-                                            "bandwidth":  12500,
-                                            "mode":  "NFM"
-                                        },
-                                        {
-                                            "name":  "WX 3",
-                                            "frequency":  162450000,
-                                            "bandwidth":  12500,
-                                            "mode":  "NFM"
-                                        },
-                                        {
-                                            "name":  "WX 4",
+                                            "name":  "WX3",
                                             "frequency":  162475000,
                                             "bandwidth":  12500,
                                             "mode":  "NFM"
                                         },
                                         {
-                                            "name":  "WX 5",
+                                            "name":  "WX4",
+                                            "frequency":  162425000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "WX5",
+                                            "frequency":  162450000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "WX6",
                                             "frequency":  162500000,
                                             "bandwidth":  12500,
                                             "mode":  "NFM"
                                         },
                                         {
-                                            "name":  "WX 6",
+                                            "name":  "WX7",
                                             "frequency":  162525000,
-                                            "bandwidth":  12500,
-                                            "mode":  "NFM"
-                                        },
-                                        {
-                                            "name":  "WX 7",
-                                            "frequency":  162550000,
                                             "bandwidth":  12500,
                                             "mode":  "NFM"
                                         }

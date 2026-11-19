@@ -367,25 +367,16 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             SafeLog($"{shown.Count} bookmarks; only the first {MaxBookmarks} are drawn");
         }
 
-        // The v1 renderer ignores "priority"; hints are sent only to a renderer that draws them (ABI 2, ruling B3).
-        string json = WaterfallBookmarkJson.Write(shown, includeHints: SendsHints);
+        // Hints are sent only once the renderer draws them (ruling B3; the hover card lands at M3).
+        string json = WaterfallBookmarkJson.Write(shown, includeHints: DrawsBookmarkHints);
         Quick(r => ZsrApi.zsr_set_bookmarks_json(r, json), "zsr_set_bookmarks_json");
     }
 
-    /// <summary>True when the loaded renderer draws bookmark hints (renderer ABI 2 or later).</summary>
-    private static bool SendsHints => RendererAbiLazy.Value >= 2;
-
-    private static readonly Lazy<uint> RendererAbiLazy = new(() =>
-    {
-        try
-        {
-            return ZsrApi.zsr_abi_version();
-        }
-        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
-        {
-            return 0;
-        }
-    });
+    /// <summary>
+    /// Whether the renderer draws a bookmark chip's hint (the hover card). Off until M3 brings the card: until then a hint
+    /// is only bytes the renderer parses and drops (review minor 1).
+    /// </summary>
+    internal const bool DrawsBookmarkHints = false;
 
     /// <inheritdoc/>
     public void SetBandPlan(string? bandPlanJson) =>
