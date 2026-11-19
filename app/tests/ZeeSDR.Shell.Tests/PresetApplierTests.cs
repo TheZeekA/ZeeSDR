@@ -230,6 +230,74 @@ public class PresetApplierTests
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LaterFailureSaysWhatWasApplied()
+    {
+        using var rig = new PresetRig(TestContext);
+        bool armed = false;
+        rig.Main.Catalog.Changed += c =>
+        {
+            if (!armed && c.Kind == SettingsChangeKind.Values && c.Keys.Contains("mode") && rig.ValueOf("Radio", "mode") == "\"AM\"")
+            {
+                armed = true;
+                rig.Engine.FailNext("SetValueAsync", EngineStatus.OutOfRange, "too wide");
+            }
+        };
+
+        PresetResult r = rig.Apply("airband");
+
+        Assert.AreEqual(PresetOutcome.Failed, r.Outcome);
+        Assert.AreEqual("Changed the mode to AM, but couldn't set the bandwidth: too wide", r.Message);
+        CollectionAssert.AreEqual(A("SetValueAsync(Radio, mode, \"AM\")", "SetValueAsync(Radio, bandwidth, 8000)"), rig.Sent(),
+            "nothing after the failure is sent");
+        Assert.AreEqual(0, rig.Applier.AppliedCount);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StepFailureListsEverythingApplied()
+    {
+        using var rig = new PresetRig(TestContext);
+        rig.Main.Catalog.Changed += c =>
+        {
+            if (c.Kind == SettingsChangeKind.Values && c.Keys.Contains("bandwidth"))
+            {
+                rig.Engine.FailNext("SetValueAsync", EngineStatus.Rejected, "");
+            }
+        };
+
+        PresetResult r = rig.Apply("airband");
+
+        Assert.AreEqual(PresetOutcome.Failed, r.Outcome);
+        Assert.AreEqual("Changed the mode to AM and set the bandwidth, but couldn't set the tuning step: the radio refused it", r.Message);
+        Assert.AreEqual(0, rig.Engine.CountCalls("TuneVfoAsync"));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ModeThatNeverShowsLeavesModeSettingsAndSaysSo()
+    {
+        using var rig = new PresetRig(TestContext);
+        var log = new List<string>();
+        rig.Applier.Log = log.Add;
+        rig.Engine.Post = _ => { }; // the mode's echo (and its visibility flips) never arrive
+        Assert.IsTrue(rig.IsVisible("Radio", "bandwidth"), "WFM shows the bandwidth row");
+
+        Task<PresetResult> apply = rig.Start(() => rig.Applier.ApplyAsync(rig.Get("airband")));
+        rig.Main.Ui.RunAll();
+        Assert.IsFalse(apply.IsCompleted, "it waits for the mode");
+        rig.Main.Time.Advance(PresetApplier.ModeWait);
+        rig.Pump(() => apply.IsCompleted, "apply after the mode wait");
+
+        PresetResult r = apply.Result;
+        Assert.AreEqual(PresetOutcome.Applied, r.Outcome, r.Message);
+        StringAssert.Contains(r.Message, "didn't confirm the new mode");
+        StringAssert.Contains(r.Message, "bandwidth was left as before");
+        Assert.IsFalse(rig.Sent().Any(c => c.Contains("bandwidth", StringComparison.Ordinal)), string.Join(" | ", rig.Sent()));
+        CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, snapInterval, 1000)", "the step doesn't depend on the mode");
+        Assert.HasCount(1, log);
+        StringAssert.Contains(log[0], "airband");
+        StringAssert.Contains(log[0], "AM");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void WaitsForPendingSourceSwitch()
     {
         using var rig = new PresetRig(TestContext);

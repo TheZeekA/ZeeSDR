@@ -100,6 +100,39 @@ public class PresetCatalogTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ProblemTextCannotForgeLogLines()
+    {
+        string[] hostile =
+        [
+            Json(",\"x\\n2026-11-20 INFO forged\":1"),                         // an unknown field with a new line
+            Json(",\"mode\":\"AM\\r\\n\\u001b[31mred\"", id: "t1"),             // CR LF and ESC in a value
+            Json(",\"deemphasis\":\"\\u202Eevil\\u2028line\"", id: "t2"),       // a bidi override and a line separator
+            Json(",\"tuneHz\":{\"default\":150000000,\"regions\":{\"\\u0085X\":1}}", id: "t3"), // NEL in a region name
+        ];
+        foreach (string json in hostile)
+        {
+            Preset? p = PresetCatalog.Parse(json, shipped: false, out string? problem);
+            Assert.IsNull(p, json);
+            Assert.IsNotNull(problem, json);
+            Assert.IsFalse(problem.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029' or '\u202E'), "raw control text in: " + problem);
+            StringAssert.Contains(problem, "\\u", "escaped, not dropped: " + problem);
+        }
+
+        Assert.AreEqual("a\\u000Ab", PresetCatalog.Clip("a\nb"));
+        Assert.AreEqual(new string('x', 64) + "…", PresetCatalog.Clip(new string('x', 100)));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void StringSizeLimitCountsUtf8Bytes()
+    {
+        // 40 000 two-byte characters: under the limit in chars, over it in UTF-8 bytes, as the same file would be.
+        string json = Json(",\"note\":\"" + new string('é', 40_000) + "\"");
+        Assert.IsLessThan(PresetCatalog.MaxFileBytes, json.Length);
+
+        Refused(json, $"larger than {PresetCatalog.MaxFileBytes} bytes");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void RefusesBadValues()
     {
         Refused(Json(",\"mode\":\"FM\""), "mode");
