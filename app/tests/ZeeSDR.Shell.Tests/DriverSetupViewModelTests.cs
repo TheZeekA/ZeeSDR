@@ -87,6 +87,19 @@ public class DriverSetupViewModelTests
         Assert.IsNull(rig.Vm.ResultText);
     }
 
+    /// <summary>With no dongle the page still explains Install driver (Windows will ask) without claiming one was found.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NotFoundExplainsWithoutClaimingADevice()
+    {
+        using var rig = new Rig(TestContext);
+        rig.Refresh();
+
+        Assert.AreEqual(DriverState.NotFound, rig.Vm.State);
+        StringAssert.Contains(rig.Vm.Explanation, "Windows will ask");
+        Assert.IsFalse(rig.Vm.Explanation.Contains("found your", StringComparison.Ordinal), rig.Vm.Explanation);
+        Assert.IsFalse(rig.Vm.InstallCommand.CanExecute(null));
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NeedsDriverExplainsDevice()
     {

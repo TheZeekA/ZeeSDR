@@ -100,6 +100,105 @@ public sealed class UiOnboardingTests
         Assert.AreEqual(0, s.Close(), "exit code after closing");
     }
 
+    /// <summary>
+    /// A fresh root shows the wizard; Skip (after "Yes") closes it and saves the first run as complete, so a restart
+    /// shows no wizard.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void WizardOnFreshRootAndSkip()
+    {
+        UiSession.RequireDesktop();
+        CancellationToken ct = TestContext.CancellationToken;
+        string root;
+        using (UiSession s = UiSession.Start("", ct, onboarding: true))
+        {
+            root = s.ConfigRoot;
+            s.FindAnywhere(AutomationIds.WizardOverlay, Bounded.Io);
+            s.FindAnywhere(AutomationIds.WizardSkip, Bounded.Io).Patterns.Invoke.Pattern.Invoke();
+            AutomationElement? yes = null;
+            s.WaitUntil(() => (yes = UiPaletteTests.FindAnywhere(s, "Yes")) is not null, Bounded.Io, "the Skip question's Yes");
+            yes!.Patterns.Invoke.Pattern.Invoke();
+            s.WaitUntil(() => s.TryFindAnywhere(AutomationIds.WizardOverlay) is null, Bounded.Io, "the wizard to close");
+            s.WaitUntil(() => FirstRunCompleted(root), Bounded.Io, "shell.json to say firstRunCompleted: true");
+            Assert.AreEqual(0, s.Close(), "exit code after closing");
+        }
+
+        using UiSession again = UiSession.Start("", ct, root, onboarding: true);
+        UiToolbar.WaitReady(again);
+        var quiet = System.Diagnostics.Stopwatch.StartNew();
+        while (quiet.Elapsed < TimeSpan.FromSeconds(15))
+        {
+            Assert.IsNull(again.TryFindAnywhere(AutomationIds.WizardOverlay), "the wizard showed again after Skip");
+            ct.ThrowIfCancellationRequested();
+            Thread.Sleep(250); // sampling for an absence: there is no event to wait on
+        }
+
+        Assert.AreEqual(0, again.Close(), "exit code after closing the restart");
+    }
+
+    /// <summary>
+    /// The wizard by keyboard only: Enter through Welcome and the radio page (no RTL-SDR on CI: "Continue without a
+    /// radio"), End picks "Just explore", Enter to Ready, Enter on Finish. Nothing starts without a radio, and the tune tip
+    /// follows. The buttons stay on screen while the presets list is long enough to scroll.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void WizardKeyboardOnly()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken, onboarding: true);
+        AutomationElement next = s.FindAnywhere(AutomationIds.WizardNext, Bounded.Io);
+        s.Window.Focus();
+        s.WaitUntil(() => next.Properties.HasKeyboardFocus.ValueOrDefault, Bounded.Io, "Next to have the focus on the welcome page");
+        Keyboard.Type(VirtualKeyShort.ENTER);
+
+        AutomationElement finding = s.FindAnywhere(AutomationIds.WizardFinding, Bounded.Io);
+        s.WaitUntil(() => !(finding.Properties.Name.ValueOrDefault ?? "Looking").StartsWith("Looking", StringComparison.Ordinal),
+            Bounded.Io, "the radio check to finish");
+        bool radioReady = (finding.Properties.Name.ValueOrDefault ?? "").Contains("ready", StringComparison.OrdinalIgnoreCase);
+        s.WaitUntil(() => next.IsEnabled && next.Properties.HasKeyboardFocus.ValueOrDefault, Bounded.Io, "Next to be enabled and focused after the radio check");
+        Keyboard.Type(VirtualKeyShort.ENTER);
+
+        AutomationElement choices = s.FindAnywhere(AutomationIds.WizardChoices, Bounded.Io);
+        s.WaitUntil(() => choices.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.ListItem)).Length >= 2, Bounded.Io, "the presets list");
+        var win = s.Window.BoundingRectangle;
+        var nb = next.BoundingRectangle;
+        Assert.IsFalse(next.IsOffscreen, "Next is on screen on the presets page");
+        Assert.IsTrue(nb.Bottom <= win.Bottom && nb.Top >= win.Top, $"Next ({nb}) lies inside the window ({win})");
+
+        Keyboard.Type(VirtualKeyShort.END); // the last choice: Just explore
+        s.WaitUntil(() => UiToolbar.Selected(choices) == "Just explore", Bounded.Io, $"Just explore to be chosen (is '{UiToolbar.Selected(choices)}')");
+        Keyboard.Type(VirtualKeyShort.ENTER);
+
+        AutomationElement finish = s.FindAnywhere(AutomationIds.WizardFinish, Bounded.Io);
+        s.WaitUntil(() => finish.Properties.HasKeyboardFocus.ValueOrDefault, Bounded.Io, "Finish to have the focus");
+        Assert.IsFalse(finish.IsOffscreen, "Finish is on screen");
+        Keyboard.Type(VirtualKeyShort.ENTER);
+
+        s.WaitUntil(() => s.TryFindAnywhere(AutomationIds.WizardOverlay) is null, Bounded.Io, "the wizard to close");
+        s.WaitUntil(() => FindTip(s, TuneText) is not null, Bounded.Io, "the tune tip after Finish");
+        if (!radioReady)
+        {
+            Assert.AreEqual("Start", s.Find(AutomationIds.StartButton, FindTimeout).Name, "without a radio Finish starts nothing");
+        }
+
+        Assert.AreEqual(0, s.Close(), "exit code after closing");
+    }
+
+    private static bool FirstRunCompleted(string root)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "shell.json")));
+            return doc.RootElement.TryGetProperty("firstRunCompleted", out JsonElement v) && v.ValueKind == JsonValueKind.True;
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>A new config root with <paramref name="shellJson"/> as its <c>shell.json</c>.</summary>
     internal static string Root(string shellJson)
     {

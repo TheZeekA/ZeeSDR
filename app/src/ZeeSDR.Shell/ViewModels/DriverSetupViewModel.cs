@@ -111,8 +111,13 @@ public sealed class DriverSetupViewModel : ObservableObject, IDriverSetup, IDisp
         }
     }
 
-    /// <summary>What Install driver will do, naming the device (help pack <c>driver.explain</c>).</summary>
-    public string Explanation => help.Text(HelpKeys.DriverExplain).Replace("{device}", target?.Name ?? "your RTL-SDR", StringComparison.Ordinal);
+    /// <summary>
+    /// What Install driver will do, naming the device (help pack <c>driver.explain</c>); with no device that needs a
+    /// driver, the same explanation without claiming one was found (<c>driver.explainNoDevice</c>).
+    /// </summary>
+    public string Explanation => target is { } t
+        ? help.Text(HelpKeys.DriverExplain).Replace("{device}", t.Name, StringComparison.Ordinal)
+        : help.Text(HelpKeys.DriverExplainNoDevice);
 
     /// <summary>The guided Zadig steps (help pack <c>driver.zadigSteps</c>).</summary>
     public IReadOnlyList<string> GuidanceSteps { get; }

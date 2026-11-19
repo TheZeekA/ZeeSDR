@@ -149,6 +149,9 @@ public sealed class OnboardingHost : IDisposable
         }
 
         current = r;
+
+        // The waterfall fills most of the window: a tip beside it would sit over the side panel, so it points at its middle.
+        tip.PreferredPlacement = ReferenceEquals(target, w.WaterfallView) ? TeachingTipPlacementMode.Center : TeachingTipPlacementMode.Auto;
         tip.Target = target;
         tip.Title = r.Text.Title;
         tip.Subtitle = r.Text.Text;

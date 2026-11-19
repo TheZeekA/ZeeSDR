@@ -109,6 +109,10 @@ public sealed class SelfTestRunner
             await Step("tip-fallback", TimeSpan.FromSeconds(60), TipFallbackAsync).ConfigureAwait(true);
             await Step("coach", TimeSpan.FromSeconds(30), CoachAsync).ConfigureAwait(true);
             await Step("dialog-gate", TimeSpan.FromSeconds(60), DialogGateAsync).ConfigureAwait(true);
+            await Step("wizard", TimeSpan.FromSeconds(120), WizardAsync).ConfigureAwait(true);
+            await Step("driver-dialog", TimeSpan.FromSeconds(60), DriverDialogAsync).ConfigureAwait(true);
+            await Step("rtl-tcp", TimeSpan.FromSeconds(120), RtlTcpAsync).ConfigureAwait(true);
+            await Step("rtl-tcp-refused", TimeSpan.FromSeconds(120), RtlTcpRefusedAsync).ConfigureAwait(true);
 
             if (cl.Screenshot is { } shot)
             {
@@ -1470,6 +1474,362 @@ public sealed class SelfTestRunner
     /// <summary>How many dialogs are showing in the window.</summary>
     private static int Dialogs(XamlRoot root) =>
         Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count(p => p.Child is ContentDialog);
+
+    /// <summary>
+    /// The first-run wizard opened explicitly: Next to the radio page (the real probe finishes in some state), Next,
+    /// FM broadcast, Finish. Then the first run is complete, the source is unchanged when no RTL-SDR is ready, and the tune
+    /// tip is asked for. A ready RTL-SDR (a developer's PC) takes the rtl_tcp choice instead, so the run never opens the
+    /// dongle. Puts back the first-run flag, the tips, the radio, the band plan, the last preset and the source (R39).
+    /// </summary>
+    private async Task<string?> WizardAsync()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        string? radio = Main.SelectedVfo?.Name ?? Main.Sync.RadioInstances.Order(StringComparer.Ordinal).FirstOrDefault();
+        if (radio is null)
+        {
+            return "no radio";
+        }
+
+        OnboardingHost host = w.Onboarding;
+        Shell.Onboarding.TipScheduler tips = c.Tips;
+        bool firstRunBefore = c.Store.Current.FirstRunCompleted;
+        bool tipsEnabled = tips.Enabled;
+        string[] seenBefore = [.. c.Store.Current.TipsSeen];
+        string? sourceBefore = Main.SelectedSource;
+        RunState runBefore = Main.RunState;
+        Dictionary<string, string> radioBefore = RadioValues(radio);
+        string bandPlan = c.Store.Current.Display.BandPlan;
+        string? lastPreset = c.Store.Current.LastPreset;
+        string? problem = null;
+        try
+        {
+            if (w.ShowWizard() is not { } view)
+            {
+                return "the wizard didn't open";
+            }
+
+            FirstRunWizardViewModel vm = view.ViewModel;
+            await vm.NextCommand.ExecuteAsync(null).ConfigureAwait(true);
+            if (!await WaitFor(() => vm.Step == WizardStep.Radio && vm.Finding != RadioFinding.Looking, IoWait).ConfigureAwait(true))
+            {
+                return $"the radio page is at {vm.Step}, finding {vm.Finding}";
+            }
+
+            RadioFinding found = vm.Finding;
+            Write($"INFO wizard radio: {found} ('{vm.FindingText}')");
+            if (found == RadioFinding.Ready)
+            {
+                await vm.UseNetworkCommand.ExecuteAsync(null).ConfigureAwait(true);
+            }
+
+            await vm.NextCommand.ExecuteAsync(null).ConfigureAwait(true);
+            if (vm.Step != WizardStep.Listen || vm.Choices.FirstOrDefault(p => p.Id == "fm-broadcast") is not { } fm)
+            {
+                return $"after the radio page the wizard is at {vm.Step} with choices {string.Join(",", vm.Choices.Select(p => p.Id))}";
+            }
+
+            vm.Chosen = fm;
+            await vm.NextCommand.ExecuteAsync(null).ConfigureAwait(true);
+            if (vm.Step != WizardStep.Ready)
+            {
+                return $"the wizard is at {vm.Step}, not Ready";
+            }
+
+            tips.ForgetLastTipForTest();
+            c.Store.Update(a => a.TipsSeen.Remove(Shell.Onboarding.TipIds.Tune));
+            await vm.FinishCommand.ExecuteAsync(null).ConfigureAwait(true);
+
+            if (w.Wizard is not null || !c.Store.Current.FirstRunCompleted)
+            {
+                problem = $"after Finish the wizard is {(w.Wizard is null ? "closed" : "open")} and the first run {(c.Store.Current.FirstRunCompleted ? "complete" : "not complete")}";
+            }
+            else if (found is RadioFinding.NotFound or RadioFinding.NeedsDriver && (Main.SelectedSource != sourceBefore || Main.RunState != runBefore))
+            {
+                problem = $"with no ready RTL-SDR the wizard changed the radio: source {Main.SelectedSource} (was {sourceBefore}), {Main.RunState} (was {runBefore})";
+            }
+            else if (!await WaitFor(() => host.Current?.Id == Shell.Onboarding.TipIds.Tune, IoWait).ConfigureAwait(true))
+            {
+                problem = $"the tune tip wasn't asked for (tip: {host.Current?.Id ?? "none"}, blocked {host.IsBlocked()}, enabled {tips.Enabled})";
+            }
+            else
+            {
+                Write($"INFO wizard: finished, source {Main.SelectedSource}, {Main.RunState}, last preset {c.Store.Current.LastPreset ?? "none"}");
+            }
+        }
+        finally
+        {
+            if (w.Wizard is { } still)
+            {
+                await still.ViewModel.SkipCommand.ExecuteAsync(null).ConfigureAwait(true); // closes it
+            }
+
+            host.Close();
+            tips.Enabled = tipsEnabled;
+            tips.ForgetLastTipForTest();
+            RestoreTipsSeen(seenBefore);
+            c.Store.Update(a => a.FirstRunCompleted = firstRunBefore);
+            problem ??= await RestoreSourceAsync(sourceBefore, runBefore == RunState.Running, null).ConfigureAwait(true);
+            string? restore = await RestoreRadioAsync(radio, radioBefore, bandPlan, lastPreset).ConfigureAwait(true);
+            problem ??= restore;
+        }
+
+        return problem;
+    }
+
+    private static readonly string[] RadioKeys = ["mode", "bandwidth", "snapInterval", "deemphasis"];
+
+    private Dictionary<string, string> RadioValues(string radio) =>
+        RadioKeys
+            .Select(k => (k, v: c.Catalog.ValueOf(new SettingId(radio, k))))
+            .Where(x => x.v.ValueKind is not (System.Text.Json.JsonValueKind.Undefined or System.Text.Json.JsonValueKind.Null))
+            .ToDictionary(x => x.k, x => x.v.GetRawText());
+
+    /// <summary>
+    /// The driver dialog on the real probe: Install driver is enabled only when a dongle needs a driver (on CI there is
+    /// none), and nothing was launched (the self-test's launch is a stand-in anyway). Then it closes.
+    /// </summary>
+    private async Task<string?> DriverDialogAsync()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        int launches = c.Installer.LaunchCount;
+        if (w.ShowDriverDialogForTest() is not { } dialog)
+        {
+            return $"the driver dialog didn't open (a dialog was open: {DialogGate.IsOpen})";
+        }
+
+        try
+        {
+            if (!await WaitFor(() => DialogGate.IsOpen && dialog.IsLoaded && c.DriverSetup.State != DriverState.Checking, IoWait).ConfigureAwait(true))
+            {
+                return $"the dialog is {(DialogGate.IsOpen ? "open" : "not open")}, the driver page {c.DriverSetup.State}";
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(300)).ConfigureAwait(true); // the probe on open may still land
+            DriverState state = c.DriverSetup.State;
+            bool enabled = dialog.SetupView.InstallDriverButton.IsEnabled;
+            Write($"INFO driver-dialog state={state} install={(enabled ? "enabled" : "disabled")} helper={(c.Installer.IsAvailable ? "present" : "missing")} launches={c.Installer.LaunchCount}");
+            if (enabled != (state == DriverState.NeedsDriver))
+            {
+                return $"Install driver is {(enabled ? "enabled" : "disabled")} with the page {state}";
+            }
+
+            if (c.Installer.LaunchCount != launches || launches != 0)
+            {
+                return $"the installer was launched {c.Installer.LaunchCount} time(s) without a click";
+            }
+        }
+        finally
+        {
+            dialog.Hide();
+        }
+
+        return await WaitFor(() => !DialogGate.IsOpen, IoWait).ConfigureAwait(true) ? null : "the driver dialog didn't close";
+    }
+
+    private const string RtlTcp = "RTL-TCP";
+    private const string RtlTcpOwner = "source.RTL-TCP";
+
+    /// <summary>
+    /// rtl_tcp against an in-process server on 127.0.0.1 (an RTL0 greeting for an R820T with 29 gains, then noise): the
+    /// RTL-TCP source starts and the waterfall gets frames. Puts back the host, the port, the source and the run state.
+    /// </summary>
+    private async Task<string?> RtlTcpAsync()
+    {
+        string? sourceBefore = Main.SelectedSource;
+        bool wasRunning = Main.RunState == RunState.Running;
+        (string Host, string Port) endpoint = (c.Catalog.ValueOf(new SettingId(RtlTcpOwner, "host")).GetRawText(), c.Catalog.ValueOf(new SettingId(RtlTcpOwner, "port")).GetRawText());
+        using var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        using var stop = new CancellationTokenSource();
+        server.Start();
+        int port = ((System.Net.IPEndPoint)server.LocalEndpoint).Port;
+        Task serving = Task.Run(() => ServeRtlTcpAsync(server, stop.Token));
+        string? problem = null;
+        try
+        {
+            problem = await UseRtlTcpAsync(port).ConfigureAwait(true);
+            if (problem is null)
+            {
+                ulong from = Stats()?.FftFramesIngested ?? 0;
+                await Main.StartStopCommand.ExecuteAsync(null).ConfigureAwait(true);
+                if (!await WaitFor(() => Main.RunState == RunState.Running, IoWait).ConfigureAwait(true))
+                {
+                    problem = $"RTL-TCP is {Main.RunState}: {string.Join(" | ", Main.Notifications.Visible.Select(n => n.Message))}";
+                }
+                else if (!await WaitFor(() => Stats() is { } s && s.FftFramesIngested > from + 5, IoWait).ConfigureAwait(true))
+                {
+                    problem = "no waterfall frames from rtl_tcp: " + Describe(Stats());
+                }
+                else
+                {
+                    Write($"INFO rtl-tcp port {port}: {Describe(Stats())}");
+                }
+            }
+        }
+        finally
+        {
+            string? restore = await RestoreSourceAsync(sourceBefore, wasRunning, endpoint).ConfigureAwait(true);
+            problem ??= restore;
+            await stop.CancelAsync().ConfigureAwait(true);
+            server.Stop();
+            await Task.WhenAny(serving, Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(true);
+        }
+
+        return problem;
+    }
+
+    /// <summary>
+    /// rtl_tcp at a port where nothing listens: Start fails with the plain "nothing is listening" sentence. Puts back
+    /// the host, the port, the source and the run state, and dismisses the notification.
+    /// </summary>
+    private async Task<string?> RtlTcpRefusedAsync()
+    {
+        string? sourceBefore = Main.SelectedSource;
+        bool wasRunning = Main.RunState == RunState.Running;
+        (string Host, string Port) endpoint = (c.Catalog.ValueOf(new SettingId(RtlTcpOwner, "host")).GetRawText(), c.Catalog.ValueOf(new SettingId(RtlTcpOwner, "port")).GetRawText());
+        int port;
+        using (var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+        {
+            probe.Start();
+            port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop(); // closed again: nothing listens there now
+        }
+
+        string? problem;
+        try
+        {
+            problem = await UseRtlTcpAsync(port).ConfigureAwait(true);
+            if (problem is null)
+            {
+                await Main.StartStopCommand.ExecuteAsync(null).ConfigureAwait(true);
+                ShellNotification? failed = null;
+                if (!await WaitFor(() => (failed = Main.Notifications.Visible.FirstOrDefault(n => n.Id == "start-failed")) is not null && Main.RunState == RunState.Stopped, IoWait)
+                    .ConfigureAwait(true))
+                {
+                    problem = $"no start-failed notification (run state {Main.RunState})";
+                }
+                else if (!failed!.Message.Contains("nothing is listening", StringComparison.Ordinal))
+                {
+                    problem = $"the start failure says '{failed.Message}'";
+                }
+                else
+                {
+                    Write($"INFO rtl-tcp-refused: '{OneLine(failed.Message)}'");
+                }
+            }
+        }
+        finally
+        {
+            Main.Notifications.Dismiss("start-failed");
+        }
+
+        return await RestoreSourceAsync(sourceBefore, wasRunning, endpoint).ConfigureAwait(true) is { } restore ? problem ?? restore : problem;
+    }
+
+    /// <summary>Stops the radio, selects RTL-TCP and points it at 127.0.0.1:<paramref name="port"/>; null when done.</summary>
+    private async Task<string?> UseRtlTcpAsync(int port)
+    {
+        if (!Main.Sources.Contains(RtlTcp))
+        {
+            return $"no RTL-TCP source (have {string.Join(", ", Main.Sources)})";
+        }
+
+        if (Main.RunState == RunState.Running)
+        {
+            await Main.StartStopCommand.ExecuteAsync(null).ConfigureAwait(true);
+            if (!await WaitFor(() => Main.RunState == RunState.Stopped, IoWait).ConfigureAwait(true))
+            {
+                return $"the radio didn't stop ({Main.RunState})";
+            }
+        }
+
+        await Main.SelectSourceAsync(RtlTcp).ConfigureAwait(true);
+        if (!await WaitFor(() => Main.SelectedSource == RtlTcp, IoWait).ConfigureAwait(true))
+        {
+            return $"the source is {Main.SelectedSource}, not RTL-TCP";
+        }
+
+        EngineResult host = await c.Engine.SetValueAsync(RtlTcpOwner, "host", "\"127.0.0.1\"").ConfigureAwait(true);
+        EngineResult p = await c.Engine.SetValueAsync(RtlTcpOwner, "port", port.ToString(System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(true);
+        return host.Ok && p.Ok ? null : $"setting the endpoint: host {host.Status} {host.Message}, port {p.Status} {p.Message}";
+    }
+
+    /// <summary>Stops the radio, puts back the rtl_tcp endpoint (when given) and the source, and starts again if it ran before.</summary>
+    private async Task<string?> RestoreSourceAsync(string? source, bool wasRunning, (string Host, string Port)? endpoint)
+    {
+        var problems = new List<string>();
+        if (Main.RunState != RunState.Stopped && (Main.SelectedSource != source || !wasRunning))
+        {
+            await Main.StartStopCommand.ExecuteAsync(null).ConfigureAwait(true);
+            await WaitFor(() => Main.RunState == RunState.Stopped, IoWait).ConfigureAwait(true);
+        }
+
+        if (endpoint is { } e)
+        {
+            foreach ((string key, string json) in new[] { ("host", e.Host), ("port", e.Port) })
+            {
+                if (json.Length > 0 && c.Catalog.ValueOf(new SettingId(RtlTcpOwner, key)).GetRawText() != json)
+                {
+                    EngineResult r = await c.Engine.SetValueAsync(RtlTcpOwner, key, json).ConfigureAwait(true);
+                    if (!r.Ok)
+                    {
+                        problems.Add($"rtl_tcp {key}: {r.Status} {r.Message}");
+                    }
+                }
+            }
+        }
+
+        if (source is not null && Main.SelectedSource != source)
+        {
+            await Main.SelectSourceAsync(source).ConfigureAwait(true);
+            if (!await WaitFor(() => Main.SelectedSource == source, IoWait).ConfigureAwait(true))
+            {
+                problems.Add($"the source stayed {Main.SelectedSource}, not {source}");
+            }
+        }
+
+        if (wasRunning && Main.RunState == RunState.Stopped)
+        {
+            await Main.StartStopCommand.ExecuteAsync(null).ConfigureAwait(true);
+            if (!await WaitFor(() => Main.RunState == RunState.Running, IoWait).ConfigureAwait(true))
+            {
+                problems.Add($"{source} didn't start again ({Main.RunState})");
+            }
+        }
+
+        return problems.Count == 0 ? null : "restoring: " + string.Join("; ", problems);
+    }
+
+    /// <summary>A minimal rtl_tcp server: the 12-byte greeting (RTL0, tuner 5 = R820T, 29 gains), then u8 I/Q noise until stopped.</summary>
+    private static async Task ServeRtlTcpAsync(System.Net.Sockets.TcpListener server, CancellationToken ct)
+    {
+        try
+        {
+            using System.Net.Sockets.TcpClient client = await server.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+            using System.Net.Sockets.NetworkStream s = client.GetStream();
+            byte[] hello = [(byte)'R', (byte)'T', (byte)'L', (byte)'0', 0, 0, 0, 5, 0, 0, 0, 29];
+            await s.WriteAsync(hello, ct).ConfigureAwait(false);
+            var noise = new byte[16384];
+            var rng = new Random(0x2E5DA7);
+            while (!ct.IsCancellationRequested)
+            {
+                rng.NextBytes(noise);
+                await s.WriteAsync(noise, ct).ConfigureAwait(false);
+                await Task.Delay(8, ct).ConfigureAwait(false); // about 2 MB/s: the 1.024 MS/s default
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
+        {
+            // The step ended or the client went away.
+        }
+    }
 
     /// <summary>
     /// Leaves tip work due as the window closes: a queued request that opens the tip and a 50 ms timer that touches it.

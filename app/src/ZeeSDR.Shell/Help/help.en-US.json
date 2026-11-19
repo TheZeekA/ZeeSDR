@@ -71,6 +71,7 @@
     "coach.nothingTitle": "Nothing strong is coming in yet",
 
     "driver.explain": "ZeeSDR found {device}, but Windows hasn't given it a driver that radio programs can use. Install driver sets it up with WinUSB, Microsoft's own driver that comes with Windows. Windows will ask for your permission and will say the publisher is unknown, because ZeeSDR isn't signed. Afterwards TV-tuner programs won't use the stick; to undo it, open Device Manager, choose the device and roll back its driver.",
+    "driver.explainNoDevice": "When ZeeSDR finds an RTL-SDR that needs a driver, Install driver sets it up with WinUSB, Microsoft's own driver that comes with Windows. Windows will ask for your permission and will say the publisher is unknown, because ZeeSDR isn't signed. Afterwards TV-tuner programs won't use the stick; to undo it, open Device Manager, choose the device and roll back its driver.",
     "driver.probeSlow": "Looking for your radio is taking longer than usual. Unplug it, plug it back in and wait a few seconds.",
     "driver.startFailedNeedsDriver": "Your RTL-SDR couldn't be opened because it needs a driver first.",
     "driver.installed": "The driver is installed. Your RTL-SDR is ready.",
@@ -99,6 +100,7 @@
     "wizard.radioNeedsDriver": "Your RTL-SDR is plugged in, but it needs a driver first.",
     "wizard.radioNotFound": "No RTL-SDR found yet. Plug it into a USB port; we'll keep looking.",
     "wizard.radioNetwork": "My RTL-SDR is on another computer (rtl_tcp)",
+    "wizard.radioTitle": "Your radio",
     "wizard.listenTitle": "What are you listening to?",
     "wizard.readyTitle": "Ready to listen",
     "wizard.skipConfirm": "Skip the setup? You can run it again from the command palette (Ctrl+K).",
