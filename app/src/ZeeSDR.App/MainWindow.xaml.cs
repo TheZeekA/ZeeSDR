@@ -50,6 +50,13 @@ public sealed partial class MainWindow : Window
         // The title stays "ZeeSDR" for the taskbar, Alt+Tab and UI Automation while the title bar is custom.
         Title = "ZeeSDR";
         AppWindow.Title = "ZeeSDR";
+        // The brand icon for the taskbar and Alt+Tab (an unpackaged window does not take it from the exe).
+        string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "zeesdr.ico");
+        if (File.Exists(icon))
+        {
+            AppWindow.SetIcon(icon);
+        }
+
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragRegion);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
