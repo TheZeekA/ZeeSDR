@@ -35,30 +35,37 @@ The portable copy keeps its settings in the same place as the installed one (see
 settings elsewhere (on a USB stick, say), start it with a full path, for example
 `ZeeSDR.exe --config-root E:\ZeeSDR\config` (put that in a shortcut's *Target*). Logs then go to `config\logs`.
 
+The driver helper (section 2) also works from the portable copy, but a program that runs as administrator from a
+folder you can write to is less safe than one in Program Files, so prefer the installer on a shared PC.
+
 ## 2. The RTL-SDR USB driver
 
 Windows doesn't let SDR apps talk to an RTL-SDR dongle until the dongle uses the **WinUSB** driver.
 
 - **If you've used SDR++, SDR# (SDRSharp), HDSDR or Zadig with this dongle on this PC before, the driver is
   already installed.** Plug the dongle in and pick **RTL-SDR** as the source.
-- Otherwise, install it once with Zadig:
+- **Let ZeeSDR install it (easiest).** On first run (or whenever you pick RTL-SDR and Windows has no usable driver for it)
+  ZeeSDR says the dongle **needs a driver** and explains what will happen. When you press **Install driver**, Windows
+  shows a permission (UAC) prompt for ZeeSDR's small helper, `zeesdr-driver-helper.exe`. The prompt names an unknown
+  publisher because ZeeSDR is unsigned. The helper installs Windows' own WinUSB driver on that one dongle and nothing else.
+  Answer **No** and nothing changes. ZeeSDR never asks for permission by itself, only after you press the button.
+  If the install fails or you decline, ZeeSDR shows the Zadig steps below.
+- **Or install it once with Zadig (fallback):**
   1. Plug in the dongle. Don't install the DVB-T TV software that came with it.
   2. Download Zadig from <https://zadig.akeo.ie> and run it.
   3. Choose **Options > List All Devices**, then pick **Bulk-In, Interface (Interface 0)** (sometimes shown as
      *RTL2838UHIDIR*). Make sure the driver on the right says **WinUSB**.
   4. Click **Replace Driver** (or **Install Driver**) and wait for it to finish. Unplug the dongle and plug it back in.
 
-  Newer ZeeSDR builds can also do this for you: the first-run setup offers an **Install driver** button that asks
-  Windows for permission and installs the same WinUSB driver.
-
-The driver belongs to the dongle, not to ZeeSDR: uninstalling ZeeSDR leaves it in place, and SDR++ and other apps
-keep working with it.
+If Windows asks for a restart after the driver install, restart once. The driver belongs to the dongle, not to ZeeSDR:
+uninstalling ZeeSDR leaves it in place, and SDR++ and other apps keep working with it. If the dongle is "in use", close
+any other SDR program that has it open.
 
 ## 3. Where ZeeSDR keeps its files
 
 | What | Where |
 |---|---|
-| Settings, bookmarks, imported palettes and band plans | `%APPDATA%\ZeeSDR` (usually `C:\Users\<you>\AppData\Roaming\ZeeSDR`) |
+| Settings, bookmarks, your own presets (`presets`), imported palettes and band plans | `%APPDATA%\ZeeSDR` (usually `C:\Users\<you>\AppData\Roaming\ZeeSDR`) |
 | Logs (useful when reporting a problem) | `%LOCALAPPDATA%\ZeeSDR\logs` |
 | The program | `C:\Program Files\ZeeSDR` (installer) or the folder you unzipped |
 
