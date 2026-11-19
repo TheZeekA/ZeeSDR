@@ -104,6 +104,11 @@ public static class HelpKeys
     public const string BookmarksPaletteStarter = "bookmarks.paletteStarter";
     public const string BookmarksPaletteShowList = "bookmarks.paletteShowList";
     public const string BookmarksPaletteHideList = "bookmarks.paletteHideList";
+
+    // Find FM stations (Phase 3a P5): {freq} is the frequency in MHz.
+    public const string FinderNotRunning = "finder.notRunning";
+    public const string FinderCouldNotStart = "finder.couldNotStart";
+    public const string FinderFallbackName = "finder.fallbackName";
 }
 
 /// <summary>

@@ -149,7 +149,10 @@
     "bookmarks.paletteExport": "Export bookmarks…",
     "bookmarks.paletteStarter": "Add a starter list…",
     "bookmarks.paletteShowList": "Show list ‘{list}’ on the waterfall",
-    "bookmarks.paletteHideList": "Hide list ‘{list}’ on the waterfall"
+    "bookmarks.paletteHideList": "Hide list ‘{list}’ on the waterfall",
+    "finder.notRunning": "Press Start first: ZeeSDR listens to the band to find the stations.",
+    "finder.couldNotStart": "The scan couldn't start. Check that the radio is running and try again.",
+    "finder.fallbackName": "{freq} MHz FM"
   },
   "lines": {
     "coach.checklistSteps": [

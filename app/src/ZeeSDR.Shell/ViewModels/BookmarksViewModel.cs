@@ -175,6 +175,19 @@ public sealed class BookmarksViewModel : ObservableObject, IDisposable
 
     public IRelayCommand DismissStarterOfferCommand { get; }
 
+    /// <summary>Whether the finder's list ("FM stations") exists, so its dialog offers "Replace the list".</summary>
+    public bool HasFoundStationsList => store.GetList(Scanning.FmStationFinder.ListName) is not null;
+
+    /// <summary>
+    /// Saves the finder's stations as "FM stations" (shown, Signal cyan): merged into an existing list, or with
+    /// <paramref name="replace"/> (after the user confirmed) replacing its bookmarks, keeping its place. Returns how many were added.
+    /// </summary>
+    public int SaveFoundStations(IEnumerable<Scanning.FoundStation> stations, bool replace)
+    {
+        ArgumentNullException.ThrowIfNull(stations);
+        return store.AddList(Scanning.FmStationFinder.ToList(stations), replace);
+    }
+
     public void RequestImport() => ImportRequested?.Invoke();
 
     public void RequestExport() => ExportRequested?.Invoke();
