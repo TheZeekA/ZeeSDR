@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ZeeSDR.Shell.Tests" />
+    <!-- The app's self-test drives Coach.SimulateOverloadForTest (R18). -->
+    <InternalsVisibleTo Include="ZeeSDR.App" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" />

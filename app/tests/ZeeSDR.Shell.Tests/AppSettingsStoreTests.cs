@@ -191,6 +191,33 @@ public class AppSettingsStoreTests
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void CoachingMutedSanitized()
+    {
+        var r = new Rig();
+        string many = string.Join(",", Enumerable.Range(0, 20).Select(i => "\"rule" + i + "\""));
+        r.Seed("{\"coaching\":false,\"coachingMuted\":[\"overload\",\"overload\",\"\",null," + many + "]}");
+        r.Store.Load();
+        Assert.IsFalse(r.Store.Current.Coaching);
+        List<string> muted = r.Store.Current.CoachingMuted;
+        Assert.HasCount(AppSettings.MaxCoachingMuted, muted, string.Join(",", muted));
+        Assert.AreEqual("overload", muted[0]);
+        Assert.AreEqual(muted.Count, muted.Distinct(StringComparer.Ordinal).Count(), "duplicates are dropped");
+        Assert.IsFalse(muted.Any(string.IsNullOrEmpty));
+
+        r.Store.Update(a => a.CoachingMuted.Add("overload"));
+        Assert.HasCount(AppSettings.MaxCoachingMuted, r.Store.Current.CoachingMuted, "an update is sanitised too");
+
+        // A wrong-typed field elsewhere costs only that field: the coaching keys still load (field by field).
+        r.Seed("{\"sidePanelWidth\":\"wide\",\"coaching\":false,\"coachingMuted\":[\"squelch-closed\"],\"lastPreset\":\"../x\"}");
+        r.Store.Load();
+        Assert.IsFalse(r.Store.Current.Coaching);
+        CollectionAssert.AreEqual((string[])["squelch-closed"], r.Store.Current.CoachingMuted);
+        Assert.IsNull(r.Store.Current.LastPreset);
+        Assert.IsTrue(r.Store.Current.Extra is null || !r.Store.Current.Extra.ContainsKey("lastPreset"), "not kept raw as an unknown key");
+        Assert.IsTrue(new AppSettings().Coaching, "coaching is on by default");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NonFiniteValuesAreRepairedOnUpdate()
     {
         var r = new Rig();
