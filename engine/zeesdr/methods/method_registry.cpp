@@ -78,8 +78,19 @@ zse_status MethodRegistry::call(const std::string& owner, const std::string& met
     }
     try {
         const zse_status s = h(params, result);
-        if (s != ZSE_OK) result = nullptr;
-        if (s == ZSE_OK) tlsReason.clear();
+        if (s == ZSE_OK) {
+            tlsReason.clear();
+            return s;
+        }
+        result = nullptr;
+        // A handler may only report these. Anything else (NOT_FOUND, BUFFER_TOO_SMALL, NOT_INITIALIZED, a number outside
+        // the enum...) would make the caller misread zse_call, so it becomes INTERNAL (review of Tasks 3+5, M3).
+        if (s != ZSE_ERR_REJECTED && s != ZSE_ERR_OUT_OF_RANGE && s != ZSE_ERR_TYPE_MISMATCH && s != ZSE_ERR_DEVICE &&
+            s != ZSE_ERR_INTERNAL) {
+            tlsReason = "'" + owner + "'/'" + method + "' returned status " + std::to_string(static_cast<int>(s)) +
+                        ", which a method may not return";
+            return ZSE_ERR_INTERNAL;
+        }
         return s;
     }
     catch (const std::exception& e) {

@@ -209,11 +209,13 @@ ZSE_API zse_status zse_list_owners(char* buf, size_t cap, size_t* needed);
  *   "readOnly"       bool: a readout (e.g. a signal level). Its "value" is always null; the live value arrives as
  *                    telemetry. zse_set_value on it returns ZSE_ERR_REJECTED ("'<owner>'/'<key>' is read-only").
  *   "fileExtensions" ["file" settings only] extensions the file picker should offer, e.g. [".wav"]; [] = any file.
- * Since ABI v3, type "folder": a string holding a full folder path on a local drive ("C:\Recordings"): at most 1024
- * bytes, valid UTF-8, no NUL, starting with a drive letter, ':' and '\' (no UNC "\\server\share" and no "\\?\" prefix),
- * and no ".." segment. zse_set_value refuses any other string with ZSE_ERR_OUT_OF_RANGE (a non-string:
- * ZSE_ERR_TYPE_MISMATCH). The shell offers a folder picker; the folder need not exist yet. A folder setting is never
- * readOnly and has no "fileExtensions". */
+ * Since ABI v3, type "folder": a string holding a full folder path on a local drive ("C:\Recordings"), or "" for
+ * "unset" (the module's default folder). Otherwise: at most 1024 bytes of valid UTF-8; no control character and none of
+ * < > " | ? *; starting with a drive letter, ':' and '\' (no UNC "\\server\share", no "\\?\" prefix, no ':' later);
+ * no segment that is "..", ends with a space or a dot, or is a reserved device name (CON, PRN, AUX, NUL, COM1-9,
+ * LPT1-9, also with an extension). The full list is in docs/module-porting.md. zse_set_value refuses any other string
+ * with ZSE_ERR_OUT_OF_RANGE (a non-string: ZSE_ERR_TYPE_MISMATCH). The shell offers a folder picker; the folder need
+ * not exist yet. A folder setting is never readOnly and has no "fileExtensions". */
 ZSE_API zse_status zse_get_schema(const char* owner, char* buf, size_t cap, size_t* needed);
 /* The setting's current value as bare JSON of its type, e.g. 0.5, true, "WFM", 101100000.0 ("frequency" is a number
  * in Hz, "color" a "#RRGGBB[AA]" string, "enum" the option's "value"); null for "action" and readOnly settings
@@ -306,8 +308,9 @@ ZSE_API zse_status zse_enable_instance(const char* instance, int enabled);
  * setting (a scanner's channel list, a recorder's station label). params_json: JSON text, or NULL for null.
  * Limits: at most 1 MiB (1048576 bytes), nesting at most 32 levels, valid UTF-8 and valid JSON; owner and method must be
  * UTF-8 (ZSE_ERR_INVALID_ARG otherwise, and the method does not run). ZSE_ERR_NOT_FOUND: unknown owner or method.
- * Other errors are the method's own: ZSE_ERR_REJECTED with a plain sentence in zse_last_error, ZSE_ERR_OUT_OF_RANGE,
- * ZSE_ERR_INTERNAL when it failed unexpectedly, ...
+ * Other errors are the method's own, one of: ZSE_ERR_REJECTED (with a plain sentence in zse_last_error),
+ * ZSE_ERR_OUT_OF_RANGE, ZSE_ERR_TYPE_MISMATCH, ZSE_ERR_DEVICE or ZSE_ERR_INTERNAL (it failed unexpectedly, or returned
+ * a status outside this list).
  * The method runs exactly once per call, with the API mutex held (methods return within 100 ms). On ZSE_OK its JSON
  * result ("null" when it returns nothing) is written to buf. ZSE_ERR_BUFFER_TOO_SMALL is the exception to the buffer
  * protocol at the top of this header: the method ran and its result was kept (*needed is its size including the NUL);

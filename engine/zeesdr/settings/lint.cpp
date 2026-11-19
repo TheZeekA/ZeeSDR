@@ -3,6 +3,7 @@
 
 #include <set>
 #include <variant>
+#include <zeesdr/settings/registry.h>
 #include <zeesdr/settings/visible_when.h>
 
 namespace zeesdr {
@@ -26,6 +27,12 @@ std::vector<LintError> lintOwner(const std::string& owner, const std::vector<Set
 
         if (d.readOnly && d.type == SettingType::Action) add(d.key, "an action cannot be read-only");
         if (d.readOnly && d.type == SettingType::Folder) add(d.key, "a folder setting cannot be read-only");
+        if (d.type == SettingType::Folder) {
+            // "" (unset: the module's default folder) is allowed, as in the setter
+            if (!d.defaultValue.is_string()) add(d.key, "a folder default must be a string (\"\" for unset)");
+            else if (const std::string p = folderPathProblem(d.defaultValue.get<std::string>()); !p.empty())
+                add(d.key, "folder default is not a valid folder path: " + p);
+        }
         if (!d.fileExtensions.empty() && d.type != SettingType::File)
             add(d.key, "fileExtensions is only allowed on File settings");
         for (const auto& ext : d.fileExtensions) {

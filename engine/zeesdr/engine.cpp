@@ -283,8 +283,8 @@ namespace {
 // apiMutex while it calls Engine::shutdown, which then joins this thread. The wait never touches engineMtx (P2).
 // Leaked on purpose: a joinable std::thread destroyed at DLL unload (process exit without shutdown) would terminate.
 // Phase 3a (ruling B1): tasks carry an owner (postEngineTask / cancelEngineTasks). The task taken from the queue is
-// "current" from then until it has run or been dropped: cancel() drops it while it waits for apiMutex, and waits for it
-// (unless called from the task itself) while it runs.
+// "current" from then until it has run or been dropped: cancel() drops it while it waits for apiMutex, and (unless called
+// from the task thread) waits until it is gone, its function destroyed, before returning.
 class TaskThread {
 public:
     void start() {
@@ -303,20 +303,37 @@ public:
         }
         cv_.notify_all();
     }
-    // Drops the pending tasks of `owner` and the taken one if it has not started; waits while one of its tasks runs
-    // (unless this is the task thread). "" (the engine's own tasks) is ignored.
+    // Drops the pending tasks of `owner` and the taken one if it has not started. Off the task thread it then waits until
+    // that owner's taken task is gone (dropped, or run to the end) and its function destroyed, so nothing of the owner's
+    // runs or is destroyed after this returns. That wait never needs apiMutex: a taken task that has not started gives
+    // up as soon as it sees the cancel flag (the task thread waits for apiMutex on cv_, which this notifies), and a
+    // running one already holds apiMutex, which the caller then cannot hold. On the task thread itself (a task
+    // cancelling its own owner) it does not wait. The dropped functions are destroyed after m_ is released. "" (the
+    // engine's own tasks) is ignored.
     void cancel(const std::string& owner) {
         if (owner.empty()) { return; }
-        std::unique_lock<std::mutex> lk(m_);
-        q_.erase(std::remove_if(q_.begin(), q_.end(), [&](const Task& t) { return t.owner == owner; }), q_.end());
-        if (hasCurrent_ && currentOwner_ == owner) {
-            if (!running_) { currentCancelled_ = true; }
-            else if (std::this_thread::get_id() != taskThreadId_) {
-                cv_.wait(lk, [&] { return !(hasCurrent_ && running_ && currentOwner_ == owner); });
+        std::deque<Task> dropped;
+        {
+            std::unique_lock<std::mutex> lk(m_);
+            for (auto it = q_.begin(); it != q_.end();) {
+                if (it->owner == owner) {
+                    dropped.push_back(std::move(*it));
+                    it = q_.erase(it);
+                }
+                else { ++it; }
+            }
+            if (hasCurrent_ && currentOwner_ == owner) {
+                if (!running_) { currentCancelled_ = true; }
+                cv_.notify_all();
+                if (std::this_thread::get_id() != taskThreadId_) {
+                    cv_.wait(lk, [&] { return !(hasCurrent_ && currentOwner_ == owner); });
+                }
             }
         }
+        dropped.clear();  // outside m_: a destructor may post or cancel
     }
-    // Pending and in-wait tasks are dropped. Idempotent; safe to call when never started.
+    // Pending and in-wait tasks are dropped (destroyed after m_ is released). Idempotent; safe to call when never
+    // started.
     void stopAndJoin() {
         std::lock_guard<std::mutex> jl(joinMtx_);
         {
@@ -325,9 +342,13 @@ public:
         }
         cv_.notify_all();
         if (th_.joinable()) { th_.join(); }
-        std::lock_guard<std::mutex> lk(m_);
-        q_.clear();
-        hasCurrent_ = running_ = false;
+        std::deque<Task> dropped;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            dropped.swap(q_);
+            hasCurrent_ = running_ = false;
+        }
+        cv_.notify_all();
     }
 
 private:
@@ -364,17 +385,16 @@ private:
             }
             bool locked = false;
             while (!stop_) {
-                {
-                    std::lock_guard<std::mutex> lk(m_);
-                    if (currentCancelled_) { break; }
-                }
                 if (Engine::apiMutex().try_lock()) {
                     locked = true;
                     break;
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                // Woken early by cancel() and stopAndJoin()
+                std::unique_lock<std::mutex> lk(m_);
+                if (cv_.wait_for(lk, std::chrono::milliseconds(10), [&] { return currentCancelled_ || stop_.load(); })) { break; }
             }
             if (!locked) {
+                fn = nullptr;  // destroyed before a waiting cancel() returns
                 finishCurrent();
                 if (stop_) { return; }  // shutdown: the source is stopped there anyway
                 continue;               // cancelled while it waited

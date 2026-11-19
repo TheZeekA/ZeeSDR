@@ -8,6 +8,7 @@
 #endif
 
 #include <cctype>
+#include <cstring>
 #include <utils/flog.h>
 #include <cmath>
 #include <map>
@@ -159,19 +160,35 @@ thread_local std::string tlsLastReject;
 }  // namespace
 
 std::string folderPathProblem(const std::string& path) {
+    if (path.empty()) return "";  // unset: the module uses its default folder
     if (path.size() > kMaxFolderPathBytes) return "it is longer than 1024 bytes";
-    if (path.find('\0') != std::string::npos) return "it contains a NUL character";
     if (!validUtf8(path)) return "it is not valid UTF-8";
+    for (size_t i = 0; i < path.size(); i++) {
+        const unsigned char c = static_cast<unsigned char>(path[i]);
+        if (c < 0x20) return c == 0 ? "it contains a NUL character" : "it contains a control character";
+        if (std::strchr("<>\"|?*", static_cast<int>(c)) != nullptr) return std::string("it contains the character ") + path[i];
+        if (c == ':' && i != 1) return "it contains ':' after the drive letter";
+    }
     // ^[A-Za-z]:\ -- a local drive path. UNC (\\server\share) and \\?\ paths are refused in 3a (ruling I3).
     if (path.size() < 3 || !std::isalpha(static_cast<unsigned char>(path[0])) || static_cast<unsigned char>(path[0]) > 0x7F ||
         path[1] != ':' || path[2] != '\\')
         return "it is not a full path on a drive, such as C:\\Recordings";
-    size_t start = 0;
-    while (start <= path.size()) {
+    size_t start = 3;
+    while (start < path.size()) {
         size_t end = path.find_first_of("\\/", start);
         if (end == std::string::npos) end = path.size();
-        if (path.compare(start, end - start, "..") == 0) return "it contains a \"..\" segment";
+        const std::string seg = path.substr(start, end - start);
         start = end + 1;
+        if (seg.empty()) continue;  // "C:\a\\b" and a trailing separator: Windows ignores them
+        if (seg == "..") return "it contains a \"..\" segment";
+        if (seg.back() == ' ' || seg.back() == '.') return "a folder name in it ends with a space or a dot";
+        // Reserved device names, also with an extension ("NUL.txt"), compared without case
+        std::string base = seg.substr(0, seg.find('.'));
+        for (char& ch : base) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        const bool numbered = base.size() == 4 && (base.compare(0, 3, "COM") == 0 || base.compare(0, 3, "LPT") == 0) &&
+                              base[3] >= '1' && base[3] <= '9';
+        if (base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || numbered)
+            return "it contains the reserved Windows name " + seg.substr(0, seg.find('.'));
     }
     return "";
 }

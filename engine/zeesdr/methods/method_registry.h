@@ -32,8 +32,9 @@ public:
     bool registerMethod(const std::string& owner, const std::string& method, MethodHandler h);  // false if taken
     void unregisterOwner(const std::string& owner);                                            // all its methods
     // ZSE_ERR_NOT_FOUND when the owner or method is unknown (lastRejectReason() then says which); a handler that
-    // throws gives ZSE_ERR_INTERNAL (lastRejectReason() carries the exception's message). `result` is reset to null
-    // first.
+    // throws gives ZSE_ERR_INTERNAL (lastRejectReason() carries the exception's message). A handler may return only
+    // ZSE_OK, ZSE_ERR_REJECTED, ZSE_ERR_OUT_OF_RANGE, ZSE_ERR_TYPE_MISMATCH, ZSE_ERR_DEVICE or ZSE_ERR_INTERNAL; any
+    // other status becomes ZSE_ERR_INTERNAL with a reason. `result` is reset to null first, and to null on an error.
     zse_status call(const std::string& owner, const std::string& method, const nlohmann::json& params,
                     nlohmann::json& result);
     bool hasOwner(const std::string& owner) const;

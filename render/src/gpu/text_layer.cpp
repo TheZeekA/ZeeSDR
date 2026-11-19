@@ -380,7 +380,12 @@ void TextLayer::drawBookmarkChips(const TextFrame& f) {
         boxes.push_back({c.x, sz.w + 12.0f * s, c.priority});
         heights.push_back(sz.h + 4.0f * s);
     }
-    const std::vector<ChipSlot> slots = placeChips(boxes, wf.x, wf.right(), gap, 2);
+    // Two rows when both fit in the waterfall below its 4 DIP top margin, else one, else none (review M8), so a chip is
+    // never given a row that is then cut off. Each placed chip still checks its own bottom below.
+    const float rowH = heights.empty() ? 0.0f : *std::max_element(heights.begin(), heights.end());
+    const float room = wf.h - 4.0f * s;
+    const int rows = room >= 2 * rowH + gap ? 2 : (room >= rowH ? 1 : 0);
+    const std::vector<ChipSlot> slots = placeChips(boxes, wf.x, wf.right(), gap, rows);
     for (size_t k = 0; k < inView.size(); ++k) {
         if (slots[k].row < 0) continue;
         const TextFrame::Chip& c = f.bookmarkChips[inView[k]];

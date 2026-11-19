@@ -33,8 +33,11 @@ namespace zsr {
 
 std::vector<ChipSlot> placeChips(const std::vector<ChipBox>& chips, float left, float right, float gap, int rows) {
     std::vector<ChipSlot> out(chips.size(), ChipSlot{-1, 0.0f});
-    std::vector<size_t> order(chips.size());
-    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    // Chips that cannot be placed (non-finite centre or width, no width) are left out before sorting, so the order is a
+    // strict weak ordering (review M7).
+    std::vector<size_t> order;
+    for (size_t i = 0; i < chips.size(); ++i)
+        if (std::isfinite(chips[i].centerX) && std::isfinite(chips[i].width) && chips[i].width > 0.0f) order.push_back(i);
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
         if (chips[a].priority != chips[b].priority) return chips[a].priority > chips[b].priority;
         return chips[a].centerX < chips[b].centerX;

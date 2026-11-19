@@ -146,15 +146,24 @@ public:
 // per-channel mode or bandwidth change, an auto-stop, a recording's rate-change rollover) is posted here instead: `fn`
 // runs later on the engine task thread with Engine::apiMutex() held, tasks in the order they were posted. Never waits;
 // callable from any thread, also with module locks held. `owner` names who posted it (a module instance name, the
-// settings owner); "" is the engine's own. A task that throws is logged and dropped. Tasks still pending at
-// Engine::shutdown are dropped; a task posted before Engine::init runs once the engine is up.
+// settings owner); "" is the engine's own. A task that throws is logged and dropped.
+// Lifetime: a task posted before Engine::init is queued and runs once Engine::init has started the task thread. From
+// Engine::shutdown on, pending tasks are dropped and later posts are ignored (destroyed without running).
+//
+// HARD RULE for modules (review of Phase 3a Tasks 3+5, I1): cancelling only drops what is queued at that moment, so a
+// thread that keeps posting can queue a task after the cancel, and that task would run after the module is gone. A
+// module destructor (and disable(), if it stops the work) must therefore, in this order:
+//   1. stop and join every thread of the module that posts tasks;
+//   2. call methods().unregisterOwner(name) (which cancels) or cancelEngineTasks(name);
+//   3. call cancelEngineTasks(name) once more after the join as a backstop (harmless when nothing is left).
+// Only then may members that the tasks capture be destroyed.
 ZEESDR_API void postEngineTask(const std::string& owner, std::function<void()> fn);
-// Drops every pending task of `owner` (not "" : the engine's own tasks are never cancelled), including one the task
-// thread has already taken and is waiting to run. A task of that owner that is running on the task thread at the
-// moment is waited for, unless the caller is that task itself; never call this while holding a lock such a task
-// takes. Tasks posted after it returns run as usual. MethodRegistry::unregisterOwner calls it, so module destructors
-// that call methods().unregisterOwner(name) get it for free. With Engine::apiMutex() held (the C ABI, module
-// destructors) no task can be running, so it never waits there.
+// Drops every pending task of `owner` (not "": the engine's own tasks are never cancelled), including one the task
+// thread has already taken and is waiting to run, and destroys their functions. Off the task thread it returns only
+// when no task of that owner is taken any more: one running at the moment is waited for; never call this while
+// holding a lock such a task takes. Called from inside a task of that owner, it drops the rest and returns at once.
+// The wait never needs Engine::apiMutex(), so it is safe with it held (the C ABI, module destructors). Tasks posted
+// after it returns run as usual (see the hard rule above). MethodRegistry::unregisterOwner calls it.
 ZEESDR_API void cancelEngineTasks(const std::string& owner);
 
 // Source modules call this from their start handler (SourceManager's startHandler, which runs synchronously inside

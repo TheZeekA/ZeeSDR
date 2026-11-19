@@ -308,3 +308,114 @@ TEST(AbiV3, CancelEngineTasksDropsOnlyThatOwner) {
     EXPECT_EQ(a.load(), 10);
     EXPECT_EQ(b.load(), 1);
 }
+
+// ---- Review of Tasks 3+5: task and method lifetimes ------------------------------------------------------------------
+
+// cancelEngineTasks off the task thread, without the API mutex, returns only after that owner's running task ended.
+TEST(AbiV3, CancelFromAnotherThreadWaitsForRunningTask) {
+    REQUIRE_ENGINE();
+    std::atomic<bool> running{false}, finished{false};
+    zeesdr::postEngineTask("AbiV3Running", [&] {
+        running = true;
+        std::this_thread::sleep_for(300ms);
+        finished = true;
+    });
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!running && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(1ms);
+    ASSERT_TRUE(running.load()) << "the task did not start";
+    zeesdr::cancelEngineTasks("AbiV3Running");
+    EXPECT_TRUE(finished.load()) << "cancelEngineTasks returned while the owner's task was still running";
+}
+
+// A task that cancels its own owner drops the rest and does not wait for itself.
+TEST(AbiV3, CancelFromInsideOwnTaskDoesNotDeadlock) {
+    REQUIRE_ENGINE();
+    std::atomic<int> later{0};
+    std::promise<void> cancelled;
+    zeesdr::postEngineTask("AbiV3Self", [&] {
+        zeesdr::postEngineTask("AbiV3Self", [&] { later++; });
+        zeesdr::cancelEngineTasks("AbiV3Self");
+        cancelled.set_value();
+    });
+    ASSERT_EQ(cancelled.get_future().wait_for(5s), std::future_status::ready) << "cancel inside the owner's task hung";
+    std::promise<void> marker;
+    zeesdr::postEngineTask("AbiV3Marker", [&] { marker.set_value(); });
+    ASSERT_EQ(marker.get_future().wait_for(5s), std::future_status::ready);
+    EXPECT_EQ(later.load(), 0);
+}
+
+// A task taken by the task thread but still waiting for the API mutex is dropped by the cancel, and its function (with
+// its captures) is destroyed before cancelEngineTasks returns.
+TEST(AbiV3, CancelDestroysATakenTaskBeforeReturning) {
+    REQUIRE_ENGINE();
+    std::atomic<bool> destroyed{false}, ran{false};
+    {
+        std::lock_guard<std::recursive_mutex> api(zeesdr::Engine::apiMutex());
+        auto token = std::shared_ptr<int>(new int(0), [&](int* p) {
+            delete p;
+            destroyed = true;
+        });
+        zeesdr::postEngineTask("AbiV3Taken", [token, &ran] { ran = true; });
+        token.reset();
+        std::this_thread::sleep_for(100ms);  // the task thread takes it and waits for the API mutex
+        zeesdr::cancelEngineTasks("AbiV3Taken");
+        EXPECT_TRUE(destroyed.load()) << "the cancelled task's captures outlived cancelEngineTasks";
+    }
+    std::promise<void> marker;
+    zeesdr::postEngineTask("AbiV3Marker", [&] { marker.set_value(); });
+    ASSERT_EQ(marker.get_future().wait_for(5s), std::future_status::ready);
+    EXPECT_FALSE(ran.load());
+}
+
+// unregisterOwner waits for a call of that owner running on another thread.
+TEST(AbiV3, UnregisterOwnerWaitsForInFlightCall) {
+    REQUIRE_ENGINE();
+    std::atomic<bool> entered{false}, done{false};
+    ASSERT_TRUE(zeesdr::methods().registerMethod("AbiV3InFlight", "slow", [&](const nlohmann::json&, nlohmann::json&) {
+        entered = true;
+        std::this_thread::sleep_for(300ms);
+        done = true;
+        return ZSE_OK;
+    }));
+    zse_status st = ZSE_ERR_INTERNAL;
+    std::thread caller([&] { st = callWith("AbiV3InFlight", "slow", "{}").status; });
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!entered && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(1ms);
+    ASSERT_TRUE(entered.load());
+    zeesdr::methods().unregisterOwner("AbiV3InFlight");  // not through the ABI: no API mutex here
+    EXPECT_TRUE(done.load()) << "unregisterOwner returned while the call was running";
+    caller.join();
+    EXPECT_EQ(st, ZSE_OK);
+    EXPECT_FALSE(zeesdr::methods().hasOwner("AbiV3InFlight"));
+}
+
+// A handler may unregister its own owner: its call completes, later calls are NOT_FOUND.
+TEST(AbiV3, HandlerMayUnregisterItsOwnOwner) {
+    REQUIRE_ENGINE();
+    ASSERT_TRUE(zeesdr::methods().registerMethod("AbiV3SelfUnreg", "bye", [](const nlohmann::json&, nlohmann::json& r) {
+        zeesdr::methods().unregisterOwner("AbiV3SelfUnreg");
+        r = "bye";
+        return ZSE_OK;
+    }));
+    auto first = callWith("AbiV3SelfUnreg", "bye", nullptr);
+    EXPECT_EQ(first.status, ZSE_OK) << zse_last_error();
+    EXPECT_EQ(first.text, "\"bye\"");
+    EXPECT_EQ(callWith("AbiV3SelfUnreg", "bye", nullptr).status, ZSE_ERR_NOT_FOUND);
+}
+
+// Review M3: a method may return only OK, REJECTED, OUT_OF_RANGE, TYPE_MISMATCH, DEVICE or INTERNAL.
+TEST(AbiV3, CallMapsDisallowedStatusesToInternal) {
+    REQUIRE_ENGINE();
+    TestMethods m("AbiV3Status");
+    m.add("small", [](const nlohmann::json&, nlohmann::json&) { return ZSE_ERR_BUFFER_TOO_SMALL; });
+    m.add("missing", [](const nlohmann::json&, nlohmann::json&) { return ZSE_ERR_NOT_FOUND; });
+    m.add("stray", [](const nlohmann::json&, nlohmann::json&) { return static_cast<zse_status>(99); });
+    m.add("device", [](const nlohmann::json&, nlohmann::json&) { return ZSE_ERR_DEVICE; });
+    m.add("type", [](const nlohmann::json&, nlohmann::json&) { return ZSE_ERR_TYPE_MISMATCH; });
+    for (const char* name : {"small", "missing", "stray"}) {
+        EXPECT_EQ(callWith("AbiV3Status", name, nullptr).status, ZSE_ERR_INTERNAL) << name;
+        EXPECT_NE(std::string(zse_last_error()).find("may not return"), std::string::npos) << zse_last_error();
+    }
+    EXPECT_EQ(callWith("AbiV3Status", "device", nullptr).status, ZSE_ERR_DEVICE);
+    EXPECT_EQ(callWith("AbiV3Status", "type", nullptr).status, ZSE_ERR_TYPE_MISMATCH);
+}

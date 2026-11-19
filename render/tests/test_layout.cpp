@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+
 using namespace zsr;
 
 TEST(Layout, DefaultSplit) {
@@ -110,4 +112,20 @@ TEST(Layout, ChipPriorityTakesRowZeroAndIsClampedIntoRange) {
     EXPECT_EQ(s[3].row, 0);
     EXPECT_FLOAT_EQ(s[3].x, 0.0f) << "clamped against the left edge";
     EXPECT_EQ(s[4].row, -1) << "wider than the waterfall";
+}
+
+// Review M7/M8: non-finite chips are left out (never sorted), and rows = 0 places nothing.
+TEST(Layout, ChipPlacementSkipsNonFiniteAndHonoursZeroRows) {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    std::vector<ChipBox> chips = {{nan, 40.0f, 9}, {100.0f, 40.0f, 0}, {200.0f, nan, 9}, {inf, 40.0f, 5}, {300.0f, 40.0f, 9}};
+    const std::vector<ChipSlot> s = placeChips(chips, 0.0f, 640.0f, 2.0f, 2);
+    ASSERT_EQ(s.size(), 5u);
+    EXPECT_EQ(s[0].row, -1);
+    EXPECT_EQ(s[2].row, -1);
+    EXPECT_EQ(s[3].row, -1);
+    EXPECT_EQ(s[1].row, 0);
+    EXPECT_EQ(s[4].row, 0);
+    for (const ChipSlot& slot : placeChips(chips, 0.0f, 640.0f, 2.0f, 0)) EXPECT_EQ(slot.row, -1);
+    EXPECT_TRUE(placeChips({}, 0.0f, 640.0f, 2.0f, 2).empty());
 }

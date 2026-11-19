@@ -235,13 +235,25 @@ settings.
 ## Folder settings (ABI v3)
 
 A `Folder` setting (`SettingType::Folder`, schema `"folder"`) holds a full folder path on a local drive, such as the
-recorder's `C:\Users\you\ZeeSDR Recordings`. The registry refuses anything else with `ZSE_ERR_OUT_OF_RANGE`: more than
-1024 bytes, invalid UTF-8, a NUL, a path that does not start with a drive letter, `:` and `\` (UNC `\server\share` and
-`\?\` paths are refused in 3a), or a `..` segment. `zeesdr::folderPathProblem(path)` (`settings/registry.h`) gives the
-reason in words; use it for paths that do not come through `set()`. A folder setting is never `readOnly` and has no
+recorder's `C:\Users\you\ZeeSDR Recordings`. `zeesdr::folderPathProblem(path)` (`settings/registry.h`) is the one
+implementation of the rules and gives the reason in words; use it for paths that do not come through `set()`. The
+shell mirrors the same list. A value is accepted when:
+
+1. it is `""`, which means "unset": the module uses its default folder (so a default that depends on the user
+   profile is written as `""` in the descriptor); or else
+2. it is at most 1024 bytes of valid UTF-8;
+3. it contains no character below U+0020 (NUL and other control characters) and none of `< > " | ? *`;
+4. it starts with an ASCII drive letter, `:` and `\` (`C:\`). UNC paths (`\\server\share`) and `\\?\` paths are
+   refused in 3a (ruling I3), and `:` appears nowhere after the drive letter (no alternate data streams);
+5. no segment (between `\` or `/` separators; empty segments are ignored) is `..`, or ends with a space or a dot;
+6. no segment is a reserved Windows device name, compared without case and also with an extension: `CON`, `PRN`,
+   `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9` (`nul.txt` is refused too).
+
+The registry refuses any other string with `ZSE_ERR_OUT_OF_RANGE` (a non-string with `ZSE_ERR_TYPE_MISMATCH`), and lint
+checks a folder setting's default with the same rules. A folder setting is never `readOnly` and has no
 `fileExtensions` (lint). The folder need not exist: create it when you first need it (the recorder creates its folder
-at Start, never in the constructor), and still handle every file system error there. Presets, starter lists and imports
-never carry a folder setting.
+at Start, never in the constructor), and still handle every file system error there. Presets, starter lists and
+imports never carry a folder setting.
 
 ## Module methods (ABI v3)
 
@@ -270,6 +282,12 @@ that must serialise with the C ABI (a retune, a per-channel mode or bandwidth ch
 rollover after a rate change), it posts it with `zeesdr::postEngineTask(name, fn)` (`engine/zeesdr/engine.h`): `fn` runs
 later on the engine task thread with the API mutex held, in posting order. The worker then waits for the outcome on a
 condition variable that also wakes on its stop flag, never on the task itself. `zeesdr::cancelEngineTasks(name)` drops
-the owner's pending tasks; `methods().unregisterOwner(name)` calls it, so a task never runs after its module is gone.
-Capture only what stays valid until then (copy values; a captured `this` is safe only because the destructor cancels
-the owner's tasks before the members go away).
+the owner's queued tasks (and one already taken but not started) and, off the task thread, waits for one that is
+running; `methods().unregisterOwner(name)` calls it.
+
+**Hard rule (review of Tasks 3+5, I1):** a cancel only drops what is queued at that moment; a thread that is still
+running can post again right after it. So a module's destructor (and `disable()`, when it stops the work) must, in this
+order: (1) stop and join every thread of the module that posts tasks; (2) call `methods().unregisterOwner(name)` or
+`cancelEngineTasks(name)`; (3) call `cancelEngineTasks(name)` once more after the join as a backstop. Only then may the
+members that tasks capture go away. Capture values where you can; a captured `this` is safe only under this rule. Every
+module that posts tasks has a test that deletes its instance while its worker is posting.
