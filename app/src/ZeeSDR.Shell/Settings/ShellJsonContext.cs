@@ -32,12 +32,20 @@ internal sealed class InstanceInfoDto
 [JsonSerializable(typeof(List<ModuleDto>))]
 [JsonSerializable(typeof(Dictionary<string, JsonElement>))]
 [JsonSerializable(typeof(JsonElement))]
+[JsonSerializable(typeof(ZeeSDR.Shell.Help.HelpPackDto))]
 internal sealed partial class ShellJsonContext : JsonSerializerContext
 {
     /// <summary>A context whose reader depth is capped at 64 (engine JSON is untrusted).</summary>
     public static ShellJsonContext Bounded { get; } = new(new JsonSerializerOptions
     {
         MaxDepth = SchemaParser.MaxDepth,
+        NumberHandling = JsonNumberHandling.Strict,
+    });
+
+    /// <summary>A context for the bundled help pack (<c>MaxDepth</c> 16, strict numbers).</summary>
+    public static ShellJsonContext Help { get; } = new(new JsonSerializerOptions
+    {
+        MaxDepth = ZeeSDR.Shell.Help.HelpPack.MaxDepth,
         NumberHandling = JsonNumberHandling.Strict,
     });
 }

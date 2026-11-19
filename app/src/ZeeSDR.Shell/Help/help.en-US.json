@@ -1,0 +1,145 @@
+{
+  "schema": "zeesdr-help/1",
+  "toolbar": {
+    "start": {
+      "short": "Start or stop listening.",
+      "detail": "Start opens the selected source (your RTL-SDR, a network receiver or a recording) and begins receiving. Stop closes it again.",
+      "effect": "While it runs you hear the tuned station and the waterfall scrolls. Stopped, the radio is idle and other programs can use the dongle.",
+      "whenToChange": "Press Start to listen. Press Stop before you unplug the dongle or open it in another program."
+    },
+    "source": {
+      "short": "Where the radio signal comes from.",
+      "detail": "A source is the device or file that delivers the raw radio signal: an RTL-SDR stick on this computer, an RTL-SDR on another computer over the network (rtl_tcp), or a recording.",
+      "effect": "Switching the source stops the current one. Each source has its own settings in the side panel.",
+      "whenToChange": "Pick RTL-SDR when your dongle is plugged in. Pick File to play back a recording."
+    },
+    "frequency": {
+      "short": "The frequency you are listening to.",
+      "detail": "This is the station's frequency. Type a number (for example 100.1M or 7.1M) or scroll over the digits to change it.",
+      "effect": "The radio tunes there. When the frequency is outside what you can see, the view moves along with it.",
+      "whenToChange": "Type a frequency you know, or click a bright line on the waterfall to tune to it."
+    },
+    "preset": {
+      "short": "Set the radio up for a kind of station.",
+      "detail": "Each choice sets the mode, bandwidth and tuning step that suit it, and tunes into its band if you are outside it.",
+      "effect": "The radio settings change in one go. A station you are already on in that band is kept.",
+      "whenToChange": "Choose what you want to hear when you don't know which settings it needs. Custom means you have changed things yourself."
+    },
+    "tier": {
+      "short": "Show only the essential settings, or all of them.",
+      "detail": "Simple shows the handful of settings most people need. Advanced shows every setting the radio has.",
+      "effect": "Only the list in the side panel changes. Your settings stay as they are.",
+      "whenToChange": "Stay on Simple while you learn. Switch to Advanced when you look for a setting you can't find."
+    },
+    "search": {
+      "short": "Find a setting or a command by typing.",
+      "detail": "Opens the command palette (Ctrl+K). Type a few letters of a setting, a command or a frequency.",
+      "effect": "Picking a result goes to that setting, runs the command or tunes to the frequency.",
+      "whenToChange": "Use it whenever you know what you want but not where it is."
+    }
+  },
+  "tips": {
+    "tune": {
+      "title": "Tune by clicking",
+      "text": "Click a bright line to tune to it."
+    },
+    "vfo": {
+      "title": "This box is what you hear",
+      "text": "The shaded box on the waterfall shows the slice you are listening to. Drag it, or drag its edges to make it wider or narrower."
+    },
+    "zoom": {
+      "title": "Zoom in for detail",
+      "text": "Scroll the mouse wheel over the waterfall to zoom in and out. Drag the empty background to move along the band."
+    },
+    "mode": {
+      "title": "Different stations need different modes",
+      "text": "FM music needs WFM, aircraft need AM, walkie-talkies need NFM and ham radio on shortwave needs USB or LSB. Pick the mode here."
+    },
+    "bandwidth": {
+      "title": "Match the width to the station",
+      "text": "Bandwidth sets how wide a slice you listen to. Narrow it when a neighbour bleeds in; widen it when the sound is muffled."
+    },
+    "gain": {
+      "title": "Gain is the volume of the antenna",
+      "text": "Too little gain and weak stations vanish; too much and strong ones distort. If you see a clipping warning, lower it."
+    }
+  },
+  "text": {
+    "coach.overload": "Signal is clipping — try lowering Gain",
+    "coach.overloadAuto": "Signal is clipping — set Gain mode to Manual and lower Gain",
+    "coach.squelch": "Squelch is muting everything — lower it",
+    "coach.nothingTitle": "Nothing strong is coming in yet",
+
+    "driver.explain": "ZeeSDR found {device}, but Windows hasn't given it a driver that radio programs can use. Install driver sets it up with WinUSB, Microsoft's own driver that comes with Windows. Windows will ask for your permission and will say the publisher is unknown, because ZeeSDR isn't signed. Afterwards TV-tuner programs won't use the stick; to undo it, open Device Manager, choose the device and roll back its driver.",
+    "driver.probeSlow": "Looking for your radio is taking longer than usual. Unplug it, plug it back in and wait a few seconds.",
+    "driver.startFailedNeedsDriver": "Your RTL-SDR couldn't be opened because it needs a driver first.",
+    "driver.installed": "The driver is installed. Your RTL-SDR is ready.",
+    "driver.rebootNeeded": "The driver is installed. Restart Windows before you use your RTL-SDR.",
+    "driver.declined": "You chose not to allow it. Nothing changed.",
+    "driver.deviceGone": "Your RTL-SDR was unplugged before the driver could be installed. Nothing changed. Plug it back in and try again.",
+    "driver.helperMissing": "The driver installer is missing from this copy of ZeeSDR. Nothing changed.",
+    "driver.notElevated": "Windows didn't give the installer permission to change drivers. Nothing changed.",
+    "driver.refused": "The installer refused to change this device because it isn't the right part of the stick. Nothing changed.",
+    "driver.notAnRtlSdr": "This device isn't an RTL-SDR the installer knows. Nothing changed.",
+    "driver.failed": "Windows couldn't finish; your device may need the steps below.",
+    "driver.noInboxDriver": "Windows couldn't finish; your device may need the steps below.",
+    "driver.timedOut": "The driver install is taking too long. Wait for it to finish, or use the steps below.",
+    "driver.alreadyRunning": "Another driver install is still running.",
+
+    "preset.custom": "Custom",
+    "preset.justExplore": "Just explore",
+    "preset.placeholder": "What are you listening to?",
+
+    "tip.fallbackPrefix": "In the settings panel: ",
+    "tips.reset": "Tips will show again.",
+
+    "wizard.welcomeTitle": "Welcome to ZeeSDR",
+    "wizard.welcomeText": "In a minute you'll be listening to the radio: we'll check your RTL-SDR and pick something to hear.",
+    "wizard.radioReady": "Your RTL-SDR is plugged in and ready.",
+    "wizard.radioNeedsDriver": "Your RTL-SDR is plugged in, but it needs a driver first.",
+    "wizard.radioNotFound": "No RTL-SDR found yet. Plug it into a USB port; we'll keep looking.",
+    "wizard.radioNetwork": "My RTL-SDR is on another computer (rtl_tcp)",
+    "wizard.listenTitle": "What are you listening to?",
+    "wizard.readyTitle": "Ready to listen",
+    "wizard.skipConfirm": "Skip the setup? You can run it again from the command palette (Ctrl+K)."
+  },
+  "lines": {
+    "coach.checklistSteps": [
+      "Check that the antenna is screwed on firmly.",
+      "Put the antenna near a window or outside, away from the computer.",
+      "Make sure the gain isn't at its lowest.",
+      "Try a preset you know is busy, such as FM broadcast."
+    ],
+    "driver.zadigSteps": [
+      "Download Zadig from zadig.akeo.ie and run it.",
+      "Open the Options menu and choose List All Devices.",
+      "Pick \"Bulk-In, Interface (Interface 0)\" from the list. Don't pick an entry without \"Interface 0\".",
+      "Check that WinUSB is selected to the right of the green arrow.",
+      "Click Replace Driver (or Install Driver) and wait until it says it succeeded.",
+      "Come back to ZeeSDR and press Start."
+    ]
+  },
+  "valueHints": {
+    "Radio/bandwidth": [
+      { "below": 4000, "text": "very narrow: Morse code (CW)" },
+      { "below": 6000, "text": "narrow: speech on shortwave (SSB)" },
+      { "below": 16000, "text": "narrow: walkie-talkies, aircraft and ham FM" },
+      { "below": 60000, "text": "medium" },
+      { "below": null, "text": "wide: FM music radio" }
+    ],
+    "Radio/squelchLevel": [
+      { "below": -90, "text": "almost open: nearly everything plays" },
+      { "below": -50, "text": "mutes only the background hiss" },
+      { "below": null, "text": "mutes all but strong signals" }
+    ],
+    "source.*/gain": [
+      { "below": 15, "text": "low: strong local stations" },
+      { "below": 38, "text": "typical" },
+      { "below": null, "text": "high: weak signals, watch for clipping" }
+    ],
+    "Radio/volume": [
+      { "below": 0.01, "text": "silent" }
+    ]
+  },
+  "settings": {}
+}

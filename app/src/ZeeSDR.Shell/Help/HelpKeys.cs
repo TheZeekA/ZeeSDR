@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+namespace ZeeSDR.Shell.Help;
+
+/// <summary>
+/// The keys of the help pack's <c>text</c> and <c>lines</c> entries. Keys are stable ids, never English text (ruling D2).
+/// A key whose constant name ends in <c>Steps</c> is a <c>lines</c> entry (read with <see cref="HelpPack.Lines"/>); every
+/// other key is a <c>text</c> entry (read with <see cref="HelpPack.Text"/>).
+/// </summary>
+public static class HelpKeys
+{
+    // Coaching (plan P5).
+    public const string CoachOverload = "coach.overload";
+    public const string CoachOverloadAuto = "coach.overloadAuto";
+    public const string CoachSquelch = "coach.squelch";
+    public const string CoachNothingTitle = "coach.nothingTitle";
+    public const string CoachChecklistSteps = "coach.checklistSteps";
+
+    // Driver page (plan P8, R4, R21).
+    public const string DriverExplain = "driver.explain";
+    public const string DriverZadigSteps = "driver.zadigSteps";
+    public const string DriverProbeSlow = "driver.probeSlow";
+    public const string DriverStartFailedNeedsDriver = "driver.startFailedNeedsDriver";
+    public const string DriverInstalled = "driver.installed";
+    public const string DriverRebootNeeded = "driver.rebootNeeded";
+
+    // The only driver results that may say "Nothing changed" (R4).
+    public const string DriverDeclined = "driver.declined";
+    public const string DriverDeviceGone = "driver.deviceGone";
+    public const string DriverHelperMissing = "driver.helperMissing";
+    public const string DriverNotElevated = "driver.notElevated";
+    public const string DriverRefused = "driver.refused";
+    public const string DriverNotAnRtlSdr = "driver.notAnRtlSdr";
+
+    // Driver results that must not say it.
+    public const string DriverFailed = "driver.failed";
+    public const string DriverNoInboxDriver = "driver.noInboxDriver";
+    public const string DriverTimedOut = "driver.timedOut";
+    public const string DriverAlreadyRunning = "driver.alreadyRunning";
+
+    // Presets (plan P6).
+    public const string PresetCustom = "preset.custom";
+    public const string PresetJustExplore = "preset.justExplore";
+    public const string PresetPlaceholder = "preset.placeholder";
+
+    // Tips (plan P4).
+    public const string TipFallbackPrefix = "tip.fallbackPrefix";
+    public const string TipsReset = "tips.reset";
+
+    // First-run wizard (plan P7).
+    public const string WizardWelcomeTitle = "wizard.welcomeTitle";
+    public const string WizardWelcomeText = "wizard.welcomeText";
+    public const string WizardRadioReady = "wizard.radioReady";
+    public const string WizardRadioNeedsDriver = "wizard.radioNeedsDriver";
+    public const string WizardRadioNotFound = "wizard.radioNotFound";
+    public const string WizardRadioNetwork = "wizard.radioNetwork";
+    public const string WizardListenTitle = "wizard.listenTitle";
+    public const string WizardReadyTitle = "wizard.readyTitle";
+    public const string WizardSkipConfirm = "wizard.skipConfirm";
+}
+
+/// <summary>
+/// The toolbar controls that have help in the pack's <c>toolbar</c> map. There is no mode id: the mode picker uses the
+/// <c>Radio/mode</c> descriptor, because setting help comes from descriptors (P2, R20).
+/// </summary>
+public static class ToolbarHelpIds
+{
+    public const string Start = "start", Source = "source", Frequency = "frequency", Preset = "preset", Tier = "tier", Search = "search";
+}
