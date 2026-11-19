@@ -482,11 +482,14 @@ TEST(Config, AddsMissingBundledModules) {
     ASSERT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 0u);
     EXPECT_TRUE(zeesdr::config::ensureBundledModules(c));
     EXPECT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 1u);
-    // Appended after the user's own list, in bundling order: rtl_tcp_source (1d), then recorder and scanner (3a)
-    ASSERT_GE(c["modules"].size(), 3u);
-    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "rtl_tcp_source.dll") << "appended after the user's own list";
-    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "recorder.dll");
-    EXPECT_EQ(c["modules"].back(), "scanner.dll");
+    // Appended after the user's own list, in bundling order: rtl_tcp_source (1d), recorder and scanner (3a), then the
+    // rigctl server (3b; its instance exists, but it listens only once the user turns it on)
+    ASSERT_GE(c["modules"].size(), 4u);
+    EXPECT_EQ(c["modules"][c["modules"].size() - 4], "rtl_tcp_source.dll") << "appended after the user's own list";
+    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "recorder.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "scanner.dll");
+    EXPECT_EQ(c["modules"].back(), "rigctl_server.dll");
+    EXPECT_EQ(c["moduleInstances"]["Rigctl Server"], (json{{"module", "rigctl_server"}, {"enabled", true}}));
     EXPECT_EQ(c["moduleInstances"]["Recorder"], (json{{"module", "recorder"}, {"enabled", true}}));
     EXPECT_EQ(c["moduleInstances"]["Scanner"], (json{{"module", "scanner"}, {"enabled", true}}));
     ASSERT_TRUE(c["moduleInstances"].contains("RTL-TCP Source")) << c["moduleInstances"].dump();

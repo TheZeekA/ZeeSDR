@@ -6,6 +6,6 @@ file(GLOB SRC "src/*.cpp")
 include(${SDRPP_MODULE_CMAKE})
 
 target_include_directories(rigctl_server PRIVATE "src/")
-target_include_directories(rigctl_server PRIVATE "../recorder/src")
-target_include_directories(rigctl_server PRIVATE "../../decoder_modules/meteor_demodulator/src")
-target_include_directories(rigctl_server PRIVATE "../../decoder_modules/radio/src")
+# ZeeSDR: the recorder, meteor demodulator and radio interface headers (modCom) are no longer used; the sockets come
+# from zeesdr_net (Phase 3b).
+target_link_libraries(rigctl_server PRIVATE zeesdr_net)

@@ -465,7 +465,7 @@ void handleSourceLost(const std::string& name, uint64_t run) {
 
 bool isValidFFTSize(long long s) { return s >= 1024 && s <= 524288 && (s & (s - 1)) == 0; }
 
-const char* const kDefaultModules[] = {"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll", "recorder.dll", "scanner.dll"};
+const char* const kDefaultModules[] = {"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll", "recorder.dll", "scanner.dll", "rigctl_server.dll"};
 
 // The default instance of each bundled module (defaultConfig's moduleInstances; ensureBundledModules).
 struct BundledModule {
@@ -481,6 +481,7 @@ const BundledModule kBundledModules[] = {
     {"rtl_tcp_source.dll", "rtl_tcp_source", "RTL-TCP Source"},
     {"recorder.dll", "recorder", "Recorder"},
     {"scanner.dll", "scanner", "Scanner"},
+    {"rigctl_server.dll", "rigctl_server", "Rigctl Server"},
 };
 
 // Config "modules" entries name files case-insensitively (Windows).
@@ -568,6 +569,8 @@ json defaultConfig() {
     defConfig["moduleInstances"]["Recorder"]["enabled"] = true;
     defConfig["moduleInstances"]["Scanner"]["module"] = "scanner";
     defConfig["moduleInstances"]["Scanner"]["enabled"] = true;
+    defConfig["moduleInstances"]["Rigctl Server"]["module"] = "rigctl_server";
+    defConfig["moduleInstances"]["Rigctl Server"]["enabled"] = true;
     defConfig["moduleInstances"]["Audio Sink"] = "audio_sink";
     defConfig["moduleInstances"]["Radio"] = "radio";
 
