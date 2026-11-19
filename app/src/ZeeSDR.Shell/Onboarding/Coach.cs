@@ -94,7 +94,8 @@ public sealed class Coach : IDisposable
     }
 
     /// <summary>Runs the overload rule as if <c>OverloadChanged(true)</c> arrived (the app's self-test).</summary>
-    internal void SimulateOverloadForTest() => OnOverloadChanged(true);
+    /// <remarks>It speaks even with no source running: the self-test drives it without starting one.</remarks>
+    internal void SimulateOverloadForTest() => Overloaded(requireRunning: false);
 
     private string? RadioOwner => main.SelectedVfo?.Name ?? main.Sync.RadioInstances.Order(StringComparer.Ordinal).FirstOrDefault();
 
@@ -158,7 +159,16 @@ public sealed class Coach : IDisposable
 
     private void OnOverloadChanged(bool on)
     {
-        if (!on || disposed)
+        if (on)
+        {
+            Overloaded(requireRunning: true);
+        }
+    }
+
+    /// <summary>The overload rule: only while a source runs (a stale clip report after Stop says nothing), unless the self-test asks.</summary>
+    private void Overloaded(bool requireRunning)
+    {
+        if (disposed || (requireRunning && !running))
         {
             return;
         }

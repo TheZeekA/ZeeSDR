@@ -97,6 +97,16 @@ public class TipSchedulerTests
         public void Overload(bool on) =>
             Main.Engine.Emit(new EngineEvent(EngineEventType.Overload, Main.Main.SelectedSource!, on ? "{\"overloaded\":true}" : "{\"overloaded\":false}"));
 
+        public bool IsVisibleBandwidth() =>
+            Main.Catalog.TryGet(new Settings.SettingId("Radio", "bandwidth"), out Settings.SettingDescriptor d) && d.Visible;
+
+        public void SelectSource(string name)
+        {
+            Main.Complete(Main.Main.SelectSourceAsync(name));
+            Main.Ui.RunAll();
+            Assert.AreEqual(name, Main.Main.SelectedSource);
+        }
+
         public void Dispose()
         {
             Tips.Dispose();
@@ -126,6 +136,7 @@ public class TipSchedulerTests
     public void ShowsEachTipOnce()
     {
         using var rig = new TipRig(TestContext);
+        rig.SelectSource("RTL-SDR"); // a source with a gain mode, so the gain tip has a row to point at
         for (int round = 0; round < 2; round++)
         {
             rig.Start();
@@ -270,6 +281,75 @@ public class TipSchedulerTests
         TipRequest r = rig.Requests.Single();
         Assert.AreEqual(TipIds.Bandwidth, r.Id);
         Assert.AreEqual(TipTargets.BandwidthRow, r.Target);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void OverloadWithoutGainModeAsksForNoTip()
+    {
+        using var rig = new TipRig(TestContext);
+        Assert.AreEqual("File", rig.Main.Main.SelectedSource);
+        rig.Start();
+        rig.Overload(true);
+        rig.Overload(false);
+        rig.Seconds(30);
+        Assert.IsFalse(rig.Ids.Contains(TipIds.Gain), "File has no gain mode row: " + string.Join(",", rig.Ids));
+        CollectionAssert.DoesNotContain(rig.Main.Store.Current.TipsSeen, TipIds.Gain);
+
+        rig.Main.Complete(rig.Main.Main.StartStopCommand.ExecuteAsync(null));
+        rig.SelectSource("RTL-SDR");
+        rig.Seconds(30);
+        rig.Overload(true);
+        rig.Seconds(30);
+        CollectionAssert.Contains(rig.Ids, TipIds.Gain, "a source with a gain mode gets it");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ModeWithoutBandwidthAsksForNoTip()
+    {
+        using var rig = new TipRig(TestContext);
+        rig.SetMode("RAW");
+        Assert.IsFalse(rig.IsVisibleBandwidth(), "RAW hides the bandwidth row");
+        rig.Seconds(30);
+        Assert.IsEmpty(rig.Requests, string.Join(",", rig.Ids));
+
+        rig.SetMode("AM");
+        CollectionAssert.AreEqual((string[])[TipIds.Bandwidth], rig.Ids, "shown once the row is");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void WaitingTipDroppedUnseenWhenItsRowHides()
+    {
+        using var rig = new TipRig(TestContext) { AutoClose = false };
+        rig.Tips.Request(TipIds.Tune);
+        rig.SetMode("AM");    // bandwidth waits behind the open tune tip
+        rig.SetMode("RAW");   // and its row hides meanwhile
+        rig.Tips.Closed(TipIds.Tune);
+        rig.Seconds(60);
+
+        CollectionAssert.AreEqual((string[])[TipIds.Tune], rig.Ids);
+        CollectionAssert.DoesNotContain(rig.Main.Store.Current.TipsSeen, TipIds.Bandwidth, "dropped, not marked seen");
+
+        rig.SetMode("NFM");
+        CollectionAssert.AreEqual((string[])[TipIds.Tune, TipIds.Bandwidth], rig.Ids, "a later trigger asks again");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void DisposedSchedulerRaisesNothing()
+    {
+        using var rig = new TipRig(TestContext);
+        bool blocked = true;
+        rig.Tips.IsBlocked = () => blocked;
+        rig.SelectSource("RTL-SDR");
+        rig.Start();
+        rig.Tips.Request(TipIds.Mode); // waits: the poll runs
+        rig.SetMode("AM");             // a posted bandwidth check is pending
+
+        rig.Tips.Dispose();
+        blocked = false;
+        rig.Seconds(150);              // past the start, zoom and gain timers
+        rig.Overload(true);
+
+        Assert.IsEmpty(rig.Requests, string.Join(",", rig.Ids));
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]

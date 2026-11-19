@@ -35,6 +35,8 @@ public sealed class TipScheduler : IDisposable
     public const double ModeJumpHz = 2_000_000;
 
     private const string SourcePrefix = "source.";
+    private const string BandwidthKey = "bandwidth";
+    private const string GainModeKey = "gainMode";
     private static readonly string[] All = [TipIds.Tune, TipIds.Vfo, TipIds.Zoom, TipIds.Mode, TipIds.Bandwidth, TipIds.Gain];
 
     private readonly MainViewModel main;
@@ -207,6 +209,10 @@ public sealed class TipScheduler : IDisposable
         }
 
         queue.RemoveAll(Seen);
+
+        // A waiting tip whose row has been hidden meanwhile (a mode without bandwidth, a source without a gain mode) is
+        // dropped unseen: a later trigger may ask for it again.
+        queue.RemoveAll(id => !TargetShown(id));
         if (queue.Count == 0)
         {
             StopPoll();
@@ -283,7 +289,8 @@ public sealed class TipScheduler : IDisposable
 
     private void OnOverloadChanged(bool on)
     {
-        if (on)
+        // Only a source with a shown gain mode row gets the gain tip: nothing hidden gets a tip.
+        if (on && !disposed && SourceHasGainMode())
         {
             Request(TipIds.Gain);
         }
@@ -323,14 +330,42 @@ public sealed class TipScheduler : IDisposable
 
     private void OnCatalogChanged(SettingsCatalogChange change)
     {
-        if (!disposed && change.Kind == SettingsChangeKind.Values && change.Keys.Contains("mode") && main.Sync.RadioInstances.Contains(change.Owner))
+        if (disposed || change.Kind != SettingsChangeKind.Values || !change.Keys.Contains("mode") || !main.Sync.RadioInstances.Contains(change.Owner))
         {
-            Request(TipIds.Bandwidth);
+            return;
         }
+
+        // The mode's visibility flips arrive in the same engine batch, just after the value: decide once the batch has landed,
+        // and only when the bandwidth row is shown in the new mode.
+        string owner = change.Owner;
+        ui.Post(() =>
+        {
+            if (!disposed && RowShown(new SettingId(owner, BandwidthKey)))
+            {
+                Request(TipIds.Bandwidth);
+            }
+        });
     }
 
-    private bool SourceHasGainMode() =>
-        main.SelectedSource is { } src && catalog.TryGet(new SettingId(SourcePrefix + src, "gainMode"), out SettingDescriptor d) && d.Visible;
+    private bool SourceHasGainMode() => main.SelectedSource is { } src && RowShown(new SettingId(SourcePrefix + src, GainModeKey));
+
+    /// <summary>True when the row is visible and shown by the current tier (or pinned).</summary>
+    private bool RowShown(SettingId id) =>
+        catalog.TryGet(id, out SettingDescriptor d) && TierFilter.IsShown(d, main.Tier, store.IsPinned(id));
+
+    /// <summary>The bandwidth row of the selected radio.</summary>
+    private SettingId? BandwidthRow() =>
+        (main.SelectedVfo?.Name ?? main.Sync.RadioInstances.Order(StringComparer.Ordinal).FirstOrDefault()) is { } radio
+            ? new SettingId(radio, BandwidthKey)
+            : null;
+
+    /// <summary>Whether the tip's target row is still shown (tips without a settings row always are).</summary>
+    private bool TargetShown(string id) => id switch
+    {
+        TipIds.Bandwidth => BandwidthRow() is { } row && RowShown(row),
+        TipIds.Gain => SourceHasGainMode(),
+        _ => true,
+    };
 
     private void After(TimeSpan delay, int generation, Action then)
     {
