@@ -856,6 +856,8 @@ public sealed class PaletteProvider
             () => Run(b.RequestExport));
         yield return new(h.Text(Help.HelpKeys.BookmarksPaletteStarter), "bookmarks starter list channels marine cb walkie ready-made",
             () => Run(b.RequestStarterLists));
+        yield return new(h.Text(Help.HelpKeys.BookmarksPaletteFindStations), "find fm stations scan search radio names rds list sweep",
+            () => Run(b.RequestFindStations));
         foreach (BookmarkListItem l in b.Lists)
         {
             string name = l.Name;

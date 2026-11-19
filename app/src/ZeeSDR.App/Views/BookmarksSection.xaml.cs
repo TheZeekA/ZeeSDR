@@ -271,6 +271,8 @@ public sealed partial class BookmarksSection : UserControl
 
     private void OnStarterDismissClick(object sender, RoutedEventArgs e) => vm?.DismissStarterOfferCommand.Execute(null);
 
+    private void OnFindStationsClick(object sender, RoutedEventArgs e) => vm?.RequestFindStations();
+
     /// <summary>The row's name for screen readers and UI Automation (the bookmark's name, then where it is), and its list's colour dot.</summary>
     private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {

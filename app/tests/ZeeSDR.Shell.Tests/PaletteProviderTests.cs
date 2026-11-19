@@ -263,6 +263,10 @@ public class PaletteProviderTests
         rig.Main.Complete(rig.Provider.Search("export bookmarks").First(i => i.Title == "Export bookmarks…").Execute());
         rig.Main.Complete(rig.Provider.Search("starter").First(i => i.Title == "Add a starter list…").Execute());
         CollectionAssert.AreEqual((string[])["import", "export", "starter"], seen);
+        bool find = false;
+        rig.Main.Main.Bookmarks.FindStationsRequested += () => find = true;
+        rig.Main.Complete(rig.Provider.Search("find fm").First(i => i.Title == "Find FM stations…").Execute());
+        Assert.IsTrue(find, "Find FM stations opens the dialog");
 
         PaletteItem show = rig.Provider.Search("airband").First(i => i.Kind == PaletteItemKind.Action);
         Assert.AreEqual("Show list ‘Airband’ on the waterfall", show.Title);

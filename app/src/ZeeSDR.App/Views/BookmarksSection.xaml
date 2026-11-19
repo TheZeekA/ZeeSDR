@@ -154,6 +154,8 @@
                         <MenuFlyoutItem Text="Manage lists…" Click="OnManageClick"
                                         AutomationProperties.AutomationId="BookmarkManageLists" />
                         <MenuFlyoutItem Text="Add a starter list…" Click="OnStarterMoreClick" />
+                        <MenuFlyoutItem Text="Find FM stations…" Click="OnFindStationsClick"
+                                        AutomationProperties.AutomationId="BookmarkFindStations" />
                     </MenuFlyout>
                 </Button.Flyout>
             </Button>

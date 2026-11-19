@@ -95,6 +95,15 @@ public static class AutomationIds
     public const string BookmarkListsDialog = "BookmarkListsDialog";
     public const string StarterListsDialog = "StarterListsDialog";
 
+    // Find FM stations (Phase 3a Task 14).
+    public const string BookmarkFindStations = "BookmarkFindStations";
+    public const string FindStationsDialog = "FindStationsDialog";
+    public const string FindStationsStart = "FindStationsStart";
+    public const string FindStationsProgress = "FindStationsProgress";
+    public const string FindStationsResults = "FindStationsResults";
+    public const string FindStationsSave = "FindStationsSave";
+    public const string FindStationsReplace = "FindStationsReplace";
+
     // About.
     public const string AboutDialog = "AboutDialog";
 

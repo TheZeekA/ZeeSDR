@@ -101,6 +101,7 @@ public sealed class SelfTestRunner
             await Step("preset-apply", TimeSpan.FromSeconds(90), PresetApplyAsync).ConfigureAwait(true);
             await Step("bookmarks-import", TimeSpan.FromSeconds(15), BookmarksImportAsync).ConfigureAwait(true);
             await Step("station-label", TimeSpan.FromSeconds(10), StationLabelAsync).ConfigureAwait(true);
+            await Step("find-stations-cancel", TimeSpan.FromSeconds(20), FindStationsCancelAsync).ConfigureAwait(true);
             if (cl.SelfTestImport is { } folder)
             {
                 await Step("import", TimeSpan.FromSeconds(60), () => ImportAsync(folder)).ConfigureAwait(true);
@@ -1193,6 +1194,50 @@ public sealed class SelfTestRunner
             c.Bookmarks.DeleteList("Self-test labels");
             await Main.TuneAsync(back).ConfigureAwait(true);
         }
+    }
+
+    /// <summary>
+    /// Opens Find FM stations, starts the sweep and closes the dialog within a second: the sweep ends within 5 s, the
+    /// scanner is idle and the radio's mode is what it was (Task 14).
+    /// </summary>
+    private async Task<string?> FindStationsCancelAsync()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        string? vfo = Main.SelectedVfo?.Name;
+        string modeBefore = vfo is null ? "" : c.Catalog.ValueOf(new SettingId(vfo, "mode")).GetRawText();
+        Task shown = w.ShowFindStationsAsync();
+        if (!await WaitFor(() => w.FindStations is not null, TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+        {
+            return "the dialog didn't open";
+        }
+
+        FindStationsDialog dialog = w.FindStations!;
+        dialog.StartForTest();
+        await Task.Delay(1000).ConfigureAwait(true);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        dialog.Hide(); // closing cancels the sweep
+        Task running = dialog.Running;
+        if (!await WaitFor(() => running.IsCompleted && shown.IsCompleted, TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+        {
+            return $"the sweep didn't end within 5 s of closing ({sw.ElapsedMilliseconds} ms)";
+        }
+
+        bool idle = await WaitFor(() => c.Catalog.TelemetryOf(new SettingId("Scanner", "state")) is { ValueKind: System.Text.Json.JsonValueKind.String } s
+            && s.GetString() == "idle", TimeSpan.FromSeconds(3)).ConfigureAwait(true);
+        string modeAfter = vfo is null ? "" : c.Catalog.ValueOf(new SettingId(vfo, "mode")).GetRawText();
+        Write($"INFO find-stations-cancel ended in {sw.ElapsedMilliseconds} ms; mode {modeBefore} -> {modeAfter}");
+        if (!idle)
+        {
+            return $"the scanner is not idle after cancel ({c.Catalog.TelemetryOf(new SettingId("Scanner", "state")).GetRawText()})";
+        }
+
+        return await WaitFor(() => c.Catalog.ValueOf(new SettingId(vfo ?? "Radio", "mode")).GetRawText() == modeBefore, TimeSpan.FromSeconds(3)).ConfigureAwait(true)
+            ? null
+            : $"the radio's mode is {c.Catalog.ValueOf(new SettingId(vfo ?? "Radio", "mode")).GetRawText()}, was {modeBefore}";
     }
 
     /// <summary>Bookmarks the current frequency (one more in the list), then removes it again.</summary>

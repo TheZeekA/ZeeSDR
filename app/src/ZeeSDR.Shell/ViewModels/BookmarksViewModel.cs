@@ -71,6 +71,9 @@ public sealed class BookmarksViewModel : ObservableObject, IDisposable
 
     public event Action? ManageListsRequested;
 
+    /// <summary>The view opens the Find FM stations dialog.</summary>
+    public event Action? FindStationsRequested;
+
     /// <summary>The shell copy; the main view-model's pack, else the embedded one.</summary>
     public HelpPack Help => owner?.Help ?? HelpPack.Embedded;
 
@@ -195,6 +198,8 @@ public sealed class BookmarksViewModel : ObservableObject, IDisposable
     public void RequestStarterLists() => StarterListsRequested?.Invoke();
 
     public void RequestManageLists() => ManageListsRequested?.Invoke();
+
+    public void RequestFindStations() => FindStationsRequested?.Invoke();
 
     /// <summary>A view-model for the Manage lists dialog (dispose it when the dialog closes).</summary>
     public BookmarkListsViewModel CreateListsEditor() => new(store, Help);

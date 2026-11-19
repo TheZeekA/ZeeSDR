@@ -160,10 +160,12 @@ public class FmStationFinderTests
         Assert.IsTrue(rig.Main.Complete(rig.Main.Engine.SetValueAsync("Scanner", "startHz", "118000000")).Ok);
         Assert.IsTrue(rig.Main.Complete(rig.Main.Engine.SetValueAsync("Scanner", "stopHz", "137000000")).Ok);
         Assert.IsTrue(rig.Main.Complete(rig.Main.Engine.SetValueAsync("Radio", "mode", "\"NFM\"")).Ok);
+        Assert.IsTrue(rig.Main.Complete(rig.Main.Main.TuneAsync(100_300_000)).Ok);
         var finder = new FmStationFinder(rig.Main.Engine, rig.Main.Main, Presets(), "NZ", rig.Main.Time);
         Task<FinderResult> run = finder.RunAsync(null, Ct);
         rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
         Assert.AreEqual("87500000", Value(rig, "Scanner", "startHz"), "the FM band during the sweep");
+        Assert.IsTrue(rig.Main.Complete(rig.Main.Engine.TuneVfoAsync("Radio", 95_000_000)).Ok, "the scanner tunes the radio as it goes");
 
         rig.Telemetry("Scanner", "passes", "1");
         rig.WaitFor(() => run.IsCompleted, "the finder to end");
@@ -171,6 +173,7 @@ public class FmStationFinderTests
         Assert.AreEqual("118000000", Value(rig, "Scanner", "startHz"), "the scanner's range is back");
         Assert.AreEqual("137000000", Value(rig, "Scanner", "stopHz"));
         Assert.AreEqual("\"NFM\"", Value(rig, "Radio", "mode"), "and the radio's mode");
+        Assert.AreEqual(100_300_000d, rig.Main.Main.TunedHz, "and the frequency the user was on");
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]

@@ -30,7 +30,33 @@ public sealed partial class MainWindow
         b.ExportRequested += () => _ = ExportBookmarksAsync(BookmarkFileFormat.Csv);
         b.ManageListsRequested += () => _ = ShowManageListsAsync();
         b.StarterListsRequested += () => _ = ShowStarterListsAsync();
+        b.FindStationsRequested += () => _ = ShowFindStationsAsync();
         _ = LoadStarterListsAsync();
+    }
+
+    /// <summary>The open Find FM stations dialog, or null (the self-test drives it).</summary>
+    internal FindStationsDialog? FindStations { get; private set; }
+
+    /// <summary>Opens Find FM stations (P5). Closing it while it runs cancels the sweep, which restores the radio.</summary>
+    internal async Task ShowFindStationsAsync()
+    {
+        if (UiLifetime.IsClosed)
+        {
+            return;
+        }
+
+        var finder = new Shell.Scanning.FmStationFinder(Composition.Engine, Main, Composition.Presets, Main.Bookmarks.Region, Composition.Time,
+            Composition.HelpPack);
+        var dialog = new FindStationsDialog(finder, Main.Bookmarks, Composition.HelpPack, s => Composition.Log.Info(s));
+        FindStations = dialog;
+        try
+        {
+            await ShowDialogAsync(dialog).ConfigureAwait(true);
+        }
+        finally
+        {
+            FindStations = null;
+        }
     }
 
     private async Task LoadStarterListsAsync()

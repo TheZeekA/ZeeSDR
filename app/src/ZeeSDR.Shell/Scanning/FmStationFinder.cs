@@ -28,8 +28,9 @@ public sealed record FinderResult(IReadOnlyList<FoundStation> Stations, string? 
 /// and step for the region (ruling I8: 200 kHz in the Americas), automatic level, and starts the scan. On each hit (the
 /// <c>hitSeq</c> doorbell; the hits are read with the <c>hits</c> method, ruling B2) it waits up to
 /// <see cref="NameWait"/> for an RDS name that arrives after the hit, records the station and sends <c>skip</c>. It ends
-/// after one pass, when the scan stops (for example the source stopped), or on cancel; then it stops the scan and puts
-/// back what it saved. Stations within <see cref="MergeHz"/> of each other merge, the stronger kept. UI thread only.
+/// after one pass, when the scan stops (for example the source stopped), or on cancel; then it stops the scan, puts
+/// back what it saved and tunes back to the frequency the user was on. Stations within <see cref="MergeHz"/> of each
+/// other merge, the stronger kept. UI thread only.
 /// </summary>
 public sealed class FmStationFinder
 {
@@ -96,6 +97,7 @@ public sealed class FmStationFinder
 
         Dictionary<string, string> savedScanner = await SaveAsync(Scanner, SavedScannerKeys).ConfigureAwait(true);
         Dictionary<string, string> savedRadio = await SaveAsync(vfo, ["mode", "rds"]).ConfigureAwait(true);
+        double tunedBefore = main.TunedHz;
         var found = new List<FoundStation>();
         main.TelemetryUpdated += OnTelemetry;
         try
@@ -161,6 +163,7 @@ public sealed class FmStationFinder
             await engine.InvokeActionAsync(Scanner, "stop").ConfigureAwait(true);
             await RestoreAsync(Scanner, savedScanner).ConfigureAwait(true);
             await RestoreAsync(vfo, savedRadio).ConfigureAwait(true);
+            await main.TuneAsync(tunedBefore).ConfigureAwait(true); // the scan moved the radio: back to where the user was
         }
 
         return new FinderResult(Merge(found), null);

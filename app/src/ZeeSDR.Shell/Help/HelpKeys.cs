@@ -104,11 +104,18 @@ public static class HelpKeys
     public const string BookmarksPaletteStarter = "bookmarks.paletteStarter";
     public const string BookmarksPaletteShowList = "bookmarks.paletteShowList";
     public const string BookmarksPaletteHideList = "bookmarks.paletteHideList";
+    public const string BookmarksPaletteFindStations = "bookmarks.paletteFindStations";
 
     // Find FM stations (Phase 3a P5): {freq} is the frequency in MHz.
     public const string FinderNotRunning = "finder.notRunning";
     public const string FinderCouldNotStart = "finder.couldNotStart";
     public const string FinderFallbackName = "finder.fallbackName";
+    public const string FinderExplain = "finder.explain";
+    public const string FinderFound = "finder.found";
+    public const string FinderChecking = "finder.checking";
+    public const string FinderNoneFound = "finder.noneFound";
+    public const string FinderSaved = "finder.saved";
+    public const string FinderSummary = "finder.summary";
 }
 
 /// <summary>
