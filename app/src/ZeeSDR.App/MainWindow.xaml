@@ -49,6 +49,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" MinWidth="32" />
                 <ColumnDefinition x:Name="CaptionColumn" Width="138" />
             </Grid.ColumnDefinitions>
@@ -95,7 +96,18 @@
                                    BoxAutomationId="FrequencyBox"
                                    BoxName="Frequency" />
 
-            <ComboBox x:Name="ModePicker" Grid.Column="5" MinWidth="96" VerticalAlignment="Center" Margin="0,0,8,0"
+            <!--
+              The RDS station name (MainViewModel.StationName) beside the frequency. It never pushes a control off:
+              MainWindow.FitToolbar shows it only when it fits in the room the toolbar leaves over. The tooltip shows the
+              RDS radio text (MainWindow.UpdateStationLabel).
+            -->
+            <TextBlock x:Name="StationLabel" Grid.Column="5" VerticalAlignment="Center" Margin="0,0,8,0" MaxWidth="120"
+                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="Collapsed"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       AutomationProperties.AutomationId="StationName"
+                       AutomationProperties.Name="Station name"><Run Text="· " /><Run Text="{x:Bind Main.StationName, Mode=OneWay}" /></TextBlock>
+
+            <ComboBox x:Name="ModePicker" Grid.Column="6" MinWidth="96" VerticalAlignment="Center" Margin="0,0,8,0"
                       PlaceholderText="Mode"
                       ItemsSource="{x:Bind Main.Mode.Options, Mode=OneWay}"
                       SelectedItem="{x:Bind Main.Mode.SelectedOption, Mode=OneWay}"
@@ -108,7 +120,7 @@
               "What are you listening to?" (plan P6): a preset sets the radio up for a kind of station. Items, tooltip and
               F1 come from code (MainWindow.AttachPresets); the most compact toolbar step moves it into the "More" menu.
             -->
-            <ComboBox x:Name="PresetPicker" Grid.Column="6" MinWidth="168" VerticalAlignment="Center" Margin="0,0,8,0"
+            <ComboBox x:Name="PresetPicker" Grid.Column="7" MinWidth="168" VerticalAlignment="Center" Margin="0,0,8,0"
                       DisplayMemberPath="Label"
                       IsEnabled="False"
                       SelectionChanged="OnPresetSelectionChanged"
@@ -116,7 +128,7 @@
                       AutomationProperties.AutomationId="PresetPicker"
                       AutomationProperties.Name="What are you listening to?" />
 
-            <RadioButtons x:Name="TierToggle" Grid.Column="7" MaxColumns="2" VerticalAlignment="Center" Margin="0,0,8,0"
+            <RadioButtons x:Name="TierToggle" Grid.Column="8" MaxColumns="2" VerticalAlignment="Center" Margin="0,0,8,0"
                           SelectionChanged="OnTierSelectionChanged"
                           AutomationProperties.AutomationId="TierToggle"
                           AutomationProperties.Name="Settings shown">
@@ -124,7 +136,7 @@
                 <x:String>Advanced</x:String>
             </RadioButtons>
 
-            <Button x:Name="PaletteButton" Grid.Column="8" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
+            <Button x:Name="PaletteButton" Grid.Column="9" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
                     Background="Transparent" BorderThickness="0" Click="OnPaletteButton"
                     AutomationProperties.AutomationId="PaletteButton"
                     AutomationProperties.Name="Search">
@@ -132,7 +144,7 @@
             </Button>
 
             <!-- Shown only in a narrow window: what the toolbar had no room for. -->
-            <Button x:Name="ToolbarOverflow" Grid.Column="9" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
+            <Button x:Name="ToolbarOverflow" Grid.Column="10" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
                     Background="Transparent" BorderThickness="0" Visibility="Collapsed"
                     ToolTipService.ToolTip="More"
                     AutomationProperties.AutomationId="ToolbarOverflow"
@@ -161,7 +173,7 @@
                 </Button.Flyout>
             </Button>
 
-            <Border x:Name="DragRegion" Grid.Column="10" Background="Transparent" />
+            <Border x:Name="DragRegion" Grid.Column="11" Background="Transparent" />
         </Grid>
 
         <!-- Row 1: the side panel, its resize thumb, and the waterfall area. -->

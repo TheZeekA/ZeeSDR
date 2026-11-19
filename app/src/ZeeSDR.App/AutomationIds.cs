@@ -13,6 +13,9 @@ public static class AutomationIds
     public const string StartButton = "StartButton";
     public const string SourcePicker = "SourcePicker";
     public const string FrequencyBox = "FrequencyBox";
+
+    /// <summary>The RDS station name beside the frequency box (shown in WFM with RDS on, when there is room).</summary>
+    public const string StationName = "StationName";
     public const string ModePicker = "ModePicker";
     public const string PresetPicker = "PresetPicker";
     public const string TierToggle = "TierToggle";
