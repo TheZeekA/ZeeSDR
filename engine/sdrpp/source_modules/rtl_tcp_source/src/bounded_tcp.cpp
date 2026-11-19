@@ -317,6 +317,9 @@ TcpError BoundedTcp::connect(const std::string& host, int port, std::chrono::mil
             return TcpError::Closed;
         }
 
+        // This address gets a slice of what is left, so a dead first address cannot starve the others.
+        const Clock::time_point sliceDeadline = std::min(
+            deadline, deadlineAfter(std::chrono::milliseconds(connectSliceMs(remainingMs(deadline), addrCount - i))));
         TcpError result = TcpError::None;
         bool done = false;
         if (::connect(s, reinterpret_cast<const sockaddr*>(&addrs[i].addr), addrs[i].len) != 0) {
@@ -330,7 +333,7 @@ TcpError BoundedTcp::connect(const std::string& host, int port, std::chrono::mil
         }
         while (!done) {
             WSAEVENT events[2] = {static_cast<WSAEVENT>(sockEvent_), static_cast<WSAEVENT>(cancelEvent_)};
-            DWORD w = WSAWaitForMultipleEvents(2, events, FALSE, toWaitMs(remainingMs(deadline)), FALSE);
+            DWORD w = WSAWaitForMultipleEvents(2, events, FALSE, toWaitMs(remainingMs(sliceDeadline)), FALSE);
             if (w == WSA_WAIT_EVENT_0) {
                 WSANETWORKEVENTS ne{};
                 if (WSAEnumNetworkEvents(s, static_cast<WSAEVENT>(sockEvent_), &ne) != 0) {
@@ -346,9 +349,8 @@ TcpError BoundedTcp::connect(const std::string& host, int port, std::chrono::mil
                 fail(TcpError::Closed);
                 return TcpError::Closed;
             } else if (w == WSA_WAIT_TIMEOUT) {
-                fail(TcpError::ConnectTimeout);
-                return failure;  // the budget is shared: no time left for another address (an earlier Refused
-                                 // from another address still says more than this timeout)
+                result = TcpError::ConnectTimeout;  // this address's slice ran out: try the next one if time is
+                done = true;                        // left (an earlier Refused still says more than this)
             } else {
                 result = TcpError::Io;
                 done = true;

@@ -117,11 +117,13 @@ namespace rtltcp {
             int count = sock.recvSome(buffer.data(), buffer.size(), READ_WAIT);
             if (stopping) { break; }
             if (count < 0) {
+                if (stopping) { break; }  // re-check: a Stop that landed after the read ended is not a lost device
                 if (hooks.onEnd) { hooks.onEnd(End::Closed); }
                 break;
             }
             if (count == 0) {
                 if (std::chrono::steady_clock::now() - lastData >= STALL_LIMIT) {
+                    if (stopping) { break; }
                     if (hooks.onEnd) { hooks.onEnd(End::Stalled); }
                     break;
                 }

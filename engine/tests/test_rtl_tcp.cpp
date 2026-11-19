@@ -197,7 +197,7 @@ TEST(RtlTcpEndpoint, ParsesAndRejects) {
         // beyond the brief's table
         "   ", "host:99999", "http://x/", "h:", ":1234", "[::1", "[::1]x", "[::1]:0", "[h]:1", "a..b", ".a", "a.",
         "a:b:c", "1:2:3:4:5:6:7:8:9", "::1::", "rtl_tcp://", "h:12345678901234567890", "h:-1", "h:+1", "1.2.3.256",
-        "1.2.3", "1234", std::string("h\0x", 3), "h\xC3\xA9", "h:1:2", "[::1]:1:2", "[fe80::1%eth0]", "h/x",
+        "1.2.3", "1234", "192.168.001.020", "010.0.0.1", "1.2.3.00", "::ffff:192.168.001.1", std::string("h\0x", 3), "h\xC3\xA9", "h:1:2", "[::1]:1:2", "[fe80::1%eth0]", "h/x",
         std::string(100000, 'a'),
     };
     const std::string expectedError =
@@ -509,6 +509,18 @@ TEST(BoundedTcp, CloseUnblocksRecv) {
     tcp.close();   // idempotent
 }
 
+TEST(BoundedTcp, ConnectSliceShares) {
+    using zeesdr::connectSliceMs;
+    EXPECT_EQ(connectSliceMs(5000, 1), 5000);   // last address gets everything
+    EXPECT_EQ(connectSliceMs(5000, 2), 2500);   // even share, so a dead IPv6 address leaves time for IPv4
+    EXPECT_EQ(connectSliceMs(5000, 4), 1500);   // 1250 raised to the floor
+    EXPECT_EQ(connectSliceMs(1000, 4), 1000);   // never more than remains
+    EXPECT_EQ(connectSliceMs(0, 2), 0);
+    EXPECT_EQ(connectSliceMs(-5, 2), 0);
+    EXPECT_EQ(connectSliceMs(5000, 0), 5000);   // nonsense count treated as one
+    EXPECT_LT(connectSliceMs(5000, 2), 5000);
+}
+
 TEST(BoundedTcp, CloseDuringConnect) {
     auto tcp = std::make_unique<zeesdr::BoundedTcp>();
     std::atomic<bool> done{false};
@@ -520,13 +532,15 @@ TEST(BoundedTcp, CloseDuringConnect) {
         done = true;
     });
     std::this_thread::sleep_for(100ms);
+    const bool wasRunning = !done;
     auto cancelledAt = Clock::now();
     tcp->cancel();
     auto deadline = Clock::now() + 5s;
     while (!done && Clock::now() < deadline) std::this_thread::sleep_for(5ms);
     ASSERT_TRUE(done) << "connect still blocked 5 s after cancel()";
     worker.join();
-    EXPECT_NE(err, zeesdr::TcpError::None);
+    if (!wasRunning) GTEST_SKIP() << "connect finished before cancel() (" << static_cast<int>(err) << "); nothing cancelled";
+    EXPECT_EQ(err, zeesdr::TcpError::Closed);
     EXPECT_LE(std::chrono::duration<double>(returnedAt - cancelledAt).count(), 5.0);
     EXPECT_FALSE(tcp->isOpen());
     tcp.reset();  // destroying it after the cancel must not crash
@@ -538,16 +552,20 @@ TEST(BoundedTcp, CancelDuringNameLookup) {
     for (int i = 0; i < 3; i++) {
         auto tcp = std::make_unique<zeesdr::BoundedTcp>();
         std::atomic<bool> done{false};
+        zeesdr::TcpError err = zeesdr::TcpError::None;
         std::thread worker([&] {
-            tcp->connect("cancel-test-" + std::to_string(i) + ".nonexistent.invalid", 1234, 30000ms, 5000ms);
+            err = tcp->connect("cancel-test-" + std::to_string(i) + ".nonexistent.invalid", 1234, 30000ms, 5000ms);
             done = true;
         });
         std::this_thread::sleep_for(20ms);
+        const bool wasRunning = !done;
         tcp->cancel();
         auto deadline = Clock::now() + 5s;
         while (!done && Clock::now() < deadline) std::this_thread::sleep_for(5ms);
         ASSERT_TRUE(done) << "connect still blocked 5 s after cancel()";
         worker.join();
+        if (!wasRunning) GTEST_SKIP() << "the lookup finished before cancel() (" << static_cast<int>(err) << "); nothing cancelled";
+        EXPECT_EQ(err, zeesdr::TcpError::Closed);
         tcp.reset();
     }
 }
