@@ -118,7 +118,14 @@ struct DeferredVisibility {
 };
 thread_local std::map<const SettingsRegistry*, DeferredVisibility> tlsDeferred;
 
+// rejectReason(): the reason given by the handler running on this thread, and the reason of this thread's last set().
+thread_local std::string tlsHandlerReason;
+thread_local std::string tlsLastReject;
+
 }  // namespace
+
+void SettingsRegistry::rejectReason(std::string message) { tlsHandlerReason = std::move(message); }
+std::string SettingsRegistry::lastRejectReason() { return tlsLastReject; }
 
 SettingsRegistry::Entry SettingsRegistry::makeEntry(SettingDescriptor d, nlohmann::json value) {
     Entry e;
@@ -316,6 +323,7 @@ SetResult SettingsRegistry::set(const std::string& owner, const std::string& key
 
 SetResult SettingsRegistry::setImpl(const std::string& owner, const std::string& key, const nlohmann::json& value,
                                     std::map<std::string, bool>& flips) {
+    tlsLastReject.clear();
     std::shared_ptr<std::recursive_mutex> apply;
     {
         std::lock_guard<std::recursive_mutex> lk(mtx_);
@@ -340,7 +348,14 @@ SetResult SettingsRegistry::setImpl(const std::string& owner, const std::string&
         handler = it->second.handler;
     }
     nlohmann::json coerced = value;  // the handler may rewrite it
-    if (handler && !handler(key, coerced)) return SetResult::Rejected;
+    if (handler) {
+        // A handler may call set() itself: keep the reason of an enclosing handler apart from this one's
+        std::string enclosing = std::exchange(tlsHandlerReason, std::string());
+        const bool accepted = handler(key, coerced);
+        std::string mine = std::exchange(tlsHandlerReason, std::move(enclosing));
+        tlsLastReject = accepted ? std::string() : std::move(mine);
+        if (!accepted) return SetResult::Rejected;
+    }
     const bool wasCoerced = coerced != value;
     {
         std::lock_guard<std::recursive_mutex> lk(mtx_);

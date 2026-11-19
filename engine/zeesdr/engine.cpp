@@ -379,7 +379,56 @@ void handleSourceLost(const std::string& name, uint64_t run) {
 
 bool isValidFFTSize(long long s) { return s >= 1024 && s <= 524288 && (s & (s - 1)) == 0; }
 
-const char* const kDefaultModules[] = {"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll"};
+const char* const kDefaultModules[] = {"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll"};
+
+// The default instance of each bundled module (defaultConfig's moduleInstances; ensureBundledModules).
+struct BundledModule {
+    const char* file;
+    const char* module;
+    const char* instance;
+};
+const BundledModule kBundledModules[] = {
+    {"file_source.dll", "file_source", "File Source"},
+    {"rtl_sdr_source.dll", "rtl_sdr_source", "RTL-SDR Source"},
+    {"radio.dll", "radio", "Radio"},
+    {"audio_sink.dll", "audio_sink", "Audio Sink"},
+    {"rtl_tcp_source.dll", "rtl_tcp_source", "RTL-TCP Source"},
+};
+
+// Config "modules" entries name files case-insensitively (Windows).
+bool sameFileName(const std::string& a, const std::string& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
+               return std::tolower(x) == std::tolower(y);
+           });
+}
+
+bool ensureBundledModulesImpl(json& conf) {
+    if (!conf.is_object()) { return false; }
+    if (!conf.contains("modules") || !conf["modules"].is_array()) { return false; }  // repair() makes it an array
+    if (!conf.contains("moduleInstances") || !conf["moduleInstances"].is_object()) { conf["moduleInstances"] = json::object(); }
+    json& modules = conf["modules"];
+    json& instances = conf["moduleInstances"];
+    bool changed = false;
+    for (const BundledModule& b : kBundledModules) {
+        const bool listed = std::any_of(modules.begin(), modules.end(), [&](const json& m) {
+            return m.is_string() && sameFileName(m.get<std::string>(), b.file);
+        });
+        if (listed) { continue; }
+        modules.push_back(b.file);
+        changed = true;
+        flog::info("Config: adding the bundled module {0}", b.file);
+        const bool hasInstance = std::any_of(instances.begin(), instances.end(), [&](const json& inst) {
+            return inst.is_object() && inst.contains("module") && inst["module"].is_string() && inst["module"].get<std::string>() == b.module;
+        });
+        if (hasInstance) { continue; }
+        if (instances.contains(b.instance)) {
+            flog::warn("Config: module instance name '{0}' is taken by another module; {1} gets no instance", b.instance, b.module);
+            continue;
+        }
+        instances[b.instance] = {{"module", b.module}, {"enabled", true}};
+    }
+    return changed;
+}
 
 json defaultConfig() {
     json defConfig;
@@ -420,11 +469,13 @@ json defaultConfig() {
     defConfig["menuWidth"] = 300;
     defConfig["min"] = -120.0;
 
-    // Module instances: the Phase 0 modules only
+    // Module instances: the bundled modules (kBundledModules)
     defConfig["moduleInstances"]["File Source"]["module"] = "file_source";
     defConfig["moduleInstances"]["File Source"]["enabled"] = true;
     defConfig["moduleInstances"]["RTL-SDR Source"]["module"] = "rtl_sdr_source";
     defConfig["moduleInstances"]["RTL-SDR Source"]["enabled"] = true;
+    defConfig["moduleInstances"]["RTL-TCP Source"]["module"] = "rtl_tcp_source";
+    defConfig["moduleInstances"]["RTL-TCP Source"]["enabled"] = true;
     defConfig["moduleInstances"]["Audio Sink"] = "audio_sink";
     defConfig["moduleInstances"]["Radio"] = "radio";
 
@@ -690,6 +741,7 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     {
         ConfigLock cfg;
         config::repair(cfg.conf(), defConfig);
+        config::ensureBundledModules(cfg.conf());  // a config from an older version gains the modules bundled since
         cfg.conf()["modulesDirectory"] = u8str(absModules);
         cfg.modified = true;
         fftSize = validFFTSize(cfg.conf()["fftSize"]);
@@ -783,6 +835,7 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
 namespace config {
 json defaultConfig() { return ::zeesdr::defaultConfig(); }
 bool repair(json& conf, const json& defConfig) { return repairConfigImpl(conf, defConfig); }
+bool ensureBundledModules(json& conf) { return ensureBundledModulesImpl(conf); }
 IqConfig loadIqConfig(const json& conf) {
     IqConfig c;
     if (!conf.is_object()) { return c; }

@@ -34,6 +34,11 @@ gtest_discover_tests(zeesdr_abi_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr
 add_executable(zeesdr_abi_lifecycle_tests test_engine_abi_lifecycle.cpp)
 target_link_libraries(zeesdr_abi_lifecycle_tests PRIVATE zeesdr_core GTest::gtest GTest::gtest_main)
 target_sources(zeesdr_abi_lifecycle_tests PRIVATE support/no_crash_dialogs.cpp)
+# Sources.* copy the bundled module DLLs (all but rtl_sdr_source.dll, replaced by a scripted fake) into a temp dir.
+target_compile_definitions(zeesdr_abi_lifecycle_tests PRIVATE ZEESDR_TEST_MODULES_DIR="${ZEESDR_MODULES_DIR}")
+foreach(m IN LISTS ZEESDR_MODULE_TARGETS)
+    add_dependencies(zeesdr_abi_lifecycle_tests ${m})
+endforeach()
 gtest_discover_tests(zeesdr_abi_lifecycle_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_abi_lifecycle_tests> DISCOVERY_MODE PRE_TEST
     DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 120)
 
@@ -47,7 +52,7 @@ target_compile_features(zeesdr_test_support PUBLIC cxx_std_20)
 # ZEESDR_MODULES_DIR (engine/CMakeLists.txt). The engine loads the modules named in its default config and skips
 # those not built. Kept apart from zeesdr_abi_tests, whose engine deliberately runs without modules.
 add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radio_golden.cpp test_audio_sink.cpp test_rtl_sdr.cpp
-    test_module_schemas.cpp test_instances.cpp test_core_iq.cpp test_rtl_tcp.cpp
+    test_module_schemas.cpp test_instances.cpp test_core_iq.cpp test_rtl_tcp.cpp test_rtl_tcp_source.cpp
     ../sdrpp/source_modules/rtl_tcp_source/src/bounded_tcp.cpp)
 # overload_meter.h (rtl_sdr_source), network_path.h (file_source) and the rtl_tcp units (endpoint.h, rtl_tcp_proto.h,
 # bounded_tcp.h; bounded_tcp.cpp is compiled in) are private to the module sources; the tests include them directly.

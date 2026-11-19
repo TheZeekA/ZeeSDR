@@ -55,6 +55,7 @@ public static class SectionMapper
             {
                 "Spectrum" => SectionIds.Display,
                 "Audio" => SectionIds.Audio,
+                "Source" => SectionIds.Source, // core iq.* (DC block, invert IQ, decimation), whatever the source
                 _ => SectionIds.General,
             };
         }
