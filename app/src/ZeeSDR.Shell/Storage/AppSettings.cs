@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using ZeeSDR.Shell.Settings;
 
 namespace ZeeSDR.Shell.Storage;
@@ -12,7 +13,7 @@ public sealed record WindowPlacementData(double X, double Y, double Width, doubl
 public sealed record PinnedSetting(string Owner, string Key);
 
 /// <summary>The contents of <c>shell.json</c>. Values read from disk are untrusted: the store calls <see cref="Sanitize"/>.</summary>
-public sealed class AppSettings
+public sealed partial class AppSettings
 {
     public const double DefaultSidePanelWidth = 320;
     public const double MinSidePanelWidth = 240;
@@ -43,6 +44,9 @@ public sealed class AppSettings
 
     public List<string> TipsSeen { get; set; } = [];
 
+    /// <summary>The id of the preset applied last (P15), or null. It must match <c>[a-z0-9-]{1,64}</c>.</summary>
+    public string? LastPreset { get; set; }
+
     /// <summary>Keys this version does not know (a newer ZeeSDR wrote them). They are written back unchanged.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }
@@ -65,6 +69,7 @@ public sealed class AppSettings
 
         SectionOrder = Distinct(SectionOrder);
         TipsSeen = Distinct(TipsSeen);
+        LastPreset = LastPreset is not null && PresetId().IsMatch(LastPreset) ? LastPreset : null;
         SectionExpanded = SectionExpanded is null ? [] : SectionExpanded.Take(MaxListItems).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         var pins = new List<PinnedSetting>();
         var seen = new HashSet<PinnedSetting>();
@@ -81,6 +86,9 @@ public sealed class AppSettings
 
     private static List<string> Distinct(List<string>? list) =>
         (list ?? []).Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.Ordinal).Take(MaxListItems).ToList();
+
+    [GeneratedRegex(@"^[a-z0-9-]{1,64}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex PresetId();
 }
 
 /// <summary>Source-generated (reflection-free) JSON metadata for <c>shell.json</c>.</summary>
