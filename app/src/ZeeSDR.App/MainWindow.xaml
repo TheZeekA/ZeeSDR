@@ -201,5 +201,12 @@
 
         <!-- The Ctrl+K command palette, over everything (collapsed while closed). -->
         <views:CommandPalette x:Name="Palette" Grid.Row="0" Grid.RowSpan="3" Canvas.ZIndex="10" />
+
+        <!-- The first-use tips (plan P4): one at a time, shown by OnboardingHost at the tip's target. -->
+        <TeachingTip x:Name="Tip" Grid.Row="1"
+                     CloseButtonContent="Got it"
+                     PreferredPlacement="Auto"
+                     IsLightDismissEnabled="False"
+                     AutomationProperties.AutomationId="TeachingTip" />
     </Grid>
 </Window>

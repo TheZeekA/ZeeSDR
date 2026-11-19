@@ -10,6 +10,7 @@ using ZeeSDR.Native.Render;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Import;
+using ZeeSDR.Shell.Onboarding;
 using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Presets;
 using ZeeSDR.Shell.Settings;
@@ -119,7 +120,12 @@ public sealed class ShellComposition
         ISettingBackend engineBackend = Observed(new EngineSettingBackend(Engine));
         MainViewModel? main = null; // the display backend applies through the main view-model, built below
         DisplayBackend = new AppDisplayBackend(Store, Catalog, () => main?.ApplyDisplay());
-        Panel = new SettingsPanelViewModel(Catalog, Sync, Store, Engine, engineBackend, Observed(DisplayBackend), picker, Ui, Time);
+
+        // Every app.* owner goes to its own backend; the router sits inside Observed(...), so the self-test still sees
+        // every app-owned send (R27). app.help joins once the tip scheduler exists, below.
+        AppBackends = new AppBackendRouter();
+        AppBackends.Register(AppDisplaySchema.Owner, DisplayBackend);
+        Panel = new SettingsPanelViewModel(Catalog, Sync, Store, Engine, engineBackend, Observed(AppBackends), picker, Ui, Time);
         Main = new MainViewModel(Engine, Catalog, Sync, Panel, Store, Bookmarks, Waterfall, () => Bands.Names, Ui, Time)
         {
             Log = s => Log.Info(s),
@@ -145,6 +151,17 @@ public sealed class ShellComposition
         ShellServices.HelpPack = HelpPack;
         HelpPresenter = new HelpPresenter(HelpPack, Panel, Catalog) { Log = s => Log.Warn(s) };
         ShellServices.HelpPresenter = HelpPresenter;
+
+        // 5. Onboarding (plan P1, P4, P5): the tips wait for the window (OnboardingHost) and are off under
+        // --skip-onboarding; coaching runs whenever a source runs, and its "Choose a preset" opens the picker.
+        Tips = new TipScheduler(Main, Catalog, Store, HelpPack, Ui, Time) { Enabled = !cl.SkipOnboarding };
+        HelpBackend = new AppHelpBackend(Store, Catalog, Tips, Main.Status, HelpPack);
+        AppBackends.Register(AppHelpSchema.Owner, HelpBackend);
+        Coach = new Coach(Main, Catalog, Store, HelpPack, Ui, Time)
+        {
+            ChoosePreset = () => OpenPresetPicker is { } open ? open() : NotReady("preset picker"),
+        };
+        Coach.Fired += rule => Log.Info("coach: " + rule);
     }
 
     public IUiDispatcher Ui { get; }
@@ -170,6 +187,18 @@ public sealed class ShellComposition
     public SettingsSync Sync { get; }
 
     public AppDisplayBackend DisplayBackend { get; }
+
+    /// <summary>The settings panel's backend for every <c>app.*</c> owner (<c>app.display</c>, <c>app.help</c>).</summary>
+    public AppBackendRouter AppBackends { get; }
+
+    /// <summary>The <c>app.help</c> settings (coaching on/off, "Show the tips again").</summary>
+    public AppHelpBackend HelpBackend { get; }
+
+    /// <summary>Decides when the six first-use TeachingTips show (plan P4).</summary>
+    public TipScheduler Tips { get; }
+
+    /// <summary>Live coaching in the status bar and notifications (plan P5).</summary>
+    public Coach Coach { get; }
 
     public SettingsPanelViewModel Panel { get; }
 
@@ -533,6 +562,8 @@ public sealed class ShellComposition
         }
 
         Power.Dispose();
+        Coach.Dispose();
+        Tips.Dispose();
         PresetPicker?.Dispose();
         Main.Dispose();
         Panel.Dispose();
@@ -653,6 +684,8 @@ public sealed class ShellComposition
             OpenFolder(Paths.Root);
             return Task.CompletedTask;
         }),
+        new("Show the tips again", "tips help teaching hints coaching reset again onboarding",
+            () => HelpBackend.InvokeAsync(new SettingId(AppHelpSchema.Owner, AppHelpSchema.ResetTipsKey))),
         new("About ZeeSDR", "about version credits licence license", () => ShowAbout is { } show ? show() : NotReady("about")),
     ];
 

@@ -40,7 +40,6 @@ public sealed partial class MainWindow : Window
     private bool updatingSource;
     private bool resizing;
     private bool radioReady;
-    private bool dialogOpen;
     private double resizeStartX;
     private double resizeStartWidth;
     private readonly TitleBarRegions titleBarRegions;
@@ -138,6 +137,9 @@ public sealed partial class MainWindow : Window
 
         SetUpToolbarHelp();
 
+        // First-use tips; coaching's "Choose a preset" opens the picker (or the "More" menu's submenu).
+        Onboarding = new OnboardingHost(this, Composition.Tips, Composition.HelpPack);
+
         ApplyTheme();
         ApplySidePanel();
         UpdateStartButton();
@@ -167,6 +169,24 @@ public sealed partial class MainWindow : Window
 
     /// <summary>The waterfall view (the self-test reads the size it sent to the renderer).</summary>
     public Controls.WaterfallView WaterfallView => Waterfall;
+
+    /// <summary>The window's one TeachingTip (shown by <see cref="Onboarding"/>).</summary>
+    public TeachingTip TeachingTipControl => Tip;
+
+    /// <summary>The toolbar's settings-panel button (a tip's fallback target).</summary>
+    public Button SidePanelToggleButton => SidePanelToggle;
+
+    /// <summary>Shows the first-use tips (plan P4).</summary>
+    public OnboardingHost Onboarding { get; }
+
+    /// <summary>Opens or closes the settings side panel (the self-test's <c>tip-fallback</c> step).</summary>
+    internal void SetSidePanelOpen(bool open)
+    {
+        if (Composition.Store.Current.SidePanelOpen != open)
+        {
+            ToggleSidePanel();
+        }
+    }
 
     /// <summary>
     /// Starts the composition, shows the startup error page if it fails, then runs the self-test when asked. Called once
@@ -252,6 +272,18 @@ public sealed partial class MainWindow : Window
 #pragma warning restore CA1031
         {
             Composition.Log.Error("shutdown failed: " + e);
+        }
+
+        // The tips stop before the window goes (the composition's shutdown has disposed the scheduler and the coach).
+        try
+        {
+            Onboarding.Dispose();
+        }
+#pragma warning disable CA1031 // Close regardless.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Composition.Log.Warn("closing the tips failed: " + e.Message);
         }
 
         closeAllowed = true;
@@ -1229,10 +1261,29 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Opens the About dialog.</summary>
-    public Task ShowAboutAsync() => CanShowDialog ? ShowDialogAsync(new AboutDialog()) : Task.CompletedTask;
+    public async Task ShowAboutAsync()
+    {
+        if (CanShowDialog)
+        {
+            await ShowDialogAsync(new AboutDialog()).ConfigureAwait(true);
+        }
+    }
 
-    /// <summary>True when a dialog may open now: none is open, the window isn't closing, and it has a XAML root.</summary>
-    private bool CanShowDialog => !dialogOpen && !closing && RootGrid.XamlRoot is not null;
+    /// <summary>The About dialog, for the self-test's <c>dialog-gate</c> step: shown through the gate and returned so the step can close it.</summary>
+    internal AboutDialog? ShowAboutForTest()
+    {
+        if (!CanShowDialog)
+        {
+            return null;
+        }
+
+        var about = new AboutDialog();
+        _ = ShowDialogAsync(about);
+        return about;
+    }
+
+    /// <summary>True when a dialog may open now: none is open (<see cref="DialogGate"/>), the window isn't closing, and it has a XAML root.</summary>
+    private bool CanShowDialog => !DialogGate.IsOpen && !closing && !UiLifetime.IsClosed && RootGrid.XamlRoot is not null;
 
     /// <summary>The import-result notification: Success, or Warning when something was skipped; "Show details" reopens the report.</summary>
     private void OnImported(ImportReport r)
@@ -1262,38 +1313,39 @@ public sealed partial class MainWindow : Window
 
     private const string BookmarkRemovedId = "bookmark-removed";
 
-    /// <summary>Shows one dialog at a time (WinUI allows only one per window), in the window's theme.</summary>
-    private async Task ShowDialogAsync(ContentDialog dialog)
+    /// <summary>
+    /// Shows one dialog at a time through <see cref="DialogGate"/> (WinUI allows only one per window), in the window's
+    /// theme. Returns its result, or null when it did not show.
+    /// </summary>
+    public async Task<ContentDialogResult?> ShowDialogAsync(ContentDialog dialog)
     {
+        ArgumentNullException.ThrowIfNull(dialog);
         if (!CanShowDialog)
         {
-            return;
+            return null;
         }
 
-        dialogOpen = true;
         try
         {
             Composition.Palette.Close();
+            Composition.HelpPresenter.Close();
             dialog.XamlRoot = RootGrid.XamlRoot;
             dialog.RequestedTheme = RootGrid.ActualTheme;
-            await dialog.ShowAsync();
+            return await DialogGate.ShowAsync(dialog).ConfigureAwait(true);
         }
 #pragma warning disable CA1031 // A dialog that can't open must not take the window down.
         catch (Exception ex)
 #pragma warning restore CA1031
         {
             Composition.Log.Warn("dialog failed: " + ex.Message);
-        }
-        finally
-        {
-            dialogOpen = false;
+            return null;
         }
     }
 
     /// <summary>The palette opens only when no dialog is open (keyboard accelerators can still fire under one).</summary>
     private void OpenPalette()
     {
-        if (!dialogOpen)
+        if (!DialogGate.IsOpen)
         {
             Composition.Palette.Open();
         }

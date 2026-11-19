@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using ZeeSDR.App.Composition;
 using ZeeSDR.App.Controls;
+using ZeeSDR.App.Services;
 using ZeeSDR.App.Views;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
@@ -104,6 +105,11 @@ public sealed class SelfTestRunner
                 await Step("palette-persist", TimeSpan.FromSeconds(10), PalettePersistAsync).ConfigureAwait(true);
             }
 
+            await Step("tips", TimeSpan.FromSeconds(60), TipsAsync).ConfigureAwait(true);
+            await Step("tip-fallback", TimeSpan.FromSeconds(60), TipFallbackAsync).ConfigureAwait(true);
+            await Step("coach", TimeSpan.FromSeconds(30), CoachAsync).ConfigureAwait(true);
+            await Step("dialog-gate", TimeSpan.FromSeconds(60), DialogGateAsync).ConfigureAwait(true);
+
             if (cl.Screenshot is { } shot)
             {
                 await Step("screenshot", TimeSpan.FromSeconds(60), () => ScreenshotAsync(shot, look)).ConfigureAwait(true);
@@ -117,6 +123,10 @@ public sealed class SelfTestRunner
 
         await Step("shutdown", ShutdownStepTimeout, ShutdownAsync).ConfigureAwait(true);
         QueueUiWorkForClose();
+        if (r.Ok)
+        {
+            await Step("close-with-pending-tip", TimeSpan.FromSeconds(5), CloseWithPendingTip).ConfigureAwait(true);
+        }
 
         lock (gate)
         {
@@ -1258,6 +1268,224 @@ public sealed class SelfTestRunner
         await WaitFor(() => c.Window.Content is StartupErrorPage, TimeSpan.FromSeconds(8)).ConfigureAwait(true)
             ? null
             : $"the window shows {c.Window.Content?.GetType().Name ?? "nothing"}";
+
+    /// <summary>
+    /// A requested tune tip shows at the waterfall and is seen once shown. Puts back the seen tips and whether tips were
+    /// enabled (off under the self-test's implied --skip-onboarding, R39).
+    /// </summary>
+    private async Task<string?> TipsAsync()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        OnboardingHost host = w.Onboarding;
+        Shell.Onboarding.TipScheduler tips = c.Tips;
+        bool wasEnabled = tips.Enabled;
+        string[] seenBefore = [.. c.Store.Current.TipsSeen];
+        try
+        {
+            tips.Enabled = true;
+            tips.ForgetLastTipForTest();
+            c.Store.Update(a => a.TipsSeen.Remove(Shell.Onboarding.TipIds.Tune));
+            tips.Request(Shell.Onboarding.TipIds.Tune);
+            if (!await WaitFor(() => host.IsOpen && host.Current?.Id == Shell.Onboarding.TipIds.Tune && ReferenceEquals(host.CurrentTarget, w.WaterfallView), IoWait).ConfigureAwait(true))
+            {
+                return $"the tune tip is {(host.IsOpen ? "open at " + host.CurrentTarget?.GetType().Name : "not open")} (blocked: {host.IsBlocked()})";
+            }
+
+            // On screen: the tip's popup opens (a layout pass after IsOpen).
+            int popups = 0;
+            bool shown = await WaitFor(() => (popups = w.Content?.XamlRoot is { } xr ? Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(xr).Count : 0) > 0, IoWait)
+                .ConfigureAwait(true);
+            Write($"INFO tips: '{OneLine(host.CurrentText ?? "")}' popups={popups}");
+            if (!shown)
+            {
+                return "the tune tip's popup never opened";
+            }
+            host.Close();
+            if (!await WaitFor(() => host.Current is null && !host.IsOpen, IoWait).ConfigureAwait(true))
+            {
+                return "the tune tip didn't close";
+            }
+
+            return c.Store.Current.TipsSeen.Contains(Shell.Onboarding.TipIds.Tune) ? null : "the tune tip isn't marked seen";
+        }
+        finally
+        {
+            host.Close();
+            tips.Enabled = wasEnabled;
+            tips.ForgetLastTipForTest();
+            RestoreTipsSeen(seenBefore);
+        }
+    }
+
+    /// <summary>
+    /// With the side panel closed, the bandwidth tip falls back to the side-panel button with the "In the settings panel"
+    /// prefix (P4). Puts back the panel, the seen tips and whether tips were enabled (R39).
+    /// </summary>
+    private async Task<string?> TipFallbackAsync()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        OnboardingHost host = w.Onboarding;
+        Shell.Onboarding.TipScheduler tips = c.Tips;
+        bool wasEnabled = tips.Enabled;
+        bool panelOpen = c.Store.Current.SidePanelOpen;
+        string[] seenBefore = [.. c.Store.Current.TipsSeen];
+        string prefix = c.HelpPack.Text(Shell.Help.HelpKeys.TipFallbackPrefix);
+        try
+        {
+            w.SetSidePanelOpen(false);
+            tips.Enabled = true;
+            tips.ForgetLastTipForTest();
+            c.Store.Update(a => a.TipsSeen.Remove(Shell.Onboarding.TipIds.Bandwidth));
+            tips.Request(Shell.Onboarding.TipIds.Bandwidth);
+            if (!await WaitFor(() => host.IsOpen && host.Current is { Id: Shell.Onboarding.TipIds.Bandwidth, Fallback: true }, IoWait).ConfigureAwait(true))
+            {
+                return $"the bandwidth tip is {(host.IsOpen ? $"open at {host.Current?.Target}" : "not open")} (blocked: {host.IsBlocked()})";
+            }
+
+            if (!ReferenceEquals(host.CurrentTarget, w.SidePanelToggleButton) || host.Current?.Target != Shell.Onboarding.TipTargets.SidePanelToggle)
+            {
+                return $"the fallback tip points at {host.Current?.Target} ({host.CurrentTarget?.GetType().Name})";
+            }
+
+            string text = host.CurrentText ?? "";
+            Write($"INFO tip-fallback: '{OneLine(text)}'");
+            if (!text.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return $"the fallback tip says '{text}', not starting with '{prefix}'";
+            }
+
+            host.Close();
+            return await WaitFor(() => host.Current is null, IoWait).ConfigureAwait(true) ? null : "the fallback tip didn't close";
+        }
+        finally
+        {
+            host.Close();
+            tips.Enabled = wasEnabled;
+            tips.ForgetLastTipForTest();
+            w.SetSidePanelOpen(panelOpen);
+            RestoreTipsSeen(seenBefore);
+        }
+    }
+
+    private void RestoreTipsSeen(string[] seen) => c.Store.Update(a =>
+    {
+        a.TipsSeen.Clear();
+        a.TipsSeen.AddRange(seen);
+    });
+
+    /// <summary>Clipping coaching reaches the status bar with the spec's words (coaching changes no setting).</summary>
+    private async Task<string?> CoachAsync()
+    {
+        string want = c.HelpPack.Text(Shell.Help.HelpKeys.CoachOverload);
+        int sent = c.SettingsSent.Count;
+
+        // Coaching never speaks over a warning: an earlier step's (preset-apply's "couldn't tune") is cleared first.
+        if (Main.Status.MessagePriority > StatusPriority.Coaching && Main.Status.Message is { } earlier)
+        {
+            Main.Status.ClearMessage(earlier);
+        }
+
+        if (!await WaitFor(() => Main.Status.MessagePriority <= StatusPriority.Coaching, IoWait).ConfigureAwait(true))
+        {
+            return $"a {Main.Status.MessagePriority} message stays in the status bar: '{Main.Status.Message}'";
+        }
+
+        c.Coach.SimulateOverloadForTest();
+        try
+        {
+            if (!await WaitFor(() => Main.Status.Message == want, IoWait).ConfigureAwait(true))
+            {
+                return $"the status bar says '{Main.Status.Message ?? "nothing"}', not '{want}'";
+            }
+
+            return c.SettingsSent.Count == sent ? null : $"coaching sent {string.Join(", ", c.SettingsSent.Skip(sent))}";
+        }
+        finally
+        {
+            Main.Status.ClearMessage(want);
+        }
+    }
+
+    /// <summary>
+    /// One dialog at a time (R33): with About open through the gate, the import asks to open and returns at once, and no
+    /// second dialog appears. Then About closes.
+    /// </summary>
+    private async Task<string?> DialogGateAsync()
+    {
+        if (c.Window is not MainWindow w || w.Content?.XamlRoot is not { } root)
+        {
+            return "no main window";
+        }
+
+        if (w.ShowAboutForTest() is not { } about)
+        {
+            return $"About didn't open (a dialog was open already: {DialogGate.IsOpen})";
+        }
+
+        try
+        {
+            if (!await WaitFor(() => DialogGate.IsOpen && Dialogs(root) == 1, IoWait).ConfigureAwait(true))
+            {
+                return $"About isn't showing (gate open: {DialogGate.IsOpen}, dialogs {Dialogs(root)})";
+            }
+
+            if (c.ShowImport is not { } import)
+            {
+                return "the import isn't hooked up";
+            }
+
+            Task asked = import();
+            if (await Task.WhenAny(asked, Task.Delay(IoWait)).ConfigureAwait(true) != asked)
+            {
+                return "the import didn't return while About was open";
+            }
+
+            await asked.ConfigureAwait(true);
+            await Task.Delay(TimeSpan.FromMilliseconds(300)).ConfigureAwait(true);
+            int n = Dialogs(root);
+            Write($"INFO dialog-gate dialogs={n}");
+            if (!DialogGate.IsOpen || n != 1)
+            {
+                return $"after the import asked to open: gate open {DialogGate.IsOpen}, {n} dialog(s) showing";
+            }
+        }
+        finally
+        {
+            about.Hide();
+        }
+
+        return await WaitFor(() => !DialogGate.IsOpen && Dialogs(root) == 0, IoWait).ConfigureAwait(true)
+            ? null
+            : $"About didn't close (gate open: {DialogGate.IsOpen}, dialogs {Dialogs(root)})";
+    }
+
+    /// <summary>How many dialogs are showing in the window.</summary>
+    private static int Dialogs(XamlRoot root) =>
+        Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count(p => p.Child is ContentDialog);
+
+    /// <summary>
+    /// Leaves tip work due as the window closes: a queued request that opens the tip and a 50 ms timer that touches it.
+    /// Both must leave the closed window alone; the process exit code (0) is the proof.
+    /// </summary>
+    private Task<string?> CloseWithPendingTip()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return Task.FromResult<string?>("no main window");
+        }
+
+        w.Onboarding.QueueUiWorkForCloseTest(w.DispatcherQueue);
+        Write("INFO tip work due at close: 2");
+        return Task.FromResult<string?>(null);
+    }
 
     private async Task<string?> ShutdownAsync()
     {
