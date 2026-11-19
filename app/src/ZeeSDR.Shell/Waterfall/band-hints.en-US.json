@@ -1,0 +1,31 @@
+{
+  "schema": "zeesdr-band-hints/1",
+  "types": {
+    "broadcast": "Radio stations. FM broadcast needs WFM; medium wave and shortwave stations need AM.",
+    "aviation": "Aircraft and airports. Listen with AM; conversations are short, so let the scanner wait for them.",
+    "aircraft": "Aircraft and airports. Listen with AM; conversations are short, so let the scanner wait for them.",
+    "marine": "Ships and harbours. Use NFM with 12.5 kHz; channel 16 is for calling and distress.",
+    "amateur": "Licensed radio amateurs. Voice is NFM on VHF and UHF, and USB or LSB on shortwave.",
+    "satellite": "Satellites. Weather satellites send pictures that need a decoder; most signals here are data.",
+    "utility": "Services such as time signals, weather and pagers. Many are data; try AM or USB for voice.",
+    "military": "Military use. Mostly encrypted or data, so there is usually nothing to listen to.",
+    "comms": "Two-way radio such as CB and business radio. Try NFM, or AM on 27 MHz CB.",
+    "cellular": "Mobile phone networks. Digital and encrypted: there is nothing to listen to.",
+    "lte": "Mobile phone networks (4G). Digital and encrypted: there is nothing to listen to.",
+    "mobile": "Mobile phone and private networks. Mostly digital: there is usually nothing to listen to.",
+    "fixed": "Fixed links between stations. Mostly data; there is usually nothing to listen to.",
+    "pmr": "Licence-free walkie-talkies. Use NFM 12.5 kHz.",
+    "ism": "Licence-free devices such as remote controls, weather sensors and car keys. Short data bursts, not voice.",
+    "navigation": "Navigation beacons for aircraft and ships. Tones and Morse identifiers; try AM.",
+    "radiolocation": "Radar and positioning. Pulses and data, not voice.",
+    "astronomy": "Reserved for radio astronomy, so it should be quiet. Nothing to listen to.",
+    "railway": "Railway radio. Mostly digital (GSM-R): there is usually nothing to listen to.",
+    "government": "Government services. Often digital or encrypted.",
+    "other": "Other services. Try NFM or AM and look for a strong signal on the waterfall."
+  },
+  "names": {
+    "FM Broadcast": "FM radio stations. Use WFM; click a bright band on the waterfall to tune to a station.",
+    "Marine VHF": "Ships and harbours. Use NFM with 12.5 kHz; channel 16 (156.8 MHz) is for calling and distress.",
+    "UHF CB": "Licence-free UHF CB walkie-talkies. Use NFM 12.5 kHz; channel 5 is for emergencies."
+  }
+}

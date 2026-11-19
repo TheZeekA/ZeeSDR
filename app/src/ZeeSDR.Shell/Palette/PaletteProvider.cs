@@ -467,6 +467,11 @@ public sealed class BandPlanCatalog
         }
 
         band = new Band(Clip(Str(n)!.Trim(), MaxNameLength), type, lo, hi);
+        if (string.IsNullOrWhiteSpace(hint))
+        {
+            hint = BandHints.For(type, band.Name) ?? ""; // a plan's own hint always wins (3a P4)
+        }
+
         return true;
     }
 

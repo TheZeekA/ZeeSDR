@@ -27,6 +27,7 @@ public static class RegionBandPlan
         ["RU"] = "Russia",
         ["SK"] = "Slovakia",
         ["TR"] = "Turkey",
+        ["NZ"] = "New Zealand", // ZeeSDR's own plan, bandplans/new-zealand.json (Phase 3a P4)
     };
 
     /// <summary>The region's plan when it is one of <paramref name="names"/>, else null.</summary>

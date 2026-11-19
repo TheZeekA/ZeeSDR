@@ -1,0 +1,29 @@
+{
+    "name": "New Zealand",
+    "country_name": "New Zealand",
+    "country_code": "NZ",
+    "author_name": "ZeeSDR",
+    "author_url": "",
+    "bands": [
+        { "name": "Medium Wave Broadcast", "type": "broadcast", "start": 526500, "end": 1606500 },
+        { "name": "160m Ham Band", "type": "amateur", "start": 1800000, "end": 1950000 },
+        { "name": "80m Ham Band", "type": "amateur", "start": 3500000, "end": 3900000 },
+        { "name": "40m Ham Band", "type": "amateur", "start": 7000000, "end": 7300000 },
+        { "name": "30m Ham Band", "type": "amateur", "start": 10100000, "end": 10150000 },
+        { "name": "20m Ham Band", "type": "amateur", "start": 14000000, "end": 14350000 },
+        { "name": "17m Ham Band", "type": "amateur", "start": 18068000, "end": 18168000 },
+        { "name": "15m Ham Band", "type": "amateur", "start": 21000000, "end": 21450000 },
+        { "name": "12m Ham Band", "type": "amateur", "start": 24890000, "end": 24990000 },
+        { "name": "CB Radio (27 MHz)", "type": "comms", "start": 26960000, "end": 27410000 },
+        { "name": "10m Ham Band", "type": "amateur", "start": 28000000, "end": 29700000 },
+        { "name": "FM Broadcast", "type": "broadcast", "start": 88000000, "end": 108000000 },
+        { "name": "Aviation Navigation", "type": "aviation", "start": 108000000, "end": 117975000 },
+        { "name": "Aviation Voice", "type": "aviation", "start": 118000000, "end": 137000000 },
+        { "name": "Weather Satellites", "type": "satellite", "start": 137000000, "end": 138000000 },
+        { "name": "2m Ham Band", "type": "amateur", "start": 144000000, "end": 148000000 },
+        { "name": "Marine VHF", "type": "marine", "start": 156000000, "end": 162025000 },
+        { "name": "70cm Ham Band", "type": "amateur", "start": 430000000, "end": 440000000 },
+        { "name": "ISM 433 MHz (remote controls, sensors)", "type": "ism", "start": 433050000, "end": 434790000 },
+        { "name": "UHF CB", "type": "pmr", "start": 476412500, "end": 477412500 }
+    ]
+}

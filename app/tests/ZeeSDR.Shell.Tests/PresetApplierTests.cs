@@ -484,7 +484,7 @@ public class RegionBandPlanTests
     public void EveryMappedNameExists()
     {
         var bands = new BandPlanCatalog(Path.Combine(TestPaths.RepoRoot, "engine", "sdrpp", "root", "res", "bandplans"),
-            TestPaths.NewTempDir("bands"), _ => { });
+            Path.Combine(TestPaths.RepoRoot, "bandplans"), _ => { }); // ZeeSDR's own plans (New Zealand) sit beside SDR++'s in the app
         var missing = RegionBandPlan.Map.Keys.Where(r => RegionBandPlan.Pick(r, bands.Names) is null).ToList();
         Assert.IsEmpty(missing, "no plan for: " + string.Join(", ", missing) + "; names: " + string.Join(", ", bands.Names));
         Assert.IsNull(RegionBandPlan.Pick("BR", bands.Names), "Brazil's plan is ham bands only");

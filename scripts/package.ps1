@@ -106,6 +106,17 @@ if (Test-Path $presetSrc) {
         if (-not (Test-Path $dst)) { Copy-Item $_.FullName $dst; Write-Host "  added presets\$($_.Name)" }
     }
 }
+# Phase 3a: the starter channel lists and ZeeSDR's own band plans (beside SDR++'s in bandplans\).
+foreach ($dir in @('stationlists', 'bandplans')) {
+    $src = Join-Path $repo $dir
+    if (Test-Path $src) {
+        New-Item -ItemType Directory -Force (Join-Path $stage $dir) | Out-Null
+        Get-ChildItem (Join-Path $src '*.json') | ForEach-Object {
+            $dst = Join-Path $stage "$dir\$($_.Name)"
+            if (-not (Test-Path $dst)) { Copy-Item $_.FullName $dst; Write-Host "  added $dir\$($_.Name)" }
+        }
+    }
+}
 # The VC++ runtime, app-local, so a PC without the VC++ redistributable still runs ZeeSDR. Only the DLLs some
 # shipped binary imports are copied (checked below).
 $crtDir = Get-ChildItem (Join-Path $env:VCToolsRedistDir 'x64') -Directory -Filter 'Microsoft.VC14*.CRT' -ErrorAction SilentlyContinue |
@@ -144,7 +155,7 @@ if ($missing.Count) { throw "unresolved native imports:`n  $($missing -join "`n 
 
 $required = @('ZeeSDR.exe', 'ZeeSDR.dll', 'zeesdr_core.dll', 'zeesdr_render.dll', 'Microsoft.WinUI.dll', 'coreclr.dll',
     'ZeeSDR.pri', 'App.xbf', 'MainWindow.xbf', 'Assets\zeesdr.ico', 'LICENSE.txt', 'modules\radio.dll', 'modules\file_source.dll', 'modules\rtl_sdr_source.dll',
-    'modules\audio_sink.dll', 'vcruntime140.dll', 'msvcp140.dll')
+    'modules\audio_sink.dll', 'vcruntime140.dll', 'msvcp140.dll', 'stationlists\marine-vhf.json', 'bandplans\new-zealand.json')
 $absent = @($required | Where-Object { -not (Test-Path (Join-Path $stage $_)) })
 if ($absent.Count) { throw "the published folder lacks: $($absent -join ', ')" }
 if (-not @(Get-ChildItem (Join-Path $stage 'bandplans\*.json')).Count) { throw 'the published folder has no band plans' }

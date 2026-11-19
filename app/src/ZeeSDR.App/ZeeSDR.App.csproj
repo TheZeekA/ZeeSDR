@@ -43,6 +43,9 @@
              CopyToOutputDirectory="PreserveNewest" />
     <!-- The shipped "What are you listening to?" presets (§6.5), read from <exe>\presets. -->
     <Content Include="..\..\..\presets\*.json" Link="presets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Phase 3a P4: the starter channel lists (<exe>\stationlists) and ZeeSDR's own band plans beside SDR++'s (<exe>\bandplans). -->
+    <Content Include="..\..\..\stationlists\*.json" Link="stationlists\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\bandplans\*.json" Link="bandplans\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!--
     dotnet publish of an unpackaged app with EnableMsixTooling=false leaves out the compiled XAML (*.xbf) and the

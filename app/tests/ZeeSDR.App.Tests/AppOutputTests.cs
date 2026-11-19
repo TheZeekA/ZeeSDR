@@ -20,6 +20,10 @@ public sealed class AppOutputTests
         @"modules\audio_sink.dll",
         @"bandplans\general.json",
         @"presets\fm-broadcast.json",
+        @"stationlists\marine-vhf.json", // Phase 3a P4: starter lists and ZeeSDR's own band plan
+        @"stationlists\uhf-cb-nz-au.json",
+        @"stationlists\aviation-emergency.json",
+        @"bandplans\new-zealand.json",
     ];
 
     public TestContext TestContext { get; set; } = null!;
