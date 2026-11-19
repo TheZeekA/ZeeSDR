@@ -54,6 +54,8 @@ public class BookmarksViewModelTests
         Assert.AreEqual(100_000_000d, added.FrequencyHz);
         Assert.AreEqual(200_000d, added.BandwidthHz);
         Assert.AreEqual("WFM", added.Mode);
+        rig.Time.Advance(MainViewModel.BookmarkPushInterval); // at most 4 payloads per second (ruling B3)
+        rig.Ui.RunAll();
         Assert.AreEqual(1, rig.Waterfall.BookmarkSets[^1].Count, "the waterfall shows it");
 
         rig.Bookmarks.Flush();
@@ -62,6 +64,8 @@ public class BookmarksViewModelTests
 
         b.RemoveCommand.Execute(added);
         Assert.IsEmpty(b.Items);
+        rig.Time.Advance(MainViewModel.BookmarkPushInterval);
+        rig.Ui.RunAll();
         Assert.IsEmpty(rig.Waterfall.BookmarkSets[^1]);
     }
 

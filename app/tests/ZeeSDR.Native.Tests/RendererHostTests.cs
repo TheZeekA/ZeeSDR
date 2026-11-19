@@ -406,7 +406,7 @@ public class RendererHostTests
         {
             r.SetBandPlan("{\"name\":\"Test\",\"bands\":[{\"name\":\"FM\",\"type\":\"broadcast\",\"start\":88000000,\"end\":108000000}]}");
             r.SetBandPlan(null);
-            r.SetBookmarks([new Bookmark("Föö", 100_100_000, null, null, "General")]);
+            r.SetBookmarks([new WaterfallBookmark("Föö", 100_100_000, "#F59E0B", 9, "a hint the v1 renderer ignores"), new WaterfallBookmark("Bar", 100_200_000, null, 0, null)]);
             lock (log)
             {
                 Assert.IsEmpty(log, string.Join(" | ", log));

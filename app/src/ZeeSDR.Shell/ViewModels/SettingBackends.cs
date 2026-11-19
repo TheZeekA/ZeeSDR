@@ -331,6 +331,7 @@ public sealed class AppDisplayBackend : ISettingBackend
         "bandStrip" => p with { BandStrip = b },
         "bookmarkChips" => p with { BookmarkChips = b },
         "crosshair" => p with { Crosshair = b },
+        "stationNames" => p with { StationNames = b },
         _ => p,
     };
 

@@ -72,6 +72,10 @@ public static class HelpKeys
     public const string WizardSummaryNoRadio = "wizard.summaryNoRadio";
     public const string WizardSummaryPreset = "wizard.summaryPreset";
     public const string WizardSummaryExplore = "wizard.summaryExplore";
+
+    // Station lists (Phase 3a P3): {list} and {name} are substituted.
+    public const string StationListsChipHint = "stationLists.chipHint";
+    public const string StationListsInYourList = "stationLists.inYourList";
 }
 
 /// <summary>

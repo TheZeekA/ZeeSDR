@@ -142,6 +142,13 @@ public static class AppDisplaySchema
             Add(s, v, key, "Effects", label, SettingType.Bool, Tier.Advanced, Json(value), Json(def), help);
         }
 
+        Add(s, v, "stationNames", "Labels", "Name stations from your lists", SettingType.Bool, Tier.Advanced, Json(c.StationNames), Json(d.StationNames),
+            new SettingHelp(
+                "Shows a bookmark's name beside the frequency when the station sends no name of its own.",
+                "Many stations, and every walkie-talkie or ship channel, send no name. When you are tuned to a frequency in one of your bookmark lists, ZeeSDR shows that bookmark's name instead. A name the station sends by RDS always wins.",
+                "On: a bookmark you are tuned to names the station beside the frequency. Off: only names sent by the station show.",
+                "Leave it on. Turn it off if your lists have names you don't want to see there."));
+
         Add(s, v, "spectrumAveraging", "Spectrum", "Spectrum smoothing", SettingType.Float, Tier.Advanced, Json(c.SpectrumAveraging), Json(d.SpectrumAveraging),
             new SettingHelp(
                 "Smooths the spectrum line over time. Higher is calmer but slower to react.",

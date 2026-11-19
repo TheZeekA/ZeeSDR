@@ -16,7 +16,13 @@ public class AppDisplaySchemaTests
     {
         (IReadOnlyList<SettingDescriptor> settings, IReadOnlyDictionary<string, JsonElement> values) = AppDisplaySchema.Build(Palettes, Plans, DisplayPrefs.Default);
         Assert.IsEmpty(SchemaLint.Check(settings), string.Join("; ", SchemaLint.Check(settings)));
-        Assert.HasCount(22, settings);
+        Assert.HasCount(23, settings);
+        SettingDescriptor names = settings.Single(s => s.Id.Key == "stationNames");
+        Assert.AreEqual(Tier.Advanced, names.Tier);
+        Assert.AreEqual("Labels", names.Group);
+        Assert.AreEqual(SettingType.Bool, names.Type);
+        Assert.IsTrue(values["stationNames"].GetBoolean(), "on by default");
+        Assert.IsFalse(AppDisplaySchema.Build(Palettes, Plans, DisplayPrefs.Default with { StationNames = false }).Values["stationNames"].GetBoolean());
         Assert.IsTrue(settings.All(s => s.Id.Owner == "app.display"));
         Assert.AreEqual("Aurora", values["palette"].GetString());
         Assert.IsTrue(values["autoLevels"].GetBoolean());

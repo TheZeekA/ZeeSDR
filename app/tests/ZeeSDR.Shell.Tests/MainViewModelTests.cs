@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
+using ZeeSDR.Shell.Bookmarks;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
@@ -934,5 +937,191 @@ public class MainViewModelTests
         Assert.AreEqual(RunState.Stopped, m.RunState);
         Assert.IsNull(m.StationName, "stopped");
         Assert.IsNull(m.StationText);
+    }
+
+    private static WaterfallBookmark[] LastChips(MainRig rig) => rig.Waterfall.BookmarkSets[^1].ToArray();
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StationLabelFromBookmarkWithoutRds()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        rig.Start();
+        MainViewModel m = rig.Main;
+        Assert.IsNull(m.StationLabel);
+        Assert.AreEqual(StationSource.None, m.StationLabelSource);
+
+        rig.Bookmarks.Add(new Bookmark("Hauraki", 100_000_000, null, "WFM", "FM"));
+        Assert.AreEqual("Hauraki", m.StationLabel, "a store change shows it at once");
+        Assert.AreEqual(StationSource.Bookmark, m.StationLabelSource);
+        StringAssert.Contains(m.StationLabelTooltip, "FM");
+
+        Assert.IsTrue(rig.Complete(m.TuneAsync(100_030_000)).Ok);
+        Assert.AreEqual("Hauraki", m.StationLabel, "within the tolerance, with no hold");
+        Assert.IsTrue(rig.Complete(m.TuneAsync(100_200_000)).Ok);
+        Assert.IsNull(m.StationLabel, "between stations");
+        Assert.AreEqual(StationSource.None, m.StationLabelSource);
+        Assert.IsNull(m.StationLabelTooltip);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StationLabelPrefersRdsAndKeepsBookmarkInTooltip()
+    {
+        using MainRig rig = RdsRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Bookmarks.Add(new Bookmark("Radio Hauraki", 100_000_000, null, "WFM", "FM stations"));
+        Assert.AreEqual("Radio Hauraki", m.StationLabel);
+
+        rig.Engine.Emit([Rds("rdsPS", "\"HAURAKI\""), Rds("rdsRT", "\"A song\"")]);
+        Assert.AreEqual("HAURAKI", m.StationLabel);
+        Assert.AreEqual(StationSource.Rds, m.StationLabelSource);
+        StringAssert.Contains(m.StationLabelTooltip, "A song");
+        StringAssert.Contains(m.StationLabelTooltip, "Radio Hauraki");
+        StringAssert.Contains(m.StationLabelTooltip, "FM stations");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StationLabelFollowsBookmarkRename()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        var b = new Bookmark("Old", 100_000_000, null, "WFM", "FM");
+        rig.Bookmarks.Add(b);
+        Assert.AreEqual("Old", rig.Main.StationLabel);
+        Assert.IsTrue(rig.Bookmarks.Update(b, b with { Name = "New", Notes = "Talk radio" }));
+        Assert.AreEqual("New", rig.Main.StationLabel);
+        Assert.AreEqual("Talk radio", rig.Main.StationLabelTooltip, "the notes are the tooltip");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StationLabelFollowsBookmarkDelete()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        var b = new Bookmark("Gone", 100_000_000, null, "WFM", "FM");
+        rig.Bookmarks.Add(b);
+        Assert.AreEqual("Gone", rig.Main.StationLabel);
+        rig.Bookmarks.Remove(b);
+        Assert.IsNull(rig.Main.StationLabel);
+        Assert.AreEqual(StationSource.None, rig.Main.StationLabelSource);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StationLabelOffWhenSettingOff()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        Assert.IsTrue(rig.Catalog.TryGet(new SettingId(AppDisplaySchema.Owner, "stationNames"), out SettingDescriptor d));
+        Assert.AreEqual(Tier.Advanced, d.Tier);
+        rig.Bookmarks.Add(new Bookmark("Hauraki", 100_000_000, null, "WFM", "FM"));
+        Assert.AreEqual("Hauraki", rig.Main.StationLabel);
+        rig.Store.Update(a => a.Display = a.Display with { StationNames = false });
+        rig.Main.ApplyDisplay();
+        Assert.IsNull(rig.Main.StationLabel);
+        rig.Store.Update(a => a.Display = a.Display with { StationNames = true });
+        rig.Main.ApplyDisplay();
+        Assert.AreEqual("Hauraki", rig.Main.StationLabel);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StationLabelWhileStopped()
+    {
+        using MainRig rig = RdsRig(TestContext);
+        MainViewModel m = rig.Main;
+        rig.Bookmarks.Add(new Bookmark("Hauraki", 100_000_000, null, "WFM", "FM"));
+        rig.Engine.Emit(Rds("rdsPS", "\"HAURAKI\""));
+        Assert.AreEqual("HAURAKI", m.StationLabel);
+        rig.Complete(m.StartStopCommand.ExecuteAsync(null));
+        Assert.AreEqual(RunState.Stopped, m.RunState);
+        Assert.IsNull(m.StationName, "RDS clears when stopped");
+        Assert.AreEqual("Hauraki", m.StationLabel, "your list still names it");
+        Assert.AreEqual(StationSource.Bookmark, m.StationLabelSource);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void WaterfallBookmarksCarryPriorityColourHint()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Bookmarks.CreateList("Marine", "#F59E0B");
+        rig.Bookmarks.Add(new Bookmark("Ch16", 156_800_000, null, "NFM", "Marine", "Distress and calling"));
+        rig.Bookmarks.Add(new Bookmark("Ch6", 156_300_000, null, "NFM", "Marine"));
+        rig.Bookmarks.Add(new Bookmark("Other FM", 99_000_000, null, "WFM", "FM"));
+        rig.Bookmarks.Add(new Bookmark("Tuned", 100_000_000, null, "WFM", "FM"));
+        rig.Bookmarks.CreateList("Hidden", null);
+        rig.Bookmarks.Add(new Bookmark("Secret", 100_000_000, null, "WFM", "Hidden"));
+        rig.Bookmarks.SetListShown("Hidden", false);
+        rig.Init();
+
+        WaterfallBookmark[] chips = LastChips(rig);
+        Assert.HasCount(4, chips, "hidden lists are not drawn");
+        Assert.AreEqual(new WaterfallBookmark("Tuned", 100_000_000, "#22D3EE", 9, "In your list ‘FM’"), chips[0], "the matched one first, priority 9");
+        Assert.AreEqual(new WaterfallBookmark("Ch16", 156_800_000, "#F59E0B", 5, "Distress and calling"), chips[1]);
+        Assert.AreEqual(new WaterfallBookmark("Ch6", 156_300_000, "#F59E0B", 5, "In your list ‘Marine’"), chips[2]);
+        Assert.AreEqual(4, chips[3].Priority, "the second shown list");
+        Assert.AreEqual("#22D3EE", chips[3].Color, "no list colour: Signal cyan");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void WaterfallBookmarksResentOnlyWhenTheMatchChangesAndThrottled()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Bookmarks.Add(new Bookmark("A", 100_000_000, null, "WFM", "FM"));
+        rig.Bookmarks.Add(new Bookmark("B", 100_400_000, null, "WFM", "FM"));
+        rig.Init();
+        MainViewModel m = rig.Main;
+        int pushes = rig.Waterfall.BookmarkSets.Count;
+
+        Assert.IsTrue(rig.Complete(m.TuneAsync(100_010_000)).Ok);
+        Assert.HasCount(pushes, rig.Waterfall.BookmarkSets, "the same station: nothing resent");
+
+        rig.Time.Advance(TimeSpan.FromSeconds(1));
+        Assert.IsTrue(rig.Complete(m.TuneAsync(100_400_000)).Ok);
+        Assert.HasCount(pushes + 1, rig.Waterfall.BookmarkSets, "a new match: resent at once");
+        Assert.AreEqual("B", LastChips(rig)[0].Name);
+
+        Assert.IsTrue(rig.Complete(m.TuneAsync(100_000_000)).Ok);
+        Assert.IsTrue(rig.Complete(m.TuneAsync(100_400_000)).Ok);
+        Assert.IsTrue(rig.Complete(m.TuneAsync(100_000_000)).Ok);
+        Assert.HasCount(pushes + 1, rig.Waterfall.BookmarkSets, "at most 4 per second");
+        rig.Time.Advance(TimeSpan.FromMilliseconds(250));
+        rig.Ui.RunAll();
+        Assert.HasCount(pushes + 2, rig.Waterfall.BookmarkSets, "the latest is sent when the interval ends");
+        Assert.AreEqual("A", LastChips(rig)[0].Name);
+        Assert.AreEqual(9, LastChips(rig)[0].Priority);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void WaterfallBookmarksUnderRendererLimit()
+    {
+        using var rig = new MainRig(TestContext);
+        string notes = new('n', 500);
+        for (int l = 0; l < 4; l++)
+        {
+            var items = new Bookmark[4096];
+            for (int i = 0; i < items.Length; i++)
+            {
+                items[i] = new Bookmark($"Station {l}-{i} with a fairly long name", 200_000_000 + (l * 50_000_000.0) + (i * 10_000.0), null, "NFM", "L" + l, notes);
+            }
+
+            Assert.AreEqual(4096, rig.Bookmarks.AddList(new BookmarkList("L" + l, true, items), false));
+        }
+
+        Bookmark target = rig.Bookmarks.GetList("L3")!.Bookmarks[4090]; // on the 100 kHz snap grid
+        rig.Init();
+        Assert.IsTrue(rig.Complete(rig.Main.TuneAsync(target.FrequencyHz)).Ok);
+        rig.Time.Advance(TimeSpan.FromSeconds(1));
+        rig.Ui.RunAll();
+
+        WaterfallBookmark[] chips = LastChips(rig);
+        Assert.IsLessThanOrEqualTo(4096, chips.Length);
+        Assert.AreEqual(target.Name, chips[0].Name, $"the matched bookmark first, though its list is past the first 4096 (tuned {rig.Main.TunedHz}, label {rig.Main.StationLabel}, first {chips[0]}, pushes {rig.Waterfall.BookmarkSets.Count})");
+        Assert.AreEqual(9, chips[0].Priority);
+        foreach (bool hints in new[] { true, false })
+        {
+            string json = WaterfallBookmarkJson.Write(chips, hints);
+            Assert.IsLessThanOrEqualTo(900_000, Encoding.UTF8.GetByteCount(json), $"hints {hints}");
+            using JsonDocument doc = JsonDocument.Parse(json);
+            Assert.AreEqual(target.Name, doc.RootElement[0].GetProperty("name").GetString());
+        }
     }
 }

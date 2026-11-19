@@ -20,10 +20,10 @@
       "whenToChange": "Type a frequency you know, or click a bright line on the waterfall to tune to it."
     },
     "station": {
-      "short": "The name the FM station sends by RDS.",
-      "detail": "Many FM broadcast stations send their name, and often the song or programme, as RDS data alongside the sound. The name shows here beside the frequency; point at it to see the text.",
-      "effect": "It only shows what the station sends. It clears when you tune or change the mode, and comes back once the new station's name has arrived.",
-      "whenToChange": "Nothing to change here. If no name shows on an FM station, turn on Decode RDS in the radio settings (the FM broadcast preset does it for you); weak stations may not send one clearly."
+      "short": "The station's name: the one it sends by RDS, or the name of a bookmark in your lists.",
+      "detail": "Many FM broadcast stations send their name, and often the song or programme, as RDS data alongside the sound. Stations that send nothing are named from your bookmark lists when you are tuned to one of their frequencies. Point at the name to see the song, or which list it came from.",
+      "effect": "A name the station sends always wins. It clears when you tune or change the mode, and comes back once the new station's name has arrived; a name from your lists shows at once.",
+      "whenToChange": "Nothing to change here. If no name shows on an FM station, turn on Decode RDS in the radio settings (the FM broadcast preset does it for you), or bookmark the station with a name of your own."
     },
     "preset": {
       "short": "Set the radio up for a kind of station.",
@@ -121,7 +121,9 @@
     "wizard.summaryNetwork": "ZeeSDR will switch to rtl_tcp. Type the other computer's address in the settings panel, then press Start.",
     "wizard.summaryNoRadio": "Your RTL-SDR isn't ready yet, so nothing starts now. When it is, press Start.",
     "wizard.summaryPreset": "The radio will be set up for {preset}.",
-    "wizard.summaryExplore": "The radio settings stay as they are, so you can explore."
+    "wizard.summaryExplore": "The radio settings stay as they are, so you can explore.",
+    "stationLists.chipHint": "In your list ‘{list}’",
+    "stationLists.inYourList": "In your list ‘{list}’: {name}"
   },
   "lines": {
     "coach.checklistSteps": [

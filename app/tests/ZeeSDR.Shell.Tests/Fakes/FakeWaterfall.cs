@@ -23,7 +23,7 @@ internal sealed class FakeWaterfall : IWaterfall
 
     public List<DisplaySettings> Displays { get; } = [];
 
-    public List<IReadOnlyList<Bookmark>> BookmarkSets { get; } = [];
+    public List<IReadOnlyList<WaterfallBookmark>> BookmarkSets { get; } = [];
 
     public List<string?> BandPlans { get; } = [];
 
@@ -35,7 +35,7 @@ internal sealed class FakeWaterfall : IWaterfall
         Displays.Add(s);
     }
 
-    public void SetBookmarks(IReadOnlyList<Bookmark> shown)
+    public void SetBookmarks(IReadOnlyList<WaterfallBookmark> shown)
     {
         Calls.Add($"SetBookmarks({shown.Count})");
         BookmarkSets.Add(shown.ToArray());

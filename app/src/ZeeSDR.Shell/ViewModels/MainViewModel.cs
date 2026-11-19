@@ -7,6 +7,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using ZeeSDR.Shell.Bookmarks;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
@@ -96,7 +97,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool lightTheme;
     private string? lastBandPlanJson;
     private bool bandPlanPushed;
-    private IReadOnlyList<Bookmark>? lastShown;
+    private IReadOnlyList<WaterfallBookmark>? lastChips;
+    private DateTimeOffset lastChipsAt = DateTimeOffset.MinValue;
+    private ITimer? chipsTimer;
+    private StationMatcher matcher = new([]);
+    private Bookmark? matchedBookmark;
+    private string? stationLabel;
+    private StationSource stationLabelSource;
+    private string? stationLabelTooltip;
     private string? deviceLostMessage;
     private string? stationName;
     private string? stationText;
@@ -142,6 +150,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         bookmarks.Changed += OnBookmarksChanged;
         store.SaveFailed += OnSettingsSaveFailed; // UI thread
         bookmarks.SaveFailed += OnBookmarksSaveFailed; // thread pool
+        matcher = new StationMatcher(bookmarks.Lists);
         UpdateTuned();
         UpdateStatusSource();
     }
@@ -228,6 +237,40 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// decoder's 5 s validity: a name still there afterwards was refreshed by the station you are on now.
     /// </summary>
     public static readonly TimeSpan StationNameHold = TimeSpan.FromSeconds(6);
+
+    /// <summary>
+    /// What the toolbar shows beside the frequency (P3): the RDS name (<see cref="StationName"/>) when there is one,
+    /// else the name of the bookmark that matches the tuned frequency (while <c>app.display/stationNames</c> is on, at
+    /// once and also while stopped), else null.
+    /// </summary>
+    public string? StationLabel
+    {
+        get => stationLabel;
+        private set => SetProperty(ref stationLabel, value);
+    }
+
+    /// <summary>Where <see cref="StationLabel"/> comes from.</summary>
+    public StationSource StationLabelSource
+    {
+        get => stationLabelSource;
+        private set => SetProperty(ref stationLabelSource, value);
+    }
+
+    /// <summary>
+    /// The label's tooltip, or null: for RDS the radio text and the matching bookmark ("In your list ‘FM’: Hauraki");
+    /// for a bookmark its notes, else which list it is in.
+    /// </summary>
+    public string? StationLabelTooltip
+    {
+        get => stationLabelTooltip;
+        private set => SetProperty(ref stationLabelTooltip, value);
+    }
+
+    /// <summary>The shortest time between two bookmark payloads sent to the waterfall (at most 4 per second, ruling B3).</summary>
+    public static readonly TimeSpan BookmarkPushInterval = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>The chip colour of a list without one (Signal cyan).</summary>
+    public const string DefaultChipColor = "#22D3EE";
 
     /// <summary>The selected VFO's frequency: the centre plus its offset (the centre alone without a VFO).</summary>
     public double TunedHz
@@ -519,6 +562,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             lastBandPlanJson = json;
             waterfall.SetBandPlan(json);
         }
+
+        RefreshStationLabel(); // app.display/stationNames may have changed
     }
 
     /// <summary>Rebuilds the <c>app.display</c> owner from the current palette and band-plan names (after an import). Nothing happens when they are unchanged.</summary>
@@ -575,6 +620,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         tierTimer = null;
         stationTimer?.Dispose();
         stationTimer = null;
+        chipsTimer?.Dispose();
+        chipsTimer = null;
         Mode?.Dispose();
         Bookmarks.Dispose();
         Status.Dispose();
@@ -978,6 +1025,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         TunedHz = hz;
         TunedText = FrequencyText.Toolbar(hz);
+        RefreshStationLabel();
     }
 
     private void UpdateStatusSource() =>
@@ -1046,7 +1094,57 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         StationName = name;
         StationText = text;
+        RefreshStationLabel();
     }
+
+    /// <summary>
+    /// Recomputes <see cref="StationLabel"/> and its source and tooltip (P3), and resends the waterfall's bookmarks when
+    /// the matched bookmark changed (its chip is placed first, at priority 9).
+    /// </summary>
+    private void RefreshStationLabel()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        string? radioMode = vfos.Selected is { } v && catalog.ValueOf(new SettingId(v.Name, "mode")) is { ValueKind: JsonValueKind.String } m
+            ? m.GetString() : null;
+        StationMatch? match = matcher.Match(TunedHz, radioMode);
+        Bookmark? named = store.Current.Display.StationNames && match?.Bookmark is { } mb && !string.IsNullOrWhiteSpace(mb.Name) ? mb : null;
+        if (StationName is { } rds)
+        {
+            string? inList = named is null ? null : Help.Text(HelpKeys.StationListsInYourList)
+                .Replace("{list}", named.List, StringComparison.Ordinal).Replace("{name}", named.Name, StringComparison.Ordinal);
+            string tip = string.Join("\n", new[] { StationText, inList }.Where(s => !string.IsNullOrEmpty(s)));
+            StationLabel = rds;
+            StationLabelSource = StationSource.Rds;
+            StationLabelTooltip = tip.Length == 0 ? null : tip;
+        }
+        else if (named is not null)
+        {
+            StationLabel = named.Name;
+            StationLabelSource = StationSource.Bookmark;
+            StationLabelTooltip = named.Notes ?? ChipHint(named.List);
+        }
+        else
+        {
+            StationLabel = null;
+            StationLabelSource = StationSource.None;
+            StationLabelTooltip = null;
+        }
+
+        if (!Equals(match?.Bookmark, matchedBookmark))
+        {
+            matchedBookmark = match?.Bookmark;
+            if (initialized)
+            {
+                PushBookmarks(force: false);
+            }
+        }
+    }
+
+    private string ChipHint(string list) => Help.Text(HelpKeys.StationListsChipHint).Replace("{list}", list, StringComparison.Ordinal);
 
     /// <summary>A trimmed, non-blank RDS string readout, or null.</summary>
     private static string? RdsText(JsonElement v) =>
@@ -1219,22 +1317,112 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void OnBookmarksChanged()
     {
-        if (!disposed && initialized)
+        if (disposed)
+        {
+            return;
+        }
+
+        matcher = new StationMatcher(bookmarks.Lists);
+        RefreshStationLabel();
+        if (initialized)
         {
             PushBookmarks(force: false);
         }
     }
 
+    /// <summary>
+    /// Sends the bookmark chips to the waterfall when they changed (ruling B3): at most one payload per
+    /// <see cref="BookmarkPushInterval"/>; a change inside the interval is sent, as it then is, when the interval ends.
+    /// </summary>
     private void PushBookmarks(bool force)
     {
-        IReadOnlyList<Bookmark> shown = bookmarks.Shown;
-        if (!force && lastShown is not null && lastShown.SequenceEqual(shown))
+        if (disposed)
         {
             return;
         }
 
-        lastShown = shown;
-        waterfall.SetBookmarks(shown);
+        List<WaterfallBookmark> chips = BuildChips();
+        if (!force && lastChips is not null && lastChips.SequenceEqual(chips))
+        {
+            return;
+        }
+
+        DateTimeOffset now = time.GetUtcNow();
+        TimeSpan wait = BookmarkPushInterval - (now - lastChipsAt);
+        if (!force && wait > TimeSpan.Zero)
+        {
+            chipsTimer ??= time.CreateTimer(_ => ui.Post(() =>
+            {
+                chipsTimer?.Dispose();
+                chipsTimer = null;
+                PushBookmarks(force: false);
+            }), null, wait, Timeout.InfiniteTimeSpan);
+            return;
+        }
+
+        chipsTimer?.Dispose();
+        chipsTimer = null;
+        lastChipsAt = now;
+        lastChips = chips;
+        waterfall.SetBookmarks(chips);
+    }
+
+    /// <summary>
+    /// The chips of the shown lists, in list order, at most <see cref="WaterfallBookmarkJson.MaxCount"/>: the matched
+    /// bookmark first at priority 9, the rest at 5 minus the list's place among the shown lists (never below 0), in the
+    /// list's colour, with the notes (or the list's name) as the hint.
+    /// </summary>
+    private List<WaterfallBookmark> BuildChips()
+    {
+        var chips = new List<WaterfallBookmark>();
+        WaterfallBookmark? first = null;
+        int shownIndex = 0;
+        foreach (BookmarkList l in bookmarks.Lists)
+        {
+            if (!l.Shown)
+            {
+                continue;
+            }
+
+            string color = l.Color ?? DefaultChipColor;
+            int priority = Math.Max(0, 5 - shownIndex++);
+            string? listHint = null;
+            foreach (Bookmark b in l.Bookmarks)
+            {
+                bool isMatch = first is null && b == matchedBookmark;
+                if (!isMatch && chips.Count >= WaterfallBookmarkJson.MaxCount)
+                {
+                    continue;
+                }
+
+                listHint ??= ChipHint(l.Name);
+                var chip = new WaterfallBookmark(b.Name, b.FrequencyHz, color, isMatch ? 9 : priority, b.Notes ?? listHint);
+                if (isMatch)
+                {
+                    first = chip;
+                }
+                else
+                {
+                    chips.Add(chip);
+                }
+            }
+
+            if (first is not null && chips.Count >= WaterfallBookmarkJson.MaxCount)
+            {
+                break;
+            }
+        }
+
+        if (first is not null)
+        {
+            chips.Insert(0, first);
+            if (chips.Count > WaterfallBookmarkJson.MaxCount)
+            {
+                chips.RemoveAt(chips.Count - 1);
+            }
+        }
+
+        return chips;
     }
 
     private void OnEvents(IReadOnlyList<EngineEvent> batch)

@@ -26,7 +26,7 @@ public sealed class DeferredWaterfall : IWaterfall
     private IWaterfall? real;
     private DisplaySettings? display;
     private string? displayPalette; // the name behind display.Palette when it was applied
-    private IReadOnlyList<Bookmark>? bookmarks;
+    private IReadOnlyList<WaterfallBookmark>? bookmarks;
     private string? bandPlan;
     private bool bandPlanSet;
 
@@ -144,7 +144,7 @@ public sealed class DeferredWaterfall : IWaterfall
         return -1;
     }
 
-    public void SetBookmarks(IReadOnlyList<Bookmark> shown)
+    public void SetBookmarks(IReadOnlyList<WaterfallBookmark> shown)
     {
         ArgumentNullException.ThrowIfNull(shown);
         bookmarks = shown.ToArray();

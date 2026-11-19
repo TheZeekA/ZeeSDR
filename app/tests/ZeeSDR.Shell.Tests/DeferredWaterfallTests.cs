@@ -20,8 +20,8 @@ public class DeferredWaterfallTests
     public void ReplaysOnAttach()
     {
         var d = new DeferredWaterfall();
-        Bookmark[] early = [new("A", 1e6, null, null, "General")];
-        Bookmark[] late = [new("A", 1e6, null, null, "General"), new("B", 2e6, 12500, "NFM", "General")];
+        WaterfallBookmark[] early = [new("A", 1e6, null, 0, null)];
+        WaterfallBookmark[] late = [new("A", 1e6, null, 0, null), new("B", 2e6, "#F59E0B", 9, "hint")];
         d.ApplyDisplay(Display(1));
         d.ApplyDisplay(Display(8));
         d.SetBookmarks(early);

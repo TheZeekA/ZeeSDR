@@ -12,8 +12,8 @@ public interface IWaterfall
     /// <summary>Validates the settings through the renderer; on refusal it logs and keeps the previous settings.</summary>
     void ApplyDisplay(DisplaySettings s);
 
-    /// <summary>The bookmarks drawn on the spectrum (at most 4096).</summary>
-    void SetBookmarks(IReadOnlyList<Bookmark> shown);
+    /// <summary>The bookmark chips drawn on the spectrum (at most 4096; the first is placed first).</summary>
+    void SetBookmarks(IReadOnlyList<WaterfallBookmark> shown);
 
     /// <summary>The SDR++ band-plan JSON drawn in the band strip; null clears it.</summary>
     void SetBandPlan(string? bandPlanJson);

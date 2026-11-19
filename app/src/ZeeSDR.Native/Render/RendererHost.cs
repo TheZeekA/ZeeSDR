@@ -359,7 +359,7 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
     }
 
     /// <inheritdoc/>
-    public void SetBookmarks(IReadOnlyList<Bookmark> shown)
+    public void SetBookmarks(IReadOnlyList<WaterfallBookmark> shown)
     {
         ArgumentNullException.ThrowIfNull(shown);
         if (shown.Count > MaxBookmarks)
@@ -367,27 +367,25 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             SafeLog($"{shown.Count} bookmarks; only the first {MaxBookmarks} are drawn");
         }
 
-        string json = Json(w =>
-        {
-            w.WriteStartArray();
-            for (int i = 0; i < shown.Count && i < MaxBookmarks; i++)
-            {
-                Bookmark b = shown[i];
-                if (b is null || !double.IsFinite(b.FrequencyHz))
-                {
-                    continue;
-                }
-
-                w.WriteStartObject();
-                w.WriteString("name", b.Name ?? "");
-                w.WriteNumber("frequency", b.FrequencyHz);
-                w.WriteEndObject();
-            }
-
-            w.WriteEndArray();
-        });
+        // The v1 renderer ignores "priority"; hints are sent only to a renderer that draws them (ABI 2, ruling B3).
+        string json = WaterfallBookmarkJson.Write(shown, includeHints: SendsHints);
         Quick(r => ZsrApi.zsr_set_bookmarks_json(r, json), "zsr_set_bookmarks_json");
     }
+
+    /// <summary>True when the loaded renderer draws bookmark hints (renderer ABI 2 or later).</summary>
+    private static bool SendsHints => RendererAbiLazy.Value >= 2;
+
+    private static readonly Lazy<uint> RendererAbiLazy = new(() =>
+    {
+        try
+        {
+            return ZsrApi.zsr_abi_version();
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return 0;
+        }
+    });
 
     /// <inheritdoc/>
     public void SetBandPlan(string? bandPlanJson) =>

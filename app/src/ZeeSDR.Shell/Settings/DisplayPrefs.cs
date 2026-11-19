@@ -57,6 +57,9 @@ public sealed record DisplayPrefs
 
     public bool Crosshair { get; set; } = true;
 
+    /// <summary>Name the tuned station from your bookmark lists when it sends no RDS name (Phase 3a P3).</summary>
+    public bool StationNames { get; set; } = true;
+
     public double SpectrumAveraging { get; set; } = 0.3;
 
     public double PeakHoldDecay { get; set; } = 10;
