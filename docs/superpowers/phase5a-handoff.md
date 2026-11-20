@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-# Phase 5a handoff (first pass: signal finder, notices, source offer, About box, crash-safe log)
+# Phase 5a handoff (both passes: signal finder, notices, source offer, About box, crash-safe log; localisation, culture numbers, high contrast, accessibility)
 
 Completed 2026-11-21 on `phase5a-shell` (Lane N work merged in from `phase4a-native`). The
 [pre-flight rulings](plans/2026-11-20-phase5a-preflight.md) override [the plan](plans/2026-11-20-phase5a-polish.md) and
-trim it: this is the **first** 5a pass. Tasks 5, 6, 7, 9 and most of 8 are deferred to a second 5a pass.
+trim it. The **first pass** shipped Tasks 1 to 4, 10, 11 and 12; the **second pass** shipped Tasks 5, 6, 7, 8 and 9
+(listed after the first-pass tasks under "What shipped").
 
 ## What shipped
 
@@ -44,6 +45,44 @@ trim it: this is the **first** 5a pass. Tasks 5, 6, 7, 9 and most of 8 are defer
   won. A run counts as unclean only if that PID is not running with that start time and the session began after the
   current boot. Only the unhandled-exception line is flushed to disk. Prune matches the part files.
 
+### Second pass
+
+#### Task 5: localisation core (22e3b4ae)
+- `TextTemplate` (single pass; `Fill` strips pseudo brackets; Strict mode), `PseudoLocale` (qps-ploc), `HelpPack.ForCulture`
+  with a fallback chain, `ParseLocalised` refusing bad packs, `Pseudo()`, `HelpResolver.Label/Option/Display`.
+- Embedded `help.*.json` glob (M3 kept). `CommandLine`: `--ui-language`, `--text-scale` (1.0 to 2.25),
+  `--high-contrast-test`, `--culture`, `--self-test-steps`.
+
+#### Task 6: every literal into the pack (fa240616)
+- `{loc:S}` markup extension; all XAML and code-built literals moved into the pack (about 221 keys).
+- `LocalisationLintTests`: XamlHasNoLiteralText, CodeHasNoLiteralUiText, XamlKeysExist, PackTemplatesUseKnownTokens,
+  NoTappedHandlersOnPanels (the I6 source lint). `l10n-allowlist.txt` (ZeeSDR brand, logo halves, ZeeSDR.Stats);
+  `HelpKeys.DynamicPrefixes`; `SignalsViewModel` moved to `TextTemplate`.
+- Ctrl+Shift+F now announces (`signals.shortcutOn` and `signals.shortcutOff`); this resolves the earlier known limit.
+
+#### Task 7: culture-safe numbers (dd65698a)
+- `UiFormat`, `UiNumber` (I4: "1.234,5" refused; thousands groups are exactly 3 digits), `FrequencyText` culture overloads,
+  `ValueText` follows the culture, `IReadBackFormatter`, `ReadBackGuard`, `CultureNumberFormatter`.
+- Saved names are invariant; bookmark search matches both forms; `--culture` is applied.
+- CA1304, CA1305, CA1307, CA1309, CA1310 and CA1311 are errors in product code (suggestions in tests).
+- `FrequencyText.TryParse("1.234,5")` is unchanged (the ruling covers `UiNumber` only).
+
+#### Task 9: high contrast, text size, reduced motion (6b669918)
+- `HighContrastDisplay` (renderer mapping only, I6), `HcColors` and `ChipColor`, reduced motion via `SetAnimateViews`,
+  `Brand.xaml` Zs* brushes in Default, Light and HighContrast.
+- `TextScale` (`--text-scale`; large layout at 1.5 and above). `ContrastWatcher`: `HighContrastChanged` is refused on an
+  unpackaged app, so it falls back to `UISettings.ColorValuesChanged`.
+- Self-test steps `layout-audit` and `high-contrast`; `BrandTheme.NoLiteralFontSize` lint.
+- Unpackaged-app note: `Application.Resources` throws in the App constructor, so `TextScale` applies in `OnLaunched`.
+
+#### Task 8: Narrator and keyboard accessibility (c41a5c9a)
+- `A11yAudit`, `PseudoAudit` (allowlist at `app/src/ZeeSDR.App/SelfTest/pseudo-audit-allowlist.txt`, I5 data text).
+- F6 and Shift+F6 `RegionNavigator`; `WaterfallAutomationPeer` (name, help text, ItemStatus); landmarks and headings;
+  access keys from the pack.
+- Tab-stop fixes (sections list uses TabNavigation Local; NotificationArea is not a tab stop); Esc returning focus is
+  covered by tests.
+- Bug fixed: `Main.Help` (the help pack is now set before the view-models). Some Shell status-bar sentences moved into the pack.
+
 ### Other work on the branch
 - Presets reset leftovers and match band standards, About button, author and email, ISS 437.800 (05c22a43).
 - VOR "No lock" shows no needle (f6fe609e, bf19c3f5); the scanner sentence clears on stop (d5c617e4); a double-click
@@ -74,24 +113,33 @@ for Tapped handlers on Border, Grid or StackPanel.
   - A section 6(b) written offer with a contact is an owner decision.
 - **Not verified:** ISCC and the installer page, and the release.yml change. No installer was built in this pass.
 - Zip entry names in the source zips use backslashes.
-- Ctrl+Shift+F (Find signals) gives screen-reader users no spoken confirmation; it needs two help-pack keys.
 
-## Deferred to the second 5a pass
-- Tasks 5 (localisation core), 6 (every literal into the pack), 7 (culture-safe numbers), 9 (high contrast, 200% text,
-  focus visuals, reduced motion) and the rest of Task 8.
-- The **stretch light Task 8 was NOT done**: names for every focusable element, the waterfall automation peer, and Esc
-  returning focus.
-- Carried forward with them: I4, I5, I6 (above), M7 (signal chips use the culture overload once Task 7 lands).
+## Deferred and known limits (after the second pass)
+- About 60 Shell view-model English sentences are still in code: MainViewModel (~12), ImportViewModel (~4), PresetApplier
+  (~7), ImportApplier (~25), BookmarkFiles (~5), LocalFilePath (5), PresetPickerViewModel (1), SettingViewModel (4),
+  SettingBackends (1). Several `help.Text(..).Replace("{x}", ..)` calls should become `TextTemplate.Fill` (AboutDialog,
+  LanWarningDialog, RecordingsSection, MainWindow, DecoderViews).
+- Pseudo-locale with 2.25x text still has about 13 layout problems (side-panel plain-string buttons do not wrap; "No
+  programs connected." runs past the panel edge). Dialogs and flyouts are not in the layout audit.
+- Empty-box placeholder hints clip in the file and folder setting boxes.
+- ItemStatus is not pushed live when the count changes. F6 is not listed in the palette or Signals help.
+- The pseudo audit checks TextBlocks, hints and focusable names only (not tooltips).
+- The waterfall peer name uses the whole band, not the zoomed view.
+- `TabReachesRequiredControls` runs only at the compact toolbar width.
+- CA rules are suggestion-only in tests.
+- Mixed line endings (LF in some CRLF files; git normalises).
+- Real high-contrast themes, real Windows text size and animation-off need the owner's manual batch.
+- **5b:** engine and descriptor sentences; preset, band-hint, station-list and band-plan text as translation inputs; a
+  real translation.
 
 ## Hooks for 5b
 - Data text for translation: preset text, band hints, station-list text and band-plan text.
 - Signal chips carry a `hint`; the `signals` method can feed the scanner and "record when a signal appears".
-- `HelpPack.ForCulture` plus the pseudo audit await Task 5; engine message ids are the missing piece.
+- `HelpPack.ForCulture` and the pseudo audit exist now; engine message ids are the missing piece.
 - The source zips and SHA-256 files feed a winget manifest.
 
-## Test totals (end of this pass, Debug x64, ZEESDR_TEST_NO_AUDIO=1 and ZEESDR_TEST_NO_RTLSDR=1)
-- Engine CTest: 1026 passed, 0 failed (hardware and long-bench tests skipped).
-- Shell 835 passed, 3 skipped (838); Native 87/87; App UI 97/97. No flakes, no fix commits in the final run.
+## Test totals (end of the second pass, Debug x64, ZEESDR_TEST_NO_AUDIO=1 and ZEESDR_TEST_NO_RTLSDR=1)
+@@TOTALS@@
 
 ## Owner [HW] checklist (RTL-SDR and antenna)
 1. **Find signals on the FM band** marks stations; Tune, Next and Previous, and double-click snap work.
@@ -102,4 +150,11 @@ for Tapped handlers on Border, Grid or StackPanel.
 6. **Packaged portable zip** runs on a clean profile.
 7. **Source zips** sit beside the installer; `SOURCE.txt` wording is clear.
 8. **THIRD-PARTY-NOTICES.txt** opens from the About box.
-9. Still pending from earlier phases: the 1d, 1e, 3a, 3b and 4a [HW] batches (owner-trial-2026-11-20.md).
+9. **Narrator** pass through the F6 regions and the waterfall name.
+10. **Ctrl+Shift+F** gives a spoken confirmation.
+11. **Windows high-contrast themes** (Aquatic and Desert): check the look.
+12. **Text size slider at 200%**: the layout holds.
+13. **Animations off** in Windows: the app respects it.
+14. **Comma-decimal region** (for example German): type "100,3" in the frequency box and in number boxes.
+15. **`ZeeSDR.exe --ui-language qps-ploc`**: check the visual look.
+16. Still pending from earlier phases: the 1d, 1e, 3a, 3b and 4a [HW] batches (owner-trial-2026-11-20.md).
