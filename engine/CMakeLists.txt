@@ -45,6 +45,7 @@ option(OPT_BUILD_RIGCTL_SERVER "Build the rigctl server module (Phase 3b)" ON)
 option(OPT_BUILD_PAGER_DECODER "Build the POCSAG pager decoder module (Phase 4a)" ON)
 option(OPT_BUILD_VOR_RECEIVER "Build the VOR receiver module (Phase 4a)" ON)
 option(OPT_BUILD_NETWORK_SINK "Build the network sound output module (Phase 3c)" ON)
+option(OPT_BUILD_SIGNAL_FINDER "Build the Signal Finder module (ZeeSDR own, Phase 5a)" ON)
 
 enable_testing()
 add_subdirectory(zeesdr)
@@ -115,6 +116,10 @@ if(OPT_BUILD_NETWORK_SINK)
     zeesdr_module(network_sink)
 endif()
 
+if(OPT_BUILD_SIGNAL_FINDER)
+    add_subdirectory(zeesdr_modules/signal_finder)
+    zeesdr_module(signal_finder)
+endif()
 add_subdirectory(../tools/zeesdr-cli ${CMAKE_BINARY_DIR}/tools/zeesdr-cli)
 add_subdirectory(tests)
 

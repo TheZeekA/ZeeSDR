@@ -64,7 +64,7 @@ target_compile_features(zeesdr_test_support PUBLIC cxx_std_20)
 # ZEESDR_MODULES_DIR (engine/CMakeLists.txt). The engine loads the modules named in its default config and skips
 # those not built. Kept apart from zeesdr_abi_tests, whose engine deliberately runs without modules.
 add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radio_golden.cpp test_audio_sink.cpp test_rtl_sdr.cpp
-    test_module_schemas.cpp test_instances.cpp test_core_iq.cpp test_rtl_tcp.cpp test_rtl_tcp_source.cpp test_abi_v3.cpp test_scanner.cpp test_recorder.cpp test_rigctl_server.cpp test_pager.cpp test_vor.cpp test_receivers.cpp test_network_sink.cpp
+    test_module_schemas.cpp test_instances.cpp test_core_iq.cpp test_rtl_tcp.cpp test_rtl_tcp_source.cpp test_abi_v3.cpp test_scanner.cpp test_recorder.cpp test_rigctl_server.cpp test_pager.cpp test_vor.cpp test_receivers.cpp test_network_sink.cpp test_signal_finder.cpp
     ../sdrpp/source_modules/rtl_tcp_source/src/bounded_tcp.cpp ../sdrpp/decoder_modules/pager_decoder/src/pocsag/pocsag.cpp)
 # overload_meter.h (rtl_sdr_source), network_path.h (file_source) and the rtl_tcp units (endpoint.h, rtl_tcp_proto.h,
 # bounded_tcp.h; bounded_tcp.cpp is compiled in) are private to the module sources; the tests include them directly.

@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <core.h>
 #include <signal_path/signal_path.h>
+#include <zeesdr/config_repair.h>
 #include <zeesdr/engine.h>
 #include <zeesdr/fft/fft_ring.h>
 #include <zeesdr/settings/registry.h>
@@ -219,7 +220,7 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
         std::ifstream f(configFile);
         ASSERT_NO_THROW(f >> conf);
     }
-    EXPECT_EQ(conf["modules"], nlohmann::json({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll", "recorder.dll", "scanner.dll", "rigctl_server.dll", "pager_decoder.dll", "vor_receiver.dll", "network_sink.dll"}));
+    EXPECT_EQ(conf["modules"], nlohmann::json({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll", "recorder.dll", "scanner.dll", "rigctl_server.dll", "pager_decoder.dll", "vor_receiver.dll", "network_sink.dll", "signal_finder.dll"}));
     // Migration step turns string instances into {module, enabled}
     EXPECT_EQ(conf["moduleInstances"]["Radio"]["module"], "radio");
     EXPECT_EQ(conf["moduleInstances"]["Radio"]["enabled"], true);
@@ -233,3 +234,12 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
     fs::remove_all(root, ec);
 }
 
+
+// Phase 5a: the Signal Finder is a bundled module, listed last and off by default
+TEST(EngineInit, ModuleListIncludesSignalFinder) {
+    const auto def = zeesdr::config::defaultConfig();
+    ASSERT_TRUE(def["modules"].is_array());
+    EXPECT_EQ(def["modules"].back(), "signal_finder.dll");
+    EXPECT_EQ(def["moduleInstances"]["Signal Finder"]["module"], "signal_finder");
+    EXPECT_EQ(def["moduleInstances"]["Signal Finder"]["enabled"], false);
+}

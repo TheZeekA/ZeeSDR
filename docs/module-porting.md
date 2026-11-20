@@ -353,3 +353,22 @@ Tests: each decoder module registers a `_test` method only under `ZEESDR_TESTING
 State vocabulary (telemetry `state`, with one plain sentence in `status` per state and decoder): `off` (disabled),
 `waiting` (on, nothing decoded in the last 10 s), `receiving` (something decoded in the last 10 s), `outOfBand` (the
 decoder VFO's `signalDbfs` is null while the source runs; judged from telemetry only).
+
+## ZeeSDR-own modules (Phase 5a)
+
+A module that is not a port of an SDR++ module lives in `engine/zeesdr_modules/<module>/` (own `CMakeLists.txt`, sources
+in `src/`), never under `engine/sdrpp/`, so a `git subtree pull` can never touch it and `docs/upstream-sync.md` has
+nothing to record for it. Its `CMakeLists.txt` is the same five lines as a ported module's (`include(${SDRPP_MODULE_CMAKE})`
+links it to `sdrpp_core`); `engine/CMakeLists.txt` adds `option(OPT_BUILD_<MODULE> ... ON)`, `add_subdirectory(zeesdr_modules/<module>)`
+and `zeesdr_module(<module>)`. The checklist above applies unchanged (lint, no ImGui, UTF-8, tests), except the upstream-edit line.
+
+The Signal Finder (`engine/zeesdr_modules/signal_finder`, instance "Signal Finder", bundled off) is the example of a module
+that reads the FFT instead of the IQ stream:
+- It registers settings and methods in the constructor and runs nothing; `enable()` starts one worker thread, `disable()`
+  joins it (the hard rule), clears its state under the mutex the method reads it with, then publishes state `off`.
+- The worker wakes every 250 ms and reads every frame completed since its last look from `fftRing()` (the generation is
+  rechecked, frames the writer lapped are simply lost), as the scanner's reader does.
+- The maths is pure and unit-tested in `engine/zeesdr/detect/signal_detector.h` (floor, peaks, average, tracker); the
+  module is only the thread, the settings and the JSON. A readout named `seq` is a doorbell: the shell fetches the list with
+  the `signals` method when it changes.
+- Unlike a decoder it is not in `kDecoderModules`: what the user chose (on or off) survives a restart.

@@ -36,7 +36,8 @@ VfoState vfo(const char* name, bool selectable = true) {
 
 TEST(Decoders, BundledDisabledByDefault) {
     // Every bundled decoder row is off by default; every other bundled module is on
-    for (const auto& b : config::bundledModules()) EXPECT_EQ(b.enabledByDefault, !isDecoder(b.module)) << b.module;
+    // (the Signal Finder, Phase 5a, is bundled off too, but it is no decoder: the next test pins that)
+    for (const auto& b : config::bundledModules()) EXPECT_EQ(b.enabledByDefault, !isDecoder(b.module) && b.module != "signal_finder") << b.module;
     // A fresh config: the row's instance exists, disabled, and its file is loaded
     const auto list = withFakeDecoder();
     json fresh = config::defaultConfigWith(list);
@@ -93,4 +94,15 @@ TEST(Decoders, DecoderVfoNeverSelected) {
     auto listed = reg.get("Decoder");
     ASSERT_TRUE(listed.has_value());
     EXPECT_FALSE(listed->selectable);
+}
+
+// Phase 5a (ruling I8 / B2 of the polish plan): the Signal Finder is bundled off, but unlike a decoder it keeps what the
+// user chose: a start-up never forces it off
+TEST(Decoders, SignalFinderKeepsItsEnabledState) {
+    json def = config::defaultConfig();
+    EXPECT_EQ(def["moduleInstances"]["Signal Finder"], (json{{"module", "signal_finder"}, {"enabled", false}}));
+    EXPECT_FALSE(isDecoder("signal_finder"));
+    json conf = {{"moduleInstances", {{"Signal Finder", {{"module", "signal_finder"}, {"enabled", true}}}}}};
+    EXPECT_FALSE(config::decodersStartOff(conf));
+    EXPECT_EQ(conf["moduleInstances"]["Signal Finder"]["enabled"], true);
 }
