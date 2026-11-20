@@ -367,16 +367,16 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             SafeLog($"{shown.Count} bookmarks; only the first {MaxBookmarks} are drawn");
         }
 
-        // Hints are sent only once the renderer draws them (ruling B3; the hover card lands at M3).
+        // Hints are sent only while the renderer draws them (ruling B3): renderer ABI 3 draws them as a hover card.
         string json = WaterfallBookmarkJson.Write(shown, includeHints: DrawsBookmarkHints);
         Quick(r => ZsrApi.zsr_set_bookmarks_json(r, json), "zsr_set_bookmarks_json");
     }
 
     /// <summary>
-    /// Whether the renderer draws a bookmark chip's hint (the hover card). Off until M3 brings the card: until then a hint
-    /// is only bytes the renderer parses and drops (review minor 1).
+    /// Whether the renderer draws a bookmark chip's hint: renderer ABI 3 shows it in the chip's hover card (it was off
+    /// while a hint was only bytes the renderer parsed and dropped, review minor 1).
     /// </summary>
-    internal const bool DrawsBookmarkHints = false;
+    internal const bool DrawsBookmarkHints = true;
 
     /// <inheritdoc/>
     public void SetBandPlan(string? bandPlanJson) =>
@@ -687,6 +687,22 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
                 {
                     var cursor = (ZsrCursor)(int)q.A;
                     RaiseOnUi(() => CursorRequested, h => h(cursor));
+                }
+
+                break;
+            case ZsrConst.ReqSelectVfo:
+                if (q.Vfo.Length > 0)
+                {
+                    // Renderer ABI 3: a click on a receiver that isn't the selected one; the engine refuses a decoder's VFO,
+                    // and the shell follows the selection through VFO_CHANGED, as for the receivers bar.
+                    string vfo = q.Vfo;
+                    engine.SelectVfoAsync(vfo).ContinueWith(t =>
+                    {
+                        if (!t.Result.Ok)
+                        {
+                            SafeLog($"selecting {vfo}: {t.Result.Status} {t.Result.Message}");
+                        }
+                    }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 }
 
                 break;

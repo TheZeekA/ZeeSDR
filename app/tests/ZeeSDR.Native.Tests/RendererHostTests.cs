@@ -84,6 +84,31 @@ public class RendererHostTests
     }
 
     [TestMethod, Timeout(60000, CooperativeCancellation = true)]
+    public void SelectVfoRequestSelectsTheReceiver()
+    {
+        // Renderer ABI 3: a click on a receiver that isn't the selected one asks for zse_select_vfo.
+        RendererHost r = Create();
+        try
+        {
+            EngineFixture.Expect(Await(Host.CreateInstanceAsync("radio", "Radio 2"), TimeSpan.FromSeconds(20), "create Radio 2"), "create Radio 2");
+            int mark = EngineFixture.Events.Mark;
+            r.InjectRequestForTest(Request(ZsrConst.ReqSelectVfo, 0, 0, "Radio 2"));
+            EngineFixture.Events.WaitFor(e => e.Type == EngineEventType.VfoChanged && e.Owner == "Radio 2"
+                && e.PayloadJson.Contains("\"selected\":true", StringComparison.Ordinal), Wait, mark, Ct);
+
+            mark = EngineFixture.Events.Mark;
+            r.InjectRequestForTest(Request(ZsrConst.ReqSelectVfo, 0, 0, "Radio"));
+            EngineFixture.Events.WaitFor(e => e.Type == EngineEventType.VfoChanged && e.Owner == "Radio"
+                && e.PayloadJson.Contains("\"selected\":true", StringComparison.Ordinal), Wait, mark, Ct);
+        }
+        finally
+        {
+            Await(Host.DeleteInstanceAsync("Radio 2"), TimeSpan.FromSeconds(20), "delete Radio 2");
+            r.Dispose();
+        }
+    }
+
+    [TestMethod, Timeout(60000, CooperativeCancellation = true)]
     public void ViewRequestsCoalesce()
     {
         RendererHost r = Create();
