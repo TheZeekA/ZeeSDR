@@ -204,6 +204,7 @@ public static class HelpKeys
     public const string ScannerDecoderReceiver = "scanner.decoderReceiver";
     public const string DecodersOffForScan = "decoders.offForScan";
     public const string DecodersOffForPreset = "decoders.offForPreset";
+    public const string ScannerPresetBand = "scanner.presetBand";
     public const string ConnectionsRigctlHowToWsjtxSteps = "connections.rigctlHowToWsjtxSteps";
     public const string ConnectionsRigctlHowToGpredictSteps = "connections.rigctlHowToGpredictSteps";
     public const string ConnectionsRigctlHowToFldigiSteps = "connections.rigctlHowToFldigiSteps";

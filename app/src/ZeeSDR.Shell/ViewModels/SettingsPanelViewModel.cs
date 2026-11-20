@@ -52,6 +52,9 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
     /// <summary>The LAN guard in front of the engine backend; the app sets its <see cref="LanGuardBackend.Confirm"/>.</summary>
     public LanGuardBackend Lan { get; }
 
+    /// <summary>The Scanner's guard in front of the LAN guard; the app sets its preset band and range-by-hand hooks.</summary>
+    public Scanning.ScannerStartGuard Scanner { get; }
+
     public SettingsPanelViewModel(SettingsCatalog c, SettingsSync s, AppSettingsStore store, IEngineClient e, ISettingBackend engineBackend,
         ISettingBackend appBackend, IFilePicker picker, IUiDispatcher ui, TimeProvider time)
     {
@@ -60,7 +63,8 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         ArgumentNullException.ThrowIfNull(e);
         Lan = new LanGuardBackend(engineBackend ?? throw new ArgumentNullException(nameof(engineBackend)), c);
-        this.engineBackend = new Scanning.ScannerStartGuard(Lan, c); // ruling I2: every row's change passes the LAN guard; a scan never uses a decoder's VFO
+        Scanner = new Scanning.ScannerStartGuard(Lan, c);
+        this.engineBackend = Scanner; // ruling I2: every row's change passes the LAN guard; a scan never uses a decoder's VFO
         this.appBackend = appBackend ?? throw new ArgumentNullException(nameof(appBackend));
         this.picker = picker ?? throw new ArgumentNullException(nameof(picker));
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));

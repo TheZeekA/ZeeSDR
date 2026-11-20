@@ -244,7 +244,8 @@
     "scanner.couldNotStart": "The scan couldn't start. Press Start first if the radio is stopped.",
     "scanner.decoderReceiver": "A decoder's receiver can't scan: pick one of your receivers.",
     "decoders.offForScan": "The decoders were turned off so the scan can move the radio.",
-    "decoders.offForPreset": "The {title} was turned off: it isn't part of this preset."
+    "decoders.offForPreset": "The {title} was turned off: it isn't part of this preset.",
+    "scanner.presetBand": "Scanning the {label} band: {range}."
   },
   "lines": {
     "coach.checklistSteps": [

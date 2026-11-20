@@ -43,6 +43,71 @@ public class ScannerStartGuardTests
         return c;
     }
 
+    private static readonly string[] RangeKeys = ["vfo", "target", "startHz", "stopHz", "start"];
+
+    private static SettingsCatalog RangeCatalog(double start, double stop, string target = "range")
+    {
+        var c = new SettingsCatalog();
+        SettingDescriptor[] d = [.. RangeKeys.Select(k => TierFilterTests.Get("Scanner", k))];
+        using var v = JsonDocument.Parse(
+            $"{{\"vfo\":\"\",\"target\":\"{target}\",\"startHz\":{start.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"stopHz\":{stop.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}");
+        c.ReplaceOwner("Scanner", d, v.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone()));
+        return c;
+    }
+
+    /// <summary>
+    /// Owner bug (0.2.0-beta.5): "Start Scanner after VOR" scanned the old 74–76 MHz range, not the band they were on. A
+    /// range the user never set by hand follows the preset in use when the scan starts, and the status says which band.
+    /// </summary>
+    [TestMethod]
+    public void UntouchedRangeFollowsThePresetsBand()
+    {
+        var inner = new Recorder();
+        var said = new List<string>();
+        var guard = new ScannerStartGuard(inner, RangeCatalog(74_000_000, 76_000_000))
+        {
+            CurrentBand = () => (108_000_000, 117_950_000, "Airport beacons (VOR)"),
+            RangeSetByHand = () => false,
+            Said = said.Add,
+        };
+        guard.InvokeAsync(new SettingId("Scanner", "start")).GetAwaiter().GetResult();
+        CollectionAssert.AreEqual((string[])["Set(Scanner/startHz, 108000000)", "Set(Scanner/stopHz, 117950000)", "Invoke(Scanner/start)"], inner.Calls);
+        CollectionAssert.AreEqual((string[])["Scanning the Airport beacons (VOR) band: 108.000–117.950 MHz."], said);
+    }
+
+    [TestMethod]
+    public void RangeSetByHandIsKept()
+    {
+        var inner = new Recorder();
+        bool byHand = false;
+        var guard = new ScannerStartGuard(inner, RangeCatalog(74_000_000, 76_000_000))
+        {
+            CurrentBand = () => (108_000_000, 117_950_000, "Airport beacons (VOR)"),
+            RangeSetByHand = () => byHand,
+            RangeChangedByHand = () => byHand = true,
+        };
+        guard.Set(new SettingId("Scanner", "startHz"), "74000000", _ => { });
+        Assert.IsTrue(byHand, "a range edit in the panel counts as by hand");
+        inner.Calls.Clear();
+        guard.InvokeAsync(new SettingId("Scanner", "start")).GetAwaiter().GetResult();
+        CollectionAssert.AreEqual((string[])["Invoke(Scanner/start)"], inner.Calls, "the user's own range is scanned");
+    }
+
+    [TestMethod]
+    public void NoPresetOrListScanLeavesTheRange()
+    {
+        var inner = new Recorder();
+        var guard = new ScannerStartGuard(inner, RangeCatalog(74_000_000, 76_000_000)) { CurrentBand = () => null, RangeSetByHand = () => false };
+        guard.InvokeAsync(new SettingId("Scanner", "start")).GetAwaiter().GetResult();
+        var list = new ScannerStartGuard(inner, RangeCatalog(74_000_000, 76_000_000, "list"))
+        {
+            CurrentBand = () => (108_000_000, 117_950_000, "VOR"),
+            RangeSetByHand = () => false,
+        };
+        list.InvokeAsync(new SettingId("Scanner", "start")).GetAwaiter().GetResult();
+        CollectionAssert.AreEqual((string[])["Invoke(Scanner/start)", "Invoke(Scanner/start)"], inner.Calls);
+    }
+
     [TestMethod]
     public void StartWithADecoderReceiverGoesBackToTheSelectedOne()
     {
