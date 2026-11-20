@@ -264,6 +264,12 @@ public sealed class DecoderMeterViewModel : ObservableObject
         {
             Quality = n;
         }
+
+        // "locked" (a Bool readout of the compass decoder): no lock means no bearing, never the last one
+        if (key == "locked" && Style == "compass" && v.ValueKind != JsonValueKind.True)
+        {
+            Value = null;
+        }
     }
 }
 

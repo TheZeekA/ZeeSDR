@@ -135,6 +135,29 @@ public class DecoderViewModelTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CompassHasNoBearingWithoutLockAndKeepsQuality()
+    {
+        DecoderView compass = DecoderProtocol.ParseDescription(DecoderProtocolTests.Fixture("describe-all-kinds.json"))!.Views[3];
+        var m = new DecoderMeterViewModel(compass);
+        m.OnTelemetry("locked", JsonDocument.Parse("true").RootElement.Clone());
+        m.OnTelemetry("bearingDeg", JsonDocument.Parse("200").RootElement.Clone());
+        m.OnTelemetry("qualityPct", JsonDocument.Parse("70").RootElement.Clone());
+        Assert.AreEqual(200d, m.Value);
+        // the engine clears the bearing (null) when the lock is lost: no needle, quality stays
+        m.OnTelemetry("bearingDeg", JsonDocument.Parse("null").RootElement.Clone());
+        m.OnTelemetry("qualityPct", JsonDocument.Parse("16").RootElement.Clone());
+        Assert.IsNull(m.Value);
+        Assert.AreEqual(16d, m.Quality);
+        // even if a stale bearing arrives after, locked=false never keeps it
+        m.OnTelemetry("bearingDeg", JsonDocument.Parse("10").RootElement.Clone());
+        m.OnTelemetry("locked", JsonDocument.Parse("false").RootElement.Clone());
+        Assert.IsNull(m.Value);
+        Assert.AreEqual(16d, m.Quality);
+        m.OnTelemetry("locked", JsonDocument.Parse("null").RootElement.Clone());
+        Assert.IsNull(m.Value);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void OutputPaneTabsFollowEnabledDecodersAndHeightClamped()
     {
         var ui = new QueueDispatcher();

@@ -223,7 +223,7 @@
     "vor.summary": "Tells you which direction you are from an airport's navigation beacon.",
     "vor.radial": "Radial {deg}° (from magnetic north): the direction from the beacon to you",
     "vor.quality": "Signal quality {pct} %",
-    "vor.noBearing": "No direction yet: tune a VOR beacon (108–117.95 MHz) near you.",
+    "vor.noBearing": "No lock — tune onto a beacon",
     "receivers.title": "Receivers",
     "receivers.add": "Add a receiver: listen to a second station in the same band at once",
     "receivers.atMost": "Up to 4 receivers at once. Remove one first.",

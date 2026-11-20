@@ -160,6 +160,7 @@ public sealed class UiDecodersTests
         s.FindAnywhere(AutomationIds.DecoderToggle(Vor), FindTimeout).Patterns.Invoke.Pattern.Invoke(); // no notice for VOR
         AutomationElement compass = s.FindAnywhere(AutomationIds.DecoderMeter(Vor, "bearing"), FindTimeout);
         Assert.IsNotNull(compass);
+        StringAssert.Contains(compass.Name, "No lock", "no beacon in the test, so the compass says no lock");
         Assert.IsNull(s.TryFindAnywhere(AutomationIds.PagerNoticeDialog), "the notice is only for pagers");
         Assert.AreEqual(0, s.Close(), "exit code after closing");
     }
