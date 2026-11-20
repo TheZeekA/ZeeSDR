@@ -478,6 +478,7 @@ const BundledModule kBundledModules[] = {
     {"recorder.dll", "recorder", "Recorder", true},
     {"scanner.dll", "scanner", "Scanner", true},
     {"rigctl_server.dll", "rigctl_server", "Rigctl Server", true},
+    {"pager_decoder.dll", "pager_decoder", "Pager Decoder", false},
 };
 
 // Modules whose instances always start off at launch (Phase 4a ruling B2): Engine::init rewrites their "enabled" to

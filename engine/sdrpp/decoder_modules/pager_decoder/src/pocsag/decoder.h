@@ -1,105 +1,55 @@
 #pragma once
-#include "../decoder.h"
-#include <signal_path/vfo_manager.h>
-#include <utils/optionlist.h>
-#include <gui/widgets/symbol_diagram.h>
-#include <gui/style.h>
+// ZeeSDR (Phase 4a): upstream's POCSAGDecoder (ImGui baud combo with a TODO, symbol diagram, messages to flog::debug)
+// is replaced by PocsagChain: one demodulator chain for one speed, fed by the module's splitter, whose decoded
+// messages go to a callback. The module (main.cpp) owns the VFO, the chains and the output. Nothing here logs.
 #include <dsp/sink/handler_sink.h>
+#include <functional>
+#include <memory>
 #include "dsp.h"
 #include "pocsag.h"
 
-#define BAUDRATE    2400
-#define SAMPLERATE  (BAUDRATE*10)
+constexpr double kPocsagSampleRate = 24000.0;  // the VFO's output rate
 
-class POCSAGDecoder : public Decoder {
+class PocsagChain {
 public:
-    POCSAGDecoder(const std::string& name, VFOManager::VFO* vfo) : diag(0.6, BAUDRATE) {
-        this->name = name;
-        this->vfo = vfo;
+    using MessageFn = std::function<void(const pocsag::Message&, int baud)>;
 
-        // Define baudrate options
-        baudrates.define(512, "512 Baud", 512);
-        baudrates.define(1200, "1200 Baud", 1200);
-        baudrates.define(2400, "2400 Baud", 2400);
-
-        // Init DSP
-        vfo->setBandwidthLimits(12500, 12500, true);
-        vfo->setSampleRate(SAMPLERATE, 12500);
-        dsp.init(vfo->output, SAMPLERATE, BAUDRATE);
-        reshape.init(&dsp.soft, BAUDRATE, (BAUDRATE / 30.0) - BAUDRATE);
-        dataHandler.init(&dsp.out, _dataHandler, this);
-        diagHandler.init(&reshape.out, _diagHandler, this);
-
-        // Init decoder
-        decoder.onMessage.bind(&POCSAGDecoder::messageHandler, this);
+    PocsagChain(int baud, bool invert, MessageFn onMessage) : baud_(baud), onMessage_(std::move(onMessage)) {
+        dsp_.init(&in, kPocsagSampleRate, baud, invert);
+        sink_.init(&dsp_.out, &PocsagChain::handler, this);
+        decoder_.onMessage = [this](const pocsag::Message& m) { onMessage_(m, baud_); };
     }
-
-    ~POCSAGDecoder() {
-        stop();
-    }
-
-    void showMenu() {
-        ImGui::LeftLabel("Baudrate");
-        ImGui::FillWidth();
-        if (ImGui::Combo(("##pager_decoder_pocsag_br_" + name).c_str(), &brId, baudrates.txt)) {
-            // TODO
-        }
-
-        ImGui::FillWidth();
-        diag.draw();
-    }
-
-    void setVFO(VFOManager::VFO* vfo) {
-        this->vfo = vfo;
-        vfo->setBandwidthLimits(12500, 12500, true);
-        vfo->setSampleRate(24000, 12500);
-        dsp.setInput(vfo->output);
-    }
+    ~PocsagChain() { stop(); }
+    PocsagChain(const PocsagChain&) = delete;
+    PocsagChain& operator=(const PocsagChain&) = delete;
 
     void start() {
-        dsp.start();
-        reshape.start();
-        dataHandler.start();
-        diagHandler.start();
+        dsp_.start();
+        sink_.start();
+        running_ = true;
     }
-
+    // Joins the chain's threads (each block has one)
     void stop() {
-        dsp.stop();
-        reshape.stop();
-        dataHandler.stop();
-        diagHandler.stop();
+        if (!running_) return;
+        dsp_.stop();
+        sink_.stop();
+        running_ = false;
     }
+    int runningBlocks() const { return running_ ? 2 : 0; }
+    int baud() const { return baud_; }
+
+    dsp::stream<dsp::complex_t> in;  // bound to the module's splitter
 
 private:
-    static void _dataHandler(uint8_t* data, int count, void* ctx) {
-        POCSAGDecoder* _this = (POCSAGDecoder*)ctx;
-        _this->decoder.process(data, count);
+    static void handler(uint8_t* data, int count, void* ctx) {
+        auto* self = static_cast<PocsagChain*>(ctx);
+        self->decoder_.process(data, count);
     }
 
-    static void _diagHandler(float* data, int count, void* ctx) {
-        POCSAGDecoder* _this = (POCSAGDecoder*)ctx;
-        float* buf = _this->diag.acquireBuffer();
-        memcpy(buf, data, count * sizeof(float));
-        _this->diag.releaseBuffer();
-    }
-
-    void messageHandler(pocsag::Address addr, pocsag::MessageType type, const std::string& msg) {
-        flog::debug("[{}]: '{}'", (uint32_t)addr, msg);
-    }
-
-    std::string name;
-    VFOManager::VFO* vfo;
-
-    POCSAGDSP dsp;
-    dsp::buffer::Reshaper<float> reshape;
-    dsp::sink::Handler<uint8_t> dataHandler;
-    dsp::sink::Handler<float> diagHandler;
-
-    pocsag::Decoder decoder;
-
-    ImGui::SymbolDiagram diag;
-
-    int brId = 2;
-
-    OptionList<int, int> baudrates;
+    int baud_;
+    MessageFn onMessage_;
+    POCSAGDSP dsp_;
+    dsp::sink::Handler<uint8_t> sink_;
+    pocsag::Decoder decoder_;
+    bool running_ = false;
 };

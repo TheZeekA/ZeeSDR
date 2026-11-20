@@ -481,12 +481,15 @@ TEST(Config, AddsMissingBundledModules) {
     EXPECT_TRUE(zeesdr::config::ensureBundledModules(c));
     EXPECT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 1u);
     // Appended after the user's own list, in bundling order: rtl_tcp_source (1d), recorder and scanner (3a), then the
-    // rigctl server (3b; its instance exists, but it listens only once the user turns it on)
-    ASSERT_GE(c["modules"].size(), 4u);
-    EXPECT_EQ(c["modules"][c["modules"].size() - 4], "rtl_tcp_source.dll") << "appended after the user's own list";
-    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "recorder.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "scanner.dll");
-    EXPECT_EQ(c["modules"].back(), "rigctl_server.dll");
+    // rigctl server (3b; its instance exists, but it listens only once the user turns it on), then the pager decoder
+    // (4a; its instance is added turned off)
+    ASSERT_GE(c["modules"].size(), 5u);
+    EXPECT_EQ(c["modules"][c["modules"].size() - 5], "rtl_tcp_source.dll") << "appended after the user's own list";
+    EXPECT_EQ(c["modules"][c["modules"].size() - 4], "recorder.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "scanner.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "rigctl_server.dll");
+    EXPECT_EQ(c["modules"].back(), "pager_decoder.dll");
+    EXPECT_EQ(c["moduleInstances"]["Pager Decoder"], (json{{"module", "pager_decoder"}, {"enabled", false}}));
     EXPECT_EQ(c["moduleInstances"]["Rigctl Server"], (json{{"module", "rigctl_server"}, {"enabled", true}}));
     EXPECT_EQ(c["moduleInstances"]["Recorder"], (json{{"module", "recorder"}, {"enabled", true}}));
     EXPECT_EQ(c["moduleInstances"]["Scanner"], (json{{"module", "scanner"}, {"enabled", true}}));
