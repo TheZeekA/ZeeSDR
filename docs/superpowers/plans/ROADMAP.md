@@ -13,8 +13,10 @@ what was actually learned (e.g. the Phase 0 spike findings).
 | 1e | Packaging + v0.1 | Inno Setup installer, portable zip, brand icon (ICO; no Start tiles yet), release CI | Done 2026-11-20 ([handoff](../phase1e-handoff.md)) |
 | 3a | [Listening tools](2026-11-20-phase3a-listening-tools.md) | Bookmark and station lists (edit; SDR++ JSON and CSV import/export; starter channel lists; NZ band plan; band hints; station names without RDS on the waterfall and beside the frequency; "Find FM stations"), recorder (audio and IQ WAV, recordings folder, status), scanner (bookmark list or band range, automatic level), up to 4 receivers; engine ABI 3, renderer ABI 2 | **Next** (two lanes in parallel worktrees) |
 | 3b | [Connectivity](2026-11-20-phase3b-connectivity.md) | rigctl server and client, IQ exporter, network audio sink, `zeesdr-server` speaking the SDR++ protocol, the shared bounded network library `zeesdr_net`, a Connections section with a warning before other computers can connect; 3a carry-over: scanner list mode and hits table, up to 4 receivers, chip hover card and click-to-select VFO, recorder UI and Find FM stations if 3a's stretch work didn't land them; engine ABI stays 3, renderer ABI 3 | After 3a (two lanes, merge points M1–M3) |
-| 4 | Decoders | Meteor, M17, pager, weather sat, VOR, ATV, Falcon 9, KG-SSTV, DAB, RyFi + custom views (§6.3) | After 3b |
-| 5 | Polish | Signal detection, 3D view, localisation, accessibility, ARM64, signing + MSIX, winget, Discord presence (opt-in, off by default) | After 4 |
+| 3c | 3b carry-over (per the [3b pre-flight](2026-11-20-phase3b-preflight.md)) | Receivers and the chip card (renderer ABI 3), rigctl client, IQ exporter, network sink, `zeesdr-server` | Owner's call; 4a doesn't depend on it |
+| 4a | [Decoders: pagers, weather-satellite pictures, custom views](2026-11-20-phase4a-decoders.md) | Decoder protocol 1 (`DecoderOutput` over `zse_call` plus a telemetry doorbell); shell `table`/`log`/`image`/`meter` views in an output pane; a Decoders section; POCSAG pager decoder (auto baud, privacy notice, nothing kept); Meteor-M LRPT pictures (new LRPT decoder, PNG saving); VOR compass (stretch); decoder presets; engine ABI stays 3, renderer ABI 2 | After 3b (two lanes, merge points M1–M2) |
+| 4b | Decoders, the rest (outline below) | M17 (codec2), FLEX, constellation view, Meteor raw-data recording, pass prediction, pop-out output windows; proposed ZeeSDR-own SSTV and APRS; KG-SSTV re-check | After 4a |
+| 5 | Polish | Signal detection, 3D view, localisation, accessibility, ARM64, signing + MSIX, winget, Discord presence (opt-in, off by default) | After 4b |
 | 2 | All sources | Every remaining source module on descriptors; SmGui→descriptor bridge for SDR++ servers (§5.1a) | **Deferred** (the owner can test an RTL-SDR only; revisit after Phase 5 or on demand) |
 
 ## Owner rulings (2026-11-20)
@@ -71,6 +73,53 @@ what was actually learned (e.g. the Phase 0 spike findings).
 - **Security baseline for every 3b listener:** off by default, localhost by default, LAN only after an explained opt-in,
   bounded reads and writes, and untrusted-input tests per protocol (as rtl_tcp in 1d).
 
+## Phase 4 (4a detailed plan written 2026-11-20)
+
+[The 4a plan](2026-11-20-phase4a-decoders.md) covers the decoders a beginner with an RTL-SDR in New Zealand can
+actually receive, and the generic custom-views infrastructure (spec §6.3). Key rulings:
+
+- **Ranking** (P1, from an audit of `engine/sdrpp/decoder_modules/`):
+  1. Pagers (POCSAG). Easy anywhere in NZ. Upstream's FLEX is a stub, so FLEX is 4b.
+  2. Meteor-M LRPT. NOAA APT ended in 2025. Upstream only demodulates, so 4a adds an LRPT picture decoder.
+  3. VOR. Near airports; a 4a stretch.
+  4. M17. Rare in NZ; needs codec2; 4b.
+  5. KG-SSTV. Unfinished upstream; 4b re-check.
+
+  **Not ported:**
+  - DAB: an upstream experiment that makes no sound, and NZ DAB+ has only had trials.
+  - NOAA HRPT: the satellites are retired, it needs a 1.7 GHz dish, and the code is on the old DSP API.
+  - ATV: about 14.8 MS/s, beyond the RTL-SDR.
+  - Falcon 9: about 2.2 GHz, and it `popen`s ffplay.
+  - RyFi: nothing transmits it.
+
+  ZeeSDR-own analogue SSTV (ISS events) and APRS are proposed for 4b. They need the owner's approval.
+- **No ABI change:** decoder protocol 1 runs over ABI v3. It uses `describe`/`rows`/`image`/`clear` methods, telemetry
+  `state`/`status`/`outSeq` (the scanner's doorbell pattern), `zse_enable_instance`, `zse_tune_vfo` and
+  `zsr_set_vfo_label`.
+- **CPU:** bundled decoder instances are disabled by default. A disabled decoder has no VFO, no DSP block and no
+  thread (tested). Applying a preset only offers its decoder.
+- **Pager privacy (NZ):** a plain-language notice comes before first use. Using or passing on messages you weren't
+  meant to receive is an offence (Radiocommunications Act 1989; the owner confirms the wording). Messages are kept in
+  memory only (500), never logged, saved, copied or exported, and cleared on turn-off and exit. Tests and docs use
+  synthetic messages only.
+- **Beginner rules:** every decoder setting is advanced with full help, so the Simple view stays at 10 rows. Each card
+  explains in one sentence what the decoder shows. The `weather-satellites` and `pagers` presets offer their decoder.
+
+### Phase 4b outline (the detailed plan is written after 4a)
+
+- **M17 decoder.** codec2 vendored (LGPL-2.1) or a vcpkg port if one exists. Audio plus a call log (`log` and `table`
+  views).
+- **FLEX pagers.** Written from the specification (upstream's is a stub). Same messages view and privacy rules.
+- **Constellation view.** A `points` view kind, added to protocol 1 as an additive field. Meteor's lock picture for
+  advanced users.
+- **Meteor raw-data recording.** "Save raw data for SatDump" (`.s`).
+- **Pass prediction.** Needs orbital elements from the internet, so the owner rules on network use first.
+- **Pop-out output windows**, and a second instance of a decoder from the UI.
+- **Proposed, with owner approval:** analogue SSTV (ISS events on 145.800 MHz) and APRS as ZeeSDR-own modules.
+- **KG-SSTV:** re-checked against upstream; ported only if upstream finished it.
+- **If 4a's P6 fallback applied:** the Meteor picture half.
+
 Next: finish Phase 3a ([plan](2026-11-20-phase3a-listening-tools.md), two worktrees with merge points M1–M3), then run
-[the 3b plan](2026-11-20-phase3b-connectivity.md) in `phase3b-native` and `phase3b-shell` with its own merge points M1–M3. The 1d and 1e [HW] batches and the open release gaps (GPL source offer in the
+[the 3b plan](2026-11-20-phase3b-connectivity.md) in `phase3b-native` and `phase3b-shell` with its own merge points M1–M3, then
+[the 4a plan](2026-11-20-phase4a-decoders.md) in `phase4a-native` and `phase4a-shell` (merge points M1–M2). The 1d and 1e [HW] batches and the open release gaps (GPL source offer in the
 installer, signing) are still with the owner.
