@@ -58,6 +58,7 @@ inline bool lockedOut(const std::vector<double>& lockouts, double hz, double ste
 
 struct Search {
     std::optional<double> found;  // the first active position
+    double firstChecked = std::numeric_limits<double>::quiet_NaN();  // the first position examined (NaN: none)
     double lastChecked = std::numeric_limits<double>::quiet_NaN();  // the last position examined (NaN: none)
     int quiet = 0;                // positions examined below the level
     bool reachedStop = false;     // the next position would pass stopHz (rather than leave the frame)
@@ -94,6 +95,7 @@ inline Search findSignalUp(const Frame& f, double fromHz, double stopHz, double 
         if (c + widthHz / 2 > f.highHz()) break;
         if (c - widthHz / 2 < f.lowHz()) continue;
         if (lockedOut(lockouts, hz, stepHz)) continue;
+        if (std::isnan(s.firstChecked)) s.firstChecked = hz;
         s.lastChecked = hz;
         if (peakIn(f, c - widthHz / 2, c + widthHz / 2) >= level) {
             s.found = hz;
@@ -102,6 +104,32 @@ inline Search findSignalUp(const Frame& f, double fromHz, double stopHz, double 
         s.quiet++;
     }
     return s;
+}
+
+// Owner bug (0.2.0-beta.3, a live RTL-SDR scanning 74-76 MHz): with a movable centre the engine's normal tuning put
+// each new position at the far edge of the band, so a 2 MHz range inside a 2.4 MHz band needed two retunes per pass
+// and the scanner only ever showed 74.0 and 74.3. Where to put the centre instead when `posHz` is outside the usable
+// part of the band: `posHz` at the bottom of it, so the rest of the range is in view, or the whole remaining range
+// centred when it fits. The usable part leaves out half the receiver's bandwidth and 5 % of the band at each edge
+// (the tuner's roll-off). The centre is then moved half a step off the position grid, so the tuner's DC spike sits
+// between two positions instead of on one. Pure.
+inline double usableHalfSpan(double bandHz, double vfoBandwidthHz) { return bandHz / 2 - vfoBandwidthHz / 2 - bandHz * 0.05; }
+inline bool needsPlacement(double posHz, double centreHz, double bandHz, double vfoBandwidthHz, double shiftHz) {
+    return std::fabs(posHz + shiftHz - centreHz) > usableHalfSpan(bandHz, vfoBandwidthHz);
+}
+inline double placeCentre(double posHz, double startHz, double stopHz, double stepHz, double bandHz, double vfoBandwidthHz,
+                          double shiftHz) {
+    const double half = usableHalfSpan(bandHz, vfoBandwidthHz);
+    if (!(half > 0)) return posHz + shiftHz;
+    double c = posHz + shiftHz + half;
+    if (stopHz + shiftHz <= c + half) c = (posHz + stopHz) / 2 + shiftHz;
+    if (stepHz > 0) {
+        const double d = std::fmod(c - shiftHz - startHz, stepHz);
+        const double off = c - (d < 0 ? d + stepHz : d) + stepHz / 2;  // half a step past the grid position below
+        if (std::fabs(posHz + shiftHz - off) <= half) c = off;
+        else if (std::fabs(posHz + shiftHz - (off - stepHz)) <= half) c = off - stepHz;
+    }
+    return c;
 }
 
 // True when every position of the range inside the frame (at least one) reaches the level. Bounded like findSignalUp.
