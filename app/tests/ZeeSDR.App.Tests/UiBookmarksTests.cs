@@ -233,6 +233,92 @@ public sealed class UiBookmarksTests
         Assert.IsNull(again.TryFindAnywhere(AutomationIds.BookmarkStarterOffer), "no offer after a restart");
     }
 
+    private static AutomationElement BookmarksSection(UiSession s)
+    {
+        AutomationElement? found = null;
+        s.WaitUntil(() => (found = s.Window.FindAllDescendants(cf => cf.ByName("Bookmarks"))
+            .FirstOrDefault(e => e.Patterns.ExpandCollapse.IsSupported)) is not null, FindTimeout, "the Bookmarks section");
+        return found!;
+    }
+
+    private static ExpandCollapseState State(AutomationElement section) => section.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value;
+
+    /// <summary>
+    /// Owner bug (0.2.0-beta.2), as the owner's files had it: a large window, Radio and Source saved open, Bookmarks saved
+    /// closed and holding a 30-station list. The section showed open although its saved state (and view-model) said closed.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void SavedClosedSectionOpensClosedInALargeWindow()
+    {
+        UiSession.RequireDesktop();
+        string root = ZeeSDR.Tests.Shared.TestPaths.NewTempDir("ui-bm");
+        File.WriteAllText(Path.Combine(root, "shell.json"), """
+            {"version": 1, "window": {"x": 40, "y": 20, "width": 1700, "height": 1000, "maximized": false},
+             "sidePanelWidth": 345, "sidePanelOpen": true, "sectionOrder": [],
+             "sectionExpanded": {"radio": true, "source": true, "bookmarks": false},
+             "firstRunCompleted": true, "starterListsOffered": true}
+            """);
+        string rows = string.Join(",", Enumerable.Range(0, 30).Select(i =>
+            $$"""{"name": "Station {{i}}", "frequency": {{144_000_000 + (i * 25_000)}}, "bandwidth": 12500, "mode": "NFM"}"""));
+        File.WriteAllText(Path.Combine(root, "bookmarks.json"),
+            $$"""{"version": 2, "lists": [{"name": "Test stations", "shown": true, "color": "#8B5CF6", "bookmarks": [{{rows}}]}]}""");
+
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken, configRoot: root);
+        UiSettingsTests.WaitReady(s);
+        BookmarksSection(s);
+        Thread.Sleep(2000); // let the sections settle: nothing may open it later either
+        Assert.AreEqual(ExpandCollapseState.Collapsed, State(BookmarksSection(s)), "saved closed, so shown closed");
+        Assert.AreEqual(ExpandCollapseState.Expanded, State(s.Window.FindAllDescendants(cf => cf.ByName("Radio"))
+            .First(e => e.Patterns.ExpandCollapse.IsSupported)), "saved open, so shown open");
+        Assert.AreEqual(0, s.Close(), "exit code");
+        StringAssert.Matches(File.ReadAllText(Path.Combine(root, "shell.json")), new System.Text.RegularExpressions.Regex(@"""bookmarks""\s*:\s*false"));
+    }
+
+    /// <summary>
+    /// Owner bug (0.2.0-beta.2): the Bookmarks section, holding a starter list, opened fully expanded on every launch. It
+    /// keeps the state the user left it in, like the other sections.
+    /// </summary>
+    [TestMethod]
+    [Timeout(240000, CooperativeCancellation = true)]
+    public void CollapsedSectionStaysCollapsedAfterRestart()
+    {
+        UiSession.RequireDesktop();
+        string root;
+        using (UiSession s = UiSession.Start("", TestContext.CancellationToken))
+        {
+            root = s.ConfigRoot;
+            UiSettingsTests.WaitReady(s);
+            AutomationElement section = BookmarksSection(s);
+            s.WaitUntil(() => State(section) == ExpandCollapseState.Expanded, ReactTimeout, "the section open at first");
+
+            // The owner's case: the section holds the APRS starter list.
+            AutomationElement offer = s.Find(AutomationIds.BookmarkStarterOffer, FindTimeout);
+            (offer.FindFirstDescendant(cf => cf.ByName("More…")) ?? throw new AssertFailedException("no More… link")).Patterns.Invoke.Pattern.Invoke();
+            AutomationElement dialog = FindAnywhereById(s, AutomationIds.StarterListsDialog, FindTimeout);
+            AutomationElement? add = null;
+            s.WaitUntil(() => (add = dialog.FindFirstDescendant(cf => cf.ByName("Add APRS and the space station").And(cf.ByControlType(ControlType.Button)))) is not null,
+                ReactTimeout, "the Add button for APRS");
+            add!.Patterns.Invoke.Pattern.Invoke();
+            s.WaitUntil(() => !add.IsEnabled, ReactTimeout, "the list to be added");
+            dialog.FindFirstDescendant(cf => cf.ByName("Close").And(cf.ByControlType(ControlType.Button)))?.Patterns.Invoke.Pattern.Invoke();
+            s.WaitUntil(() => s.TryFindAnywhere(AutomationIds.BookmarkStarterOffer) is null, ReactTimeout, "the offer to go");
+            section.Patterns.ExpandCollapse.Pattern.Collapse();
+            s.WaitUntil(() => State(section) == ExpandCollapseState.Collapsed, ReactTimeout, "the section collapsed");
+            Assert.AreEqual(0, s.Close(), "exit code");
+        }
+
+        string shell = File.ReadAllText(Path.Combine(root, "shell.json"));
+        StringAssert.Matches(shell, new System.Text.RegularExpressions.Regex(@"""bookmarks""\s*:\s*false"), shell);
+
+        using UiSession again = UiSession.Start("", TestContext.CancellationToken, configRoot: root);
+        UiSettingsTests.WaitReady(again);
+        BookmarksSection(again);
+        Thread.Sleep(2000); // let startup settle: nothing may open it later either
+        Assert.AreEqual(ExpandCollapseState.Collapsed, State(BookmarksSection(again)), "collapsed after a restart");
+        Assert.AreEqual(0, again.Close(), "exit code");
+    }
+
     /// <summary>The last lines of the app's log, for a failure message.</summary>
     private static string LogTail(UiSession s)
     {

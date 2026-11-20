@@ -39,6 +39,7 @@
         <ScrollViewer x:Name="Scroller" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                       VerticalScrollBarVisibility="Auto">
             <ListView x:Name="SectionList"
+                      ContainerContentChanging="OnSectionContainerChanging"
                       ItemsSource="{x:Bind Panel.Sections, Mode=OneWay}"
                       SelectionMode="None"
                       IsItemClickEnabled="False"
@@ -66,6 +67,7 @@
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="vm:SectionViewModel">
                         <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0,4"
+                                  Loaded="OnSectionExpanderLoaded"
                                   IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
                                   Visibility="{x:Bind IsShown, Mode=OneWay}"
                                   AutomationProperties.Name="{x:Bind Title}">

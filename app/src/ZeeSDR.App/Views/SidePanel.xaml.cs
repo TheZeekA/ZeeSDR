@@ -227,6 +227,37 @@ public sealed partial class SidePanel : UserControl
         }
     }
 
+    /// <summary>
+    /// Owner bug (0.2.0-beta.2): the Bookmarks section showed open on launch although it was saved closed and its
+    /// view-model said closed. A recycled or newly realised section container takes the state from its view-model
+    /// here, so the Expander never shows a state its section doesn't have.
+    /// </summary>
+#pragma warning disable CA1822 // XAML hooks it up on this instance.
+    private void OnSectionContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (!args.InRecycleQueue && args.Item is SectionViewModel s && args.ItemContainer?.ContentTemplateRoot is Expander x)
+        {
+            SyncExpander(x, s);
+        }
+    }
+
+    private void OnSectionExpanderLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Expander { DataContext: SectionViewModel s } x)
+        {
+            SyncExpander(x, s);
+        }
+    }
+#pragma warning restore CA1822
+
+    private static void SyncExpander(Expander x, SectionViewModel s)
+    {
+        if (x.IsExpanded != s.IsExpanded)
+        {
+            x.IsExpanded = s.IsExpanded;
+        }
+    }
+
     private void OnReceiversHostLoaded(object sender, RoutedEventArgs e)
     {
         if (sender is ContentControl host && host.Visibility == Visibility.Visible)
