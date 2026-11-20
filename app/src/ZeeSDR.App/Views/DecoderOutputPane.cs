@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Collections.Specialized;
+using System.ComponentModel;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using ZeeSDR.App.Controls;
+using ZeeSDR.App.Services;
+using ZeeSDR.Shell.ViewModels;
+
+namespace ZeeSDR.App.Views;
+
+/// <summary>
+/// The decoder output pane under the waterfall (Phase 4a P7): a tab per decoder that is on, each with its status and
+/// its table, log and meter views; a 6 DIP grip on top drags its height (120–600 DIP, saved). Hidden while no decoder is
+/// on. Built in code; UI thread only.
+/// </summary>
+public sealed class DecoderOutputPane : UserControl
+{
+    private readonly DecoderOutputPaneViewModel vm;
+    private readonly TabView tabs = new()
+    {
+        IsAddTabButtonVisible = false,
+        CanReorderTabs = false,
+        CanDragTabs = false,
+        TabWidthMode = TabViewWidthMode.SizeToContent,
+    };
+
+    private readonly Border grip;
+    private double dragFromY;
+    private double dragFromHeight;
+    private bool dragging;
+
+    public DecoderOutputPane(DecoderOutputPaneViewModel vm)
+    {
+        this.vm = vm ?? throw new ArgumentNullException(nameof(vm));
+        AutomationProperties.SetAutomationId(this, AutomationIds.DecoderPane);
+        AutomationProperties.SetName(this, "Decoder output");
+        grip = new Border
+        {
+            Height = 6,
+            Background = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+        };
+        AutomationProperties.SetName(grip, "Resize the decoder output");
+        grip.PointerPressed += OnGripPressed;
+        grip.PointerMoved += OnGripMoved;
+        grip.PointerReleased += OnGripReleased;
+        grip.PointerCaptureLost += (_, _) => dragging = false;
+
+        var root = new Grid { Background = (Brush)Application.Current.Resources["LayerFillColorDefaultBrush"] };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.Children.Add(grip);
+        Grid.SetRow(tabs, 1);
+        root.Children.Add(tabs);
+        Content = root;
+        tabs.SelectionChanged += (_, _) =>
+        {
+            if (!UiLifetime.IsClosed && tabs.SelectedItem is TabViewItem { Tag: DecoderTabViewModel t })
+            {
+                vm.SelectedTab = t;
+            }
+        };
+        vm.Tabs.CollectionChanged += OnTabs;
+        vm.PropertyChanged += OnChanged;
+        Build();
+    }
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
+
+    private void OnTabs(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (!UiLifetime.IsClosed)
+        {
+            Build();
+        }
+    }
+
+    private void OnChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (UiLifetime.IsClosed)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(DecoderOutputPaneViewModel.Height))
+        {
+            Height = vm.Height;
+        }
+        else if (e.PropertyName == nameof(DecoderOutputPaneViewModel.SelectedTab))
+        {
+            foreach (TabViewItem item in tabs.TabItems.OfType<TabViewItem>())
+            {
+                if (ReferenceEquals(item.Tag, vm.SelectedTab))
+                {
+                    tabs.SelectedItem = item;
+                }
+            }
+        }
+    }
+
+    private void Build()
+    {
+        Visibility = vm.IsVisible ? Visibility.Visible : Visibility.Collapsed;
+        Height = vm.Height;
+        tabs.TabItems.Clear();
+        foreach (DecoderTabViewModel t in vm.Tabs)
+        {
+            var item = new TabViewItem { Header = t.Title, IsClosable = false, Tag = t, Content = TabContent(t) };
+            AutomationProperties.SetAutomationId(item, AutomationIds.DecoderTab(t.Instance));
+            tabs.TabItems.Add(item);
+            if (ReferenceEquals(t, vm.SelectedTab))
+            {
+                tabs.SelectedItem = item;
+            }
+        }
+    }
+
+    private static Grid TabContent(DecoderTabViewModel t)
+    {
+        var status = new TextBlock { Margin = new Thickness(12, 6, 12, 2), TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        status.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        void ShowStatus() => status.Text = t.Status;
+        t.PropertyChanged += (_, _) =>
+        {
+            if (!UiLifetime.IsClosed)
+            {
+                ShowStatus();
+            }
+        };
+        ShowStatus();
+
+        var g = new Grid { ColumnSpacing = 8 };
+        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        g.Children.Add(status);
+        var views = new Grid { ColumnSpacing = 8 };
+        Grid.SetRow(views, 1);
+        g.Children.Add(views);
+        foreach (object v in t.Views)
+        {
+            UIElement? e = v switch
+            {
+                DecoderTableViewModel table => new DecoderTableView(table, AutomationIds.DecoderTable(t.Instance, table.View.Id)),
+                DecoderLogViewModel log => new DecoderLogView(log, AutomationIds.DecoderLog(t.Instance, log.View.Id)),
+                DecoderMeterViewModel meter => new DecoderMeterView(meter),
+                _ => null,
+            };
+            if (e is null)
+            {
+                continue;
+            }
+
+            // The table takes the room; a log or meter sits to its right at a third of the width.
+            views.ColumnDefinitions.Add(new ColumnDefinition { Width = v is DecoderTableViewModel ? new GridLength(2, GridUnitType.Star) : new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn((FrameworkElement)e, views.ColumnDefinitions.Count - 1);
+            views.Children.Add(e);
+        }
+
+        return g;
+    }
+
+    private void OnGripPressed(object sender, PointerRoutedEventArgs e)
+    {
+        dragging = grip.CapturePointer(e.Pointer);
+        dragFromY = e.GetCurrentPoint(null).Position.Y;
+        dragFromHeight = vm.Height;
+    }
+
+    private void OnGripMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (dragging && !UiLifetime.IsClosed)
+        {
+            vm.Height = dragFromHeight - (e.GetCurrentPoint(null).Position.Y - dragFromY); // up makes it taller
+        }
+    }
+
+    private void OnGripReleased(object sender, PointerRoutedEventArgs e)
+    {
+        dragging = false;
+        grip.ReleasePointerCapture(e.Pointer);
+    }
+}
+
+/// <summary>
+/// The notice before pager messages are first shown (Phase 4a P4): the help pack's <c>pager.notice.*</c> copy, "I
+/// understand" or Cancel (the default, for Enter and Escape). Opened through <c>DialogGate</c> by the window.
+/// </summary>
+public sealed class PagerNoticeDialog : ContentDialog
+{
+    public PagerNoticeDialog(Shell.Help.HelpPack help)
+    {
+        ArgumentNullException.ThrowIfNull(help);
+        Title = help.Text(Shell.Help.HelpKeys.PagerNoticeTitle);
+        PrimaryButtonText = help.Text(Shell.Help.HelpKeys.PagerNoticeAccept);
+        CloseButtonText = help.Text(Shell.Help.HelpKeys.PagerNoticeCancel);
+        DefaultButton = ContentDialogButton.Close;
+        AutomationProperties.SetAutomationId(this, AutomationIds.PagerNoticeDialog);
+        var body = new TextBlock { Text = help.Text(Shell.Help.HelpKeys.PagerNoticeBody), TextWrapping = TextWrapping.Wrap, MaxWidth = 460 };
+        AutomationProperties.SetAutomationId(body, AutomationIds.PagerNoticeText);
+        Content = body;
+        Opened += (_, _) => NameButtons(this);
+    }
+
+    private void NameButtons(DependencyObject d)
+    {
+        int n = VisualTreeHelper.GetChildrenCount(d);
+        for (int i = 0; i < n; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(d, i);
+            if (child is Button b)
+            {
+                if (b.Name == "PrimaryButton" || Equals(b.Content, PrimaryButtonText))
+                {
+                    AutomationProperties.SetAutomationId(b, AutomationIds.PagerNoticeAccept);
+                }
+                else if (b.Name == "CloseButton" || Equals(b.Content, CloseButtonText))
+                {
+                    AutomationProperties.SetAutomationId(b, AutomationIds.PagerNoticeCancel);
+                }
+            }
+
+            NameButtons(child);
+        }
+    }
+}

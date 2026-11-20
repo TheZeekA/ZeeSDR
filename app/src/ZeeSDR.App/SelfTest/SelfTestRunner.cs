@@ -113,6 +113,8 @@ public sealed class SelfTestRunner
             await Step("tips", TimeSpan.FromSeconds(60), TipsAsync).ConfigureAwait(true);
             await Step("tip-fallback", TimeSpan.FromSeconds(60), TipFallbackAsync).ConfigureAwait(true);
             await Step("coach", TimeSpan.FromSeconds(30), CoachAsync).ConfigureAwait(true);
+            // After the coaching checks: it plays another recording (and puts the first one back).
+            await Step("pager-decode", TimeSpan.FromSeconds(40), PagerDecodeAsync).ConfigureAwait(true);
             await Step("dialog-gate", TimeSpan.FromSeconds(60), DialogGateAsync).ConfigureAwait(true);
             await Step("wizard", TimeSpan.FromSeconds(120), WizardAsync).ConfigureAwait(true);
             await Step("driver-dialog", TimeSpan.FromSeconds(60), DriverDialogAsync).ConfigureAwait(true);
@@ -121,6 +123,7 @@ public sealed class SelfTestRunner
 
             // Last: a recording left running into the close path (the shutdown finalises it; SelfTestTests reads the file).
             await Step("record-close", TimeSpan.FromSeconds(30), RecordCloseAsync).ConfigureAwait(true);
+            await Step("decoders-close", TimeSpan.FromSeconds(30), DecodersCloseAsync).ConfigureAwait(true);
 
             if (cl.Screenshot is { } shot)
             {
@@ -1278,6 +1281,143 @@ public sealed class SelfTestRunner
             TimeSpan.FromSeconds(8)).ConfigureAwait(true);
         Write($"INFO record-close recording into {dir}: {growing}");
         return growing ? null : $"the recording didn't start (status bar \"{Main.Status.Message}\")";
+    }
+
+    private const string PagerInstance = "Pager Decoder";
+
+    /// <summary>The synthetic pager recording beside the app (Debug and Release builds; never packaged, ruling I5).</summary>
+    private static string PagerFixture => Path.Combine(AppContext.BaseDirectory, "selftest", "pocsag-synthetic-48k.wav");
+
+    /// <summary>
+    /// The pager decoder end to end on the synthetic recording (Phase 4a Task 9): the File source plays it, the notice is
+    /// accepted for this run only (never saved, I5), the decoder is turned on and moved 12.5 kHz up, the table shows
+    /// "ZEESDR TEST 1" within 15 s, then it is turned off: the table and the decoder's VFO are gone. The source, its file,
+    /// following and the run state are put back. Skipped (and passed) when the recording isn't there.
+    /// </summary>
+    private async Task<string?> PagerDecodeAsync()
+    {
+        if (!File.Exists(PagerFixture))
+        {
+            Write("INFO pager-decode: skipped (fixture absent)");
+            return null;
+        }
+
+        if (string.IsNullOrEmpty(cl.ConfigRoot))
+        {
+            Write("INFO pager-decode: skipped (no --config-root)");
+            return null;
+        }
+
+        DecodersViewModel d = Main.Decoders;
+        if (d.Card(PagerInstance) is not { } card)
+        {
+            return "the engine has no pager decoder";
+        }
+
+        string? sourceBefore = Main.SelectedSource;
+        bool wasRunning = Main.RunState == RunState.Running;
+        string pathBefore = c.Catalog.ValueOf(new SettingId("source.File", "path")).GetRawText();
+        bool followBefore = c.Store.Current.DecodersFollowRadio;
+        try
+        {
+            if (Main.RunState == RunState.Running && Main.StartStopCommand.CanExecute(null))
+            {
+                Main.StartStopCommand.Execute(null);
+                await WaitFor(() => Main.RunState != RunState.Running, TimeSpan.FromSeconds(5)).ConfigureAwait(true);
+            }
+
+            await Main.SelectSourceAsync("File").ConfigureAwait(true);
+            EngineResult path = await c.Engine.SetValueAsync("source.File", "path", MainViewModel.JsonString(PagerFixture)).ConfigureAwait(true);
+            if (!path.Ok)
+            {
+                return "the File source refused the recording: " + path.Message;
+            }
+
+            if ((await StartRadioAsync().ConfigureAwait(true)) is { } notStarted)
+            {
+                return notStarted;
+            }
+
+            d.Settings.SetFollowRadio(false); // the decoder sits on the page, not on the radio
+            d.AcceptNoticeForSelfTest();
+            if (!await d.TurnOnAsync(card).ConfigureAwait(true))
+            {
+                return $"the pager decoder didn't turn on: {card.Error}";
+            }
+
+            EngineResult moved = await c.Engine.SetVfoOffsetAsync(PagerInstance, 12_500).ConfigureAwait(true);
+            if (!moved.Ok)
+            {
+                return "the decoder couldn't move to the page: " + moved.Message;
+            }
+
+            bool decoded = await WaitFor(() => d.Pane.Tab(PagerInstance)?.Table("messages")?.Rows.Any(r => r.Cells.Count > 5 && r.Cells[5] == "ZEESDR TEST 1") == true,
+                TimeSpan.FromSeconds(15)).ConfigureAwait(true);
+            Write($"INFO pager-decode: {(decoded ? "decoded" : "nothing decoded")}; status \"{card.Status}\"");
+            if (!decoded)
+            {
+                return $"no \"ZEESDR TEST 1\" row within 15 s (status \"{card.Status}\")";
+            }
+
+            await d.TurnOffAsync(card).ConfigureAwait(true);
+            if (d.Pane.Tab(PagerInstance) is not null || card.IsOn)
+            {
+                return "the decoder's tab is still there after Turn off";
+            }
+
+            return await WaitFor(() => !Main.AllVfos.ContainsKey(PagerInstance), TimeSpan.FromSeconds(3)).ConfigureAwait(true)
+                ? null
+                : "the decoder's VFO is still there after Turn off";
+        }
+        finally
+        {
+            if (card.IsOn)
+            {
+                await d.TurnOffAsync(card).ConfigureAwait(true);
+            }
+
+            d.Settings.SetFollowRadio(followBefore);
+            if (Main.RunState == RunState.Running && Main.StartStopCommand.CanExecute(null))
+            {
+                Main.StartStopCommand.Execute(null);
+                await WaitFor(() => Main.RunState != RunState.Running, TimeSpan.FromSeconds(5)).ConfigureAwait(true);
+            }
+
+            await c.Engine.SetValueAsync("source.File", "path", pathBefore).ConfigureAwait(true);
+            if (sourceBefore is { } s && s != Main.SelectedSource)
+            {
+                await Main.SelectSourceAsync(s).ConfigureAwait(true);
+            }
+
+            if (wasRunning && Main.StartStopCommand.CanExecute(null))
+            {
+                Main.StartStopCommand.Execute(null);
+            }
+        }
+    }
+
+    /// <summary>The pager decoder left on into the close path (the exit code proves the shutdown copes). Skipped without the fixture.</summary>
+    private async Task<string?> DecodersCloseAsync()
+    {
+        if (!File.Exists(PagerFixture) || string.IsNullOrEmpty(cl.ConfigRoot))
+        {
+            Write("INFO decoders-close: skipped (fixture absent or no --config-root)");
+            return null;
+        }
+
+        DecodersViewModel d = Main.Decoders;
+        if (d.Card(PagerInstance) is not { } card)
+        {
+            return "the engine has no pager decoder";
+        }
+
+        if (Main.RunState != RunState.Running && (await StartRadioAsync().ConfigureAwait(true)) is { } notStarted)
+        {
+            return notStarted;
+        }
+
+        d.AcceptNoticeForSelfTest();
+        return await d.TurnOnAsync(card).ConfigureAwait(true) ? null : $"the pager decoder didn't turn on: {card.Error}";
     }
 
     private const string RigctlOwner = "Rigctl Server";

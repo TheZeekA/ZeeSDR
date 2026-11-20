@@ -205,12 +205,16 @@
                 <ColumnDefinition x:Name="ThumbColumn" Width="6" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-            <views:SidePanel x:Name="SidePanel" Grid.Column="0" Background="{ThemeResource LayerFillColorDefaultBrush}"
+            <views:SidePanel x:Name="SidePanel" Grid.Column="0" Grid.RowSpan="2" Background="{ThemeResource LayerFillColorDefaultBrush}"
                              AutomationProperties.AutomationId="SidePanel"
                              AutomationProperties.Name="Settings" />
 
-            <local:ResizeThumb x:Name="SidePanelThumb" Grid.Column="1" Background="Transparent"
+            <local:ResizeThumb x:Name="SidePanelThumb" Grid.Column="1" Grid.RowSpan="2" Background="Transparent"
                                AutomationProperties.Name="Resize the settings panel" />
 
             <Border x:Name="WaterfallArea" Grid.Column="2" Background="{StaticResource ZsNightBrush}">
@@ -228,6 +232,9 @@
                     </ItemsControl>
                 </Grid>
             </Border>
+
+            <!-- The decoder output pane (Phase 4a P7) under the waterfall, collapsed while no decoder is on. -->
+            <ContentControl x:Name="DecoderPaneHost" Grid.Column="2" Grid.Row="1" HorizontalContentAlignment="Stretch" IsTabStop="False" />
         </Grid>
 
         <!-- Row 2: the status bar. -->

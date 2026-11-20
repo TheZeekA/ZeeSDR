@@ -155,6 +155,21 @@ public class DecodersViewModelTests
         Assert.AreEqual("EnableInstanceAsync(Pager Decoder, 0)", rig.Engine.Calls.Last(c => c.StartsWith("EnableInstanceAsync", StringComparison.Ordinal)));
     }
 
+    /// <summary>Ruling B3: the last message the decoder held when the source stopped still reaches the table, with no doorbell.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void LastMessageFetchedAfterSourceStop()
+    {
+        var rows = new List<string>();
+        using MainRig rig = Rig(TestContext, rows);
+        DecodersViewModel d = rig.Main.Decoders;
+        rig.Store.Update(s => s.PagerNoticeAccepted = true);
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(d.Cards[0])));
+        Pump(rig, () => d.Pane.Tab(Pager)?.Table("messages") is not null, "the tab", TestContext.CancellationToken);
+        rows.Add("SYNTHETIC LAST"); // decoded just before the stop; its outSeq doorbell was throttled away
+        rig.Engine.Emit(new EngineEvent(EngineEventType.SourceStopped, "File", "{}"));
+        Pump(rig, () => d.Pane.Tab(Pager)!.Table("messages")!.Rows.Any(r => r.Cells[5] == "SYNTHETIC LAST"), "the last message", TestContext.CancellationToken);
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void FollowThrottledToFourPerSecond()
     {

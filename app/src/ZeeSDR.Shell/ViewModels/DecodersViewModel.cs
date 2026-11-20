@@ -141,6 +141,7 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
     private readonly HelpPack help;
     private readonly Dictionary<string, DecoderOutputClient> clients = new(StringComparer.Ordinal);
     private bool disposed;
+    private bool noticeForSession; // the self-test's acceptance: never saved (ruling I5)
 
     public DecodersViewModel(IEngineClient engine, MainViewModel main, SettingsCatalog catalog, AppSettingsStore store, IWaterfall waterfall,
         IUiDispatcher ui, TimeProvider time)
@@ -246,7 +247,7 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
         try
         {
             card.Error = null;
-            if (card.Info.NeedsNotice && !store.Current.PagerNoticeAccepted)
+            if (card.Info.NeedsNotice && !store.Current.PagerNoticeAccepted && !noticeForSession)
             {
                 if (Dialogs is not { } d || !await d.ShowPagerNoticeAsync().ConfigureAwait(true))
                 {
@@ -308,6 +309,12 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
             card.Busy = false;
         }
     }
+
+    /// <summary>
+    /// The self-test only (ruling I5): the pager notice counts as accepted until the app closes. Nothing is saved, so
+    /// the user still sees the notice the first time they turn the decoder on.
+    /// </summary>
+    public void AcceptNoticeForSelfTest() => noticeForSession = true;
 
     /// <summary>"Move to where I'm listening".</summary>
     public async Task MoveToRadioAsync(DecoderCardViewModel card)
@@ -387,11 +394,12 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (id.Key == "status" && card.IsOn)
+        bool live = card.IsOn || card.Busy; // also while turning on: the decoder's first status can come before Enable returns
+        if (id.Key == "status" && live)
         {
             card.Status = v.ValueKind == JsonValueKind.String ? DecoderText.Clean(v.GetString(), 200) : "";
         }
-        else if (id.Key == "state" && card.IsOn)
+        else if (id.Key == "state" && live)
         {
             card.State = DecoderProtocol.ParseState(v.ValueKind == JsonValueKind.String ? v.GetString() : null);
         }

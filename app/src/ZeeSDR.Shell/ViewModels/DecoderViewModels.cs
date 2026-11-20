@@ -11,7 +11,35 @@ using ZeeSDR.Shell.Text;
 namespace ZeeSDR.Shell.ViewModels;
 
 /// <summary>A table row as shown: one display string per column, and the sentence a screen reader says for it.</summary>
-public sealed record DecoderTableRow(long Seq, IReadOnlyList<string> Cells, string Spoken);
+public sealed record DecoderTableRow(long Seq, IReadOnlyList<string> Cells, string Spoken)
+{
+    // One property per column (a table has at most 12): the view's cell templates bind to them, which needs no indexer binding.
+    public string C0 => Cell(0);
+
+    public string C1 => Cell(1);
+
+    public string C2 => Cell(2);
+
+    public string C3 => Cell(3);
+
+    public string C4 => Cell(4);
+
+    public string C5 => Cell(5);
+
+    public string C6 => Cell(6);
+
+    public string C7 => Cell(7);
+
+    public string C8 => Cell(8);
+
+    public string C9 => Cell(9);
+
+    public string C10 => Cell(10);
+
+    public string C11 => Cell(11);
+
+    private string Cell(int i) => i < Cells.Count ? Cells[i] : "";
+}
 
 /// <summary>
 /// A decoder's table view (Phase 4a P7, Task 7): its columns, rows newest first and at most <c>MaxRows</c>, the "Some

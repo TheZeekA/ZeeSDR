@@ -131,6 +131,27 @@ public static class AutomationIds
     public static string ConnectionAddress(string owner) => "ConnectionAddress:" + owner;
 
     public static string ConnectionHowTo(string owner) => "ConnectionHowTo:" + owner;
+    // Decoders (Phase 4a Task 9).
+    public const string DecodersSection = "DecodersSection";
+    public const string DecoderPane = "DecoderPane";
+    public const string PagerNoticeDialog = "PagerNoticeDialog";
+    public const string PagerNoticeText = "PagerNoticeText";
+    public const string PagerNoticeAccept = "PagerNoticeAccept";
+    public const string PagerNoticeCancel = "PagerNoticeCancel";
+
+    public static string DecoderCard(string instance) => "DecoderCard:" + instance;
+
+    public static string DecoderToggle(string instance) => "DecoderToggle:" + instance;
+
+    public static string DecoderMove(string instance) => "DecoderMove:" + instance;
+
+    public static string DecoderStatus(string instance) => "DecoderStatus:" + instance;
+
+    public static string DecoderTab(string instance) => "DecoderTab:" + instance;
+
+    public static string DecoderTable(string instance, string view) => "DecoderTable:" + instance + ":" + view;
+
+    public static string DecoderLog(string instance, string view) => "DecoderLog:" + instance + ":" + view;
 
     // About.
     public const string AboutDialog = "AboutDialog";

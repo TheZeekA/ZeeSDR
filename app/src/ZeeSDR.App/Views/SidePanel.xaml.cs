@@ -26,6 +26,8 @@ public sealed partial class SidePanel : UserControl
     private TextBlock? bookmarksPlaceholder;
     private ContentControl? recorderHost;
     private UIElement? recorderContent;
+    private ContentControl? decodersHost;
+    private UIElement? decodersContent;
     private ContentControl? connectionsHost;
     private UIElement? connectionsContent;
     private int dragFrom = -1;
@@ -84,6 +86,22 @@ public sealed partial class SidePanel : UserControl
     public static Visibility WhenRecorder(string? sectionId) => sectionId == SectionIds.Recorder ? Visibility.Visible : Visibility.Collapsed;
 
     public static Visibility WhenConnections(string? sectionId) => sectionId == SectionIds.Connections ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility WhenDecoders(string? sectionId) => sectionId == SectionIds.Decoders ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>What the Decoders section shows above its rows (the decoder cards); nothing until it is set.</summary>
+    public UIElement? DecodersContent
+    {
+        get => decodersContent;
+        set
+        {
+            decodersContent = value;
+            if (decodersHost is not null)
+            {
+                decodersHost.Content = value;
+            }
+        }
+    }
 
     /// <summary>What the Connections section shows above its rows (the tool cards); nothing until it is set.</summary>
     public UIElement? ConnectionsContent
@@ -188,6 +206,20 @@ public sealed partial class SidePanel : UserControl
 
             bookmarksHost = host;
             UpdateBookmarksHost();
+        }
+    }
+
+    private void OnDecodersHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (decodersHost is not null && !ReferenceEquals(decodersHost, host))
+            {
+                decodersHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            decodersHost = host;
+            host.Content = decodersContent;
         }
     }
 

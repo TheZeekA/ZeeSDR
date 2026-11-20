@@ -95,6 +95,7 @@ public sealed partial class MainWindow : Window
         SidePanel.BookmarksContent = bookmarks;
         WireRecorder();
         WireConnections();
+        WireDecoders();
         Palette.ViewModel = Composition.Palette;
         Palette.Log = s => Composition.Log.Warn(s);
         Composition.ShowImport = () => ShowImportAsync(null);

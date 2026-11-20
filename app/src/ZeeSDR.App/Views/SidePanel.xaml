@@ -99,6 +99,10 @@
                                 <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
                                                 Visibility="{x:Bind views:SidePanel.WhenConnections(Id)}"
                                                 Loaded="OnConnectionsHostLoaded" />
+                                <!-- The decoder cards (Phase 4a Task 9), above the decoders' own rows. -->
+                                <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
+                                                Visibility="{x:Bind views:SidePanel.WhenDecoders(Id)}"
+                                                Loaded="OnDecodersHostLoaded" />
                                 <ItemsControl ItemsSource="{x:Bind Groups}" IsTabStop="False">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:SettingGroupViewModel">
