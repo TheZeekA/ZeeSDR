@@ -2,11 +2,15 @@
 # Builds a ZeeSDR release: Release build (native + app), a self-contained `dotnet publish` (the .NET runtime, the
 # Windows App SDK runtime and the VC++ runtime all ship app-local), a portable zip and, when Inno Setup 6 is
 # installed, the installer. The published app must pass its own --self-test before anything is zipped.
-#   scripts/package.ps1 [-Version 0.1.0] [-NoBuild] [-NoNative] [-NoSelfTest] [-NoInstaller] [-Adapter warp]
+#   scripts/package.ps1 [-Version 0.1.0] [-NoBuild] [-NoNative] [-NoSelfTest] [-NoInstaller] [-NoSourceZip] [-AllowDirty] [-Adapter warp]
 # Output (repo out/):
 #   out/ZeeSDR-<ver>-win-x64/                 the published app folder (what the zip and the installer contain)
 #   out/ZeeSDR-<ver>-win-x64-portable.zip
 #   out/ZeeSDR-<ver>-win-x64-setup.exe        only when ISCC.exe is found
+#   out/ZeeSDR-<ver>-source.zip               git archive of the built commit (GPLv3 source offer, see SOURCE.txt)
+#   out/ZeeSDR-<ver>-third-party-source.zip   the source archives of the bundled libraries (scripts/package-source.ps1)
+#   out/<each artifact>.sha256                "<hex>  <file name>"
+# A tree with uncommitted changes in the build inputs is refused unless -AllowDirty, which marks the version -dirty.
 [CmdletBinding()]
 param(
     # SemVer: 1.2.3 or 1.2.3-rc.1. The file version (Major.Minor.Patch.0) drops the pre-release label.
@@ -17,6 +21,9 @@ param(
     [switch]$NoNative,
     [switch]$NoSelfTest,
     [switch]$NoInstaller,
+    # Skip the two source zips (quick local runs). SOURCE.txt still names them: hand out the real ones with any build you share.
+    [switch]$NoSourceZip,
+    [switch]$AllowDirty,
     # The renderer adapter for the self-test: "default" on a real PC, "warp" on a GPU-less CI runner.
     [string]$Adapter = $(if ($env:ZSR_TEST_ADAPTER) { $env:ZSR_TEST_ADAPTER } else { 'default' }),
     [int]$SelfTestSeconds = 150,
@@ -31,11 +38,29 @@ if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$') {
 }
 $fileVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
 
+# Release hygiene (plan P11, ruling M6): the build must be a clean commit, or the source zip would not match it. Only the folders a
+# build reads count; notes and scratch files elsewhere do not.
+. (Join-Path $PSScriptRoot 'notices-lib.ps1')
+$dirty = @(Get-DirtyBuildInputs)
+if ($dirty.Count) {
+    if (-not $AllowDirty) {
+        throw "the working tree has uncommitted changes in the build inputs; commit them, or pass -AllowDirty to build a version marked -dirty:`n  $($dirty -join "`n  ")"
+    }
+    $Version = "$Version-dirty"
+    Write-Host "NOTE: uncommitted changes in the build inputs; the version is $Version and its source zip holds HEAD only." -ForegroundColor Yellow
+}
+$commit = (Get-HeadCommit)
+$commit12 = $commit.Substring(0, 12)
+
 $repo = Split-Path -Parent $PSScriptRoot
 $outRoot = Join-Path $repo 'out'
 $name = "ZeeSDR-$Version-win-x64"
 $stage = Join-Path $outRoot $name
 $zip = Join-Path $outRoot "$name-portable.zip"
+$srcZipName = "ZeeSDR-$Version-source.zip"
+$depsZipName = "ZeeSDR-$Version-third-party-source.zip"
+$srcZip = Join-Path $outRoot $srcZipName
+$depsZip = Join-Path $outRoot $depsZipName
 $nativeBin = Join-Path $repo 'build\all-x64-release\bin'
 $msbuildNodes = [Math]::Max(1, [Math]::Min(3, [int][Math]::Floor($Jobs / 2)))
 
@@ -68,7 +93,7 @@ Push-Location (Join-Path $repo 'app')
 try {
     dotnet publish src/ZeeSDR.App/ZeeSDR.App.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 `
         "-p:Version=$Version" "-p:FileVersion=$fileVersion" "-p:AssemblyVersion=$fileVersion" `
-        "-p:InformationalVersion=$Version" -p:IncludeSourceRevisionInInformationalVersion=false `
+        "-p:InformationalVersion=$Version" "-p:SourceRevisionId=$commit12" -p:IncludeSourceRevisionInInformationalVersion=true `
         "-m:$msbuildNodes" -o $stage
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 }
@@ -160,10 +185,25 @@ $vcpkgInstalled = Join-Path $repo 'build\all-x64-release\vcpkg_installed'
 $vcpkgArgs = if (Test-Path (Join-Path $vcpkgInstalled 'vcpkg\status')) { @('-VcpkgInstalled', $vcpkgInstalled) } else { @() }
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'check-notices.ps1') -Stage $stage @vcpkgArgs
 if ($LASTEXITCODE -ne 0) { throw 'check-notices.ps1 found gaps in licenses/third-party.json (listed above)' }
-& (Join-Path $PSScriptRoot 'make-notices.ps1') -Stage $stage @vcpkgArgs
+$makeArgs = @{ Stage = $stage }
+if ($vcpkgArgs.Count) { $makeArgs.VcpkgInstalled = $vcpkgInstalled }
+& (Join-Path $PSScriptRoot 'make-notices.ps1') @makeArgs
+
+# 4c. SOURCE.txt: the GPL source offer for exactly this version (UTF-8 with BOM, CRLF), in the app folder and shown by the
+# installer's information page. It names the two source zips even under -NoSourceZip.
+Write-Step 'SOURCE.txt'
+$sourceTxt = [IO.File]::ReadAllText((Join-Path $repo 'installer\SOURCE.template.txt'), [Text.Encoding]::UTF8)
+$sourceTxt = $sourceTxt.Replace('{Version}', $Version).Replace('{Commit}', $commit12).Replace('{SourceZip}', $srcZipName).Replace('{DepsZip}', $depsZipName)
+$sourceTxt = ($sourceTxt -replace "`r`n", "`n") -replace "`n", "`r`n"
+if ($sourceTxt -match '\{[A-Za-z]+\}') { throw "SOURCE.txt still has an unfilled token: $($Matches[0])" }
+[IO.File]::WriteAllText((Join-Path $stage 'SOURCE.txt'), $sourceTxt, (New-Object Text.UTF8Encoding($true)))
+# Check: SOURCE.txt carries the 12-hex commit and both zip names.
+foreach ($needle in $commit12, $srcZipName, $depsZipName) {
+    if (-not $sourceTxt.Contains($needle)) { throw "SOURCE.txt does not mention '$needle'" }
+}
 
 $required = @('ZeeSDR.exe', 'ZeeSDR.dll', 'zeesdr_core.dll', 'zeesdr_render.dll', 'Microsoft.WinUI.dll', 'coreclr.dll',
-    'ZeeSDR.pri', 'App.xbf', 'MainWindow.xbf', 'Assets\zeesdr.ico', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'modules\radio.dll', 'modules\file_source.dll', 'modules\rtl_sdr_source.dll',
+    'ZeeSDR.pri', 'App.xbf', 'MainWindow.xbf', 'Assets\zeesdr.ico', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'SOURCE.txt', 'modules\radio.dll', 'modules\file_source.dll', 'modules\rtl_sdr_source.dll',
     'modules\audio_sink.dll', 'modules\scanner.dll', 'modules\recorder.dll', 'modules\rigctl_server.dll', 'modules\pager_decoder.dll', 'modules\vor_receiver.dll', 'modules\network_sink.dll', 'modules\signal_finder.dll', 'vcruntime140.dll', 'msvcp140.dll',
     'stationlists\marine-vhf.json', 'bandplans\new-zealand.json')
 $absent = @($required | Where-Object { -not (Test-Path (Join-Path $stage $_)) })
@@ -234,6 +274,15 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
 $results = @($zip)
 
+# 6b. The GPL source zips, beside the installer and the portable zip (plan P11).
+if (-not $NoSourceZip) {
+    Write-Step 'Source zips (GPLv3 source offer)'
+    $srcArgs = @{ Version = $Version; OutDir = $outRoot }
+    if ($AllowDirty) { $srcArgs.AllowDirty = $true }
+    & (Join-Path $PSScriptRoot 'package-source.ps1') @srcArgs
+    $results += $srcZip, $depsZip
+}
+
 # 7. Installer ---------------------------------------------------------------------------------------------------
 if (-not $NoInstaller) {
     $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
@@ -241,7 +290,7 @@ if (-not $NoInstaller) {
     if ($iscc) {
         Write-Step "Installer (Inno Setup: $iscc)"
         & $iscc /Qp "/DAppVersion=$Version" "/DAppFileVersion=$fileVersion" "/DAppSourceDir=$stage" "/DOutputDir=$outRoot" `
-            (Join-Path $repo 'installer\zeesdr.iss')
+            "/DSourceInfo=$(Join-Path $stage 'SOURCE.txt')" (Join-Path $repo 'installer\zeesdr.iss')
         if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
         $results += Join-Path $outRoot "$name-setup.exe"
     }
@@ -249,6 +298,46 @@ if (-not $NoInstaller) {
         Write-Host "`nNOTE: Inno Setup 6 (ISCC.exe) not found, so no installer was built. Install it with:" -ForegroundColor Yellow
         Write-Host '  winget install --id JRSoftware.InnoSetup -e --scope user' -ForegroundColor Yellow
     }
+}
+
+# 8. Checksums and the final checks --------------------------------------------------------------------------------
+Write-Step 'Checksums and checks'
+foreach ($r in $results) {
+    $hex = (Get-FileHash -Algorithm SHA256 $r).Hash.ToLowerInvariant()
+    # "<hex>  <file name>", the format sha256sum -c reads.
+    [IO.File]::WriteAllText("$r.sha256", "$hex  $(Split-Path -Leaf $r)`n", (New-Object Text.UTF8Encoding($false)))
+}
+$sha256Files = @($results | ForEach-Object { "$_.sha256" })
+foreach ($s in $sha256Files) {
+    $line = [IO.File]::ReadAllText($s).TrimEnd()
+    $file = Join-Path (Split-Path -Parent $s) ($line -replace '^[0-9a-f]{64}  ', '')
+    if ($line -notmatch '^([0-9a-f]{64})  (.+)$' -or (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant() -ne $Matches[1]) {
+        throw "$s does not match its file"
+    }
+}
+# The commit stamped into ZeeSDR.dll (what the About box shows) is the commit in the source zip's COMMIT.txt.
+$productVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $stage 'ZeeSDR.dll')).ProductVersion
+if ($productVersion -notmatch '^(.+)\+([0-9a-f]{12})$' -or $Matches[1] -ne $Version -or $Matches[2] -ne $commit12) {
+    throw "ZeeSDR.dll's InformationalVersion is '$productVersion', expected '$Version+$commit12'"
+}
+Write-Host "  InformationalVersion $productVersion"
+if (-not $NoSourceZip) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::OpenRead($srcZip)
+    try {
+        $entry = $z.GetEntry("ZeeSDR-$Version/COMMIT.txt")
+        if (-not $entry) { throw "$srcZipName has no COMMIT.txt" }
+        $rd = New-Object IO.StreamReader($entry.Open())
+        $commitTxt = $rd.ReadToEnd(); $rd.Dispose()
+        if ($commitTxt -notmatch '(?m)^commit ([0-9a-f]{40})$' -or -not $Matches[1].StartsWith($productVersion.Split('+')[1])) {
+            throw "COMMIT.txt in $srcZipName does not match ZeeSDR.dll's commit ($productVersion)"
+        }
+        foreach ($need in 'engine/sdrpp/', 'engine/vcpkg-ports/', 'scripts/package.ps1') {
+            if (-not ($z.Entries | Where-Object { $_.FullName.StartsWith("ZeeSDR-$Version/$need") })) { throw "$srcZipName lacks $need" }
+        }
+    }
+    finally { $z.Dispose() }
+    Write-Host '  source zip: COMMIT.txt matches ZeeSDR.dll; engine/sdrpp, engine/vcpkg-ports and the build scripts are in it'
 }
 
 Write-Step 'Done'

@@ -2,7 +2,6 @@
 # Shared helpers for check-notices.ps1, make-notices.ps1 and package-source.ps1 (dot-sourced).
 # licenses/third-party.json is the one curated list: "components" (one entry per shipped component) and "excluded"
 # (build-only, test-only and host-only dependencies, each with its reason).
-Set-StrictMode -Version Latest
 
 $script:Repo = Split-Path -Parent $PSScriptRoot
 $script:ManifestPath = Join-Path $script:Repo 'licenses\third-party.json'
@@ -129,3 +128,18 @@ function Get-NuGetRestored {
     }
     return $out
 }
+
+# The folders and files a build reads. A dirty-tree check covers only these (ruling M6), so notes, docs and scratch files
+# elsewhere in the repo never block a release.
+$script:BuildInputs = @('app', 'engine', 'render', 'scripts', 'installer', 'licenses', 'presets', 'stationlists', 'bandplans',
+    'palettes', 'assets', 'tools', 'CMakeLists.txt', 'CMakePresets.json', 'LICENSE', '.gitattributes')
+
+# `git status` lines (modified, staged or untracked, ignored files excluded) inside the build inputs; empty = clean.
+function Get-DirtyBuildInputs {
+    $paths = @($script:BuildInputs | Where-Object { Test-Path (Join-Path $script:Repo $_) })
+    $lines = & git -C $script:Repo status --porcelain=v1 --untracked-files=all -- @paths
+    if ($LASTEXITCODE -ne 0) { throw "git status failed ($LASTEXITCODE)" }
+    return @($lines | Where-Object { $_ })
+}
+
+function Get-HeadCommit { (& git -C $script:Repo rev-parse HEAD).Trim() }

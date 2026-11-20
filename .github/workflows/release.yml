@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Release: on a v* tag, build Release, package (scripts/package.ps1: self-contained publish, self-test, portable zip,
-# Inno Setup installer) and attach both files to a DRAFT GitHub release. Publishing the draft stays a manual step.
+# Inno Setup installer, the two GPL source zips and a .sha256 per file) and attach them all to a DRAFT GitHub release. The
+# source zips must go out with every installer (see SOURCE.txt). Publishing the draft stays a manual step.
 name: release
 
 on:
@@ -117,6 +118,9 @@ jobs:
           path: |
             out/ZeeSDR-*-portable.zip
             out/ZeeSDR-*-setup.exe
+            out/ZeeSDR-*-source.zip
+            out/ZeeSDR-*-third-party-source.zip
+            out/ZeeSDR-*.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -128,9 +132,10 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          $files = @(Get-ChildItem out -File | Where-Object { $_.Name -like '*-portable.zip' -or $_.Name -like '*-setup.exe' } |
+          $files = @(Get-ChildItem out -File | Where-Object { $_.Name -like '*-portable.zip' -or $_.Name -like '*-setup.exe' -or $_.Name -like '*-source.zip' -or $_.Name -like '*.sha256' } |
             ForEach-Object { $_.FullName })
-          if ($files.Count -lt 2) { throw "expected the zip and the installer, found: $($files -join ', ')" }
+          # portable zip, installer, two source zips and a .sha256 for each of the four.
+          if ($files.Count -lt 8) { throw "expected the zip, the installer, both source zips and their checksums, found: $($files -join ', ')" }
           $notes = "ZeeSDR $env:VERSION for Windows 10/11 x64. Unsigned: on the SmartScreen warning choose More info, then Run anyway. See docs/INSTALL.md."
           gh release view $env:TAG --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {

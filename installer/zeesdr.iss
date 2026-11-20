@@ -1,6 +1,6 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ; ZeeSDR installer (Inno Setup 6). Built by scripts/package.ps1, which passes the defines below:
-;   ISCC /DAppVersion=0.1.0 /DAppFileVersion=0.1.0.0 /DAppSourceDir=<out\ZeeSDR-0.1.0-win-x64> /DOutputDir=<out> zeesdr.iss
+;   ISCC /DAppVersion=0.1.0 /DAppFileVersion=0.1.0.0 /DAppSourceDir=<out\ZeeSDR-0.1.0-win-x64> /DOutputDir=<out> [/DSourceInfo=<SOURCE.txt>] zeesdr.iss
 ; Per-machine (Program Files, needs admin): the WinUSB driver helper (zeesdr-driver-helper.exe) runs elevated, so it
 ; must live in a folder only administrators can write to (Phase 1d plan, R10). Unsigned for now (design spec, section 3).
 
@@ -15,6 +15,11 @@
 #endif
 #ifndef OutputDir
   #define OutputDir "..\out"
+#endif
+; The page shown before installing: package.ps1 passes the version-specific SOURCE.txt (/DSourceInfo=<stage>\SOURCE.txt, the GPL source
+; offer); a bare ISCC run shows the generic text.
+#ifndef SourceInfo
+  #define SourceInfo "before-install.txt"
 #endif
 
 [Setup]
@@ -42,6 +47,8 @@ SetupIconFile=..\assets\brand\zeesdr.ico
 UninstallDisplayIcon={app}\ZeeSDR.exe
 UninstallDisplayName=ZeeSDR {#AppVersion}
 WizardStyle=modern
+; GPLv3 section 6: tell the person installing where the source is (a bare path is relative to this script).
+InfoBeforeFile={#SourceInfo}
 Compression=lzma2
 SolidCompression=yes
 ; Restart Manager closes a running ZeeSDR before files are replaced.

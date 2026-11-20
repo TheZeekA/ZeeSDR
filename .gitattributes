@@ -2,3 +2,6 @@
 *.svg text eol=lf
 *.png binary
 *.ico binary
+
+# The planning notes are not part of the source offer (ruling I2): git archive leaves them out.
+docs/superpowers export-ignore
