@@ -1,5 +1,6 @@
 // ZeeSDR: POCSAG decode logic, rewritten for Phase 4a (ruling B1; see pocsag.h). Never logs: decoded content is private.
 #include "pocsag.h"
+#include <algorithm>
 #include <array>
 #include <bit>
 
@@ -141,39 +142,68 @@ bool payloadIsBcd(const std::vector<uint32_t>& payloads, const std::vector<bool>
     return !(clean && ended);
 }
 
+// Messages are collected per batch (Phase 3c review): at the batch's end they go out, unless the lock is not yet
+// confirmed or the batch had 2 or more uncorrectable codewords (a fade, or noise after the real page): then they are
+// held until the next sync (released) or the loss of the lock (dropped). A real page with 0-1 bad codewords in a
+// confirmed lock goes out at the end of its batch.
 void Decoder::emit(const Message& m) {
-    if (confirmed) {
-        if (onMessage) onMessage(m);
-    }
-    else if (held.size() < 64) {
-        held.push_back(m);  // until the next batch's sync confirms the lock (review I1)
-    }
+    if (batchMsgs.size() < 64) batchMsgs.push_back(m);
 }
 
-void Decoder::lockConfirmed() {
-    confirmed = true;
-    tainted = false;
+void Decoder::deliver(std::vector<Message>& msgs) {
     std::vector<Message> out;
-    out.swap(held);
+    out.swap(msgs);
     if (onMessage)
         for (const Message& m : out) onMessage(m);
 }
 
-void Decoder::lockLost() {
-    std::vector<Message> out;
-    out.swap(held);
-    // An unconfirmed lock that met an uncorrectable codeword was probably noise that looked like a sync
-    if (!tainted && onMessage)
-        for (const Message& m : out) onMessage(m);
-    confirmed = false;
-    tainted = false;
+void Decoder::finishBatch() {
+    lastBatchBad = batchFailures >= 2;
+    batchFailures = 0;
+    if (!confirmed || lastBatchBad) {
+        for (Message& m : batchMsgs)
+            if (held.size() < 64) held.push_back(std::move(m));
+        batchMsgs.clear();
+    }
+    else {
+        deliver(batchMsgs);
+    }
 }
 
-void Decoder::endMessage(bool toneOnlyAllowed) {
+void Decoder::nextSync() {
+    confirmed = true;
+    tainted = false;
+    lastBatchBad = false;
+    deliver(held);  // the next batch's sync confirms what was held
+}
+
+void Decoder::lockLost() {
+    // batchMsgs: what the lost sync flushed (built in the last batch). An unconfirmed lock that met an uncorrectable
+    // codeword was probably noise that looked like a sync; a batch with 2+ bad codewords was a fade or noise
+    const bool drop = (!confirmed && tainted) || lastBatchBad;
+    if (drop) {
+        held.clear();
+        batchMsgs.clear();
+    }
+    else {
+        deliver(held);
+        deliver(batchMsgs);
+    }
+    confirmed = false;
+    tainted = false;
+    lastBatchBad = false;
+    batchFailures = 0;
+}
+
+void Decoder::endMessage(bool toneOnlyAllowed, bool cut) {
     if (!pending) return;
     pending = false;
-    if (payloads.empty()) {
-        if (!toneOnlyAllowed) return;
+    const bool allRaw = !rawMask.empty() && std::all_of(rawMask.begin(), rawMask.end(), [](bool r) { return r; });
+    if (payloads.empty() || allRaw) {
+        // Nothing reliable was received (Phase 3c review: an all-raw payload is dropped, never shown as text)
+        payloads.clear();
+        rawMask.clear();
+        if (!toneOnlyAllowed || allRaw) return;
         msg.kind = Kind::ToneOnly;
         msg.text.clear();
     }
@@ -181,6 +211,10 @@ void Decoder::endMessage(bool toneOnlyAllowed) {
         const bool numeric = msg.function == 0 || (msg.function != 3 && payloadIsBcd(payloads, rawMask));
         msg.kind = numeric ? Kind::Numeric : Kind::Alphanumeric;
         msg.text = numeric ? decodeNumeric(payloads, rawMask) : decodeAlphanumeric(payloads, rawMask);
+        // A raw last codeword is mostly padding: its trailing unknown characters are not shown (Phase 3c review)
+        if (rawMask.back())
+            while (!msg.text.empty() && msg.text.back() == '?') msg.text.pop_back();
+        if (cut) msg.text += "\xE2\x80\xA6";  // the message may go on: it was cut by a damaged codeword (M-6)
     }
     payloads.clear();
     rawMask.clear();
@@ -195,6 +229,7 @@ void Decoder::codeword(uint32_t raw, int index) {
         // Any failure taints an unconfirmed lock (the second review's optional "only inside a message" let noise through:
         // 90 junk messages in 10 000 noise locks). Locks after a preamble are confirmed at once and never tainted.
         if (!confirmed) tainted = true;
+        batchFailures++;
         if (++corruptRun >= 2) {
             // Two corrupt codewords in a row end the message; the raw codeword kept for alignment is not shown, since
             // nothing after it confirmed it
@@ -208,8 +243,9 @@ void Decoder::codeword(uint32_t raw, int index) {
         else if ((raw >> 31) == 0) {
             // Review M-6: it looks like an address (flag bit 0; the flag was among the bits that could not be
             // corrected only with 3+ errors, as rarely as any other bit). A message codeword is never kept from it:
-            // the message ends here, as an address would end it
-            endMessage(false);
+            // the message ends here, as an address would end it. A tone-only page still counts (it was followed by an
+            // idle or an address, most likely); a message is marked as possibly cut (Phase 3c review)
+            endMessage(true, true);
         }
         else if (pending && payloads.size() < static_cast<size_t>(kMaxPayloadCodewords)) {
             // One bad codeword inside a message: keep its raw bits, so the characters after it stay aligned (review I2)
@@ -262,6 +298,8 @@ void Decoder::process(const uint8_t* bits, int count) {
                     cwIndex = 0;
                     confirmed = preambleOk;
                     tainted = false;
+                    batchFailures = 0;
+                    lastBatchBad = false;
                 }
                 break;
             }
@@ -271,7 +309,10 @@ void Decoder::process(const uint8_t* bits, int count) {
                     codeword(cwBits, cwIndex);
                     bitCount = 0;
                     cwBits = 0;
-                    if (++cwIndex == kBatchCodewords) mode = Mode::ExpectSync;
+                    if (++cwIndex == kBatchCodewords) {
+                        mode = Mode::ExpectSync;
+                        finishBatch();
+                    }
                 }
                 break;
             case Mode::ExpectSync:
@@ -280,7 +321,7 @@ void Decoder::process(const uint8_t* bits, int count) {
                     if (std::popcount(cwBits ^ kSyncCodeword) <= kContinueSyncDistance) {
                         mode = Mode::Batch;
                         cwIndex = 0;
-                        if (!confirmed) lockConfirmed();
+                        nextSync();
                     }
                     else {
                         endMessage(false);  // sync lost: flush what was received

@@ -96,6 +96,14 @@ struct VorFixture {
     }
 };
 
+// The activity log (one call with a big buffer: the log may grow between a size query and a fetch)
+nlohmann::json activityRows() {
+    std::string buf(1 << 16, '\0');
+    size_t needed = 0;
+    if (zse_call(kOwner, "rows", R"({"view":"activity","sinceSeq":0})", buf.data(), buf.size(), &needed) != ZSE_OK) return nlohmann::json::object();
+    return nlohmann::json::parse(buf.c_str(), nullptr, false);
+}
+
 double angleDiff(double a, double b) {
     double d = std::fmod(a - b + 540.0, 360.0) - 180.0;
     return std::fabs(d);
@@ -121,10 +129,11 @@ TEST(Vor, CompassWordOpposite) {
     EXPECT_EQ(vor::roundedBearing(359.96), 0.0);
     EXPECT_EQ(vor::roundedBearing(359.94), 359.9);
     // Second review M-1: found at 50 %, lost below 40 %
-    EXPECT_FALSE(vor::beaconHeard(false, 45));
-    EXPECT_TRUE(vor::beaconHeard(false, 50));
-    EXPECT_TRUE(vor::beaconHeard(true, 45));
-    EXPECT_FALSE(vor::beaconHeard(true, 39.9));
+    EXPECT_FALSE(vor::beaconHeard(false, 45, 5));
+    EXPECT_TRUE(vor::beaconHeard(false, 50, 2));
+    EXPECT_FALSE(vor::beaconHeard(false, 90, 1)) << "one good reading is not enough (Phase 3c review)";
+    EXPECT_TRUE(vor::beaconHeard(true, 45, 0));
+    EXPECT_FALSE(vor::beaconHeard(true, 39.9, 0));
 }
 
 TEST(Vor, DisabledStartsNothing) {
@@ -167,9 +176,7 @@ TEST(Vor, SyntheticBeaconBearing) {
         if (radial == 135.0)
             EXPECT_TRUE(waitUntil([] { return tel().value("status", std::string()) == "You are on the 135\xC2\xB0 radial (from magnetic north): the beacon is to your north-west."; }, 3s))
                 << tel().dump();
-        auto act = fetchJson([](char* b, size_t c, size_t* n) {
-            return zse_call(kOwner, "rows", R"({"view":"activity","sinceSeq":0})", b, c, n);
-        });
+        auto act = activityRows();
         ASSERT_FALSE(act["rows"].empty());
         EXPECT_EQ(act["rows"][0]["cells"][0], "Beacon found.");
     }
@@ -199,7 +206,7 @@ TEST(Vor, LostAndReadoutsAfterReEnable) {
     ASSERT_TRUE(waitUntil([] { return tel().value("state", std::string()) == "receiving"; }, 20s)) << tel().dump();
     ASSERT_EQ(zse_stop(), ZSE_OK);  // the signal is gone
     auto activity = [] {
-        return fetchJson([](char* b, size_t c, size_t* n) { return zse_call(kOwner, "rows", R"({"view":"activity","sinceSeq":0})", b, c, n); });
+        return activityRows();
     };
     EXPECT_TRUE(waitUntil([&] {
         auto a = activity();
@@ -226,6 +233,35 @@ TEST(Vor, OutOfBandState) {
     }
     EXPECT_TRUE(waitUntil([] { return tel().value("state", std::string()) == "outOfBand"; }, 5s)) << tel().dump();
     EXPECT_EQ(tel().value("status", std::string()), "The decoder's frequency is outside what the radio is receiving.");
+}
+
+// Phase 3c review: dead air never makes a "found" (it needs 2 readings in a row at 50 % or more)
+TEST(Vor, NoiseNeverFound) {
+    REQUIRE_ENGINE();
+    std::vector<std::complex<float>> noise(4 * kRate);
+    uint32_t s = 99;
+    for (auto& v : noise) {
+        s = s * 1664525u + 1013904223u;
+        const float a = (static_cast<float>(s >> 8) / 16777216.0f - 0.5f) * 0.4f;
+        s = s * 1664525u + 1013904223u;
+        const float b = (static_cast<float>(s >> 8) / 16777216.0f - 0.5f) * 0.4f;
+        v = {a, b};
+    }
+    VorFixture fx("vor_noise", noise);
+    // The file plays faster than real time: a few seconds are many 1 s readings of noise
+    bool everReceiving = false;
+    int readings = 0;
+    const auto end = std::chrono::steady_clock::now() + 4s;
+    while (std::chrono::steady_clock::now() < end) {
+        auto t = tel();
+        everReceiving |= t.value("state", std::string()) == "receiving";
+        readings += t.contains("qualityPct") ? 1 : 0;
+        std::this_thread::sleep_for(50ms);
+    }
+    EXPECT_FALSE(everReceiving) << tel().dump();
+    EXPECT_GT(readings, 0) << "the receiver produced readings on the noise";
+    auto act = activityRows();
+    for (const auto& row : act["rows"]) EXPECT_NE(row["cells"][0], "Beacon found.");
 }
 
 TEST(Lint, VorOwnerClean) {

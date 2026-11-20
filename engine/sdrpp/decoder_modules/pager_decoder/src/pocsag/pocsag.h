@@ -14,8 +14,10 @@
 //  - guards against noise (review I1): searching, it locks only on an exact sync codeword, or on one with up to 2
 //    differing bits right after a preamble (32 bits of 1010...). A lock after a preamble is confirmed at once. An
 //    exact sync without a preamble (joining mid-transmission, or noise) is confirmed only by the next batch's sync:
-//    its messages are held until then, and dropped if the lock ends first after an uncorrectable codeword inside a
-//    message;
+//    its messages are held until then, and dropped if the lock ends first after an uncorrectable codeword. Messages
+//    are delivered at the end of their batch; a batch with 2+ uncorrectable codewords (a fade) is held until the
+//    next sync and dropped if the lock ends first (Phase 3c review). Known limit: a short text without ETX/EOT on
+//    function 1 or 2 whose 7-bit reading happens to be only digits, spaces and '-' in 4-bit form shows as Numbers;
 //  - is pure (no DSP, no logging): bits in, messages out through onMessage.
 #include <cstdint>
 #include <functional>
@@ -69,9 +71,11 @@ public:
 private:
     enum class Mode { Search, Batch, ExpectSync };
     void codeword(uint32_t cw, int index);
-    void endMessage(bool toneOnlyAllowed);
+    void endMessage(bool toneOnlyAllowed, bool cut = false);
     void emit(const Message& m);
-    void lockConfirmed();
+    void deliver(std::vector<Message>& msgs);
+    void finishBatch();  // after the 16th codeword of a batch
+    void nextSync();     // the expected sync of the next batch came
     void lockLost();
 
     Mode mode = Mode::Search;
@@ -84,7 +88,10 @@ private:
 
     bool confirmed = false;  // the lock was confirmed by an expected sync
     bool tainted = false;    // an uncorrectable codeword since the (unconfirmed) lock
-    std::vector<Message> held;
+    std::vector<Message> held;       // until the next sync: from an unconfirmed lock or a batch with 2+ bad codewords
+    std::vector<Message> batchMsgs;  // ended in the current batch
+    int batchFailures = 0;           // uncorrectable codewords in the current batch
+    bool lastBatchBad = false;       // the batch just finished had 2+ uncorrectable codewords
 
     bool pending = false;   // an address was received
     Message msg;

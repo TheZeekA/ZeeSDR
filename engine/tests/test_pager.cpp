@@ -32,6 +32,7 @@ constexpr uint32_t kRate = 48000;
 // Ruling B2: config.json says the decoder was on last time; it must still start off. All module tests run on this
 // config (the defaults plus that flag), so each of them also starts with the decoder off.
 const bool g_pre = moduletest::onPreInit([](const fs::path& configDir) {
+    if (::testing::GTEST_FLAG(filter) == "Receivers.ConfigWithFiveRadiosLoadsFour") return;  // that test writes its own
     nlohmann::json conf = zeesdr::config::defaultConfig();
     conf["moduleInstances"]["Pager Decoder"]["enabled"] = true;
     std::ofstream f(configDir / "config.json", std::ios::binary);
@@ -363,38 +364,51 @@ TEST(Lint, PagerOwnerClean) {
 // Review (privacy): a future flog of decoded content must fail a test. The pager sources may not call flog at all.
 TEST(Pager, SourcesNeverLog) {
     const fs::path src = fs::path(ZEESDR_TEST_DATA_DIR) / ".." / "engine" / "sdrpp" / "decoder_modules" / "pager_decoder" / "src";
+    // Every source file that is built (Phase 3c review: globbed, so a new file is checked too). flex/ is upstream's FLEX
+    // stub, kept but not built (pager_decoder/CMakeLists.txt).
     int files = 0;
-    for (const char* rel : {"main.cpp", "pocsag/pocsag.cpp", "pocsag/pocsag.h", "pocsag/decoder.h", "pocsag/dsp.h", "pocsag/dedupe.h"}) {
-        std::ifstream f(src / rel, std::ios::binary);
-        ASSERT_TRUE(f.good()) << (src / rel);
-        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        // Comments may name flog (to say it is not used); code may not: drop // and /* */ comments first
+    for (const auto& e : fs::recursive_directory_iterator(src)) {
+        const fs::path rel = fs::relative(e.path(), src);
+        if (!e.is_regular_file() || *rel.begin() == "flex") continue;
+        const auto ext = e.path().extension();
+        if (ext != ".cpp" && ext != ".h") continue;
+        std::ifstream f(e.path(), std::ios::binary);
+        ASSERT_TRUE(f.good()) << e.path();
+        const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        // Comments may name flog (to say it is not used); code may not. // and /* */ comments are dropped, and string and
+        // character literals are skipped while looking for them (a "//" inside a string is not a comment), then dropped
         std::string code;
         for (size_t i = 0; i < text.size();) {
-            const size_t line = text.find("//", i), block = text.find("/*", i);
-            const size_t c = std::min(line, block);
-            if (c == std::string::npos) {
-                code += text.substr(i);
-                break;
+            const char ch = text[i];
+            if (ch == '"' || ch == '\'') {
+                size_t j = i + 1;
+                while (j < text.size() && text[j] != ch && text[j] != '\n') j += text[j] == '\\' ? 2 : 1;
+                code += ch;  // the literal's content is not code
+                code += ch;
+                i = std::min(j + 1, text.size());
             }
-            code += text.substr(i, c - i);
-            if (c == block) {
-                const size_t end = text.find("*/", c + 2);
+            else if (text.compare(i, 2, "//") == 0) {
+                const size_t nl = text.find('\n', i);
+                i = nl == std::string::npos ? text.size() : nl;
+            }
+            else if (text.compare(i, 2, "/*") == 0) {
+                const size_t end = text.find("*/", i + 2);
                 i = end == std::string::npos ? text.size() : end + 2;
             }
             else {
-                const size_t nl = text.find('\n', c);
-                i = nl == std::string::npos ? text.size() : nl;
+                code += ch;
+                i++;
             }
         }
         files++;
-        // Second review M-7: any way of writing text out
-        static const std::regex kOutput(R"(\bprintf\s*\(|fprintf\s*\(\s*stdout|std::cout|std::cerr|OutputDebugString|flog::)");
+        // Any way of writing text out (second review M-7, Phase 3c review)
+        static const std::regex kOutput(
+            R"(\bprintf\s*\(|fprintf\s*\(\s*std(out|err)|\bputs\s*\(|\bfwrite\s*\(|std::cout|std::cerr|std::clog|OutputDebugString|flog::)");
         std::smatch hit;
-        EXPECT_FALSE(std::regex_search(code, hit, kOutput)) << rel << " writes text out (" << hit.str()
+        EXPECT_FALSE(std::regex_search(code, hit, kOutput)) << rel.string() << " writes text out (" << hit.str()
                                                              << "): decoded content must never be logged";
     }
-    EXPECT_EQ(files, 6);
+    EXPECT_GE(files, 7) << "main.cpp, decoder.h and the five pocsag/ files";
 }
 
 // B3 (engine side of the shell's Pager.LastMessageFetchedAfterSourceStop): stopping the source keeps the rows, so the

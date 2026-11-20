@@ -49,7 +49,10 @@ inline std::string receivingStatus(double radialDeg) {
     return buf;
 }
 
-// Receiving with hysteresis (second review M-1): found at a quality of 50 % or more, lost below 40 %.
-inline bool beaconHeard(bool wasHeard, double qualityPct) { return wasHeard ? qualityPct >= 40.0 : qualityPct >= 50.0; }
+// Receiving with hysteresis (second review M-1): lost below 40 %; found only after 2 readings in a row of 50 % or more
+// (Phase 3c review: one lucky reading on dead air is not a beacon). goodRun = readings in a row at 50 % or more.
+inline bool beaconHeard(bool wasHeard, double qualityPct, int goodRun) {
+    return wasHeard ? qualityPct >= 40.0 : (qualityPct >= 50.0 && goodRun >= 2);
+}
 
 }  // namespace vor

@@ -19,6 +19,19 @@ using namespace std::chrono_literals;
 
 namespace {
 
+// The audio sink's Debug-build "_test" hook; and, when Receivers.ConfigWithFiveRadiosLoadsFour runs on its own, a
+// config.json listing 5 radios (the pager test's hook writes config.json too; it leaves it alone for this test)
+bool g_fiveRadios = false;
+const bool g_pre = moduletest::onPreInit([](const fs::path& configDir) {
+    SetEnvironmentVariableA("ZEESDR_AUDIO_TEST_HOOKS", "1");
+    if (::testing::GTEST_FLAG(filter) != "Receivers.ConfigWithFiveRadiosLoadsFour") return;
+    g_fiveRadios = true;
+    nlohmann::json conf = zeesdr::config::defaultConfig();
+    for (const char* r : {"Radio 2", "Radio 3", "Radio 4", "Radio 5"}) conf["moduleInstances"][r] = {{"module", "radio"}, {"enabled", true}};
+    std::ofstream f(configDir / "config.json", std::ios::binary);
+    f << conf.dump();
+});
+
 constexpr double kCenter = 100e6;
 constexpr uint32_t kIqRate = 250000;
 
@@ -104,6 +117,20 @@ TEST(Receivers, EnumsListEveryRadio) {
     ASSERT_EQ(zse_delete_instance("Radio 2"), ZSE_OK);
     EXPECT_TRUE(waitUntil([] { return !has(optionValues("Recorder", "audioStream"), "Radio 2"); }));
     EXPECT_TRUE(waitUntil([] { return !has(optionValues("Scanner", "vfo"), "Radio 2"); }));
+    // Phase 3c review: a decoder's VFO is not a receiver. Turning the VOR receiver on adds a VFO, never an option
+    struct VorOff {
+        ~VorOff() { zse_enable_instance("VOR Receiver", 0); }
+    } vorOff;
+    ASSERT_EQ(zse_enable_instance("VOR Receiver", 1), ZSE_OK) << zse_last_error();
+    ASSERT_TRUE(zeesdr::vfos().get("VOR Receiver").has_value());
+    ASSERT_EQ(zse_create_instance("radio", "Radio 3"), ZSE_OK) << zse_last_error();  // forces a refresh of the options
+    EXPECT_TRUE(waitUntil([] { return has(optionValues("Scanner", "vfo"), "Radio 3"); }));
+    EXPECT_FALSE(has(optionValues("Scanner", "vfo"), "VOR Receiver"));
+    EXPECT_FALSE(has(optionValues("Recorder", "audioStream"), "VOR Receiver"));
+    // ... the scanner refuses it, and it can't be selected
+    EXPECT_EQ(zse_set_value("Scanner", "vfo", "\"VOR Receiver\""), ZSE_ERR_OUT_OF_RANGE) << "not an option";
+    EXPECT_EQ(zse_select_vfo("VOR Receiver"), ZSE_ERR_REJECTED);
+    EXPECT_STREQ(zse_last_error(), "'VOR Receiver' belongs to a decoder, not a receiver, so it can't be selected.");
 }
 
 TEST(Receivers, SelectionMovesOnRemove) {
@@ -234,14 +261,22 @@ TEST(Receivers, TwoStreamsPlayToCaptureSinks) {
     const double r2own = zeesdr::test::detail::goertzelPower(s2, w, sr, 1700), r2other = zeesdr::test::detail::goertzelPower(s2, w, sr, 700);
     EXPECT_GT(r1own, 0.01) << "Radio plays its tone";
     EXPECT_GT(r2own, 0.01) << "Radio 2 plays its tone";
+    // goertzelPower returns an AMPLITUDE (support/goertzel.h: 2 sqrt(re^2 + im^2) / sum w), so 10x is 20 dB
     EXPECT_GT(r1own, 10 * r1other) << "Radio hears only its own carrier";
     EXPECT_GT(r2own, 10 * r2other) << "Radio 2 hears only its own carrier";
 }
 
-// Feasibility gate (P11), second half: the RtAudio sink opens two output streams at once. Skipped on a machine with no
-// output device. Both streams run at volume 0, so nothing is heard (tests never play sound).
+// Feasibility gate (P11), second half: the RtAudio sink opens two output streams at once. Tests never make a sound on
+// the speakers: this one runs only when ZEESDR_ALLOW_AUDIO=1 is set (every test executable otherwise keeps the audio
+// sink on its null device, support/no_audio.cpp), and even then both streams play at volume 0 (checked before the
+// source starts). Skipped also on a machine with no output device.
 TEST(Receivers, TwoStreamsOpenAudioSink) {
     REQUIRE_ENGINE();
+    {
+        char v[4] = {};
+        if (GetEnvironmentVariableA("ZEESDR_TEST_NO_AUDIO", v, sizeof v) == 1 && v[0] == '1')
+            GTEST_SKIP() << "opens the real audio device: run it only with ZEESDR_ALLOW_AUDIO=1 (it plays at volume 0)";
+    }
     OnlyFirstRadio cleanup;
     struct RestoreSinks {
         ~RestoreSinks() {
@@ -268,6 +303,11 @@ TEST(Receivers, TwoStreamsOpenAudioSink) {
     ASSERT_EQ(zse_select_source("File"), ZSE_OK);
     ASSERT_EQ(zse_set_value("source.File", "float32", "true"), ZSE_OK);
     ASSERT_EQ(zse_set_value("source.File", "path", js(u8p(wav)).c_str()), ZSE_OK);
+    // Silent: both streams at volume 0 before anything plays (the samples reaching the device are zeros)
+    for (const char* r : {"Radio", "Radio 2"}) {
+        const std::string key = std::string("stream.") + r + ".volume";
+        ASSERT_EQ(std::stod(moduletest::value("core", key.c_str())), 0.0) << key;
+    }
     Recorder rec;
     ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
     // Opening fails with a DEVICE_LOST event "Could not open the audio device ..." (audio_sink doStart)
@@ -275,4 +315,26 @@ TEST(Receivers, TwoStreamsOpenAudioSink) {
         return e.type == ZSE_EVT_DEVICE_LOST && e.payload.value("message", std::string()).find("Could not open the audio device") != std::string::npos;
     }, 3s);
     EXPECT_EQ(ev.type, 0) << "a second output stream failed to open: " << ev.owner << " " << ev.payload.dump();
+    // Phase 3c review: positively, both RtAudio streams are open and running (the Debug-build "_test" hook)
+    for (const char* owner : {"sink.Radio.Audio", "sink.Radio 2.Audio"}) {
+        std::string buf(128, '\0');
+        size_t needed = 0;
+        const zse_status s = zse_call(owner, "_test", "{}", buf.data(), buf.size(), &needed);
+        if (s == ZSE_ERR_NOT_FOUND) GTEST_SKIP() << "no audio test hook in this build";
+        ASSERT_EQ(s, ZSE_OK) << zse_last_error();
+        const auto st = nlohmann::json::parse(buf.c_str());
+        EXPECT_EQ(st.value("open", false), true) << owner << " " << st.dump();
+        EXPECT_EQ(st.value("running", false), true) << owner << " " << st.dump();
+    }
+}
+
+// More radios in config.json than receivers allowed: the first 4 load, the rest are left out with a plain sentence
+// (Phase 3c review). The config is written only when this test runs alone (ctest runs one test per process).
+TEST(Receivers, ConfigWithFiveRadiosLoadsFour) {
+    REQUIRE_ENGINE();
+    if (!g_fiveRadios) GTEST_SKIP() << "runs only on its own (--gtest_filter=Receivers.ConfigWithFiveRadiosLoadsFour)";
+    const auto radios = radioInstances();
+    EXPECT_EQ(radios.size(), 4u) << nlohmann::json(radios).dump();
+    EXPECT_TRUE(has(radios, "Radio"));
+    EXPECT_FALSE(zeesdr::vfos().get("Radio 5").has_value());
 }
