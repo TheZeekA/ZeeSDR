@@ -408,6 +408,9 @@ zse_status zse_create_instance(const char* module, const char* instance) {
         if (mit == core::moduleManager.modules.end()) return fail(ZSE_ERR_NOT_FOUND, "module " + quoted(module) + " is not loaded");
         if (core::moduleManager.instances.count(instance))
             return fail(ZSE_ERR_INVALID_ARG, "an instance named " + quoted(instance) + " already exists");
+        // Phase 3c: receivers are limited (disabled ones count: they can be turned back on)
+        if (std::string(module) == "radio" && core::moduleManager.countModuleInstances(module) >= Engine::kMaxReceivers)
+            return fail(ZSE_ERR_REJECTED, "Up to " + std::to_string(Engine::kMaxReceivers) + " receivers at once. Remove one first.");
         int maxCount = mit->second.info->maxInstances;
         if (maxCount > 0 && core::moduleManager.countModuleInstances(module) >= maxCount)
             return fail(ZSE_ERR_REJECTED, "module " + quoted(module) + " allows at most " + std::to_string(maxCount) + " instance(s)");

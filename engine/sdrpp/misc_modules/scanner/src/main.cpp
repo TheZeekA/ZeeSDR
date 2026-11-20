@@ -1008,7 +1008,16 @@ private:
                         advance();
                         continue;
                     }
-                    if (r->result != zeesdr::Engine::OK) return finish("Scan stopped: the radio couldn't tune to " + mhz(pos) + ".");
+                    if (r->result != zeesdr::Engine::OK) {
+                        // The receiver was removed while the tune was queued: say so (Phase 3c), not "couldn't tune"
+                        bool gone;
+                        {
+                            std::lock_guard<std::mutex> lk(mtx);
+                            gone = vfoGone;
+                        }
+                        if (gone || !zeesdr::vfos().get(vfo)) return finish(kStoppedReceiver);
+                        return finish("Scan stopped: the radio couldn't tune to " + mhz(pos) + ".");
+                    }
                     tunedThisPass++;
                     haveTune = true;
                     expOffset = r->offsetHz;

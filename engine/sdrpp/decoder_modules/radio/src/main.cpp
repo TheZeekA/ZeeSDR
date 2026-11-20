@@ -5,7 +5,7 @@ SDRPP_MOD_INFO{
     /* Description:     */ "Analog radio decoder",
     /* Author:          */ "Ryzerth",
     /* Version:         */ 2, 0, 0,
-    /* Max instances    */ -1
+    /* Max instances    */ 4  // ZeeSDR (Phase 3c): at most 4 receivers (zeesdr::Engine::kMaxReceivers); also caps config.json
 };
 
 MOD_EXPORT void _INIT_() {
