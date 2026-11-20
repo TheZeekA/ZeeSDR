@@ -127,7 +127,8 @@ private:
 //  - invalid UTF-8 becomes U+FFFD;
 //  - TAB, CR, LF, U+2028 and U+2029 become a space;
 //  - other C0 controls, DEL and C1 controls are removed; ESC is removed together with an ANSI CSI sequence after it;
-//  - bidi controls U+200E/F, U+202A-U+202E and U+2066-U+2069 are removed;
+//  - bidi controls U+200E/F, U+202A-U+202E and U+2066-U+2069 are removed, and so are the invisible U+200B-U+200D,
+//    U+2060, U+FEFF and U+061C;
 //  - runs of spaces collapse to one, the result is trimmed and cut at maxBytes on a UTF-8 boundary.
 ZEESDR_API std::string cleanText(std::string_view in, size_t maxBytes);
 

@@ -14,6 +14,7 @@
 #include <zeesdr/telemetry/telemetry.h>
 #include <zeesdr/view/vfo_registry.h>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <set>
 
@@ -356,4 +357,38 @@ TEST(Lint, PagerOwnerClean) {
     ASSERT_FALSE(descs.empty());
     for (const auto& e : zeesdr::lintOwner(kOwner, descs)) ADD_FAILURE() << e.key << ": " << e.message;
     for (const auto& d : descs) EXPECT_EQ(d.tier, zeesdr::Tier::Advanced) << d.key;
+}
+
+// Review (privacy): a future flog of decoded content must fail a test. The pager sources may not call flog at all.
+TEST(Pager, SourcesNeverLog) {
+    const fs::path src = fs::path(ZEESDR_TEST_DATA_DIR) / ".." / "engine" / "sdrpp" / "decoder_modules" / "pager_decoder" / "src";
+    int files = 0;
+    for (const char* rel : {"main.cpp", "pocsag/pocsag.cpp", "pocsag/pocsag.h", "pocsag/decoder.h", "pocsag/dsp.h", "pocsag/dedupe.h"}) {
+        std::ifstream f(src / rel, std::ios::binary);
+        ASSERT_TRUE(f.good()) << (src / rel);
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        // Comments may name flog (to say it is not used); code may not: drop "//" comments first
+        std::string code;
+        for (size_t i = 0; i < text.size();) {
+            const size_t c = text.find("//", i);
+            if (c == std::string::npos) { code += text.substr(i); break; }
+            code += text.substr(i, c - i);
+            const size_t nl = text.find('\n', c);
+            i = nl == std::string::npos ? text.size() : nl;
+        }
+        files++;
+        EXPECT_EQ(code.find("flog::"), std::string::npos) << rel << " calls flog: decoded content must never be logged";
+        EXPECT_EQ(code.find("printf"), std::string::npos) << rel;
+    }
+    EXPECT_EQ(files, 6);
+}
+
+// B3 (engine side of the shell's Pager.LastMessageFetchedAfterSourceStop): stopping the source keeps the rows, so the
+// shell's fetch round on SOURCE_STOPPED still gets the last message
+TEST(Pager, RowsSurviveSourceStop) {
+    REQUIRE_ENGINE();
+    PagerFixture fx("pg_stop", page(1234567, 3, "LAST ONE", false, 1200, 0, 10));
+    ASSERT_TRUE(waitUntil([] { return texts(rows()).count("LAST ONE") == 1; }, 20s)) << rows().dump();
+    ASSERT_EQ(zse_stop(), ZSE_OK);
+    EXPECT_EQ(texts(rows()).count("LAST ONE"), 1u) << "the rows outlive the source";
 }

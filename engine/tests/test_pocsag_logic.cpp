@@ -93,6 +93,23 @@ TEST(PocsagLogic, KindFromFunctionBits) {
     m = decode(pocsagCodewords(1000, 3, "12345", true));
     ASSERT_EQ(m.size(), 1u);
     EXPECT_EQ(m[0].kind, Kind::Alphanumeric) << "function 3 is always text";
+    // Review M-a: the numeric specials (here '-') still count as numbers
+    m = decode(pocsagCodewords(1000, 2, "555-1234", true));
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_EQ(m[0].kind, Kind::Numeric);
+    EXPECT_EQ(m[0].text, "555-1234");
+    m = decode(pocsagCodewords(1000, 1, "PHONE 555 1234", false));
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_EQ(m[0].kind, Kind::Alphanumeric) << "text with digits on function 1 stays text";
+    EXPECT_EQ(m[0].text, "PHONE 555 1234");
+}
+
+// A numeric codeword from an independent reference: ITU-R M.584 as multimon-ng decodes it (each BCD digit sent least
+// significant bit first), with the check bits computed by hand (an independent long division over GF(2))
+TEST(PocsagLogic, NumericCodewordLiteral) {
+    EXPECT_EQ(zeesdr::test::pocsagPayloadsNumeric("12345")[0], 0x84C2Au) << "1000 0100 1100 0010 1010";
+    EXPECT_EQ(encodeCodeword((1u << 20) | 0x84C2Au), 0xC261572Cu);
+    EXPECT_EQ(decodeNumeric({(0xC261572Cu >> 11) & 0xFFFFF}), "12345");
 }
 
 TEST(PocsagLogic, BchCorrectsTwoBitErrors) {
@@ -164,6 +181,57 @@ TEST(PocsagLogic, NoiseBitsMakeNoMessages) {
     d.onMessage = [&](const Message&) { n++; };
     d.process(bits.data(), static_cast<int>(bits.size()));
     EXPECT_EQ(n, 0);
+}
+
+// Review I1: noise that happens to contain a sync codeword is followed by random codewords. Those almost always include
+// one that cannot be corrected, and the lock is never confirmed by a second sync, so nothing is shown.
+TEST(PocsagLogic, RandomBatchesAfterSyncMakeNoMessages) {
+    uint32_t s = 2024;
+    auto rnd = [&] {
+        s = s * 1664525u + 1013904223u;
+        uint32_t hi = s & 0xFFFF0000u;
+        s = s * 1664525u + 1013904223u;
+        return hi | (s >> 16);
+    };
+    int n = 0;
+    Decoder d;
+    d.onMessage = [&](const Message&) { n++; };
+    for (int trial = 0; trial < 10000; trial++) {
+        std::vector<uint32_t> cws = {kSyncCodeword};
+        for (int k = 0; k < kBatchCodewords + 2; k++) cws.push_back(rnd());
+        const auto bits = pocsagBits(cws);
+        d.process(bits.data(), static_cast<int>(bits.size()));
+    }
+    EXPECT_LE(n, 1) << "junk messages from 10 000 noise locks";
+    // A near-sync (2 bits off) in noise is not a lock at all
+    Decoder d2;
+    int n2 = 0;
+    d2.onMessage = [&](const Message&) { n2++; };
+    auto good = pocsagCodewords(1234567, 3, "HELLO", false);
+    good.erase(good.begin(), good.begin() + 18);  // no preamble
+    good[0] ^= 0x00010001u;                       // the sync with 2 bits wrong
+    const auto bits = pocsagBits(good);
+    d2.process(bits.data(), static_cast<int>(bits.size()));
+    EXPECT_EQ(n2, 0) << "a damaged sync without a preamble before it is ignored";
+    // ... while after a preamble it is accepted
+    auto withPreamble = pocsagCodewords(1234567, 3, "HELLO", false);
+    withPreamble[18] ^= 0x00010001u;
+    EXPECT_EQ(decode(withPreamble).size(), 1u);
+}
+
+// Review I2: one uncorrectable codeword inside a message keeps its raw bits, so the characters after it are right
+TEST(PocsagLogic, OneBadCodewordKeepsAlignment) {
+    const std::string text = "HELLO WORLD, THIS SYNTHETIC MESSAGE SPANS TWO BATCHES SO THE LOCK IS CONFIRMED 0123456789";
+    auto cws = pocsagCodewords(1234560, 3, text, false);  // frame 0
+    // The third message codeword (characters 5..8 roughly) gets 3 bit errors
+    size_t idx = firstMessageCodeword(cws) + 2;
+    cws[idx] ^= (1u << 4) | (1u << 17) | (1u << 25);
+    auto m = decode(cws);
+    ASSERT_EQ(m.size(), 1u);
+    ASSERT_EQ(m[0].text.size(), text.size());
+    // Codeword 3 carries bits 40..59 of the 7-bit stream: characters 5..8; everything from character 9 on is intact
+    EXPECT_EQ(m[0].text.substr(9), text.substr(9));
+    EXPECT_EQ(m[0].text.substr(0, 5), text.substr(0, 5));
 }
 
 TEST(PocsagLogic, DedupeAcrossChains) {

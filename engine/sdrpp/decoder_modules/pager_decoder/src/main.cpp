@@ -192,9 +192,15 @@ public:
         // A decoder VFO is never selectable (ruling I3); the engine puts it back at its saved offset
         vfo = sigpath::vfoManager.createVFO(name, zeesdr::VfoRef::Center, 0, kBandwidth, kPocsagSampleRate, kBandwidth,
                                             kBandwidth, true, false);
-        if (!vfo) return;
+        if (!vfo) {
+            // ModuleManager::Instance::enable() cannot fail, so the reason goes to the status (review M-f); isEnabled
+            // stays false
+            output.setState(dec::State::Off, "The pager decoder couldn't start: another receiver already uses its name.");
+            return;
+        }
         vfo->setSnapInterval(1);
         messages = 0;
+        zeesdr::telemetry().publishNow(name, "messages", 0);  // review M-c
         lastMessageMs = 0;
         {
             std::lock_guard<std::mutex> ml(msgMtx);
@@ -225,7 +231,12 @@ public:
             vfo = nullptr;
         }
         output.clear();
+        {
+            std::lock_guard<std::mutex> ml(msgMtx);  // review M-b
+            dedupe.clear();
+        }
         messages = 0;
+        zeesdr::telemetry().publishNow(name, "messages", 0);  // review M-c
         output.setState(dec::State::Off, kStatusOff);
     }
 
@@ -340,7 +351,7 @@ private:
     bool ownerRegistered = false;
 
     std::mutex mtx;  // module lock: enabled, vfo, chains, settings changes
-    bool enabled = false;
+    std::atomic<bool> enabled{ false };  // review M-e: isEnabled() reads it without the module lock
     std::string baud = "auto";
     std::atomic<bool> invert{ false }, showToneOnly{ false };
     VFOManager::VFO* vfo = nullptr;

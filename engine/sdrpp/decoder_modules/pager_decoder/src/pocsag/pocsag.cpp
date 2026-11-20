@@ -91,14 +91,54 @@ std::string decodeNumeric(const std::vector<uint32_t>& payloads) {
 }
 
 bool payloadIsBcd(const std::vector<uint32_t>& payloads) {
+    // Every 4-bit character is a numeric character (all 16 values are: 0-9, *, U, space, -, brackets), so the test is
+    // that at least one is a digit and that the same bits read as 7-bit text hold a control character (review M-a)
     bool digit = false;
     for (uint32_t p : payloads)
-        for (int shift = 16; shift >= 0; shift -= 4) {
-            const uint32_t d = reverse4((p >> shift) & 0xF);
-            if (d <= 9) digit = true;
-            else if (d != 0xC) return false;
+        for (int shift = 16; shift >= 0; shift -= 4)
+            if (reverse4((p >> shift) & 0xF) <= 9) digit = true;
+    if (!digit) return false;
+    uint32_t ch = 0;
+    int n = 0;
+    for (uint32_t p : payloads)
+        for (int i = 19; i >= 0; i--) {
+            ch |= ((p >> i) & 1u) << n++;
+            if (n == 7) {
+                if (ch == 0x03 || ch == 0x04) return false;  // the text ended cleanly: it is text
+                if (ch != 0 && (ch < 0x20 || ch == 0x7F)) return true;
+                ch = 0;
+                n = 0;
+            }
         }
-    return digit;
+    return false;
+}
+
+void Decoder::emit(const Message& m) {
+    if (confirmed) {
+        if (onMessage) onMessage(m);
+    }
+    else if (held.size() < 64) {
+        held.push_back(m);  // until the next batch's sync confirms the lock (review I1)
+    }
+}
+
+void Decoder::lockConfirmed() {
+    confirmed = true;
+    tainted = false;
+    std::vector<Message> out;
+    out.swap(held);
+    if (onMessage)
+        for (const Message& m : out) onMessage(m);
+}
+
+void Decoder::lockLost() {
+    std::vector<Message> out;
+    out.swap(held);
+    // An unconfirmed lock that met an uncorrectable codeword was probably noise that looked like a sync
+    if (!tainted && onMessage)
+        for (const Message& m : out) onMessage(m);
+    confirmed = false;
+    tainted = false;
 }
 
 void Decoder::endMessage(bool toneOnlyAllowed) {
@@ -115,7 +155,7 @@ void Decoder::endMessage(bool toneOnlyAllowed) {
         msg.text = numeric ? decodeNumeric(payloads) : decodeAlphanumeric(payloads);
     }
     payloads.clear();
-    if (onMessage) onMessage(msg);
+    emit(msg);
 }
 
 void Decoder::codeword(uint32_t raw, int index) {
@@ -123,9 +163,22 @@ void Decoder::codeword(uint32_t raw, int index) {
     int fixed = 0;
     if (!correctCodeword(raw, cw, &fixed)) {
         codewordsFailed++;
-        if (++corruptRun >= 2) endMessage(false);  // two corrupt codewords in a row end the message
+        if (!confirmed) tainted = true;
+        if (++corruptRun >= 2) {
+            // Two corrupt codewords in a row end the message; the raw codeword kept for alignment is not shown, since
+            // nothing after it confirmed it
+            if (rawPushed && !payloads.empty()) payloads.pop_back();
+            rawPushed = false;
+            endMessage(false);
+        }
+        else if (pending && payloads.size() < static_cast<size_t>(kMaxPayloadCodewords) && (raw >> 31) == 1) {
+            // One bad codeword inside a message: keep its raw bits, so the characters after it stay aligned (review I2)
+            payloads.push_back((raw >> 11) & 0xFFFFF);
+            rawPushed = true;
+        }
         return;
     }
+    rawPushed = false;
     corruptRun = 0;
     if (fixed) codewordsCorrected++;
     if (cw == kIdleCodeword) {
@@ -148,15 +201,24 @@ void Decoder::process(const uint8_t* bits, int count) {
     for (int i = 0; i < count; i++) {
         const uint32_t b = bits[i] & 1u;
         switch (mode) {
-            case Mode::Search:
-                shift = (shift << 1) | b;
-                if (std::popcount(shift ^ kSyncCodeword) <= kSearchSyncDistance) {
+            case Mode::Search: {
+                history = (history << 1) | b;
+                const uint32_t sync = static_cast<uint32_t>(history);
+                const uint32_t before = static_cast<uint32_t>(history >> 32);
+                // Review I1: an exact sync, or a nearly exact one right after a preamble
+                const bool exact = sync == kSyncCodeword;
+                const bool afterPreamble = std::popcount(sync ^ kSyncCodeword) <= kSearchSyncDistance &&
+                                           std::popcount(before ^ kPreambleWord) <= kPreambleDistance;
+                if (exact || afterPreamble) {
                     mode = Mode::Batch;
                     bitCount = 0;
                     cwBits = 0;
                     cwIndex = 0;
+                    confirmed = false;
+                    tainted = false;
                 }
                 break;
+            }
             case Mode::Batch:
                 cwBits = (cwBits << 1) | b;
                 if (++bitCount == 32) {
@@ -172,12 +234,14 @@ void Decoder::process(const uint8_t* bits, int count) {
                     if (std::popcount(cwBits ^ kSyncCodeword) <= kContinueSyncDistance) {
                         mode = Mode::Batch;
                         cwIndex = 0;
+                        if (!confirmed) lockConfirmed();
                     }
                     else {
                         endMessage(false);  // sync lost: flush what was received
+                        lockLost();
                         corruptRun = 0;
                         mode = Mode::Search;
-                        shift = cwBits;
+                        history = cwBits;
                     }
                     bitCount = 0;
                     cwBits = 0;
