@@ -15,6 +15,23 @@
 // see docs/module-porting.md. The audio worker (doStart/doStop/callback) is unchanged except where marked.
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/settings/registry.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#ifdef ZEESDR_TESTING
+#include <zeesdr/methods/method_registry.h>  // ZeeSDR: the Debug-build "_test" method
+#endif
+
+// ZeeSDR: ZEESDR_TEST_NO_AUDIO=1 (every engine test executable sets it, engine/tests/support/no_audio.cpp) keeps the
+// sink on its null device: tests must never make a sound on the owner's speakers. Read once.
+static bool testsMustBeSilent() {
+    static const bool silent = [] {
+        char v[4] = {};
+        return GetEnvironmentVariableA("ZEESDR_TEST_NO_AUDIO", v, sizeof v) == 1 && v[0] == '1';
+    }();
+    return silent;
+}
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -134,11 +151,32 @@ public:
             return onSettingChanged(key, value);
         });
         publishValues();
+#ifdef ZEESDR_TESTING
+        // ZeeSDR (Phase 3c review): "_test" -> {"open", "running"} of the RtAudio stream, so a test can prove that two
+        // streams opened at once. Debug builds only, and only with ZEESDR_AUDIO_TEST_HOOKS=1 before zse_init.
+        char flag[4] = {};
+        if (ownerRegistered && GetEnvironmentVariableA("ZEESDR_AUDIO_TEST_HOOKS", flag, sizeof flag) == 1 && flag[0] == '1') {
+            testHook = zeesdr::methods().registerMethod(owner, "_test", [this](const json&, json& r) {
+                std::lock_guard<std::recursive_mutex> lck(mtx);
+                bool open = false, running = false;
+                try {
+                    open = audio && audio->isStreamOpen();
+                    running = audio && audio->isStreamRunning();
+                }
+                catch (const std::exception&) {}
+                r = { { "open", open }, { "running", running } };
+                return ZSE_OK;
+            });
+        }
+#endif
     }
 
     ~AudioSink() {
         // ZeeSDR: no setting may reach a half-destroyed sink
         if (ownerRegistered) { zeesdr::settings().unregisterOwner(owner); } // never another owner's registration
+#ifdef ZEESDR_TESTING
+        if (testHook) { zeesdr::methods().unregisterOwner(owner); }
+#endif
         // Stop the sink (must not throw out of a destructor)
         try {
             stop();
@@ -440,8 +478,9 @@ private:
     }
 
     bool doStart() {
-        // If no device is selected, just start the null sink
-        if (devId < 0) {
+        // If no device is selected, just start the null sink. ZeeSDR: also when ZEESDR_TEST_NO_AUDIO=1 (set by every engine
+        // test executable, engine/tests/support/no_audio.cpp): tests must never make a sound on the speakers
+        if (devId < 0 || testsMustBeSilent()) {
             ns.start();
             return true;
         }
@@ -536,6 +575,7 @@ private:
     std::string _streamName;
     std::string owner;         // ZeeSDR: settings owner "sink.<stream>.Audio"
     bool ownerRegistered = false; // ZeeSDR: registerOwner(owner) succeeded
+    bool testHook = false;        // ZeeSDR: the Debug-build "_test" method is registered
     std::recursive_mutex mtx;  // ZeeSDR: settings handler, stream callbacks and destructor run on different threads
 
     int devId = -1;
