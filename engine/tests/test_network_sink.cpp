@@ -9,12 +9,14 @@
 #include "support/capture_sink.h"
 #include "support/goertzel.h"
 #include "support/iq_wav.h"
+#include <zeesdr/net/listener.h>
 #include <zeesdr/net/policy.h>
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <thread>
 
 using namespace abitest;
@@ -98,19 +100,20 @@ struct UdpReceiver {
 
 struct TcpClient {
     SOCKET s = INVALID_SOCKET;
-    TcpClient(int port, int rcvBuf = 0) {
+    TcpClient(int port, int rcvBuf = 0, const char* ip = "127.0.0.1") {
         zeesdr::test::freePort();
         s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (rcvBuf > 0) setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvBuf), sizeof rcvBuf);
         sockaddr_in a{};
         a.sin_family = AF_INET;
         a.sin_port = htons(static_cast<u_short>(port));
-        inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+        inet_pton(AF_INET, ip, &a.sin_addr);
         if (connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
             closesocket(s);
             s = INVALID_SOCKET;
         }
     }
+    bool send(const std::vector<char>& d) { return ::send(s, d.data(), static_cast<int>(d.size()), 0) == static_cast<int>(d.size()); }
     ~TcpClient() {
         if (s == INVALID_SOCKET) return;
         linger l{1, 0};
@@ -262,7 +265,7 @@ TEST(NetworkSink, UdpMonoPcm) {
     UdpReceiver rx;
     ASSERT_EQ(set("port", rx.port), ZSE_OK) << zse_last_error();
     ASSERT_EQ(set("enabled", true), ZSE_OK) << zse_last_error();
-    EXPECT_EQ(telStr("status"), "Sending to 127.0.0.1:" + std::to_string(rx.port) + ".");
+    EXPECT_EQ(telStr("status"), "Sending to 127.0.0.1:" + std::to_string(rx.port) + " (this computer).");
     fx.play();
     std::vector<uint8_t> bytes;
     size_t datagrams = 0, fullSize = 0;
@@ -369,6 +372,9 @@ TEST(NetworkSink, StalledClientDoesNotStallAudio) {
         << tel().dump();
     EXPECT_TRUE(c.closedWithin(2s));
     EXPECT_EQ(telStr("notice"), "A program stopped reading, so ZeeSDR disconnected it.");
+    // I-1: the server ended it abortively, so the port can be bound again at once
+    ASSERT_EQ(set("enabled", false), ZSE_OK);
+    EXPECT_EQ(set("enabled", true), ZSE_OK) << "rebinding right after dropping a stalled program: " << zse_last_error();
 }
 
 TEST(NetworkSink, SwitchBackToAudioStopsSending) {
@@ -384,4 +390,104 @@ TEST(NetworkSink, SwitchBackToAudioStopsSending) {
     std::this_thread::sleep_for(200ms);
     rx.drain();
     EXPECT_TRUE(rx.recv(1000ms).empty()) << "nothing is sent after switching back to Audio";
+}
+
+TEST(NetworkSink, AllowLanOffDropsLanClientsAndRebindsToLoopback) {
+    REQUIRE_ENGINE();
+    if (!zeesdr::net::testBindOverrideCompiled()) GTEST_SKIP() << "not a ZEESDR_TESTING build: it would bind 0.0.0.0";
+    Fixture fx;
+    const int port = zeesdr::test::freePort();
+    ASSERT_EQ(set("protocol", "tcpServer"), ZSE_OK);
+    ASSERT_EQ(set("port", port), ZSE_OK);
+    ASSERT_EQ(set("allowLan", true), ZSE_OK);
+    ASSERT_EQ(set("enabled", true), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(telStr("address"), "127.0.0.2:" + std::to_string(port)) << "the B4 override stands in for 0.0.0.0";
+    EXPECT_EQ(telStr("status"), zeesdr::net::statusNetwork(port));
+    TcpClient lan(port, 0, "127.0.0.2");
+    ASSERT_TRUE(lan.ok());
+    ASSERT_TRUE(waitUntil([] { return telInt("clients") == 1; })) << tel().dump();
+    ASSERT_EQ(set("allowLan", false), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(lan.closedWithin(2s)) << "the program from 'another computer' is dropped at once";
+    EXPECT_EQ(telStr("address"), "127.0.0.1:" + std::to_string(port));
+    EXPECT_EQ(moduletest::value(kOwner, "enabled"), "true");
+}
+
+TEST(NetworkSink, FifthClientRefusedWithNotice) {
+    REQUIRE_ENGINE();
+    Fixture fx;
+    const int port = zeesdr::test::freePort();
+    ASSERT_EQ(set("protocol", "tcpServer"), ZSE_OK);
+    ASSERT_EQ(set("port", port), ZSE_OK);
+    ASSERT_EQ(set("enabled", true), ZSE_OK) << zse_last_error();
+    std::vector<std::unique_ptr<TcpClient>> four;
+    for (int i = 0; i < 4; i++) {
+        four.push_back(std::make_unique<TcpClient>(port));
+        ASSERT_TRUE(four.back()->ok());
+    }
+    ASSERT_TRUE(waitUntil([] { return telInt("clients") == 4; })) << tel().dump();
+    TcpClient fifth(port);
+    EXPECT_TRUE(fifth.closedWithin(3s)) << "a fifth program is closed at once";
+    EXPECT_TRUE(waitUntil([] { return telStr("notice") == zeesdr::net::fullText(4); })) << tel().dump();
+    EXPECT_EQ(telInt("clients"), 4);
+}
+
+TEST(NetworkSink, GarbageInboundIsDiscardedWhileSoundContinues) {
+    REQUIRE_ENGINE();
+    Fixture fx;
+    const int port = zeesdr::test::freePort();
+    ASSERT_EQ(set("protocol", "tcpServer"), ZSE_OK);
+    ASSERT_EQ(set("port", port), ZSE_OK);
+    ASSERT_EQ(set("enabled", true), ZSE_OK) << zse_last_error();
+    TcpClient c(port);
+    ASSERT_TRUE(c.ok());
+    ASSERT_TRUE(waitUntil([] { return telInt("clients") == 1; }));
+    fx.play();
+    std::vector<char> junk(64 * 1024);
+    for (size_t i = 0; i < junk.size(); i++) junk[i] = static_cast<char>(i * 31);
+    for (int round = 0; round < 8; round++) {
+        ASSERT_TRUE(c.send(junk)) << round;
+        const auto got = c.read(48000, 10s);
+        ASSERT_EQ(got.size(), 48000u) << "sound keeps arriving while the program sends data (round " << round << ")";
+    }
+    EXPECT_EQ(telInt("clients"), 1);
+}
+
+TEST(NetworkSink, TogglesWhileRunning) {
+    REQUIRE_ENGINE();
+    Fixture fx;
+    UdpReceiver rx;
+    ASSERT_EQ(set("port", rx.port), ZSE_OK);
+    ASSERT_EQ(set("enabled", true), ZSE_OK) << zse_last_error();
+    fx.play();
+    auto sizeArrives = [&](size_t size) {
+        const auto end = std::chrono::steady_clock::now() + 5s;
+        while (std::chrono::steady_clock::now() < end)
+            if (rx.recv(200ms).size() == size) return true;
+        return false;
+    };
+    EXPECT_TRUE(sizeArrives(1024)) << "mono: 512 samples of 2 bytes";
+    ASSERT_EQ(set("stereo", true), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(sizeArrives(2048)) << "stereo: 512 frames of 4 bytes";
+    ASSERT_EQ(set("sampleRate", "24000"), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(sizeArrives(2048)) << "still sending after a rate change";
+    ASSERT_EQ(set("enabled", false), ZSE_OK);
+    std::this_thread::sleep_for(200ms);
+    rx.drain();
+    EXPECT_TRUE(rx.recv(1000ms).empty()) << "off sends nothing";
+    ASSERT_EQ(set("enabled", true), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(sizeArrives(2048)) << "on again";
+}
+
+// I-3 (ruling I2): a sink chosen again with "Allow other computers" left on starts by itself and says so.
+TEST(NetworkSink, ReselectedWithLanOnSaysSo) {
+    REQUIRE_ENGINE();
+    Fixture fx;
+    UdpReceiver rx;
+    ASSERT_EQ(set("port", rx.port), ZSE_OK);
+    ASSERT_EQ(set("allowLan", true), ZSE_OK);
+    ASSERT_EQ(set("enabled", true), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setSink("None"), ZSE_OK);
+    ASSERT_EQ(setSink("Network"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(moduletest::value(kOwner, "enabled"), "true");
+    EXPECT_EQ(telStr("notice"), zeesdr::net::lanTurnedOnEarlierText());
 }

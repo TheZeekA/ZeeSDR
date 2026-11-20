@@ -58,3 +58,16 @@ TEST(NetPolicy, CommonSentences) {
     EXPECT_EQ(statusLocal("127.0.0.1:4532"), "Listening on this computer only (127.0.0.1:4532).");
     EXPECT_EQ(statusNetwork(4532), "Listening for other computers on port 4532. Anyone on your network can connect.");
 }
+
+// Security review (network sink): spaces and control characters never reach a resolver; a v4-mapped address is judged
+// as its IPv4 part.
+TEST(NetPolicy, ControlCharactersAndV4MappedText) {
+    EXPECT_NE(destinationProblem("127.0.0.1\r\n", true), "");
+    EXPECT_NE(destinationProblem("local host", true), "");
+    EXPECT_NE(destinationProblem(std::string_view("127.0.0.1\0x", 11), true), "");
+    EXPECT_TRUE(isLoopbackHost("::ffff:127.0.0.1"));
+    EXPECT_TRUE(isLoopbackHost("[::FFFF:127.1.2.3]"));
+    EXPECT_TRUE(isBroadcastOrMulticast("::ffff:224.0.0.1"));
+    EXPECT_FALSE(isLoopbackHost("::ffff:192.168.1.2"));
+    EXPECT_EQ(lanTurnedOnEarlierText(), "Other computers can connect (turned on earlier).");
+}

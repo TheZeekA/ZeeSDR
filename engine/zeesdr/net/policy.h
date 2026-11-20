@@ -18,7 +18,8 @@ const char* bindAddress(Scope s);
 bool isLoopbackHost(std::string_view host);
 // 255.255.255.255, 224.0.0.0/4, ff00::/8. A subnet broadcast (x.x.x.255) is not judged (it needs the netmask).
 bool isBroadcastOrMulticast(std::string_view host);
-// "" when a sender may send to `host`, else the sentence: broadcast/multicast is always refused; anything but loopback
+// "" when a sender may send to `host`, else the sentence: spaces and control characters are refused;
+// broadcast/multicast is always refused; anything but loopback
 // needs allowLan.
 std::string destinationProblem(std::string_view host, bool allowLan);
 // minPort..65535 (listeners use 1024, destinations 1).
@@ -28,6 +29,8 @@ bool portValid(int port, int minPort);
 std::string portInUseText(int port);
 std::string bindFailedText(int port, int wsaError);
 std::string fullText(int maxConnections);  // notice when a connection is refused because all slots are taken
+// Ruling I2: the notice when a tool starts by itself (at launch, or a sink chosen again) with "Allow other computers" on.
+std::string lanTurnedOnEarlierText();
 std::string statusOff();
 std::string statusLocal(std::string_view address);  // "Listening on this computer only (127.0.0.1:4532)."
 std::string statusNetwork(int port);

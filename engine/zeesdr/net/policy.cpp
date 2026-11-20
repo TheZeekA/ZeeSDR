@@ -43,20 +43,27 @@ std::string_view unbracket(std::string_view h) {
     return h;
 }
 
+// "::ffff:a.b.c.d" (a v4-mapped IPv6 address) is judged as a.b.c.d (security review M2)
+std::string_view unmapped(std::string_view h) {
+    h = unbracket(h);
+    if (h.size() > 7 && iequals(h.substr(0, 7), "::ffff:") && parseIpv4(h.substr(7))) return h.substr(7);
+    return h;
+}
+
 }  // namespace
 
 const char* bindAddress(Scope s) { return s == Scope::Network ? "0.0.0.0" : "127.0.0.1"; }
 
 bool isLoopbackHost(std::string_view host) {
     if (iequals(host, "localhost")) return true;
-    const std::string_view h = unbracket(host);
+    const std::string_view h = unmapped(host);
     if (h == "::1") return true;
     const auto ip = parseIpv4(h);
     return ip && (*ip)[0] == 127;
 }
 
 bool isBroadcastOrMulticast(std::string_view host) {
-    const std::string_view h = unbracket(host);
+    const std::string_view h = unmapped(host);
     if (const auto ip = parseIpv4(h)) {
         if ((*ip)[0] == 255 && (*ip)[1] == 255 && (*ip)[2] == 255 && (*ip)[3] == 255) return true;
         return (*ip)[0] >= 224 && (*ip)[0] <= 239;
@@ -69,6 +76,8 @@ bool isBroadcastOrMulticast(std::string_view host) {
 
 std::string destinationProblem(std::string_view host, bool allowLan) {
     if (host.empty()) return "Type the address of the computer to send to.";
+    for (unsigned char ch : host)
+        if (ch < 0x20 || ch == 0x7F || ch == ' ') return "Type the address without spaces or control characters.";
     if (isBroadcastOrMulticast(host)) return "ZeeSDR doesn't send to broadcast or multicast addresses. Type the address of one computer.";
     if (!allowLan && !isLoopbackHost(host))
         return "To send to another computer, turn on \xE2\x80\x9C" "Allow other computers\xE2\x80\x9D first.";
@@ -88,6 +97,8 @@ std::string bindFailedText(int port, int wsaError) {
 std::string fullText(int maxConnections) {
     return "A program tried to connect, but " + std::to_string(maxConnections) + " are already connected.";
 }
+
+std::string lanTurnedOnEarlierText() { return "Other computers can connect (turned on earlier)."; }
 
 std::string statusOff() { return "Off."; }
 
