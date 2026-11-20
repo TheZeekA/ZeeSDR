@@ -74,6 +74,7 @@ std::vector<SettingDescriptor> makeDescriptors() {
             "Your direction from the beacon (the radial), in degrees from magnetic north. VOR is an aircraft navigation beacon.");
     readout("qualityPct", "Signal quality", SettingType::Float, "%",
             "How steady the direction reading is; from 50 % it can be trusted (and is still trusted down to 40 %).");
+    readout("locked", "Locked on", SettingType::Bool, "", "True while a beacon is locked and the radial can be trusted; with no lock there is no radial.");
     readout("state", "State", SettingType::String, "", "What the receiver is doing: off, waiting, receiving or outOfBand.");
     readout("status", "Status", SettingType::String, "", "What the receiver is doing, in one sentence.");
     readout("outSeq", "Updates", SettingType::Int, "", "Counts up when the receiver has something new to show.");
@@ -145,6 +146,8 @@ public:
         settled = 0;
         goodRun = 0;
         lastTunedHz = std::numeric_limits<double>::quiet_NaN();
+        bearingShown = false;
+        resetSmooth = true;
         beaconShown = false;
         clearReadouts();  // second review M-5
         decoder = std::make_unique<vor::Decoder>(vfo->output, 1);
@@ -186,6 +189,7 @@ private:
     void clearReadouts() {
         zeesdr::telemetry().publishNow(name, "bearingDeg", json());
         zeesdr::telemetry().publishNow(name, "qualityPct", json());
+        zeesdr::telemetry().publishNow(name, "locked", json());
     }
 
     // DSP thread, once per integration time (1 s): never the module lock, never the API
@@ -194,14 +198,19 @@ private:
         // channel filters): measured on the synthetic beacon, the first is off by tens of degrees and the second by up
         // to about 20 degrees at a high quality. Skip them
         if (settled.fetch_add(1) < 2) return;
-        const double deg = vor::bearingDegrees(radians);
         const double pct = std::clamp(q * 100.0, 0.0, 100.0);
+        // Circular smoothing over the last few readings (Phase 4a beta.6: the compass swung with every 1 s reading).
+        // Each reading counts by its quality squared, so a poor reading barely moves the radial
+        if (resetSmooth.exchange(false)) smoothX = smoothY = 0;
+        const double w = (pct / 100.0) * (pct / 100.0);
+        smoothX = 0.6 * smoothX + w * std::cos(static_cast<double>(radians));
+        smoothY = 0.6 * smoothY + w * std::sin(static_cast<double>(radians));
+        const double deg = (smoothX == 0 && smoothY == 0) ? vor::bearingDegrees(radians) : vor::bearingDegrees(std::atan2(smoothY, smoothX));
         goodRun = pct >= 50.0 ? goodRun.load() + 1 : 0;  // readings in a row at 50 % or more (Phase 3c review)
         quality = pct;
         bearing = deg;
         lastBearingMs = steadyMs();
         zeesdr::publishIfStreaming([&] {
-            zeesdr::telemetry().publish(name, "bearingDeg", vor::roundedBearing(deg));  // 360.0 wraps to 0 (M-3)
             zeesdr::telemetry().publish(name, "qualityPct", std::round(pct));
         });
     }
@@ -219,6 +228,7 @@ private:
                 const double hz = zeesdr::vfos().viewCenterHz.load() + st->offsetHz;
                 if (std::isfinite(lastTunedHz) && std::fabs(hz - lastTunedHz) >= 1.0) {
                     settled = 0;
+                    resetSmooth = true;
                     goodRun = 0;
                     quality = 0;
                     lastBearingMs = 0;
@@ -232,6 +242,14 @@ private:
                 output.log(receiving ? "Beacon found." : "Beacon lost.");
                 beaconShown = receiving;
             }
+            // No lock, no radial: a bearing is only shown while a beacon is locked (it used to show noise as a random bearing)
+            if (receiving) {
+                zeesdr::publishIfStreaming([&] { zeesdr::telemetry().publish(name, "bearingDeg", vor::roundedBearing(bearing.load())); });
+            } else if (bearingShown) {
+                zeesdr::telemetry().publishNow(name, "bearingDeg", json());
+            }
+            bearingShown = receiving;
+            zeesdr::telemetry().publish(name, "locked", receiving);
             if (streaming && !inBand) output.setState(dec::State::OutOfBand, kStatusOutOfBand);
             else if (receiving) output.setState(dec::State::Receiving, vor::receivingStatus(bearing.load()));
             else output.setState(dec::State::Waiting, kStatusWaiting);
@@ -251,6 +269,9 @@ private:
     std::atomic<int64_t> lastBearingMs{ 0 };
     std::atomic<int> settled{ 0 };  // readings since enable() or a retune; the first two are skipped
     std::atomic<int> goodRun{ 0 };  // readings in a row at 50 % or more
+    bool bearingShown = false;  // tick thread: bearingDeg is currently published
+    double smoothX = 0, smoothY = 0;  // DSP thread: smoothed reading as a weighted unit vector
+    std::atomic<bool> resetSmooth{ false };
     bool beaconShown = false;  // tick thread (and enable, before it starts)
     double lastTunedHz = std::numeric_limits<double>::quiet_NaN();  // tick thread: centre + offset at the last tick
 
