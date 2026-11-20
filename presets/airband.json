@@ -7,6 +7,6 @@
   "rangesHz": [[118000000, 137000000]],
   "tuneHz": 125000000,
   "mode": "AM",
-  "bandwidthHz": 8000,
-  "stepHz": 1000
+  "bandwidthHz": 10000,
+  "stepHz": 25000
 }

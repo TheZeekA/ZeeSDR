@@ -96,7 +96,12 @@ public sealed class PresetApplier
         var skipped = new List<string>();
         string? bandwidthRefused = null; // the radio's reason: a refused bandwidth is left as before, the rest still applies
         bool modeConfirmed = true;
-        if (p.Mode is { } mode)
+        if (p.Mode is not null)
+        {
+            await ResetLeftoversAsync(p, radio).ConfigureAwait(true); // while the old mode shows the settings only it has (RDS)
+        }
+
+        if (EffectiveMode(p) is { } mode)
         {
             EngineResult r = await engine.SetValueAsync(radio, "mode", MainViewModel.JsonString(mode)).ConfigureAwait(true);
             if (!r.Ok)
@@ -185,6 +190,13 @@ public sealed class PresetApplier
             }
         }
 
+        // Owner request (0.2.0-beta.7): a preset leaves nothing of the last one behind; what it doesn't set goes back to neutral
+        // (once more now the new mode shows its own settings). Left alone when the mode never showed up.
+        if (p.Mode is not null && modeConfirmed)
+        {
+            await ResetLeftoversAsync(p, radio).ConfigureAwait(true);
+        }
+
         string skipNote = skipped.Count == 0
             ? ""
             : $" The radio didn't confirm the new mode, so the {Join(skipped)} {(skipped.Count == 1 ? "was" : "were")} left as before.";
@@ -212,6 +224,66 @@ public sealed class PresetApplier
         ApplyBandPlan();
         AppliedCount++;
         return result with { OfferDecoder = p.Decoder }; // offered, never turned on (P10)
+    }
+
+    /// <summary>
+    /// The mode to set. A single-sideband preset picks its sideband by the band convention (LSB below 10 MHz, USB from 10 MHz up)
+    /// at the frequency the radio will be on after the apply: where it is now when that is inside the preset, else the tune target.
+    /// </summary>
+    /// <summary>What a preset doesn't set goes back to neutral: squelch (off unless the preset says on), noise blanker, high-pass, RDS, and an NFM de-emphasis. Refinements: a refusal is logged only.</summary>
+    private async Task ResetLeftoversAsync(Preset p, string radio)
+    {
+        await ResetAsync(p, radio, "squelchEnabled", p.Squelch ?? false).ConfigureAwait(true);
+        await ResetAsync(p, radio, "noiseBlankerEnabled", false).ConfigureAwait(true);
+        await ResetAsync(p, radio, "highPass", false).ConfigureAwait(true);
+        if (p.Rds is null)
+        {
+            await ResetAsync(p, radio, "rds", false).ConfigureAwait(true);
+        }
+
+        if (p.Deemphasis is null && p.Mode == "NFM" && IsVisible(radio, "deemphasis") && StringValueIsNot(radio, "deemphasis", "none"))
+        {
+            EngineResult d = await engine.SetValueAsync(radio, "deemphasis", MainViewModel.JsonString("none")).ConfigureAwait(true);
+            Log?.Invoke(d.Ok ? $"presets: {p.Id}: de-emphasis reset to none" : $"presets: {p.Id}: couldn't reset the de-emphasis: {d.Message}");
+        }
+    }
+
+    private string? EffectiveMode(Preset p)
+    {
+        if (p.Mode is not ("USB" or "LSB"))
+        {
+            return p.Mode;
+        }
+
+        double hz = p.Covers(main.TunedHz, Region) || p.TuneHz is null ? main.TunedHz : p.TuneHz.For(Region);
+        return hz < 10_000_000 ? "LSB" : "USB";
+    }
+
+    private bool StringValueIsNot(string radio, string key, string value)
+    {
+        JsonElement v = catalog.ValueOf(new SettingId(radio, key));
+        return !(v.ValueKind == JsonValueKind.String && string.Equals(v.GetString(), value, StringComparison.Ordinal));
+    }
+
+    /// <summary>Sets a boolean radio setting to <paramref name="target"/> when it is visible and not already there. A refusal is logged, never fatal.</summary>
+    private async Task ResetAsync(Preset p, string radio, string key, bool target)
+    {
+        if (!IsVisible(radio, key))
+        {
+            return;
+        }
+
+        JsonElement v = catalog.ValueOf(new SettingId(radio, key));
+        if (v.ValueKind is JsonValueKind.True or JsonValueKind.False && v.GetBoolean() == target)
+        {
+            return;
+        }
+
+        EngineResult r = await engine.SetValueAsync(radio, key, target ? "true" : "false").ConfigureAwait(true);
+        if (!r.Ok)
+        {
+            Log?.Invoke($"presets: {p.Id}: couldn't set {key}: {r.Message}");
+        }
     }
 
     private static PresetResult Failed(string message) => new(PresetOutcome.Failed, message);

@@ -255,6 +255,7 @@
     "about.creditTitle": "Built on SDR++ by Alexandre Rouma and contributors.",
     "about.creditBody": "ZeeSDR's radio engine comes from SDR++, the free radio app. Thank you to everyone who built it.",
     "about.creditLink": "SDR++ on GitHub",
+    "about.author": "Developed by Teddy Jones",
     "about.licences": "Open source licences",
     "about.licencesMissing": "The licence notices file isn't in this copy of ZeeSDR.",
     "about.source": "Get the source code",

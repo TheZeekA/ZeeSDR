@@ -106,6 +106,7 @@ public sealed partial class MainWindow : Window
         Palette.Log = s => Composition.Log.Warn(s);
         Composition.ShowImport = () => ShowImportAsync(null);
         Composition.ShowAbout = ShowAboutAsync;
+        StatusBarView.ShowAbout = ShowAboutAsync;
         var picker = new FilePickerService(hwnd, Main.Status, s => Composition.Log.Warn(s));
         Composition.FilePicker = picker;
         WireBookmarks(bookmarks, picker);

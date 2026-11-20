@@ -15,6 +15,7 @@
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <TextBlock Grid.Column="0" VerticalAlignment="Center" FontFamily="{StaticResource ZsMonoFont}" FontSize="12"
                    Text="{x:Bind ViewModel.SignalText, Mode=OneWay}"
@@ -40,5 +41,9 @@
                    Text="{x:Bind ViewModel.Message, Mode=OneWay}"
                    AutomationProperties.AutomationId="StatusMessage"
                    AutomationProperties.LiveSetting="Polite" />
+        <!-- Always in reach: opens the About box (also in the command palette). -->
+        <HyperlinkButton x:Name="AboutButton" Grid.Column="6" VerticalAlignment="Center" Padding="6,0" MinHeight="0" Content="About"
+                         Click="OnAboutClick" ToolTipService.ToolTip="About ZeeSDR: version, author, licences"
+                         AutomationProperties.AutomationId="AboutButton" AutomationProperties.Name="About ZeeSDR" />
     </Grid>
 </UserControl>

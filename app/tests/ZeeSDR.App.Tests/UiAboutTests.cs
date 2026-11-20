@@ -56,7 +56,26 @@ public sealed class UiAboutTests
         StringAssert.Contains(text, "Renderer ABI 3");
         StringAssert.Contains(text, "Windows " + Environment.OSVersion.Version.Major);
         StringAssert.Contains(text, @"Log folder: <--config-root>\logs", "a test runs with --config-root");
-        Assert.DoesNotContain(Environment.UserName, text, "never the user name");
+        StringAssert.Contains(text, "Developed by Teddy Jones, teddyjones@outlook.co.nz");
+        Assert.DoesNotContain(Environment.UserName, text.Replace(ZeeSDR.Shell.AboutDetails.ContactEmail, "").Replace(ZeeSDR.Shell.AboutDetails.Author, ""), "never the user name (the author's own contact line aside)");
+    }
+
+    /// <summary>Owner request (0.2.0-beta.7): a visible About button in the main window opens the box with the author and contact.</summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void AboutButtonShowsAuthorAndEmail()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiSettingsTests.WaitReady(s);
+
+        AutomationElement button = s.Find(AutomationIds.AboutButton, FindTimeout);
+        Assert.AreEqual("About ZeeSDR", button.Name);
+        button.Patterns.Invoke.Pattern.Invoke();
+        s.FindAnywhere(AutomationIds.AboutVersion, FindTimeout);
+
+        Assert.AreEqual("Developed by Teddy Jones", s.FindAnywhere(AutomationIds.AboutAuthor, FindTimeout).Name);
+        Assert.AreEqual("teddyjones@outlook.co.nz", s.FindAnywhere(AutomationIds.AboutEmail, FindTimeout).Name);
     }
 
     [TestMethod]

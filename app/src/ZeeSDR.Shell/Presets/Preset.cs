@@ -19,6 +19,9 @@ public sealed record Preset(string Id, int Order, string Label, string Descripti
     /// <summary>Turns RDS decoding (<c>Radio/rds</c>, shown in WFM only) on or off; null leaves it alone.</summary>
     public bool? Rds { get; init; }
 
+    /// <summary>Turns the squelch (<c>Radio/squelchEnabled</c>) on or off; null means off: a preset never inherits the last one's squelch.</summary>
+    public bool? Squelch { get; init; }
+
     /// <summary>The module of a decoder this preset offers (Phase 4a P10; one of <c>DecoderCatalog</c>), or null. Never turned on by the preset.</summary>
     public string? Decoder { get; init; }
 

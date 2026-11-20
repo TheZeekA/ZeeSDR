@@ -14,35 +14,35 @@
                                             "frequency":  144390000,
                                             "bandwidth":  12500,
                                             "mode":  "NFM",
-                                            "notes":  "Position reports from radio amateurs: data, heard as short bursts."
+                                            "notes":  "Position reports from radio amateurs in North America: data, heard as short bursts."
                                         },
                                         {
                                             "name":  "APRS Europe and Africa (144.800)",
                                             "frequency":  144800000,
                                             "bandwidth":  12500,
                                             "mode":  "NFM",
-                                            "notes":  "Position reports from radio amateurs: data, heard as short bursts."
+                                            "notes":  "Position reports from radio amateurs in Europe and Africa: data, heard as short bursts."
                                         },
                                         {
                                             "name":  "APRS New Zealand (144.575)",
                                             "frequency":  144575000,
                                             "bandwidth":  12500,
                                             "mode":  "NFM",
-                                            "notes":  "Position reports from radio amateurs: data, heard as short bursts."
+                                            "notes":  "Position reports from radio amateurs in New Zealand: data, heard as short bursts."
                                         },
                                         {
                                             "name":  "APRS Australia (145.175)",
                                             "frequency":  145175000,
                                             "bandwidth":  12500,
                                             "mode":  "NFM",
-                                            "notes":  "Position reports from radio amateurs: data, heard as short bursts."
+                                            "notes":  "Position reports from radio amateurs in Australia: data, heard as short bursts."
                                         },
                                         {
                                             "name":  "ISS voice (145.800)",
                                             "frequency":  145800000,
                                             "bandwidth":  12500,
                                             "mode":  "NFM",
-                                            "notes":  "The International Space Station. Only while it passes overhead, for about 10 minutes."
+                                            "notes":  "The International Space Station talking with schools and radio amateurs. Only while it passes overhead, for about 10 minutes; the frequency drifts a few kHz as it passes."
                                         },
                                         {
                                             "name":  "ISS APRS (145.825)",
@@ -50,6 +50,13 @@
                                             "bandwidth":  12500,
                                             "mode":  "NFM",
                                             "notes":  "Packet radio relayed by the space station while it passes overhead."
+                                        },
+                                        {
+                                            "name":  "ISS repeater (437.800)",
+                                            "frequency":  437800000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "The space station's cross-band radio repeater and digipeater: what it hears on 2 m it repeats on 70 cm. Only while it passes overhead; the frequency drifts about 10 kHz as it passes."
                                         }
                                     ]
                   }

@@ -11,6 +11,12 @@ namespace ZeeSDR.Shell;
 /// </summary>
 public static class AboutDetails
 {
+    /// <summary>Who made ZeeSDR (also in the About box and its Copy details).</summary>
+    public const string Author = "Teddy Jones";
+
+    /// <summary>The address for questions and bug reports.</summary>
+    public const string ContactEmail = "teddyjones@outlook.co.nz";
+
     public static string Text(AppVersion version, string engineAbi, string rendererAbi, Version windows, string architecture,
         CultureInfo uiLanguage, CultureInfo culture, bool selfTest, bool customConfigRoot)
     {
@@ -21,6 +27,7 @@ public static class AboutDetails
         var sb = new StringBuilder();
         CultureInfo inv = CultureInfo.InvariantCulture;
         sb.Append(inv, $"ZeeSDR {version.SemVer} ({(version.Commit is { } c ? "build " + c : "development build")})").AppendLine();
+        sb.Append(inv, $"Developed by {Author}, {ContactEmail}").AppendLine();
         sb.Append(inv, $"Engine ABI {engineAbi}").AppendLine();
         sb.Append(inv, $"Renderer ABI {rendererAbi}").AppendLine();
         sb.Append(inv, $"Windows {windows.Major}.{windows.Minor}.{windows.Build}").AppendLine();

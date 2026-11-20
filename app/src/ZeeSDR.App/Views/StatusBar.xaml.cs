@@ -66,6 +66,17 @@ public sealed partial class StatusBar : UserControl
         AutomationProperties.SetName(RecordingIndicator, RecordingText.Text);
     }
 
+    /// <summary>Opens the About box (set by the window).</summary>
+    public Func<Task>? ShowAbout { get; set; }
+
+    private void OnAboutClick(object sender, RoutedEventArgs e)
+    {
+        if (!UiLifetime.IsClosed && ShowAbout is { } show)
+        {
+            _ = show();
+        }
+    }
+
     private void OnRecordingClick(object sender, RoutedEventArgs e)
     {
         if (!UiLifetime.IsClosed && recorder is { IsRecording: true } r && r.ToggleCommand.CanExecute(null))

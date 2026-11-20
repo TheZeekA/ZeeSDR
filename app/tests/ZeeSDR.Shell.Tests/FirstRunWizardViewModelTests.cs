@@ -210,7 +210,7 @@ public class FirstRunWizardViewModelTests
         string[] calls = rig.MutatingCalls();
         int select = Array.IndexOf(calls, "SelectSourceAsync(RTL-SDR)");
         int mode = Array.IndexOf(calls, "SetValueAsync(Radio, mode, \"WFM\")");
-        int bandwidth = Array.IndexOf(calls, "SetValueAsync(Radio, bandwidth, 150000)");
+        int bandwidth = Array.IndexOf(calls, "SetValueAsync(Radio, bandwidth, 200000)");
         int start = Array.IndexOf(calls, "StartAsync");
         Assert.IsTrue(select == 0 && mode > select && bandwidth > mode && start > bandwidth && start == calls.Length - 1, string.Join(" | ", calls));
         Assert.AreEqual("RTL-SDR", rig.Main.Main.SelectedSource);

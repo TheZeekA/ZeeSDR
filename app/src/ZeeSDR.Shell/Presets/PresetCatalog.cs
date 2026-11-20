@@ -36,7 +36,7 @@ public sealed partial class PresetCatalog
 
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
     {
-        "schema", "id", "order", "label", "description", "rangesHz", "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "decoder", "note", "infoOnly",
+        "schema", "id", "order", "label", "description", "rangesHz", "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "squelch", "decoder", "note", "infoOnly",
     };
 
     private static readonly HashSet<string> Modes = new(StringComparer.Ordinal) { "WFM", "NFM", "AM", "DSB", "USB", "LSB", "CW", "RAW" };
@@ -371,7 +371,7 @@ public sealed partial class PresetCatalog
 
         if (infoOnly)
         {
-            foreach (string k in new[] { "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds" })
+            foreach (string k in new[] { "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "squelch" })
             {
                 if (props.ContainsKey(k))
                 {
@@ -443,6 +443,17 @@ public sealed partial class PresetCatalog
             };
         }
 
+        bool? squelch = null;
+        if (props.TryGetValue("squelch", out JsonElement sq))
+        {
+            squelch = sq.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => throw new PresetFormatException("squelch must be true or false"),
+            };
+        }
+
         if (tune is not null)
         {
             // Every region either field names, plus the default (an empty region), must tune inside its own ranges (R30).
@@ -480,6 +491,7 @@ public sealed partial class PresetCatalog
         return new Preset(id, order, label, description, ranges, tune, mode, bandwidth, step, deemphasis, note, infoOnly, shipped)
         {
             Rds = rds,
+            Squelch = squelch,
             Decoder = decoder,
             IgnoredDecoder = ignored,
         };

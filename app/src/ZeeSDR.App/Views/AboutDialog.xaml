@@ -42,6 +42,12 @@
         <TextBlock x:Name="VersionText" Style="{StaticResource BodyStrongTextBlockStyle}" IsTextSelectionEnabled="True"
                    AutomationProperties.AutomationId="AboutVersion" />
 
+        <StackPanel Spacing="2">
+            <TextBlock x:Name="AuthorText" Style="{StaticResource BodyStrongTextBlockStyle}" IsTextSelectionEnabled="True"
+                       AutomationProperties.AutomationId="AboutAuthor" />
+            <HyperlinkButton x:Name="EmailLink" Padding="0" AutomationProperties.AutomationId="AboutEmail" />
+        </StackPanel>
+
         <StackPanel Spacing="4">
             <TextBlock x:Name="LicenceTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
             <TextBlock x:Name="LicenceBody" TextWrapping="Wrap" />

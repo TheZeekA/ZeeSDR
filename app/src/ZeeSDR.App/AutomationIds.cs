@@ -167,6 +167,9 @@ public static class AutomationIds
 
     // About.
     public const string AboutDialog = "AboutDialog";
+    public const string AboutButton = "AboutButton";
+    public const string AboutAuthor = "AboutAuthor";
+    public const string AboutEmail = "AboutEmail";
     public const string AboutVersion = "AboutVersion";
     public const string AboutLicences = "AboutLicences";
     public const string AboutSource = "AboutSource";

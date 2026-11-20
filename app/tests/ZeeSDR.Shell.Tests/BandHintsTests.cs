@@ -176,6 +176,11 @@ public class ShippedStarterListTests
         At(byId["time-signals"], 7.850);
         At(byId["aprs-and-iss"], 144.575);
         At(byId["aprs-and-iss"], 145.800);
+        StringAssert.Contains(At(byId["aprs-and-iss"], 437.800).Notes, "repeater");
+        StringAssert.Contains(At(byId["aprs-and-iss"], 144.575).Name, "New Zealand");
+        StringAssert.Contains(At(byId["aprs-and-iss"], 145.175).Name, "Australia");
+        StringAssert.Contains(At(byId["aprs-and-iss"], 145.800).Notes, "passes overhead");
+        StringAssert.Contains(At(byId["aprs-and-iss"], 145.825).Notes, "Packet");
     }
 
     /// <summary>Review I3: no shipped list or band plan carries UTF-8 text mis-decoded as ANSI ("â€", "Ã").</summary>

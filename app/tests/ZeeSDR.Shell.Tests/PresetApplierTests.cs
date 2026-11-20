@@ -154,8 +154,8 @@ public class PresetApplierTests
         Assert.AreEqual(PresetOutcome.Applied, r.Outcome, r.Message);
         CollectionAssert.AreEqual(A(
             "SetValueAsync(Radio, mode, \"AM\")",
-            "SetValueAsync(Radio, bandwidth, 8000)",
-            "SetValueAsync(Radio, snapInterval, 1000)",
+            "SetValueAsync(Radio, bandwidth, 10000)",
+            "SetValueAsync(Radio, snapInterval, 25000)",
             "TuneVfoAsync(Radio, 125000000)"), rig.Sent());
         Assert.AreEqual(125_000_000d, rig.Main.Main.TunedHz);
         Assert.AreEqual(1, rig.Applier.AppliedCount);
@@ -252,6 +252,68 @@ public class PresetApplierTests
         }
     }
 
+    /// <summary>Owner request (0.2.0-beta.7): picking a preset leaves nothing of the previous one behind.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ApplyingAPresetResetsLeftoverRadioSettings()
+    {
+        using var rig = new PresetRig(TestContext);
+        rig.Apply("fm-broadcast");
+        rig.SetRadio("squelchEnabled", "true");
+        rig.SetRadio("noiseBlankerEnabled", "true");
+        rig.SetRadio("highPass", "true");
+        Assert.AreEqual("true", rig.ValueOf("Radio", "rds"));
+        rig.Engine.ClearCalls();
+
+        PresetResult r = rig.Apply("marine-vhf");
+        rig.Main.Ui.RunAll();
+
+        Assert.AreEqual(PresetOutcome.Applied, r.Outcome, r.Message);
+        Assert.AreEqual("false", rig.ValueOf("Radio", "squelchEnabled"), string.Join(" | ", rig.Sent()));
+        if (rig.IsVisible("Radio", "noiseBlankerEnabled"))
+        {
+            Assert.AreEqual("false", rig.ValueOf("Radio", "noiseBlankerEnabled"));
+        }
+
+        if (rig.IsVisible("Radio", "highPass"))
+        {
+            Assert.AreEqual("false", rig.ValueOf("Radio", "highPass"));
+        }
+
+        Assert.AreEqual("false", rig.ValueOf("Radio", "rds"), "RDS goes off outside FM broadcast");
+        Assert.AreEqual("\"none\"", rig.ValueOf("Radio", "deemphasis"), "NFM has no de-emphasis");
+        CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, snapInterval, 25000)");
+    }
+
+    /// <summary>A preset that already matches sends no reset (no needless chatter to the radio).</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NoResetIsSentWhenTheRadioAlreadyMatches()
+    {
+        using var rig = new PresetRig(TestContext);
+        rig.Apply("airband");
+        Assert.IsFalse(rig.Sent().Any(c => c.Contains("squelchEnabled", StringComparison.Ordinal) || c.Contains("noiseBlanker", StringComparison.Ordinal)
+            || c.Contains("highPass", StringComparison.Ordinal)), string.Join(" | ", rig.Sent()));
+    }
+
+    /// <summary>Single sideband follows the band convention: LSB below 10 MHz, USB from 10 MHz.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void SidebandFollowsTheBandConvention()
+    {
+        using (var rig = new PresetRig(TestContext))
+        {
+            rig.Apply("hf-ham-ssb");
+            CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, mode, \"USB\")", "tunes to 14.2 MHz: USB");
+        }
+
+        using (var rig = new PresetRig(TestContext))
+        {
+            Assert.IsTrue(rig.Run(() => rig.Main.Main.TuneAsync(7_100_000)).Ok);
+            Assert.AreEqual(7_100_000d, rig.Main.Main.TunedHz);
+            rig.Engine.ClearCalls();
+            rig.Apply("hf-ham-ssb");
+            CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, mode, \"LSB\")", "on 7.1 MHz inside the preset: LSB");
+        }
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void FixedCentreSourceAppliesModeAndSaysSo()
     {
@@ -264,7 +326,7 @@ public class PresetApplierTests
         StringAssert.Contains(r.Message, "can't be tuned");
         StringAssert.Contains(r.Message, "125 MHz");
         Assert.AreEqual("\"AM\"", rig.ValueOf("Radio", "mode"));
-        CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, bandwidth, 8000)");
+        CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, bandwidth, 10000)");
         CollectionAssert.Contains(rig.Sent(), "TuneVfoAsync(Radio, 125000000)");
         Assert.AreEqual(1, rig.Applier.AppliedCount);
     }
@@ -302,7 +364,7 @@ public class PresetApplierTests
         // Owner bug (0.2.0-beta.2): a refused bandwidth stopped the whole preset (no tune, no decoder offer).
         Assert.AreEqual(PresetOutcome.Applied, r.Outcome, r.Message);
         StringAssert.EndsWith(r.Message, " The bandwidth was left as before (too wide).");
-        CollectionAssert.IsSubsetOf(A("SetValueAsync(Radio, mode, \"AM\")", "SetValueAsync(Radio, bandwidth, 8000)"), rig.Sent());
+        CollectionAssert.IsSubsetOf(A("SetValueAsync(Radio, mode, \"AM\")", "SetValueAsync(Radio, bandwidth, 10000)"), rig.Sent());
         Assert.IsTrue(rig.Sent().Any(c => c.StartsWith("SetValueAsync(Radio, snapInterval", StringComparison.Ordinal)), "the step still applies: " + string.Join(" | ", rig.Sent()));
         Assert.AreEqual(1, rig.Applier.AppliedCount);
     }
@@ -346,7 +408,7 @@ public class PresetApplierTests
         StringAssert.Contains(r.Message, "didn't confirm the new mode");
         StringAssert.Contains(r.Message, "bandwidth was left as before");
         Assert.IsFalse(rig.Sent().Any(c => c.Contains("bandwidth", StringComparison.Ordinal)), string.Join(" | ", rig.Sent()));
-        CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, snapInterval, 1000)", "the step doesn't depend on the mode");
+        CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, snapInterval, 25000)", "the step doesn't depend on the mode");
         Assert.HasCount(1, log);
         StringAssert.Contains(log[0], "airband");
         StringAssert.Contains(log[0], "AM");

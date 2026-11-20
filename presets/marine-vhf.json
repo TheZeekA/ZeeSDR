@@ -8,5 +8,6 @@
   "tuneHz": 156800000,
   "mode": "NFM",
   "bandwidthHz": 16000,
-  "stepHz": 25000
+  "stepHz": 25000,
+  "deemphasis": "none"
 }

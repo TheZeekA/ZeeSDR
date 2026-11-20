@@ -20,7 +20,8 @@ public class AboutDetailsTests
         StringAssert.Contains(text, "UI language de-DE, culture de-DE");
         StringAssert.Contains(text, "Self-test: no");
         StringAssert.Contains(text, @"Log folder: %LOCALAPPDATA%\ZeeSDR\logs");
-        Assert.DoesNotContain(Environment.UserName, text, "never the user name");
+        Assert.DoesNotContain(Environment.UserName, text.Replace(AboutDetails.ContactEmail, "").Replace(AboutDetails.Author, ""), "never the user name (the author's own contact line aside)");
+        StringAssert.Contains(text, "Developed by Teddy Jones, teddyjones@outlook.co.nz");
 
         string dev = AboutDetails.Text(new AppVersion("0.5.0", null), "3", "3", new Version(10, 0, 26300, 0), "Arm64",
             CultureInfo.InvariantCulture, CultureInfo.InvariantCulture, selfTest: true, customConfigRoot: true);

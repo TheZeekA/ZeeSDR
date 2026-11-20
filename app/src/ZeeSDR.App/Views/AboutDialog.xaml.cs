@@ -40,6 +40,10 @@ public sealed partial class AboutDialog : ContentDialog
         AutomationProperties.SetName(this, help.Text(HelpKeys.AboutTitle));
         CloseButtonText = help.Text(HelpKeys.AboutClose);
         VersionText.Text = VersionLine(help, ShellComposition.Version);
+        AuthorText.Text = help.Text(HelpKeys.AboutAuthor);
+        EmailLink.Content = AboutDetails.ContactEmail;
+        EmailLink.NavigateUri = new Uri("mailto:" + AboutDetails.ContactEmail);
+        AutomationProperties.SetName(EmailLink, AboutDetails.ContactEmail);
         LicenceTitle.Text = help.Text(HelpKeys.AboutLicenceTitle);
         LicenceBody.Text = help.Text(HelpKeys.AboutLicenceBody);
         LicenceLink.Content = help.Text(HelpKeys.AboutLicenceLink);

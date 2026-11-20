@@ -8,5 +8,6 @@
   "tuneHz": { "default": 446006250, "regions": { "US": 462562500, "CA": 462562500 } },
   "mode": "NFM",
   "bandwidthHz": 12500,
-  "stepHz": { "default": 6250, "regions": { "US": 12500, "CA": 12500 } }
+  "stepHz": { "default": 6250, "regions": { "US": 12500, "CA": 12500 } },
+  "deemphasis": "none"
 }

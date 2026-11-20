@@ -106,6 +106,68 @@ public class PresetCatalogTests
         Assert.IsEmpty(problems, string.Join("\n", problems));
     }
 
+    /// <summary>
+    /// Every shipped preset against the standard of its band (owner request, 0.2.0-beta.7): mode, bandwidth, tuning step,
+    /// de-emphasis and RDS. A new preset must be added here, so nobody ships one half set up.
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void EveryShippedPresetMatchesItsBandStandard()
+    {
+        // id: mode, bandwidth, step (default region), de-emphasis (default region, null = not set), RDS
+        var expected = new Dictionary<string, (string Mode, double Bw, int Step, string? De, bool? Rds)>(StringComparer.Ordinal)
+        {
+            ["fm-broadcast"] = ("WFM", 200_000, 100_000, "50us", true),
+            ["airband"] = ("AM", 10_000, 25_000, null, null),          // 25 kHz channels, 8-10 kHz audio, no FM de-emphasis
+            ["vor-beacons"] = ("AM", 15_000, 50_000, null, null),      // 50 kHz raster; the 9.96 kHz subcarrier needs 15 kHz
+            ["marine-vhf"] = ("NFM", 16_000, 25_000, "none", null),    // 25 kHz channels, 5 kHz deviation
+            ["ham-2m-70cm"] = ("NFM", 12_500, 12_500, "none", null),
+            ["hf-ham-ssb"] = ("USB", 2_800, 100, null, null),
+            ["shortwave-broadcast"] = ("AM", 8_000, 5_000, null, null),
+            ["pmr446-frs"] = ("NFM", 12_500, 6_250, "none", null),     // 12.5 kHz channels, 6.25 kHz raster
+            ["weather-satellites"] = ("WFM", 150_000, 1_000, "none", null),
+            ["pagers"] = ("NFM", 12_500, 12_500, "none", null),
+        };
+        PresetCatalog c = LoadShipped();
+        var problems = new List<string>();
+        foreach (Preset p in c.All.Where(p => !p.InfoOnly))
+        {
+            if (!expected.TryGetValue(p.Id, out var e))
+            {
+                problems.Add($"{p.Id}: not in the standards table of this test");
+                continue;
+            }
+
+            if (p.Mode != e.Mode) problems.Add($"{p.Id}: mode {p.Mode}, expected {e.Mode}");
+            if (p.BandwidthHz != e.Bw) problems.Add($"{p.Id}: bandwidth {p.BandwidthHz}, expected {e.Bw}");
+            if (p.StepHz?.Default != e.Step) problems.Add($"{p.Id}: step {p.StepHz?.Default}, expected {e.Step}");
+            if (p.Deemphasis?.Default != e.De) problems.Add($"{p.Id}: de-emphasis {p.Deemphasis?.Default ?? "unset"}, expected {e.De ?? "unset"}");
+            if (p.Rds != e.Rds) problems.Add($"{p.Id}: rds {p.Rds?.ToString() ?? "unset"}, expected {e.Rds?.ToString() ?? "unset"}");
+            if (p.TuneHz is null) problems.Add($"{p.Id}: no frequency to tune to");
+            if (p.Mode == "AM" && p.Deemphasis is not null) problems.Add($"{p.Id}: AM has no de-emphasis");
+            if (p.Mode == "NFM" && p.Deemphasis?.Default != "none") problems.Add($"{p.Id}: NFM voice should be 'none'");
+        }
+
+        foreach (string id in expected.Keys.Where(id => c.Get(id) is null))
+        {
+            problems.Add($"{id}: missing from the shipped presets");
+        }
+
+        Preset fm = c.Get("fm-broadcast")!;
+        foreach (string us in new[] { "US", "CA", "MX", "BR" })
+        {
+            Assert.AreEqual("75us", fm.Deemphasis!.For(us), us);
+            Assert.AreEqual(us is "US" or "CA" ? 200_000 : 100_000, fm.StepHz!.For(us), us);
+        }
+
+        foreach (string eu in new[] { "NZ", "AU", "DE", "GB" })
+        {
+            Assert.AreEqual("50us", fm.Deemphasis!.For(eu), eu);
+        }
+
+        Assert.AreEqual(146_500_000, c.Get("ham-2m-70cm")!.TuneHz!.For("NZ"), "the NZ 2 m simplex calling channel");
+        Assert.IsEmpty(problems, string.Join("\n", problems));
+    }
+
     private static IEnumerable<T> Variants<T>(Regional<T>? r) => r is null ? [] : [r.Default, .. r.Regions.Values];
 
     /// <summary>A valid preset with <paramref name="extra"/> appended as raw JSON members (each starting with a comma).</summary>
@@ -142,7 +204,7 @@ public class PresetCatalogTests
         Assert.AreEqual(80_000_000, fm.TuneHz!.For("JP"));
         Assert.AreEqual(100_000_000, fm.TuneHz!.For("GB"));
         Assert.AreEqual("WFM", fm.Mode);
-        Assert.AreEqual(150_000, fm.BandwidthHz);
+        Assert.AreEqual(200_000, fm.BandwidthHz);
         Assert.AreEqual(100_000, fm.StepHz!.For("DE"));
         Assert.IsTrue(fm.Rds, "FM broadcast turns RDS on so the station name shows");
 
@@ -159,8 +221,8 @@ public class PresetCatalogTests
 
         Preset air = c.Get("airband")!;
         Assert.AreEqual("AM", air.Mode);
-        Assert.AreEqual(8000, air.BandwidthHz);
-        Assert.AreEqual(1000, air.StepHz!.For("US"));
+        Assert.AreEqual(10000, air.BandwidthHz);
+        Assert.AreEqual(25000, air.StepHz!.For("US"));
         Assert.AreEqual(125_000_000, air.TuneHz!.For("US"));
         Assert.IsNull(air.Deemphasis);
         Assert.IsNull(air.Rds, "a preset without the field leaves RDS alone");
