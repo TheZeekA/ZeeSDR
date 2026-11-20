@@ -57,7 +57,7 @@ public sealed class UiAboutTests
         StringAssert.Contains(text, "Windows " + Environment.OSVersion.Version.Major);
         StringAssert.Contains(text, @"Log folder: <--config-root>\logs", "a test runs with --config-root");
         StringAssert.Contains(text, "Developed by Teddy Jones, teddyjones@outlook.co.nz");
-        Assert.DoesNotContain(Environment.UserName, text.Replace(ZeeSDR.Shell.AboutDetails.ContactEmail, "").Replace(ZeeSDR.Shell.AboutDetails.Author, ""), "never the user name (the author's own contact line aside)");
+        Assert.DoesNotContain(Environment.UserName, text.Replace("teddyjones@outlook.co.nz", "").Replace("Teddy Jones", ""), "never the user name (the author's own contact line aside)");
     }
 
     /// <summary>Owner request (0.2.0-beta.7): a visible About button in the main window opens the box with the author and contact.</summary>
