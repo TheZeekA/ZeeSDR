@@ -37,7 +37,7 @@ public class SettingsSyncTests
         sync.Resynced += () => resynced++;
         await Bounded.RunAsync(async () => { await sync.LoadAllAsync().ConfigureAwait(false); return 0; }, Wait, "load", TestContext.CancellationToken);
 
-        Assert.HasCount(9, catalog.Owners);
+        Assert.HasCount(11, catalog.Owners);
         Assert.AreEqual(1, resynced);
         Assert.AreEqual(-61.5, catalog.TelemetryOf(new SettingId("Radio", "signalDbfs")).GetDouble());
         Assert.AreEqual("WFM", catalog.ValueOf(new SettingId("Radio", "mode")).GetString());
@@ -110,7 +110,7 @@ public class SettingsSyncTests
             engine.Emit(Evt(EngineEventType.EventsDropped, "core", "{\"dropped\":12}"));
             Bounded.Wait(() => Volatile.Read(ref resynced) == 1, Wait, "resynced", TestContext.CancellationToken);
             Assert.AreEqual(1, engine.CountCalls("ListOwnersAsync"));
-            Assert.AreEqual(9, engine.CountCalls("GetSchemaJsonAsync"));
+            Assert.AreEqual(11, engine.CountCalls("GetSchemaJsonAsync"));
             Assert.AreEqual(1, engine.CountCalls("ListModulesJsonAsync"));
             Assert.AreEqual("WFM", catalog.ValueOf(new SettingId("Radio", "mode")).GetString(), "stale value replaced");
         }
@@ -169,7 +169,7 @@ public class SettingsSyncTests
             Bounded.Wait(() => Volatile.Read(ref resynced) == 1, Wait, "resynced", TestContext.CancellationToken);
             Assert.Contains("app.display", catalog.Owners);
             Assert.HasCount(1, catalog.SettingsOf("app.display"));
-            Assert.HasCount(10, catalog.Owners);
+            Assert.HasCount(12, catalog.Owners);
 
             engine.Emit(Evt(EngineEventType.SchemaChanged, "app.display"));
             Assert.AreEqual(0, engine.CountCalls("GetSchemaJsonAsync(app.display)"), "app owners are never fetched");
@@ -195,7 +195,7 @@ public class SettingsSyncTests
         {
             engine.FailNext("ListOwnersAsync", EngineStatus.Unavailable, "shutting down");
             await Bounded.RunAsync(async () => { await sync.LoadAllAsync().ConfigureAwait(false); return 0; }, Wait, "reload", TestContext.CancellationToken);
-            Assert.HasCount(9, catalog.Owners);
+            Assert.HasCount(11, catalog.Owners);
         }
     }
 
@@ -281,7 +281,7 @@ public class SettingsSyncTests
         catalog.Changed += _ => throw new InvalidOperationException("boom");
         using var sync = new SettingsSync(engine, catalog);
         await Bounded.RunAsync(async () => { await sync.LoadAllAsync().ConfigureAwait(false); return 0; }, Wait, "load", TestContext.CancellationToken);
-        Assert.HasCount(9, catalog.Owners);
+        Assert.HasCount(11, catalog.Owners);
         Assert.IsNotEmpty(logs);
     }
 

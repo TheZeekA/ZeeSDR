@@ -1,9 +1,11 @@
 {
   "owners": [
+    "Pager Decoder",
     "Radio",
     "Recorder",
     "Rigctl Server",
     "Scanner",
+    "VOR Receiver",
     "core",
     "sink.Radio.Audio",
     "source.File",
@@ -11,6 +13,200 @@
     "source.RTL-TCP"
   ],
   "schemas": {
+    "Pager Decoder": {
+      "owner": "Pager Decoder",
+      "settings": [
+        {
+          "default": "auto",
+          "group": "Pager decoder",
+          "help": {
+            "detail": "POCSAG, the pager system most networks use, sends at 512, 1200 or 2400 bits a second. With Find it automatically the decoder listens for all three at once.",
+            "effect": "The decoder only understands messages sent at the speed it listens for.",
+            "short": "How fast the pager network sends its data.",
+            "whenToChange": "Leave it on Find it automatically unless you know your network's speed and want to save a little computer power."
+          },
+          "key": "baud",
+          "label": "Speed",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Listens for all three POCSAG speeds at once.",
+              "label": "Find it automatically",
+              "value": "auto"
+            },
+            {
+              "help": "512 bits a second (older networks).",
+              "label": "512",
+              "value": "512"
+            },
+            {
+              "help": "1200 bits a second (the most common).",
+              "label": "1200",
+              "value": "1200"
+            },
+            {
+              "help": "2400 bits a second.",
+              "label": "2400",
+              "value": "2400"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "auto",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Pager decoder",
+          "help": {
+            "detail": "A pager signal switches between two tones. A few networks send them the other way round.",
+            "effect": "The decoder reads the bits the other way round.",
+            "short": "Swaps the two tones that stand for 0 and 1.",
+            "whenToChange": "Turn it on only if a channel clearly carries pager bursts but nothing is ever decoded."
+          },
+          "key": "invert",
+          "label": "Swap the two tones",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Pager decoder",
+          "help": {
+            "detail": "Some pages carry no text or number: they only tell one pager to beep (a tone-only page).",
+            "effect": "Tone-only pages appear in the table with the kind Tone only.",
+            "short": "Also lists pages that only make the pager beep.",
+            "whenToChange": "Turn it on if you want to see every page, not only those with a message."
+          },
+          "key": "showToneOnly",
+          "label": "Show pages that carry no message",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many messages arrived since the decoder was turned on.",
+            "whenToChange": ""
+          },
+          "key": "messages",
+          "label": "Messages",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "What the decoder is doing: off, waiting, receiving or outOfBand.",
+            "whenToChange": ""
+          },
+          "key": "state",
+          "label": "State",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "What the decoder is doing, in one sentence.",
+            "whenToChange": ""
+          },
+          "key": "status",
+          "label": "Status",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Counts up when the decoder has something new to show.",
+            "whenToChange": ""
+          },
+          "key": "outSeq",
+          "label": "Updates",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
     "Radio": {
       "owner": "Radio",
       "settings": [
@@ -2360,7 +2556,7 @@
           "default": null,
           "group": "Scanner",
           "help": {
-            "detail": "Useful for a frequency that is always busy, such as a data signal or interference.",
+            "detail": "Useful for a frequency that is always busy, such as a data signal or interference. The frequency itself is locked out: a list channel on the same frequency with another mode is skipped too.",
             "effect": "The scan moves on and never stops here again during this scan.",
             "short": "Skips this frequency until the scan stops.",
             "whenToChange": "When the same unwanted frequency keeps stopping the scan."
@@ -2495,6 +2691,131 @@
           "step": 0.0,
           "tier": "advanced",
           "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "VOR Receiver": {
+      "owner": "VOR Receiver",
+      "settings": [
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Your direction from the beacon (the radial), in degrees from north. VOR is an aircraft navigation beacon.",
+            "whenToChange": ""
+          },
+          "key": "bearingDeg",
+          "label": "Radial",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "°",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How steady the direction reading is; above 50 % it can be trusted.",
+            "whenToChange": ""
+          },
+          "key": "qualityPct",
+          "label": "Signal quality",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "%",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "What the receiver is doing: off, waiting, receiving or outOfBand.",
+            "whenToChange": ""
+          },
+          "key": "state",
+          "label": "State",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "What the receiver is doing, in one sentence.",
+            "whenToChange": ""
+          },
+          "key": "status",
+          "label": "Status",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Counts up when the receiver has something new to show.",
+            "whenToChange": ""
+          },
+          "key": "outSeq",
+          "label": "Updates",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
           "unit": "",
           "value": null,
           "visible": true,
