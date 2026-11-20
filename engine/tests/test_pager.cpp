@@ -15,6 +15,7 @@
 #include <zeesdr/view/vfo_registry.h>
 #include <fstream>
 #include <iterator>
+#include <regex>
 #include <functional>
 #include <set>
 
@@ -367,18 +368,31 @@ TEST(Pager, SourcesNeverLog) {
         std::ifstream f(src / rel, std::ios::binary);
         ASSERT_TRUE(f.good()) << (src / rel);
         std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        // Comments may name flog (to say it is not used); code may not: drop "//" comments first
+        // Comments may name flog (to say it is not used); code may not: drop // and /* */ comments first
         std::string code;
         for (size_t i = 0; i < text.size();) {
-            const size_t c = text.find("//", i);
-            if (c == std::string::npos) { code += text.substr(i); break; }
+            const size_t line = text.find("//", i), block = text.find("/*", i);
+            const size_t c = std::min(line, block);
+            if (c == std::string::npos) {
+                code += text.substr(i);
+                break;
+            }
             code += text.substr(i, c - i);
-            const size_t nl = text.find('\n', c);
-            i = nl == std::string::npos ? text.size() : nl;
+            if (c == block) {
+                const size_t end = text.find("*/", c + 2);
+                i = end == std::string::npos ? text.size() : end + 2;
+            }
+            else {
+                const size_t nl = text.find('\n', c);
+                i = nl == std::string::npos ? text.size() : nl;
+            }
         }
         files++;
-        EXPECT_EQ(code.find("flog::"), std::string::npos) << rel << " calls flog: decoded content must never be logged";
-        EXPECT_EQ(code.find("printf"), std::string::npos) << rel;
+        // Second review M-7: any way of writing text out
+        static const std::regex kOutput(R"(\bprintf\s*\(|fprintf\s*\(\s*stdout|std::cout|std::cerr|OutputDebugString|flog::)");
+        std::smatch hit;
+        EXPECT_FALSE(std::regex_search(code, hit, kOutput)) << rel << " writes text out (" << hit.str()
+                                                             << "): decoded content must never be logged";
     }
     EXPECT_EQ(files, 6);
 }

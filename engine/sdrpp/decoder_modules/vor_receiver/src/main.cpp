@@ -53,7 +53,6 @@ namespace dec = zeesdr::decoders;
 constexpr const char* kStatusOff = "The VOR receiver is off.";
 constexpr const char* kStatusWaiting = "Tune the decoder onto an airport beacon (108\xE2\x80\x93" "117.95 MHz).";
 constexpr const char* kStatusOutOfBand = "The decoder's frequency is outside what the radio is receiving.";
-constexpr double kReceivingQuality = 50.0;  // percent
 
 std::vector<SettingDescriptor> makeDescriptors() {
     std::vector<SettingDescriptor> out;
@@ -70,8 +69,9 @@ std::vector<SettingDescriptor> makeDescriptors() {
         out.push_back(d);
     };
     readout("bearingDeg", "Radial", SettingType::Float, "\xC2\xB0",
-            "Your direction from the beacon (the radial), in degrees from north. VOR is an aircraft navigation beacon.");
-    readout("qualityPct", "Signal quality", SettingType::Float, "%", "How steady the direction reading is; above 50 % it can be trusted.");
+            "Your direction from the beacon (the radial), in degrees from magnetic north. VOR is an aircraft navigation beacon.");
+    readout("qualityPct", "Signal quality", SettingType::Float, "%",
+            "How steady the direction reading is; from 50 % it can be trusted (and is still trusted down to 40 %).");
     readout("state", "State", SettingType::String, "", "What the receiver is doing: off, waiting, receiving or outOfBand.");
     readout("status", "Status", SettingType::String, "", "What the receiver is doing, in one sentence.");
     readout("outSeq", "Updates", SettingType::Int, "", "Counts up when the receiver has something new to show.");
@@ -133,11 +133,16 @@ public:
         if (enabled) return;  // idempotent (ruling B2)
         vfo = sigpath::vfoManager.createVFO(name, zeesdr::VfoRef::Center, 0, INPUT_SAMPLE_RATE, INPUT_SAMPLE_RATE,
                                             INPUT_SAMPLE_RATE, INPUT_SAMPLE_RATE, true, false);  // never selectable (I3)
-        if (!vfo) return;
+        if (!vfo) {
+            // enable() cannot fail through the module interface: the reason goes to the status (second review M-4)
+            output.setState(dec::State::Off, "The VOR receiver couldn't start: another receiver already uses its name.");
+            return;
+        }
         quality = 0;
         lastBearingMs = 0;
-        settled = false;
+        settled = 0;
         beaconShown = false;
+        clearReadouts();  // second review M-5
         decoder = std::make_unique<vor::Decoder>(vfo->output, 1);
         decoder->onBearing.bind(&VORReceiverModule::onBearing, this);
         decoder->start();
@@ -167,23 +172,31 @@ public:
             vfo = nullptr;
         }
         output.clear();
+        clearReadouts();  // second review M-5
         output.setState(dec::State::Off, kStatusOff);
     }
 
     bool isEnabled() { return enabled; }
 
 private:
+    void clearReadouts() {
+        zeesdr::telemetry().publishNow(name, "bearingDeg", json());
+        zeesdr::telemetry().publishNow(name, "qualityPct", json());
+    }
+
     // DSP thread, once per integration time (1 s): never the module lock, never the API
     void onBearing(float radians, float q) {
-        // The first reading after a start averages the filters' settling (the FM filter has 2011 taps): skip it
-        if (!settled.exchange(true)) return;
+        // The first two readings after a start average the chain's settling (the 2011-tap FM filter and the 30 Hz
+        // channel filters): measured on the synthetic beacon, the first is off by tens of degrees and the second by up
+        // to about 20 degrees at a high quality. Skip them
+        if (settled.fetch_add(1) < 2) return;
         const double deg = vor::bearingDegrees(radians);
         const double pct = std::clamp(q * 100.0, 0.0, 100.0);
         quality = pct;
         bearing = deg;
         lastBearingMs = steadyMs();
         zeesdr::publishIfStreaming([&] {
-            zeesdr::telemetry().publish(name, "bearingDeg", std::round(deg * 10.0) / 10.0);
+            zeesdr::telemetry().publish(name, "bearingDeg", vor::roundedBearing(deg));  // 360.0 wraps to 0 (M-3)
             zeesdr::telemetry().publish(name, "qualityPct", std::round(pct));
         });
     }
@@ -197,7 +210,8 @@ private:
             zeesdr::publishIfStreaming([&] { streaming = true; });
             const bool inBand = zeesdr::telemetry().snapshot(name).contains("signalDbfs");
             const bool fresh = lastBearingMs.load() && steadyMs() - lastBearingMs.load() < 3000;
-            const bool receiving = streaming && inBand && fresh && quality.load() >= kReceivingQuality;
+            // Hysteresis (second review M-1): found at 50 %, lost below 40 %
+            const bool receiving = streaming && inBand && fresh && vor::beaconHeard(beaconShown, quality.load());
             if (receiving != beaconShown) {  // once per change
                 output.log(receiving ? "Beacon found." : "Beacon lost.");
                 beaconShown = receiving;
@@ -213,13 +227,13 @@ private:
     bool ownerRegistered = false;
 
     std::mutex mtx;  // module lock: enabled, vfo, decoder
-    bool enabled = false;
+    std::atomic<bool> enabled{ false };  // second review M-4: isEnabled() reads it without the module lock
     VFOManager::VFO* vfo = nullptr;
     std::unique_ptr<vor::Decoder> decoder;
 
     std::atomic<double> bearing{ 0 }, quality{ 0 };
     std::atomic<int64_t> lastBearingMs{ 0 };
-    std::atomic<bool> settled{ false };  // the first reading after enable() was skipped
+    std::atomic<int> settled{ 0 };  // readings since enable(); the first two are skipped
     bool beaconShown = false;  // tick thread (and enable, before it starts)
 
     std::mutex tickMtx;

@@ -232,6 +232,58 @@ TEST(PocsagLogic, OneBadCodewordKeepsAlignment) {
     // Codeword 3 carries bits 40..59 of the 7-bit stream: characters 5..8; everything from character 9 on is intact
     EXPECT_EQ(m[0].text.substr(9), text.substr(9));
     EXPECT_EQ(m[0].text.substr(0, 5), text.substr(0, 5));
+    EXPECT_EQ(m[0].text.substr(5, 4), "????") << "second review I-3: the uncorrected characters are shown as unknown";
+}
+
+// Second review I-1: a page that fits in one batch, after a preamble, with one uncorrectable idle codeword, is shown
+TEST(PocsagLogic, SingleBatchPageWithOneBadCodewordDelivered) {
+    auto cws = pocsagCodewords(1234560, 3, "SHORT", false);  // frame 0: address, 2 message codewords, then idles
+    // Damage an idle codeword after the message (3 bits: uncorrectable)
+    const size_t idle = firstMessageCodeword(cws) + 3;
+    ASSERT_EQ(cws[idle], kIdleCodeword);
+    cws[idle] ^= (1u << 2) | (1u << 12) | (1u << 22);
+    auto m = decode(cws);
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_EQ(m[0].text, "SHORT");
+}
+
+// Second review I-3: a raw codeword in a numeric page gives "?????" and does not make a function 1/2 text numeric
+TEST(PocsagLogic, RawCodewordInNumericAndText) {
+    auto cws = pocsagCodewords(1234560, 0, "0123456789012345", true);  // frame 0, 4 numeric codewords
+    const size_t second = firstMessageCodeword(cws) + 1;
+    cws[second] ^= (1u << 3) | (1u << 13) | (1u << 23);
+    auto m = decode(cws);
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_EQ(m[0].kind, Kind::Numeric);
+    EXPECT_EQ(m[0].text, "01234?????01234" "5");
+    // A text page on function 2 with one raw codeword stays text, '?' for its characters
+    const std::string text = "MEET AT GATE 7 AFTER LUNCH";
+    auto t = pocsagCodewords(1234560, 2, text, false);
+    t[firstMessageCodeword(t) + 1] ^= (1u << 3) | (1u << 13) | (1u << 23);
+    m = decode(t);
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_EQ(m[0].kind, Kind::Alphanumeric);
+    ASSERT_EQ(m[0].text.size(), text.size());
+    EXPECT_NE(m[0].text.find('?'), std::string::npos);
+    EXPECT_EQ(m[0].text.substr(9), text.substr(9)) << "characters after the raw codeword (chars 2..8) are intact";
+}
+
+// Second review I-2: digit strings on functions 1 and 2 are numbers; text with CR/LF stays text
+TEST(PocsagLogic, NumericHeuristicDigitsAndCrLf) {
+    const char* digits[] = {"555", "5551", "55512", "555123", "5551234", "55512345", "555123456", "5551234567"};
+    for (int fn : {1, 2})
+        for (const char* d : digits) {
+            auto m = decode(pocsagCodewords(1000, fn, d, true));
+            ASSERT_EQ(m.size(), 1u) << d;
+            EXPECT_EQ(m[0].kind, Kind::Numeric) << "function " << fn << ": " << d;
+            EXPECT_EQ(m[0].text, d);
+        }
+    for (int fn : {1, 2}) {
+        auto m = decode(pocsagCodewords(1000, fn, "CALL 5551234\r\nTHANKS", false));
+        ASSERT_EQ(m.size(), 1u);
+        EXPECT_EQ(m[0].kind, Kind::Alphanumeric) << "function " << fn;
+        EXPECT_EQ(m[0].text, "CALL 5551234\r\nTHANKS");
+    }
 }
 
 TEST(PocsagLogic, DedupeAcrossChains) {

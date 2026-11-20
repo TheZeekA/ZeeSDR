@@ -4,6 +4,8 @@
 #include "module_env.h"
 #include "support/iq_wav.h"
 #include "vor_logic.h"
+#include <signal_path/signal_path.h>
+#include <zeesdr/engine.h>
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
@@ -52,7 +54,13 @@ std::optional<nlohmann::json> testHook() {
 // A synthetic VOR beacon (ruling M9 naming): the carrier is amplitude-modulated by
 //  - the 30 Hz VARIABLE signal, lagging by the radial: cos(2 pi 30 t - radial), and
 //  - the 9960 Hz REFERENCE subcarrier, frequency-modulated by cos(2 pi 30 t) with 480 Hz deviation (fixed phase).
-std::vector<std::complex<float>> beacon(double radialDeg, double seconds) {
+std::vector<std::complex<float>> beacon(double radialDeg, double seconds, double noise = 0) {
+    uint32_t seed = 4242;
+    auto uniform = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return (static_cast<double>(seed >> 8) + 0.5) / 16777216.0;
+    };
+    auto gauss = [&] { return std::sqrt(-2.0 * std::log(uniform())) * std::cos(6.283185307179586 * uniform()); };
     const double twoPi = 6.283185307179586, radial = radialDeg * twoPi / 360.0;
     std::vector<std::complex<float>> s(static_cast<size_t>(seconds * kRate));
     for (size_t i = 0; i < s.size(); i++) {
@@ -60,7 +68,8 @@ std::vector<std::complex<float>> beacon(double radialDeg, double seconds) {
         const double variable = std::cos(twoPi * 30 * t - radial);
         const double reference = std::cos(twoPi * 9960 * t + (480.0 / 30.0) * std::sin(twoPi * 30 * t));
         const double envelope = 1.0 + 0.3 * variable + 0.3 * reference;
-        s[i] = std::polar(0.3 * envelope, twoPi * kOffset * t);
+        const std::complex<double> v = std::polar(0.3 * envelope, twoPi * kOffset * t) + std::complex<double>(noise * gauss(), noise * gauss());
+        s[i] = std::complex<float>(static_cast<float>(v.real()), static_cast<float>(v.imag()));
     }
     return s;
 }
@@ -106,7 +115,16 @@ TEST(Vor, CompassWordOpposite) {
     EXPECT_NEAR(vor::bearingDegrees(-0.5 * 3.14159265358979), 270.0, 1e-6);
     EXPECT_GE(vor::bearingDegrees(6.283185307179586), 0.0);
     EXPECT_LT(vor::bearingDegrees(6.283185307179586), 360.0);
-    EXPECT_EQ(vor::receivingStatus(135.2), "You are on the 135\xC2\xB0 radial: the beacon is to your north-west.");
+    EXPECT_EQ(vor::receivingStatus(135.2), "You are on the 135\xC2\xB0 radial (from magnetic north): the beacon is to your north-west.");
+    EXPECT_EQ(vor::receivingStatus(359.7), "You are on the 0\xC2\xB0 radial (from magnetic north): the beacon is to your south.");
+    // Second review M-3: 359.96 rounds to 0.0, never 360.0
+    EXPECT_EQ(vor::roundedBearing(359.96), 0.0);
+    EXPECT_EQ(vor::roundedBearing(359.94), 359.9);
+    // Second review M-1: found at 50 %, lost below 40 %
+    EXPECT_FALSE(vor::beaconHeard(false, 45));
+    EXPECT_TRUE(vor::beaconHeard(false, 50));
+    EXPECT_TRUE(vor::beaconHeard(true, 45));
+    EXPECT_FALSE(vor::beaconHeard(true, 39.9));
 }
 
 TEST(Vor, DisabledStartsNothing) {
@@ -147,7 +165,7 @@ TEST(Vor, SyntheticBeaconBearing) {
         EXPECT_GE(t.value("qualityPct", 0.0), 50.0);
         // The status follows the reading on the next 500 ms tick
         if (radial == 135.0)
-            EXPECT_TRUE(waitUntil([] { return tel().value("status", std::string()) == "You are on the 135\xC2\xB0 radial: the beacon is to your north-west."; }, 3s))
+            EXPECT_TRUE(waitUntil([] { return tel().value("status", std::string()) == "You are on the 135\xC2\xB0 radial (from magnetic north): the beacon is to your north-west."; }, 3s))
                 << tel().dump();
         auto act = fetchJson([](char* b, size_t c, size_t* n) {
             return zse_call(kOwner, "rows", R"({"view":"activity","sinceSeq":0})", b, c, n);
@@ -155,6 +173,59 @@ TEST(Vor, SyntheticBeaconBearing) {
         ASSERT_FALSE(act["rows"].empty());
         EXPECT_EQ(act["rows"][0]["cells"][0], "Beacon found.");
     }
+}
+
+// Second review I-4: near the 180 degree radial the readings straddle +-180; the circular mean keeps them together.
+// 350 and 10 degrees (either side of north) are read right too. Noise makes the readings spread.
+TEST(Vor, BearingAcrossTheWrap) {
+    REQUIRE_ENGINE();
+    for (double radial : {180.0, 350.0, 10.0}) {
+        VorFixture fx("vor_wrap" + std::to_string(static_cast<int>(radial)), beacon(radial, 4.0, 0.05));
+        EXPECT_TRUE(waitUntil([] {
+            auto t = tel();
+            return t.value("state", std::string()) == "receiving" && t.contains("bearingDeg") && t.value("qualityPct", 0.0) >= 80.0;
+        }, 20s)) << "radial " << radial << ": " << tel().dump();
+        auto t = tel();
+        ASSERT_TRUE(t.contains("bearingDeg")) << t.dump();
+        EXPECT_LT(angleDiff(t["bearingDeg"].get<double>(), radial), 3.0) << "radial " << radial << ": " << t.dump();
+        EXPECT_LT(t["bearingDeg"].get<double>(), 360.0);
+    }
+}
+
+// "Beacon lost." when the signal goes, the readouts cleared on turning off and back after turning on again
+TEST(Vor, LostAndReadoutsAfterReEnable) {
+    REQUIRE_ENGINE();
+    VorFixture fx("vor_lost", beacon(60.0, 4.0));
+    ASSERT_TRUE(waitUntil([] { return tel().value("state", std::string()) == "receiving"; }, 20s)) << tel().dump();
+    ASSERT_EQ(zse_stop(), ZSE_OK);  // the signal is gone
+    auto activity = [] {
+        return fetchJson([](char* b, size_t c, size_t* n) { return zse_call(kOwner, "rows", R"({"view":"activity","sinceSeq":0})", b, c, n); });
+    };
+    EXPECT_TRUE(waitUntil([&] {
+        auto a = activity();
+        return !a["rows"].empty() && a["rows"].back()["cells"][0] == "Beacon lost.";
+    }, 5s)) << activity().dump();
+    ASSERT_EQ(zse_enable_instance(kOwner, 0), ZSE_OK);
+    EXPECT_FALSE(tel().contains("bearingDeg")) << "turning off clears the readouts: " << tel().dump();
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_enable_instance(kOwner, 1), ZSE_OK);
+    ASSERT_EQ(zse_tune_vfo(kOwner, kCenter + kOffset), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(waitUntil([] {
+        auto t = tel();
+        return t.contains("bearingDeg") && angleDiff(t["bearingDeg"].get<double>(), 60.0) < 3.0;
+    }, 20s)) << "readouts come back after turning on again: " << tel().dump();
+}
+
+// The VFO moved outside the band behind the engine's back (the API always clamps)
+TEST(Vor, OutOfBandState) {
+    REQUIRE_ENGINE();
+    VorFixture fx("vor_oob", beacon(60.0, 2.0));
+    {
+        std::lock_guard<std::recursive_mutex> api(zeesdr::Engine::apiMutex());
+        sigpath::vfoManager.setOffset(kOwner, 200000);  // the band is +-25 kHz
+    }
+    EXPECT_TRUE(waitUntil([] { return tel().value("state", std::string()) == "outOfBand"; }, 5s)) << tel().dump();
+    EXPECT_EQ(tel().value("status", std::string()), "The decoder's frequency is outside what the radio is receiving.");
 }
 
 TEST(Lint, VorOwnerClean) {

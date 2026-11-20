@@ -30,12 +30,26 @@ inline const char* beaconDirectionWord(double radialDeg) {
     return kWords[sector];
 }
 
-// "You are on the 135° radial: the beacon is to your north-west."
+// The radial rounded to 0.1 degree for the readout, 360.0 wrapped to 0 (second review M-3).
+inline double roundedBearing(double deg) {
+    double r = std::round(deg * 10.0) / 10.0;
+    if (r >= 360.0) r -= 360.0;
+    if (r < 0) r += 360.0;
+    return r;
+}
+
+// "You are on the 135° radial (from magnetic north): the beacon is to your north-west." VOR radials are measured from
+// magnetic north, so the direction words are magnetic too (second review M-2).
 inline std::string receivingStatus(double radialDeg) {
     int deg = static_cast<int>(std::lround(radialDeg)) % 360;
-    char buf[160];
-    std::snprintf(buf, sizeof buf, "You are on the %d\xC2\xB0 radial: the beacon is to your %s.", deg, beaconDirectionWord(radialDeg));
+    if (deg < 0) deg += 360;
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "You are on the %d\xC2\xB0 radial (from magnetic north): the beacon is to your %s.", deg,
+                  beaconDirectionWord(radialDeg));
     return buf;
 }
+
+// Receiving with hysteresis (second review M-1): found at a quality of 50 % or more, lost below 40 %.
+inline bool beaconHeard(bool wasHeard, double qualityPct) { return wasHeard ? qualityPct >= 40.0 : qualityPct >= 50.0; }
 
 }  // namespace vor

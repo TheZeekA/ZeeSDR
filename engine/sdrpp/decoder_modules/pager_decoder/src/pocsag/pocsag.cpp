@@ -64,53 +64,81 @@ bool correctCodeword(uint32_t in, uint32_t& out, int* bitsCorrected) {
     return true;
 }
 
-std::string decodeAlphanumeric(const std::vector<uint32_t>& payloads) {
-    std::string text;
+namespace {
+bool isRaw(const std::vector<bool>& raw, size_t i) { return i < raw.size() && raw[i]; }
+
+// The 7-bit reading: calls fn(ch, fromRaw) per character (LSB first, across codeword boundaries); fn returns false to
+// stop. fromRaw: any bit of the character came from a raw (uncorrected) payload.
+template <class Fn>
+void forEachChar7(const std::vector<uint32_t>& payloads, const std::vector<bool>& raw, Fn fn) {
     uint32_t ch = 0;
     int n = 0;
-    for (uint32_t p : payloads) {
+    bool fromRaw = false;
+    for (size_t k = 0; k < payloads.size(); k++)
         for (int i = 19; i >= 0; i--) {
-            ch |= ((p >> i) & 1u) << n++;
+            ch |= ((payloads[k] >> i) & 1u) << n++;
+            fromRaw = fromRaw || isRaw(raw, k);
             if (n == 7) {
-                if (ch == 0x03 || ch == 0x04) return text;  // ETX / EOT end the message
-                if (ch != 0) text += static_cast<char>(ch);  // NUL padding
+                if (!fn(ch, fromRaw)) return;
                 ch = 0;
                 n = 0;
+                fromRaw = false;
             }
         }
-    }
+}
+}  // namespace
+
+std::string decodeAlphanumeric(const std::vector<uint32_t>& payloads, const std::vector<bool>& raw) {
+    std::string text;
+    forEachChar7(payloads, raw, [&](uint32_t ch, bool fromRaw) {
+        if (fromRaw) {  // review I-3: an uncorrected codeword's characters are unknown; ETX/EOT in them is ignored
+            text += '?';
+            return true;
+        }
+        if (ch == 0x03 || ch == 0x04) return false;  // ETX / EOT end the message
+        if (ch != 0) text += static_cast<char>(ch);  // NUL padding
+        return true;
+    });
     return text;
 }
 
-std::string decodeNumeric(const std::vector<uint32_t>& payloads) {
+std::string decodeNumeric(const std::vector<uint32_t>& payloads, const std::vector<bool>& raw) {
     std::string text;
-    for (uint32_t p : payloads)
-        for (int shift = 16; shift >= 0; shift -= 4) text += kNumericCharset[reverse4((p >> shift) & 0xF)];
+    for (size_t k = 0; k < payloads.size(); k++)
+        for (int shift = 16; shift >= 0; shift -= 4)
+            text += isRaw(raw, k) ? '?' : kNumericCharset[reverse4((payloads[k] >> shift) & 0xF)];
     while (!text.empty() && text.back() == ' ') text.pop_back();  // 0xC padding
     return text;
 }
 
-bool payloadIsBcd(const std::vector<uint32_t>& payloads) {
-    // Every 4-bit character is a numeric character (all 16 values are: 0-9, *, U, space, -, brackets), so the test is
-    // that at least one is a digit and that the same bits read as 7-bit text hold a control character (review M-a)
+bool payloadIsBcd(const std::vector<uint32_t>& payloads, const std::vector<bool>& raw) {
+    // Review I-2: numbers when every 4-bit character (outside raw payloads) is a digit, a space or '-', at least one is
+    // a digit, and the 7-bit reading is not clean text (an ETX/EOT reached with only printable characters, TAB, CR,
+    // LF or NUL before it)
     bool digit = false;
-    for (uint32_t p : payloads)
-        for (int shift = 16; shift >= 0; shift -= 4)
-            if (reverse4((p >> shift) & 0xF) <= 9) digit = true;
-    if (!digit) return false;
-    uint32_t ch = 0;
-    int n = 0;
-    for (uint32_t p : payloads)
-        for (int i = 19; i >= 0; i--) {
-            ch |= ((p >> i) & 1u) << n++;
-            if (n == 7) {
-                if (ch == 0x03 || ch == 0x04) return false;  // the text ended cleanly: it is text
-                if (ch != 0 && (ch < 0x20 || ch == 0x7F)) return true;
-                ch = 0;
-                n = 0;
-            }
+    for (size_t k = 0; k < payloads.size(); k++) {
+        if (isRaw(raw, k)) continue;
+        for (int shift = 16; shift >= 0; shift -= 4) {
+            const uint32_t d = reverse4((payloads[k] >> shift) & 0xF);
+            if (d <= 9) digit = true;
+            else if (d != 0xC && d != 0xD) return false;
         }
-    return false;
+    }
+    if (!digit) return false;
+    bool clean = true, ended = false;
+    forEachChar7(payloads, raw, [&](uint32_t ch, bool fromRaw) {
+        if (fromRaw) return true;
+        if (ch == 0x03 || ch == 0x04) {
+            ended = true;
+            return false;
+        }
+        if (!(ch == 0 || ch == '\t' || ch == '\r' || ch == '\n' || (ch >= 0x20 && ch < 0x7F))) {
+            clean = false;
+            return false;
+        }
+        return true;
+    });
+    return !(clean && ended);
 }
 
 void Decoder::emit(const Message& m) {
@@ -150,11 +178,12 @@ void Decoder::endMessage(bool toneOnlyAllowed) {
         msg.text.clear();
     }
     else {
-        const bool numeric = msg.function == 0 || (msg.function != 3 && payloadIsBcd(payloads));
+        const bool numeric = msg.function == 0 || (msg.function != 3 && payloadIsBcd(payloads, rawMask));
         msg.kind = numeric ? Kind::Numeric : Kind::Alphanumeric;
-        msg.text = numeric ? decodeNumeric(payloads) : decodeAlphanumeric(payloads);
+        msg.text = numeric ? decodeNumeric(payloads, rawMask) : decodeAlphanumeric(payloads, rawMask);
     }
     payloads.clear();
+    rawMask.clear();
     emit(msg);
 }
 
@@ -163,17 +192,29 @@ void Decoder::codeword(uint32_t raw, int index) {
     int fixed = 0;
     if (!correctCodeword(raw, cw, &fixed)) {
         codewordsFailed++;
+        // Any failure taints an unconfirmed lock (the second review's optional "only inside a message" let noise through:
+        // 90 junk messages in 10 000 noise locks). Locks after a preamble are confirmed at once and never tainted.
         if (!confirmed) tainted = true;
         if (++corruptRun >= 2) {
             // Two corrupt codewords in a row end the message; the raw codeword kept for alignment is not shown, since
             // nothing after it confirmed it
-            if (rawPushed && !payloads.empty()) payloads.pop_back();
+            if (rawPushed && !payloads.empty()) {
+                payloads.pop_back();
+                rawMask.pop_back();
+            }
             rawPushed = false;
             endMessage(false);
         }
-        else if (pending && payloads.size() < static_cast<size_t>(kMaxPayloadCodewords) && (raw >> 31) == 1) {
+        else if ((raw >> 31) == 0) {
+            // Review M-6: it looks like an address (flag bit 0; the flag was among the bits that could not be
+            // corrected only with 3+ errors, as rarely as any other bit). A message codeword is never kept from it:
+            // the message ends here, as an address would end it
+            endMessage(false);
+        }
+        else if (pending && payloads.size() < static_cast<size_t>(kMaxPayloadCodewords)) {
             // One bad codeword inside a message: keep its raw bits, so the characters after it stay aligned (review I2)
             payloads.push_back((raw >> 11) & 0xFFFFF);
+            rawMask.push_back(true);
             rawPushed = true;
         }
         return;
@@ -194,7 +235,10 @@ void Decoder::codeword(uint32_t raw, int index) {
         return;
     }
     // message codeword
-    if (pending && payloads.size() < static_cast<size_t>(kMaxPayloadCodewords)) payloads.push_back((cw >> 11) & 0xFFFFF);
+    if (pending && payloads.size() < static_cast<size_t>(kMaxPayloadCodewords)) {
+        payloads.push_back((cw >> 11) & 0xFFFFF);
+        rawMask.push_back(false);
+    }
 }
 
 void Decoder::process(const uint8_t* bits, int count) {
@@ -205,16 +249,18 @@ void Decoder::process(const uint8_t* bits, int count) {
                 history = (history << 1) | b;
                 const uint32_t sync = static_cast<uint32_t>(history);
                 const uint32_t before = static_cast<uint32_t>(history >> 32);
-                // Review I1: an exact sync, or a nearly exact one right after a preamble
+                // Review I1: an exact sync, or a nearly exact one right after a preamble. A lock after a preamble is a
+                // real transmission start and confirmed at once (second review I-1: single-batch pages are not held);
+                // only an exact sync without a preamble (joining mid-transmission, or noise) waits for the next sync
                 const bool exact = sync == kSyncCodeword;
-                const bool afterPreamble = std::popcount(sync ^ kSyncCodeword) <= kSearchSyncDistance &&
-                                           std::popcount(before ^ kPreambleWord) <= kPreambleDistance;
+                const bool preambleOk = std::popcount(before ^ kPreambleWord) <= kPreambleDistance;
+                const bool afterPreamble = preambleOk && std::popcount(sync ^ kSyncCodeword) <= kSearchSyncDistance;
                 if (exact || afterPreamble) {
                     mode = Mode::Batch;
                     bitCount = 0;
                     cwBits = 0;
                     cwIndex = 0;
-                    confirmed = false;
+                    confirmed = preambleOk;
                     tainted = false;
                 }
                 break;
