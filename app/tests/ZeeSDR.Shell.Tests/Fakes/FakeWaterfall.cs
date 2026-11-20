@@ -74,4 +74,19 @@ internal sealed class FakeWaterfall : IWaterfall
     }
 
     public void ResetView() => Calls.Add("ResetView");
+
+    public Dictionary<string, string> VfoLabels { get; } = new(StringComparer.Ordinal);
+
+    public void SetVfoLabel(string vfo, string? label)
+    {
+        Calls.Add($"SetVfoLabel({vfo}, {label ?? "null"})");
+        if (label is null)
+        {
+            VfoLabels.Remove(vfo);
+        }
+        else
+        {
+            VfoLabels[vfo] = label;
+        }
+    }
 }

@@ -159,6 +159,7 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
                 // Saved even when not tuned (R9): Airband on a recording is still what the radio is set up for.
                 store.Update(a => a.LastPreset = preset.Id);
                 notTuned = result.Outcome == PresetOutcome.AppliedNotTuned ? (preset.Id, main.TunedHz) : null;
+                main.Decoders.Offer(result.OfferDecoder); // a decoder is offered, never turned on (P10)
             }
         }
         finally

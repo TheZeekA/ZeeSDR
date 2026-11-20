@@ -13,14 +13,15 @@ public static class SectionIds
     public const string Bookmarks = "bookmarks";
     public const string Recorder = "recorder";
     public const string Connections = "connections";
+    public const string Decoders = "decoders";
     public const string General = "general";
     public const string OwnerPrefix = "owner:";
 
     /// <summary>The default section order.</summary>
-    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, Recorder, Connections, General];
+    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, Recorder, Decoders, Connections, General];
 
     /// <summary>Sections that hold more than settings (a list), so they show in Simple mode too.</summary>
-    public static bool AlwaysShown(string id) => id is Bookmarks or Recorder;
+    public static bool AlwaysShown(string id) => id is Bookmarks or Recorder or Decoders;
 }
 
 /// <summary>What the mapper needs to know about the running session.</summary>
@@ -81,6 +82,11 @@ public static class SectionMapper
             return SectionIds.Display;
         }
 
+        if (owner == AppDecodersSchema.Owner || ZeeSDR.Shell.Decoders.DecoderCatalog.IsDecoderInstance(owner))
+        {
+            return SectionIds.Decoders; // a decoder's rows sit inside its card (Phase 4a P8)
+        }
+
         if (owner == AppHelpSchema.Owner)
         {
             return SectionIds.General;
@@ -114,6 +120,7 @@ public static class SectionMapper
             SectionIds.Bookmarks => "Bookmarks",
             SectionIds.Recorder => "Recorder",
             SectionIds.Connections => "Connections",
+            SectionIds.Decoders => "Decoders",
             SectionIds.General => "General",
             _ when sectionId.StartsWith(SectionIds.OwnerPrefix, StringComparison.Ordinal) => sectionId[SectionIds.OwnerPrefix.Length..],
             _ => sectionId,

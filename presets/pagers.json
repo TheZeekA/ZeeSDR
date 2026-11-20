@@ -9,5 +9,6 @@
   "mode": "NFM",
   "bandwidthHz": 12500,
   "stepHz": 12500,
-  "note": "Pager channels differ by country: look for a channel with short bursts of chirping. Decoding the messages comes in a later version."
+  "decoder": "pager_decoder",
+  "note": "Pager channels differ by country: look for a channel with short bursts of chirping, then turn on the pager decoder. Pager messages are private: it is against the law to use or pass on one you weren't meant to receive."
 }

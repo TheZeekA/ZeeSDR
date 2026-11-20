@@ -195,7 +195,27 @@
     "connections.rigctlHowToTitle": "How to connect WSJT-X, Gpredict or fldigi",
     "connections.bandwidth": "This needs {text}.",
     "decoders.view.gap": "Some messages arrived too fast to show.",
-    "decoders.view.empty": "Nothing yet."
+    "decoders.view.empty": "Nothing yet.",
+    "decoders.title": "Decoders",
+    "decoders.turnOn": "Turn on",
+    "decoders.turnOff": "Turn off",
+    "decoders.move": "Move to where I'm listening",
+    "decoders.offer": "Turn on the {title}",
+    "decoders.couldNotTurnOn": "The decoder couldn't be turned on. Press Start, then try again.",
+    "decoders.outsideBand": "The frequency you're listening to is outside what the decoder can reach. Tune inside the band first.",
+    "decoders.followStopped": "Decoders stopped following the radio because you moved one. Turn it back on in the Decoders settings.",
+    "decoders.paletteOn": "Turn on the {title}",
+    "decoders.paletteOff": "Turn off the {title}",
+    "pager.title": "Pager decoder",
+    "pager.summary": "Shows the short text and number messages that pager networks send to doctors, fire crews and businesses.",
+    "pager.notice.title": "Before you read pager messages",
+    "pager.notice.body": "Pager messages are private. In New Zealand, and in many other countries, it is against the law to use or pass on a message you weren't meant to receive. Messages can include people's health and personal details. ZeeSDR shows them only on this screen: it never saves, copies or shares them, and it forgets them when you turn the decoder off.",
+    "pager.notice.accept": "I understand",
+    "pager.notice.cancel": "Cancel",
+    "meteor.title": "Weather satellite pictures",
+    "meteor.summary": "Turns the signal of a passing Russian Meteor-M weather satellite into a picture of the clouds below it.",
+    "vor.title": "Airport beacon direction",
+    "vor.summary": "Tells you which direction you are from an airport's navigation beacon."
   },
   "lines": {
     "coach.checklistSteps": [

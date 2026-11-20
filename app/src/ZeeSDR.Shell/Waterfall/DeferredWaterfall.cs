@@ -29,6 +29,7 @@ public sealed class DeferredWaterfall : IWaterfall
     private IReadOnlyList<WaterfallBookmark>? bookmarks;
     private string? bandPlan;
     private bool bandPlanSet;
+    private readonly Dictionary<string, string> vfoLabels = new(StringComparer.Ordinal);
 
     public bool IsAttached => real is not null;
 
@@ -82,6 +83,11 @@ public sealed class DeferredWaterfall : IWaterfall
         if (bandPlanSet)
         {
             target.SetBandPlan(bandPlan);
+        }
+
+        foreach (KeyValuePair<string, string> kv in vfoLabels)
+        {
+            target.SetVfoLabel(kv.Key, kv.Value);
         }
 
         real = target;
@@ -185,6 +191,21 @@ public sealed class DeferredWaterfall : IWaterfall
         real?.SnapshotAsync(pngPath) ?? Task.FromResult(new EngineResult(EngineStatus.Unavailable, "The waterfall isn't showing yet."));
 
     public void ResetView() => real?.ResetView();
+
+    public void SetVfoLabel(string vfo, string? label)
+    {
+        ArgumentNullException.ThrowIfNull(vfo);
+        if (label is null)
+        {
+            vfoLabels.Remove(vfo);
+        }
+        else
+        {
+            vfoLabels[vfo] = label;
+        }
+
+        real?.SetVfoLabel(vfo, label);
+    }
 
     /// <summary>The palette's <c>"name"</c>, or null when the JSON is too large, malformed or has none.</summary>
     private static string? NameOf(string? json)

@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Collections.ObjectModel;
+using System.Text.Json;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using ZeeSDR.Shell.Decoders;
+using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
+using ZeeSDR.Shell.Palette;
+using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Storage;
+using ZeeSDR.Shell.Waterfall;
+
+namespace ZeeSDR.Shell.ViewModels;
+
+/// <summary>
+/// One decoder's card in the Decoders section (Phase 4a P8): title and summary from the help pack, Turn on / Turn off,
+/// the status sentence from its telemetry, "Move to where I'm listening" while on, a refusal's sentence, and the
+/// preset's offer ("Turn on the {title}"). UI thread only.
+/// </summary>
+public sealed class DecoderCardViewModel : ObservableObject
+{
+    private readonly HelpPack help;
+    private bool isOn;
+    private bool busy;
+    private string status = "";
+    private DecoderState state;
+    private string? error;
+    private bool offered;
+
+    internal DecoderCardViewModel(DecoderInfo info, HelpPack help, Func<DecoderCardViewModel, Task> turnOn, Func<DecoderCardViewModel, Task> turnOff,
+        Func<DecoderCardViewModel, Task> move)
+    {
+        Info = info;
+        this.help = help;
+        Title = help.Text(info.HelpPrefix + ".title");
+        Summary = help.Text(info.HelpPrefix + ".summary");
+        ToggleCommand = new AsyncRelayCommand(() => isOn ? turnOff(this) : turnOn(this), () => !busy);
+        MoveCommand = new AsyncRelayCommand(() => move(this), () => isOn && !busy);
+    }
+
+    public DecoderInfo Info { get; }
+
+    public string Instance => Info.Instance;
+
+    public string Title { get; }
+
+    public string Summary { get; }
+
+    public bool IsOn
+    {
+        get => isOn;
+        internal set
+        {
+            if (SetProperty(ref isOn, value))
+            {
+                OnPropertyChanged(nameof(ToggleText));
+                MoveCommand.NotifyCanExecuteChanged();
+                if (!value)
+                {
+                    Status = "";
+                    State = DecoderState.Off;
+                }
+            }
+        }
+    }
+
+    /// <summary>"Turn on" or "Turn off".</summary>
+    public string ToggleText => help.Text(isOn ? HelpKeys.DecodersTurnOff : HelpKeys.DecodersTurnOn);
+
+    public string MoveText => help.Text(HelpKeys.DecodersMove);
+
+    /// <summary>The decoder's own status sentence (telemetry <c>status</c>), or "" while off.</summary>
+    public string Status
+    {
+        get => status;
+        internal set => SetProperty(ref status, value);
+    }
+
+    public DecoderState State
+    {
+        get => state;
+        internal set => SetProperty(ref state, value);
+    }
+
+    /// <summary>Why the last Turn on or Move didn't work, or null.</summary>
+    public string? Error
+    {
+        get => error;
+        internal set => SetProperty(ref error, value);
+    }
+
+    /// <summary>A preset suggested this decoder: the card shows <see cref="OfferText"/> until it is turned on.</summary>
+    public bool OfferedByPreset
+    {
+        get => offered;
+        internal set => SetProperty(ref offered, value);
+    }
+
+    public string OfferText => help.Text(HelpKeys.DecodersOffer).Replace("{title}", Title.ToLowerInvariant(), StringComparison.Ordinal);
+
+    public IAsyncRelayCommand ToggleCommand { get; }
+
+    public IAsyncRelayCommand MoveCommand { get; }
+
+    internal bool Busy
+    {
+        get => busy;
+        set
+        {
+            busy = value;
+            ToggleCommand.NotifyCanExecuteChanged();
+            MoveCommand.NotifyCanExecuteChanged();
+        }
+    }
+}
+
+/// <summary>
+/// The Decoders section (Phase 4a P8, Task 8): a card per decoder of <see cref="DecoderCatalog"/> whose module is loaded
+/// (from <c>zse_list_modules</c>, read again on MODULES_CHANGED). Loading sends nothing.
+/// <list type="bullet">
+/// <item>Turn on: the pager notice first when it was never accepted (Cancel sends nothing); then
+/// <c>zse_enable_instance</c>; then, while "Follow the radio" is on and the radio is inside the band, a move to the
+/// radio's frequency; then the chip label; then an output client and its tab in the pane.</item>
+/// <item>Turn off: the sensitive views are cleared first, then <c>zse_enable_instance(…, 0)</c>, the tab and client go.
+/// Messages exist only in memory (P4).</item>
+/// <item>Presets only offer a decoder (<see cref="Offer"/>); nothing but these buttons turns one on.</item>
+/// </list>
+/// UI thread only.
+/// </summary>
+public sealed class DecodersViewModel : ObservableObject, IDisposable
+{
+    public const string FollowStoppedId = "decoders-follow-stopped";
+
+    private readonly IEngineClient engine;
+    private readonly MainViewModel main;
+    private readonly AppSettingsStore store;
+    private readonly IWaterfall waterfall;
+    private readonly IUiDispatcher ui;
+    private readonly TimeProvider time;
+    private readonly HelpPack help;
+    private readonly Dictionary<string, DecoderOutputClient> clients = new(StringComparer.Ordinal);
+    private bool disposed;
+
+    public DecodersViewModel(IEngineClient engine, MainViewModel main, SettingsCatalog catalog, AppSettingsStore store, IWaterfall waterfall,
+        IUiDispatcher ui, TimeProvider time)
+    {
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.main = main ?? throw new ArgumentNullException(nameof(main));
+        ArgumentNullException.ThrowIfNull(catalog);
+        this.store = store ?? throw new ArgumentNullException(nameof(store));
+        this.waterfall = waterfall ?? throw new ArgumentNullException(nameof(waterfall));
+        this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
+        this.time = time ?? throw new ArgumentNullException(nameof(time));
+        help = main.Help;
+        Pane = new DecoderOutputPaneViewModel(store);
+        Settings = new AppDecodersBackend(store, catalog);
+        Follower = new DecoderFollower(engine, main, () => store.Current.DecodersFollowRadio, StopFollowing,
+            () => Cards.Where(c => c.IsOn).Select(c => c.Instance), time, ui);
+        main.TelemetryUpdated += OnTelemetry;
+        engine.EventsReceived += OnEvents;
+    }
+
+    public ObservableCollection<DecoderCardViewModel> Cards { get; } = [];
+
+    public DecoderOutputPaneViewModel Pane { get; }
+
+    /// <summary>The <c>app.decoders</c> backend (the app registers it for the panel).</summary>
+    public AppDecodersBackend Settings { get; }
+
+    public DecoderFollower Follower { get; }
+
+    /// <summary>The app's dialogs (the pager notice); null refuses every first turn-on of the pager (tests, start-up).</summary>
+    public IDialogs? Dialogs { get; set; }
+
+    /// <summary>Where the client logs (counts and errors only).</summary>
+    public Action<string>? Log { get; set; }
+
+    /// <summary>The time zone the tables show times in (tests pin it).</summary>
+    public TimeZoneInfo? Zone { get; set; }
+
+    public DecoderCardViewModel? Card(string instance) => Cards.FirstOrDefault(c => c.Instance == instance);
+
+    /// <summary>Reads which decoders the engine has (a card each) and which are on. Sends nothing.</summary>
+    public async Task RefreshAsync()
+    {
+        EngineResult<IReadOnlyList<ModuleInstanceInfo>> r = await engine.ListInstancesAsync().ConfigureAwait(true);
+        if (disposed || !r.Ok || r.Value is null)
+        {
+            return;
+        }
+
+        foreach (DecoderInfo info in DecoderCatalog.Known)
+        {
+            ModuleInstanceInfo? found = r.Value.FirstOrDefault(i => i.Instance == info.Instance && i.Module == info.Module);
+            DecoderCardViewModel? card = Card(info.Instance);
+            if (found is null)
+            {
+                if (card is not null)
+                {
+                    await StopClientAsync(card).ConfigureAwait(true);
+                    Cards.Remove(card);
+                }
+
+                continue;
+            }
+
+            if (card is null)
+            {
+                card = new DecoderCardViewModel(info, help, TurnOnAsync, TurnOffAsync, MoveToRadioAsync);
+                Cards.Insert(Math.Min(Cards.Count, DecoderCatalog.Known.ToList().IndexOf(info)), card);
+            }
+
+            if (found.Enabled && !card.IsOn)
+            {
+                card.IsOn = true; // on already (another session's instance): show its output
+                await StartClientAsync(card).ConfigureAwait(true);
+            }
+            else if (!found.Enabled && card.IsOn)
+            {
+                await StopClientAsync(card).ConfigureAwait(true);
+                card.IsOn = false;
+            }
+        }
+    }
+
+    /// <summary>A preset suggests the decoder of <paramref name="module"/>: its card offers "Turn on the …". Nothing is turned on (P10).</summary>
+    public void Offer(string? module)
+    {
+        foreach (DecoderCardViewModel c in Cards)
+        {
+            c.OfferedByPreset = module is not null && c.Info.Module == module && !c.IsOn;
+        }
+    }
+
+    /// <summary>Turns a decoder on (see the class remarks). Returns true when it is on.</summary>
+    public async Task<bool> TurnOnAsync(DecoderCardViewModel card)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        if (card.IsOn || card.Busy)
+        {
+            return card.IsOn;
+        }
+
+        card.Busy = true;
+        try
+        {
+            card.Error = null;
+            if (card.Info.NeedsNotice && !store.Current.PagerNoticeAccepted)
+            {
+                if (Dialogs is not { } d || !await d.ShowPagerNoticeAsync().ConfigureAwait(true))
+                {
+                    return false; // Cancel: nothing sent
+                }
+
+                store.Update(s => s.PagerNoticeAccepted = true);
+            }
+
+            EngineResult on = await engine.EnableInstanceAsync(card.Instance, true).ConfigureAwait(true);
+            if (!on.Ok)
+            {
+                card.Error = string.IsNullOrEmpty(on.Message) ? help.Text(HelpKeys.DecodersCouldNotTurnOn) : on.Message;
+                return false;
+            }
+
+            card.IsOn = true;
+            card.OfferedByPreset = false;
+            if (store.Current.DecodersFollowRadio)
+            {
+                await Follower.MoveNowAsync(card.Instance).ConfigureAwait(true); // skipped outside the band
+            }
+
+            waterfall.SetVfoLabel(card.Instance, card.Info.VfoLabel);
+            await StartClientAsync(card).ConfigureAwait(true);
+            return true;
+        }
+        finally
+        {
+            card.Busy = false;
+        }
+    }
+
+    /// <summary>Turns a decoder off: its sensitive views are cleared first, then the engine instance, the tab and the client.</summary>
+    public async Task TurnOffAsync(DecoderCardViewModel card)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        if (!card.IsOn || card.Busy)
+        {
+            return;
+        }
+
+        card.Busy = true;
+        try
+        {
+            Pane.Tab(card.Instance)?.ClearSensitive();
+            EngineResult off = await engine.EnableInstanceAsync(card.Instance, false).ConfigureAwait(true);
+            if (!off.Ok)
+            {
+                card.Error = off.Message;
+            }
+
+            await StopClientAsync(card).ConfigureAwait(true);
+            card.IsOn = false;
+            Follower.Forget(card.Instance);
+        }
+        finally
+        {
+            card.Busy = false;
+        }
+    }
+
+    /// <summary>"Move to where I'm listening".</summary>
+    public async Task MoveToRadioAsync(DecoderCardViewModel card)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        EngineResult r = await Follower.MoveNowAsync(card.Instance).ConfigureAwait(true);
+        card.Error = r.Ok ? null : help.Text(HelpKeys.DecodersOutsideBand);
+    }
+
+    /// <summary>The palette's "Turn on the pager decoder" / "Turn off the pager decoder", one per card.</summary>
+    public IEnumerable<PaletteAction> PaletteActions() => Cards.Select(c =>
+    {
+        string title = help.Text((c.IsOn ? HelpKeys.DecodersPaletteOff : HelpKeys.DecodersPaletteOn)).Replace("{title}", c.Title.ToLowerInvariant(), StringComparison.Ordinal);
+        return new PaletteAction(title, "decoder " + c.Info.VfoLabel.ToLowerInvariant(), () => c.IsOn ? TurnOffAsync(c) : TurnOnAsync(c));
+    }).ToList();
+
+    /// <summary>Every decoder's rows are forgotten (exit). The engine turns decoders off at its next start (ruling B2).</summary>
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        main.TelemetryUpdated -= OnTelemetry;
+        engine.EventsReceived -= OnEvents;
+        Follower.Dispose();
+        foreach (DecoderOutputClient c in clients.Values)
+        {
+            c.Dispose();
+        }
+
+        clients.Clear();
+        Pane.Clear();
+    }
+
+    private void StopFollowing()
+    {
+        Settings.SetFollowRadio(false);
+        main.Notifications.Show(new ShellNotification(FollowStoppedId, NotificationSeverity.Informational, help.Text(HelpKeys.DecodersTitle),
+            help.Text(HelpKeys.DecodersFollowStopped), []));
+    }
+
+    private async Task StartClientAsync(DecoderCardViewModel card)
+    {
+        if (clients.ContainsKey(card.Instance))
+        {
+            return;
+        }
+
+        var client = new DecoderOutputClient(engine, card.Instance, ui, s => Log?.Invoke(s), time);
+        clients[card.Instance] = client;
+        if (!await client.StartAsync(CancellationToken.None).ConfigureAwait(true) || disposed || !clients.ContainsKey(card.Instance))
+        {
+            return; // no protocol 1 (logged): the card still works, without a tab
+        }
+
+        Pane.Add(new DecoderTabViewModel(card.Info, client, help, time, ui, Zone));
+    }
+
+    private Task StopClientAsync(DecoderCardViewModel card)
+    {
+        Pane.Remove(card.Instance);
+        if (clients.Remove(card.Instance, out DecoderOutputClient? c))
+        {
+            c.Dispose();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void OnTelemetry(SettingId id, JsonElement v)
+    {
+        if (disposed || Card(id.Owner) is not { } card)
+        {
+            return;
+        }
+
+        if (id.Key == "status" && card.IsOn)
+        {
+            card.Status = v.ValueKind == JsonValueKind.String ? DecoderText.Clean(v.GetString(), 200) : "";
+        }
+        else if (id.Key == "state" && card.IsOn)
+        {
+            card.State = DecoderProtocol.ParseState(v.ValueKind == JsonValueKind.String ? v.GetString() : null);
+        }
+
+        if (Pane.Tab(id.Owner) is { } tab)
+        {
+            tab.OnTelemetry(id.Key, v);
+        }
+        else if (clients.TryGetValue(id.Owner, out DecoderOutputClient? c))
+        {
+            c.OnTelemetry(id.Key, v);
+        }
+    }
+
+    private void OnEvents(IReadOnlyList<EngineEvent> batch)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        bool modules = false;
+        foreach (EngineEvent e in batch)
+        {
+            if (e.Type is EngineEventType.SourceStopped or EngineEventType.SourceStarted or EngineEventType.ModulesChanged)
+            {
+                foreach (DecoderOutputClient c in clients.Values)
+                {
+                    c.OnEngineEvent(e.Type); // B3: the last rows after a stop are still read
+                }
+            }
+
+            modules |= e.Type == EngineEventType.ModulesChanged;
+        }
+
+        if (modules)
+        {
+            _ = RefreshAsync();
+        }
+    }
+}

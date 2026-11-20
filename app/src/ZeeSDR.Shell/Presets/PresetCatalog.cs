@@ -36,7 +36,7 @@ public sealed partial class PresetCatalog
 
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
     {
-        "schema", "id", "order", "label", "description", "rangesHz", "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "note", "infoOnly",
+        "schema", "id", "order", "label", "description", "rangesHz", "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "decoder", "note", "infoOnly",
     };
 
     private static readonly HashSet<string> Modes = new(StringComparer.Ordinal) { "WFM", "NFM", "AM", "DSB", "USB", "LSB", "CW", "RAW" };
@@ -87,6 +87,11 @@ public sealed partial class PresetCatalog
                         ? $"presets: {name} has the id '{p.Id}' of a shipped preset; the shipped one is used"
                         : $"presets: {name} repeats the id '{p.Id}'; the first one is used");
                     continue;
+                }
+
+                if (p.IgnoredDecoder is { } unknown)
+                {
+                    log($"presets: {name} offers the decoder '{unknown}', which ZeeSDR doesn't have; it is ignored");
                 }
 
                 found[p.Id] = p;
@@ -453,7 +458,31 @@ public sealed partial class PresetCatalog
             }
         }
 
-        return new Preset(id, order, label, description, ranges, tune, mode, bandwidth, step, deemphasis, note, infoOnly, shipped) { Rds = rds };
+        string? decoder = null;
+        string? ignored = null;
+        if (props.TryGetValue("decoder", out JsonElement dec))
+        {
+            if (dec.ValueKind != JsonValueKind.String || dec.GetString() is not { Length: > 0 and <= 64 } module)
+            {
+                throw new PresetFormatException("decoder must be a module name");
+            }
+
+            if (ZeeSDR.Shell.Decoders.DecoderCatalog.ByModule(module) is null)
+            {
+                ignored = Escape(module); // unknown: ignored, and logged by Load
+            }
+            else
+            {
+                decoder = module;
+            }
+        }
+
+        return new Preset(id, order, label, description, ranges, tune, mode, bandwidth, step, deemphasis, note, infoOnly, shipped)
+        {
+            Rds = rds,
+            Decoder = decoder,
+            IgnoredDecoder = ignored,
+        };
     }
 
     private static Regional<T> ReadRegional<T>(JsonElement e, string what, Func<JsonElement, string, T> read)

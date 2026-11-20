@@ -182,7 +182,7 @@ public sealed class PresetApplier
         string skipNote = skipped.Count == 0
             ? ""
             : $" The radio didn't confirm the new mode, so the {Join(skipped)} {(skipped.Count == 1 ? "was" : "were")} left as before.";
-        var result = new PresetResult(PresetOutcome.Applied, $"Set up for {p.Label}.{skipNote}");
+        var result = new PresetResult(PresetOutcome.Applied, $"Set up for {p.Label}.{skipNote}") { OfferDecoder = p.Decoder };
         if (p.TuneHz is { } tune && !p.Covers(main.TunedHz, Region))
         {
             double hz = tune.For(Region);
@@ -200,7 +200,7 @@ public sealed class PresetApplier
 
         ApplyBandPlan();
         AppliedCount++;
-        return result;
+        return result with { OfferDecoder = p.Decoder }; // offered, never turned on (P10)
     }
 
     private static PresetResult Failed(string message) => new(PresetOutcome.Failed, message);

@@ -19,6 +19,12 @@ public sealed record Preset(string Id, int Order, string Label, string Descripti
     /// <summary>Turns RDS decoding (<c>Radio/rds</c>, shown in WFM only) on or off; null leaves it alone.</summary>
     public bool? Rds { get; init; }
 
+    /// <summary>The module of a decoder this preset offers (Phase 4a P10; one of <c>DecoderCatalog</c>), or null. Never turned on by the preset.</summary>
+    public string? Decoder { get; init; }
+
+    /// <summary>A <c>decoder</c> the file named that ZeeSDR doesn't know (ignored; the catalog logs it).</summary>
+    public string? IgnoredDecoder { get; init; }
+
     /// <summary>True when <paramref name="hz"/> lies inside one of the preset's ranges for <paramref name="region"/>.</summary>
     public bool Covers(double hz, string region) => Ranges.For(region).Any(r => r.Contains(hz));
 }
@@ -37,4 +43,8 @@ public sealed record PresetItem(string Id, string Label, string Description, boo
 public enum PresetOutcome { Applied, AppliedNotTuned, InfoOnly, Failed }
 
 /// <summary>The outcome of applying a preset and a plain-language message for it.</summary>
-public sealed record PresetResult(PresetOutcome Outcome, string Message);
+public sealed record PresetResult(PresetOutcome Outcome, string Message)
+{
+    /// <summary>The decoder module the preset offers ("Turn on the …"), or null. Applying never turns it on (P10).</summary>
+    public string? OfferDecoder { get; init; }
+}

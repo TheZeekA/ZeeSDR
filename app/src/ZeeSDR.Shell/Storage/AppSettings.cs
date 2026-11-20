@@ -62,6 +62,12 @@ public sealed partial class AppSettings
     /// <summary>The starter-list offer of the empty Bookmarks section was dismissed or used (Phase 3a P15).</summary>
     public bool StarterListsOffered { get; set; }
 
+    /// <summary>The pager notice was accepted with "I understand" (Phase 4a P4); the self-test never sets it (I5).</summary>
+    public bool PagerNoticeAccepted { get; set; }
+
+    /// <summary><c>app.decoders/followRadio</c>: decoders follow the frequency you listen to (P12).</summary>
+    public bool DecodersFollowRadio { get; set; } = true;
+
     /// <summary>The decoder output pane's height under the waterfall (Phase 4a P7), 120–600 DIP.</summary>
     public double DecoderPaneHeight { get; set; } = DefaultDecoderPaneHeight;
 

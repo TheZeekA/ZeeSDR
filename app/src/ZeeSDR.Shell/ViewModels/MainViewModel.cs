@@ -140,6 +140,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Bookmarks = new BookmarksViewModel(bookmarks, this, store);
         Recorder = new RecorderViewModel(engine, catalog, this, ui);
         Connections = new ConnectionsViewModel(engine, catalog, this, time);
+        Decoders = new DecodersViewModel(engine, this, catalog, store, waterfall, ui, time);
         // Enabled exactly when RunState says Start or Stop (CanStartStop), not also by whether a previous click is still
         // executing: SOURCE_STARTED can make the button read "Stop" before zse_start has returned, and a disabled "Stop"
         // would contradict its label. Such a click waits on the source gate, so it is queued behind the start, not lost;
@@ -291,6 +292,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref tunedText, value);
     }
 
+    /// <summary>The centre frequency (Hz).</summary>
+    public double CentreHz => centreHz;
+
+    /// <summary>The width of the band the source delivers (its sample rate, Hz), or 0 while unknown.</summary>
+    public double BandHz => sampleRateHz ?? CatalogSampleRate() ?? 0;
+
+    /// <summary>Every VFO by name (decoder VFOs too).</summary>
+    public IReadOnlyDictionary<string, VfoState> AllVfos => vfos.All;
+
+    /// <summary>A <c>VFO_CHANGED</c> was applied: the VFO's name and its state now (null once removed). UI thread.</summary>
+    public event Action<string, VfoState?>? VfoUpdated;
+
     /// <summary>True while the source has a fixed centre (a recording): tuning only moves the VFO inside it.</summary>
     public bool CenterLocked
     {
@@ -371,6 +384,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>The Connections section (P13): a card per network tool.</summary>
     public ConnectionsViewModel Connections { get; }
 
+    /// <summary>The Decoders section and the decoder output pane (Phase 4a P7, P8).</summary>
+    public DecodersViewModel Decoders { get; }
+
     /// <summary>Starts the stopped source or stops the running one. Ignored while starting, stopping or switching.</summary>
     public IAsyncRelayCommand StartStopCommand => startStop;
 
@@ -423,8 +439,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         initialized = true;
         RefreshDisplayOwner();
         RefreshHelpOwner();
+        RefreshDecodersOwner();
         ApplyDisplay();
         PushBookmarks(force: true);
+        _ = Decoders.RefreshAsync(); // the cards (a read only: loading sends nothing)
         return new StartupResult(true, "", "");
     }
 
@@ -585,6 +603,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         catalog.ReplaceOwner(AppDisplaySchema.Owner, s, v);
     }
 
+    /// <summary>Adds (or refreshes) the <c>app.decoders</c> owner (Phase 4a P12).</summary>
+    public void RefreshDecodersOwner()
+    {
+        (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppDecodersSchema.Build(store.Current);
+        catalog.ReplaceOwner(AppDecodersSchema.Owner, s, v);
+    }
+
     /// <summary>Adds (or refreshes) the <c>app.help</c> owner beside <c>app.display</c>. Nothing happens when it is unchanged.</summary>
     public void RefreshHelpOwner()
     {
@@ -637,6 +662,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Bookmarks.Dispose();
         Recorder.Dispose();
         Connections.Dispose();
+        Decoders.Dispose();
         Status.Dispose();
     }
 
@@ -1485,6 +1511,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                         OnVfosChanged();
                     }
 
+                    VfoUpdated?.Invoke(e.Owner, vfos.All.TryGetValue(e.Owner, out VfoState? now) ? now : null);
                     break;
                 case EngineEventType.FrequencyChanged:
                     if (TryPayload(e.PayloadJson, out JsonElement f))

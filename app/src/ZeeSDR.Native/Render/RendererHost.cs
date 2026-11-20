@@ -778,11 +778,17 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
 
                 break;
             case EngineEventType.VfoChanged:
+                bool known = IsKnownVfo(e.Owner);
                 Quick(r => ZsrApi.zsr_apply_vfo_event_json(r, e.PayloadJson), "zsr_apply_vfo_event_json");
                 NoteVfo(e.PayloadJson);
+                if (!known && IsKnownVfo(e.Owner) && StickyLabel(e.Owner) is { } sticky)
+                {
+                    SetLabel(e.Owner, sticky); // I2: a decoder's VFO (re-)appeared: its label comes with it
+                }
+
                 break;
             case EngineEventType.SettingChanged:
-                if (IsKnownVfo(e.Owner) && TryModeLabel(e.PayloadJson, out string? label))
+                if (IsKnownVfo(e.Owner) && StickyLabel(e.Owner) is null && TryModeLabel(e.PayloadJson, out string? label))
                 {
                     SetLabel(e.Owner, label!);
                 }
@@ -833,6 +839,12 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
 
             foreach ((string name, _) in vfos)
             {
+                if (StickyLabel(name) is { } sticky)
+                {
+                    SetLabel(name, sticky);
+                    continue;
+                }
+
                 if (NativeJson.Fetch((byte* b, nuint c, out nuint n) => (int)ZseApi.zse_get_value(name, "mode", b, c, out n),
                         out string mode) == 0 && TryString(mode, out string? label))
                 {
@@ -909,6 +921,39 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
         Interlocked.MemoryBarrier();
         long s2 = Volatile.Read(ref *(long*)slot);
         return s1 == (2 * writeSeq) + 2 && s2 == s1 && double.IsFinite(sr) && sr > 0 ? sr : 0;
+    }
+
+    private readonly Dictionary<string, string> stickyLabels = new(StringComparer.Ordinal); // under stateLock
+
+    /// <inheritdoc/>
+    public void SetVfoLabel(string vfo, string? label)
+    {
+        ArgumentNullException.ThrowIfNull(vfo);
+        lock (stateLock)
+        {
+            if (label is null)
+            {
+                stickyLabels.Remove(vfo);
+            }
+            else
+            {
+                stickyLabels[vfo] = label;
+            }
+        }
+
+        if (label is not null && IsKnownVfo(vfo))
+        {
+            SetLabel(vfo, label);
+        }
+    }
+
+    /// <summary>The fixed label of a VFO (I2), or null.</summary>
+    internal string? StickyLabel(string vfo)
+    {
+        lock (stateLock)
+        {
+            return stickyLabels.TryGetValue(vfo, out string? l) ? l : null;
+        }
     }
 
     private void SetLabel(string vfo, string label) => Quick(r =>

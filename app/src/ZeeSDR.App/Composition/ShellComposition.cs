@@ -145,7 +145,7 @@ public sealed class ShellComposition
         Import = new ImportViewModel(new SdrppImporter(), Applier, picker,
             () => ImportTargets.FromCatalog(Catalog, [.. Main.Sources], Bands.ShippedNames, Waterfall.PaletteNames));
         actions = BuildActions(); // the presets' actions join once the presets are read (StartAsync); the provider reads the list live
-        PaletteProvider = new PaletteProvider(Main, Catalog, Panel, Bands, actions) { Log = s => Log.Warn(s) };
+        PaletteProvider = new PaletteProvider(Main, Catalog, Panel, Bands, actions) { Log = s => Log.Warn(s), DynamicActions = Main.Decoders.PaletteActions };
         Palette = new PaletteViewModel(PaletteProvider);
 
         // 4. Help: the bundled pack, and the flyout the rows' ⓘ and F1 open (the window sets its mode-picker focus).
@@ -159,6 +159,8 @@ public sealed class ShellComposition
         Tips = new TipScheduler(Main, Catalog, Store, HelpPack, Ui, Time) { Enabled = !cl.SkipOnboarding };
         HelpBackend = new AppHelpBackend(Store, Catalog, Tips, Main.Status, HelpPack);
         AppBackends.Register(AppHelpSchema.Owner, HelpBackend);
+        AppBackends.Register(AppDecodersSchema.Owner, Main.Decoders.Settings);
+        Main.Decoders.Log = s => Log.Info(s);
         Coach = new Coach(Main, Catalog, Store, HelpPack, Ui, Time)
         {
             ChoosePreset = OpenPresetPickerOrNotReady,

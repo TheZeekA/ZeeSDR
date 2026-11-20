@@ -151,6 +151,28 @@ public static class HelpKeys
     // Decoder views (Phase 4a Task 7).
     public const string DecodersViewGap = "decoders.view.gap";
     public const string DecodersViewEmpty = "decoders.view.empty";
+
+    // The Decoders section (Phase 4a Task 8). Each decoder's card also reads <helpPrefix>.title and <helpPrefix>.summary.
+    public const string DecodersTitle = "decoders.title";
+    public const string DecodersTurnOn = "decoders.turnOn";
+    public const string DecodersTurnOff = "decoders.turnOff";
+    public const string DecodersMove = "decoders.move";
+    public const string DecodersOffer = "decoders.offer";
+    public const string DecodersCouldNotTurnOn = "decoders.couldNotTurnOn";
+    public const string DecodersOutsideBand = "decoders.outsideBand";
+    public const string DecodersFollowStopped = "decoders.followStopped";
+    public const string DecodersPaletteOn = "decoders.paletteOn";
+    public const string DecodersPaletteOff = "decoders.paletteOff";
+    public const string PagerTitle = "pager.title";
+    public const string PagerSummary = "pager.summary";
+    public const string PagerNoticeTitle = "pager.notice.title";
+    public const string PagerNoticeBody = "pager.notice.body";
+    public const string PagerNoticeAccept = "pager.notice.accept";
+    public const string PagerNoticeCancel = "pager.notice.cancel";
+    public const string MeteorTitle = "meteor.title";
+    public const string MeteorSummary = "meteor.summary";
+    public const string VorTitle = "vor.title";
+    public const string VorSummary = "vor.summary";
     public const string ConnectionsRigctlHowToWsjtxSteps = "connections.rigctlHowToWsjtxSteps";
     public const string ConnectionsRigctlHowToGpredictSteps = "connections.rigctlHowToGpredictSteps";
     public const string ConnectionsRigctlHowToFldigiSteps = "connections.rigctlHowToFldigiSteps";

@@ -6,7 +6,11 @@ namespace ZeeSDR.Shell.ViewModels;
 
 /// <summary>One VFO as the engine reports it (<c>zse_list_vfos</c>). The tuned frequency is the centre plus <see cref="OffsetHz"/>.</summary>
 public sealed record VfoState(string Name, double OffsetHz, double BandwidthHz, double MinBw, double MaxBw, double SnapInterval,
-    int Reference, bool BandwidthLocked, bool Selected);
+    int Reference, bool BandwidthLocked, bool Selected)
+{
+    /// <summary>False for a decoder's VFO (Phase 4a I3): it never becomes the selected VFO, here or in the engine.</summary>
+    public bool Selectable { get; init; } = true;
+}
 
 /// <summary>
 /// The engine's VFOs, kept from <c>zse_list_vfos</c> and <c>VFO_CHANGED</c>. The selected VFO is the one flagged
@@ -22,7 +26,7 @@ public sealed class VfoTracker
     private Dictionary<string, VfoState> byName = new(StringComparer.Ordinal);
 
     /// <summary>The selected VFO, or null when there is none.</summary>
-    public VfoState? Selected => order.Find(v => v.Selected) ?? (order.Count > 0 ? order[0] : null);
+    public VfoState? Selected => order.Find(v => v.Selected) ?? order.Find(v => v.Selectable); // never a decoder's VFO (I3)
 
     /// <summary>A snapshot of every VFO by name.</summary>
     public IReadOnlyDictionary<string, VfoState> All => byName;
@@ -169,7 +173,8 @@ public sealed class VfoTracker
             return false;
         }
 
-        state = new VfoState(name, offset, bw, minBw, maxBw, snap, (int)Math.Clamp(reference, 0, 2), locked, selected);
+        bool selectable = !e.TryGetProperty("selectable", out JsonElement sel) || sel.ValueKind != JsonValueKind.False; // additive field, default true
+        state = new VfoState(name, offset, bw, minBw, maxBw, snap, (int)Math.Clamp(reference, 0, 2), locked, selected && selectable) { Selectable = selectable };
         return true;
     }
 

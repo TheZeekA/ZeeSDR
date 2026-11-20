@@ -351,7 +351,7 @@ public class SettingsPanelViewModelTests
 
         p.MoveSection(0, 2); // Radio after Audio
 
-        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.Recorder, SectionIds.Connections, SectionIds.General, .. owners];
+        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.Recorder, SectionIds.Decoders, SectionIds.Connections, SectionIds.General, .. owners];
         CollectionAssert.AreEqual(moved, p.Sections.Select(s => s.Id).ToArray());
         CollectionAssert.AreEqual(moved, rig.Store.Current.SectionOrder.Take(moved.Length).ToArray());
 

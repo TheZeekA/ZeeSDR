@@ -510,6 +510,9 @@ public sealed class PaletteProvider
         this.actions = actions ?? throw new ArgumentNullException(nameof(actions));
     }
 
+    /// <summary>Actions that change with the state (the decoders' "Turn on the pager decoder"), asked for at every search.</summary>
+    public Func<IEnumerable<PaletteAction>>? DynamicActions { get; set; }
+
     /// <summary>Where an action that throws is logged.</summary>
     public Action<string>? Log { get; set; }
 
@@ -827,7 +830,7 @@ public sealed class PaletteProvider
 
     private void AddActions(FuzzyQuery q, List<(PaletteItem, int, double)> hits)
     {
-        foreach (PaletteAction a in actions)
+        foreach (PaletteAction a in actions.Concat(DynamicActions?.Invoke() ?? []))
         {
             string search = a.Title + " " + a.Keywords;
             if (ScoreOf(q, a.Title, search) is int s)

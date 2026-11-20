@@ -26,4 +26,10 @@ public interface IWaterfall
 
     /// <summary>Zooms out to the full band.</summary>
     void ResetView();
+
+    /// <summary>
+    /// A fixed chip label for a VFO (Phase 4a I2: a decoder's "Pager"), kept and applied whenever that VFO appears, until
+    /// it is set to null. It wins over the label the VFO's mode would give.
+    /// </summary>
+    void SetVfoLabel(string vfo, string? label);
 }
