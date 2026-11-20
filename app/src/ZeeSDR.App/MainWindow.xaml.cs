@@ -94,6 +94,7 @@ public sealed partial class MainWindow : Window
         bookmarks.Removed += OnBookmarkRemoved;
         SidePanel.BookmarksContent = bookmarks;
         WireRecorder();
+        WireConnections();
         Palette.ViewModel = Composition.Palette;
         Palette.Log = s => Composition.Log.Warn(s);
         Composition.ShowImport = () => ShowImportAsync(null);

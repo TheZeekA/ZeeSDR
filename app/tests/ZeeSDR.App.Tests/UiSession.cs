@@ -66,7 +66,8 @@ internal sealed class UiSession : IDisposable
     /// is narrowed to <see cref="TestWidthDip"/> first. <c>--skip-onboarding</c> is added (no first-run wizard, no
     /// TeachingTips) unless <paramref name="onboarding"/> asks for them.
     /// </summary>
-    public static UiSession Start(string extraArgs, CancellationToken ct, string? configRoot = null, bool onboarding = false)
+    public static UiSession Start(string extraArgs, CancellationToken ct, string? configRoot = null, bool onboarding = false,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         string root = configRoot ?? TestPaths.NewTempDir("ui");
         string skip = onboarding ? "" : " --skip-onboarding";
@@ -76,6 +77,10 @@ internal sealed class UiSession : IDisposable
             WorkingDirectory = Path.GetDirectoryName(TestPaths.AppExe)!,
             Arguments = $"--config-root \"{root}\" --adapter warp --mute --iq-file \"{WavPath}\"{skip} {extraArgs}",
         };
+        foreach (KeyValuePair<string, string> kv in environment ?? new Dictionary<string, string>())
+        {
+            psi.Environment[kv.Key] = kv.Value;
+        }
 
         Process p = Process.Start(psi) ?? throw new AssertFailedException("Process.Start returned null");
         var session = new UiSession(p, root, ct);

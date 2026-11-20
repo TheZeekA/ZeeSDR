@@ -157,8 +157,12 @@ public sealed class ConnectionToolViewModel : ObservableObject
                 break;
             case "clients":
                 int n = v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int c) ? Math.Max(0, c) : 0;
-                Clients = n;
-                _ = ReadConnectionsAsync();
+                if (n != clients)
+                {
+                    Clients = n; // the doorbell may also arrive through the catalog (ReadAll): one read per change
+                    _ = ReadConnectionsAsync();
+                }
+
                 break;
         }
     }
@@ -172,8 +176,13 @@ public sealed class ConnectionToolViewModel : ObservableObject
         Status = Str(catalog.TelemetryOf(new SettingId(Owner, "status")));
         Notice = Str(catalog.TelemetryOf(new SettingId(Owner, "notice")));
         Address = Str(catalog.TelemetryOf(new SettingId(Owner, "address")));
+        int was = clients;
         Clients = catalog.TelemetryOf(new SettingId(Owner, "clients")) is { ValueKind: JsonValueKind.Number } c && c.TryGetInt32(out int n) ? Math.Max(0, n) : 0;
         OnPropertyChanged(nameof(OpenToNetwork));
+        if (was != clients)
+        {
+            _ = ReadConnectionsAsync();
+        }
     }
 
     /// <summary>Reads the connected programs (the <c>connections</c> method); only the newest read lands.</summary>
@@ -371,6 +380,9 @@ public sealed class ConnectionsViewModel : ObservableObject, IDisposable
                 break;
             case SettingsChangeKind.Values:
                 Tool(c.Owner)?.OnValues();
+                break;
+            case SettingsChangeKind.Telemetry:
+                Tool(c.Owner)?.ReadAll(); // the readouts the sync loaded (the first "Off.", for one)
                 break;
         }
     }

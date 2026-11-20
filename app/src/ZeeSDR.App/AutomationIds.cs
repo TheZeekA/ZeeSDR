@@ -113,6 +113,22 @@ public static class AutomationIds
     public const string RecordingsOpenFolder = "RecordingsOpenFolder";
     public const string RecordingPlay = "RecordingPlay";
     public const string RecordingPlayInZeeSdr = "RecordingPlayInZeeSdr";
+    // Connections (Phase 3b Task 19).
+    public const string ConnectionsSection = "ConnectionsSection";
+    public const string LanWarningDialog = "LanWarningDialog";
+    public const string LanWarningText = "LanWarningText";
+    public const string LanWarningConfirm = "LanWarningConfirm";
+    public const string LanWarningCancel = "LanWarningCancel";
+
+    public static string ConnectionTool(string owner) => "ConnectionTool:" + owner;
+
+    public static string ConnectionStatus(string owner) => "ConnectionStatus:" + owner;
+
+    public static string ConnectionList(string owner) => "ConnectionList:" + owner;
+
+    public static string ConnectionCopy(string owner) => "ConnectionCopy:" + owner;
+
+    public static string ConnectionHowTo(string owner) => "ConnectionHowTo:" + owner;
 
     // About.
     public const string AboutDialog = "AboutDialog";

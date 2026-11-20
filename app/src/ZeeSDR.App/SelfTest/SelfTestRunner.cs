@@ -103,6 +103,7 @@ public sealed class SelfTestRunner
             await Step("station-label", TimeSpan.FromSeconds(10), StationLabelAsync).ConfigureAwait(true);
             await Step("find-stations-cancel", TimeSpan.FromSeconds(20), FindStationsCancelAsync).ConfigureAwait(true);
             await Step("record-audio", TimeSpan.FromSeconds(30), RecordAudioAsync).ConfigureAwait(true);
+            await Step("rigctl-loopback", TimeSpan.FromSeconds(30), RigctlLoopbackAsync).ConfigureAwait(true);
             if (cl.SelfTestImport is { } folder)
             {
                 await Step("import", TimeSpan.FromSeconds(60), () => ImportAsync(folder)).ConfigureAwait(true);
@@ -1277,6 +1278,117 @@ public sealed class SelfTestRunner
             TimeSpan.FromSeconds(8)).ConfigureAwait(true);
         Write($"INFO record-close recording into {dir}: {growing}");
         return growing ? null : $"the recording didn't start (status bar \"{Main.Status.Message}\")";
+    }
+
+    private const string RigctlOwner = "Rigctl Server";
+
+    /// <summary>
+    /// The rigctl server end to end on this computer only (Phase 3b Task 19): a free port, Turn on, a TcpClient to
+    /// 127.0.0.1, "F 100000000" → RPRT 0 and the toolbar's frequency follows, "f" → 100000000, the card lists one
+    /// program; then the client closes and the server, its port and the frequency go back.
+    /// </summary>
+    private async Task<string?> RigctlLoopbackAsync()
+    {
+        if (!c.Catalog.TryGet(new SettingId(RigctlOwner, "enabled"), out _))
+        {
+            return "the engine has no Rigctl Server";
+        }
+
+        string portBefore = c.Catalog.ValueOf(new SettingId(RigctlOwner, "port")).GetRawText();
+        double hzBefore = Main.TunedHz;
+        int port;
+        var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        if (port < 1024)
+        {
+            return $"no free port above 1023 (got {port})";
+        }
+
+        try
+        {
+            EngineResult setPort = await c.Engine.SetValueAsync(RigctlOwner, "port", port.ToString(System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(true);
+            EngineResult on = setPort.Ok ? await c.Engine.SetValueAsync(RigctlOwner, "enabled", "true").ConfigureAwait(true) : setPort;
+            if (!on.Ok)
+            {
+                return $"the server didn't turn on: {on.Message}";
+            }
+
+            ConnectionToolViewModel? tool = Main.Connections.Tool(RigctlOwner);
+            if (tool is null || !await WaitFor(() => tool.Address.Length > 0, TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+            {
+                return $"the card shows no address (status \"{tool?.Status}\")";
+            }
+
+            if (!tool.Address.StartsWith("127.0.0.1:", StringComparison.Ordinal))
+            {
+                return $"it listens on {tool.Address}, not on this computer only";
+            }
+
+            using var client = new System.Net.Sockets.TcpClient();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await client.ConnectAsync(System.Net.IPAddress.Loopback, port, cts.Token).ConfigureAwait(true);
+            System.Net.Sockets.NetworkStream s = client.GetStream();
+            string tuned = await RigctlAsync(s, "F 100000000\n", cts.Token).ConfigureAwait(true);
+            if (tuned != "RPRT 0")
+            {
+                return $"F 100000000 answered \"{tuned}\"";
+            }
+
+            if (!await WaitFor(() => Math.Abs(Main.TunedHz - 100_000_000) < 1, TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+            {
+                return $"the toolbar shows {Main.TunedHz} Hz after F 100000000";
+            }
+
+            string f = await RigctlAsync(s, "f\n", cts.Token).ConfigureAwait(true);
+            if (f != "100000000")
+            {
+                return $"f answered \"{f}\"";
+            }
+
+            if (!await WaitFor(() => tool.Connections.Count == 1, TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+            {
+                return $"the card lists {tool.Connections.Count} programs (clients {tool.Clients})";
+            }
+
+            Write($"INFO rigctl-loopback {tool.Address}: {tool.Describe(tool.Connections[0])}");
+            client.Close();
+            return await WaitFor(() => tool.Clients == 0, TimeSpan.FromSeconds(5)).ConfigureAwait(true)
+                ? null
+                : "the program still shows after it closed";
+        }
+        catch (Exception e) when (e is System.Net.Sockets.SocketException or IOException or OperationCanceledException)
+        {
+            return $"talking to 127.0.0.1:{port} failed: {e.Message}";
+        }
+        finally
+        {
+            await c.Engine.SetValueAsync(RigctlOwner, "enabled", "false").ConfigureAwait(true);
+            await c.Engine.SetValueAsync(RigctlOwner, "port", portBefore).ConfigureAwait(true);
+            await Main.TuneAsync(hzBefore).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Sends one rigctl command and reads its first reply line (without the newline).</summary>
+    private static async Task<string> RigctlAsync(System.Net.Sockets.NetworkStream s, string command, CancellationToken ct)
+    {
+        byte[] bytes = System.Text.Encoding.ASCII.GetBytes(command);
+        await s.WriteAsync(bytes, ct).ConfigureAwait(true);
+        var line = new System.Text.StringBuilder();
+        byte[] one = new byte[1];
+        while (line.Length < 256)
+        {
+            int n = await s.ReadAsync(one, ct).ConfigureAwait(true);
+            if (n <= 0 || one[0] == (byte)'\n')
+            {
+                break;
+            }
+
+            line.Append((char)one[0]);
+        }
+
+        return line.ToString().TrimEnd('\r');
     }
 
     /// <summary>Starts the radio on the File source (the --iq-file recording), stopping it first to switch source.</summary>

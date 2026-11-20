@@ -26,6 +26,8 @@ public sealed partial class SidePanel : UserControl
     private TextBlock? bookmarksPlaceholder;
     private ContentControl? recorderHost;
     private UIElement? recorderContent;
+    private ContentControl? connectionsHost;
+    private UIElement? connectionsContent;
     private int dragFrom = -1;
     private SectionViewModel? menuSection;
     private SettingViewModel? advancedOffer; // the advanced setting the InfoBar is about
@@ -80,6 +82,22 @@ public sealed partial class SidePanel : UserControl
     public static Visibility WhenBookmarks(string? sectionId) => sectionId == SectionIds.Bookmarks ? Visibility.Visible : Visibility.Collapsed;
 
     public static Visibility WhenRecorder(string? sectionId) => sectionId == SectionIds.Recorder ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility WhenConnections(string? sectionId) => sectionId == SectionIds.Connections ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>What the Connections section shows above its rows (the tool cards); nothing until it is set.</summary>
+    public UIElement? ConnectionsContent
+    {
+        get => connectionsContent;
+        set
+        {
+            connectionsContent = value;
+            if (connectionsHost is not null)
+            {
+                connectionsHost.Content = value;
+            }
+        }
+    }
 
     /// <summary>What the Recorder section shows above its settings (Task 12's Recordings list); nothing until it is set.</summary>
     public UIElement? RecorderContent
@@ -170,6 +188,20 @@ public sealed partial class SidePanel : UserControl
 
             bookmarksHost = host;
             UpdateBookmarksHost();
+        }
+    }
+
+    private void OnConnectionsHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (connectionsHost is not null && !ReferenceEquals(connectionsHost, host))
+            {
+                connectionsHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            connectionsHost = host;
+            host.Content = connectionsContent;
         }
     }
 

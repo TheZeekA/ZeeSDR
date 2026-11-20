@@ -95,6 +95,10 @@
                                 <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
                                                 Visibility="{x:Bind views:SidePanel.WhenRecorder(Id)}"
                                                 Loaded="OnRecorderHostLoaded" />
+                                <!-- The Connections cards (Phase 3b Task 19), above the network tools' rows. -->
+                                <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
+                                                Visibility="{x:Bind views:SidePanel.WhenConnections(Id)}"
+                                                Loaded="OnConnectionsHostLoaded" />
                                 <ItemsControl ItemsSource="{x:Bind Groups}" IsTabStop="False">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:SettingGroupViewModel">
