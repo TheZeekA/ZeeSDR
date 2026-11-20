@@ -34,8 +34,7 @@ public sealed class UiOnboardingTests
             UiToolbar.WaitReady(s);
             s.Find(AutomationIds.StartButton, FindTimeout).Patterns.Invoke.Pattern.Invoke();
             s.WaitUntil(() => FindTip(s, TuneText) is not null, Bounded.Io, $"the tune tip ('{TuneText}')");
-            GotIt(s);
-            s.WaitUntil(() => FindTip(s, TuneText) is null, Bounded.Io, "the tune tip to close");
+            GotItAndWaitClosed(s, TuneText);
             s.WaitUntil(() => Seen(root).Contains("tune"), Bounded.Io, "tipsSeen to hold tune");
             Assert.AreEqual(0, s.Close(), "exit code after closing");
         }
@@ -260,6 +259,38 @@ public sealed class UiOnboardingTests
         AutomationElement? button = null;
         s.WaitUntil(() => (button = UiPaletteTests.FindAnywhere(s, "Got it")) is not null, Bounded.Io, "the tip's Got it button");
         button!.Patterns.Invoke.Pattern.Invoke();
+    }
+
+    /// <summary>
+    /// Clicks "Got it" and waits for the tip with <paramref name="text"/> to close. An Invoke can be lost while the window
+    /// is not the foreground one (a person using the desktop), so the click is repeated every 5 s while the tip is still up.
+    /// </summary>
+    internal static void GotItAndWaitClosed(UiSession s, string text)
+    {
+        GotIt(s);
+        DateTime next = DateTime.UtcNow.AddSeconds(5);
+        s.WaitUntil(() =>
+        {
+            if (FindTip(s, text) is null)
+            {
+                return true;
+            }
+
+            if (DateTime.UtcNow >= next)
+            {
+                next = DateTime.UtcNow.AddSeconds(5);
+                try
+                {
+                    UiPaletteTests.FindAnywhere(s, "Got it")?.Patterns.Invoke.Pattern.Invoke();
+                }
+                catch (FlaUI.Core.Exceptions.FlaUIException)
+                {
+                    // the button went away between the find and the click: the tip is closing
+                }
+            }
+
+            return false;
+        }, Bounded.Io, $"the tip '{text}' to close");
     }
 
     /// <summary>The seen tips in <c>shell.json</c> (empty while it can't be read: it may be mid-write).</summary>
