@@ -161,6 +161,8 @@ public static class HelpKeys
     public const string DecodersCouldNotTurnOn = "decoders.couldNotTurnOn";
     public const string DecodersOutsideBand = "decoders.outsideBand";
     public const string DecodersFollowStopped = "decoders.followStopped";
+    public const string DecodersCouldNotTurnOff = "decoders.couldNotTurnOff";
+    public const string DecodersDialogBusy = "decoders.dialogBusy";
     public const string DecodersPaletteOn = "decoders.paletteOn";
     public const string DecodersPaletteOff = "decoders.paletteOff";
     public const string PagerTitle = "pager.title";

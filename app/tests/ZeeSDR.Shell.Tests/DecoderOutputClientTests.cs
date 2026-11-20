@@ -156,6 +156,26 @@ public class DecoderOutputClientTests
     private static bool IsRunning(DecoderOutputClient c) =>
         (bool)typeof(DecoderOutputClient).GetField("running", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(c)!;
 
+    /// <summary>Ruling B3: a doorbell in the gap between a round's end and the "ring again" check still gets its round.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void DoorbellDuringRoundEndNotLost()
+    {
+        using var rig = new Rig(TestContext);
+        rig.Start();
+        rig.WaitFor(() => rig.RowsSince.Count == 1, "the first round");
+        bool rang = false;
+        rig.Client.RoundEndedForTest = () =>
+        {
+            if (!rang)
+            {
+                rang = true;
+                rig.Add("IN THE GAP");
+                rig.Client.Ring(); // as an outSeq arriving right then
+            }
+        };
+        rig.Ring(1);
+        rig.WaitFor(() => rig.RowsSince.Count >= 3, "a round after the one the doorbell interrupted");
+    }
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void GapRaisesNotice()
     {

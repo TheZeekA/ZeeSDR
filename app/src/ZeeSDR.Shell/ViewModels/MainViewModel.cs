@@ -296,7 +296,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public double CentreHz => centreHz;
 
     /// <summary>The width of the band the source delivers (its sample rate, Hz), or 0 while unknown.</summary>
-    public double BandHz => sampleRateHz ?? CatalogSampleRate() ?? 0;
+    public double BandHz => effectiveSampleRateHz ?? sampleRateHz ?? CatalogSampleRate() ?? 0; // after decimation (review I-3)
 
     /// <summary>Every VFO by name (decoder VFOs too).</summary>
     public IReadOnlyDictionary<string, VfoState> AllVfos => vfos.All;

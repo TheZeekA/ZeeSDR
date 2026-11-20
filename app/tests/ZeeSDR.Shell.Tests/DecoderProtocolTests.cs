@@ -102,6 +102,27 @@ public class DecoderProtocolTests
         Assert.IsNull(DecoderProtocol.ParseRows(Batch(ok), Gray4()), "rows of an image view");
     }
 
+    /// <summary>Review M-2, M-3, M-4: a null cell shows as ""; a time a date can't hold drops the row; seqs must rise past sinceSeq.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NullOutOfRangeAndSeqOrder()
+    {
+        DecoderView messages = Pager().Views[0];
+        string Rows(params (long Seq, string Cells)[] r) => "{\"generation\":1,\"firstSeq\":1,\"lastSeq\":9,\"rows\":[" +
+            string.Join(",", r.Select(x => "{\"seq\":" + x.Seq + ",\"whenMs\":1795600000000,\"cells\":" + x.Cells + "}")) + "]}";
+        RowBatch nulls = DecoderProtocol.ParseRows(Rows((1, "[1795600000000, null, 0, \"Text\", null, null]")), messages)!;
+        Assert.HasCount(1, nulls.Rows);
+        Assert.IsNull(nulls.Rows[0].Cells[1].Number);
+        Assert.AreEqual("", nulls.Rows[0].Cells[5].Text);
+
+        int before = DecoderProtocol.Dropped;
+        RowBatch far = DecoderProtocol.ParseRows(Rows((1, "[1e300, 1, 0, \"Text\", 1200, \"A\"]"), (2, "[-9e15, 1, 0, \"Text\", 1200, \"B\"]")), messages)!;
+        Assert.IsEmpty(far.Rows, "times outside what a date can hold");
+        Assert.AreEqual(before + 2, DecoderProtocol.Dropped);
+
+        const string ok = "[1795600000000, 1, 0, \"Text\", 1200, \"C\"]";
+        RowBatch order = DecoderProtocol.ParseRows(Rows((5, ok), (6, ok), (6, ok), (4, ok), (9, ok)), messages, sinceSeq: 5)!;
+        CollectionAssert.AreEqual((long[])[6, 9], order.Rows.Select(r => r.Seq).ToArray(), "only rising seqs past sinceSeq");
+    }
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void ImageChunkSizeMismatchDropped()
     {

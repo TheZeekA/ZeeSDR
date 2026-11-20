@@ -38,6 +38,9 @@ public sealed record DecoderTableRow(long Seq, IReadOnlyList<string> Cells, stri
 
     public string C11 => Cell(11);
 
+    /// <summary>Redacted (review M-5): the row's text never reaches a log or an exception.</summary>
+    public override string ToString() => $"DecoderTableRow {{ Seq = {Seq} (redacted) }}";
+
     private string Cell(int i) => i < Cells.Count ? Cells[i] : "";
 }
 

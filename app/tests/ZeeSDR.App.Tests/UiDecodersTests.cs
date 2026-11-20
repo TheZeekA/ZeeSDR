@@ -109,6 +109,23 @@ public sealed class UiDecodersTests
                 || (b.Properties.Name.ValueOrDefault ?? "").Contains("Copy", StringComparison.OrdinalIgnoreCase)), "no Save or Copy in the pager tab");
         Assert.IsFalse(table.Patterns.Selection.IsSupported && table.Patterns.Selection.Pattern.CanSelectMultiple.ValueOrDefault, "no multi-select");
 
+        // Ctrl+A then Ctrl+C on the table selects nothing and copies nothing (review: privacy, P4).
+        const string sentinel = "ZEESDR-CLIPBOARD-SENTINEL";
+        TestClipboard.SetText(sentinel);
+        s.Window.Focus();
+        table.Focus();
+        FlaUI.Core.Input.Keyboard.TypeSimultaneously(FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL, FlaUI.Core.WindowsAPI.VirtualKeyShort.KEY_A);
+        FlaUI.Core.Input.Keyboard.TypeSimultaneously(FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL, FlaUI.Core.WindowsAPI.VirtualKeyShort.KEY_C);
+        Thread.Sleep(300); // an absence: there is no event to wait on
+        Assert.AreEqual(sentinel, TestClipboard.GetText(), "nothing was copied");
+        if (table.Patterns.Selection.IsSupported)
+        {
+            Assert.IsEmpty(table.Patterns.Selection.Pattern.Selection.ValueOrDefault ?? [], "Ctrl+A selected nothing");
+        }
+
+        Assert.IsFalse(table.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
+            .Any(i => i.Patterns.SelectionItem.IsSupported && i.Patterns.SelectionItem.Pattern.IsSelected.ValueOrDefault), "no row is selected");
+
         s.FindAnywhere(AutomationIds.DecoderToggle(Pager), FindTimeout).Patterns.Invoke.Pattern.Invoke();
         s.WaitUntil(() => ToggleName(s).StartsWith("Turn on", StringComparison.Ordinal), ReactTimeout, "the decoder off");
         s.WaitUntil(() => s.TryFindAnywhere(AutomationIds.DecoderTab(Pager)) is null, ReactTimeout, "the pane to hide");

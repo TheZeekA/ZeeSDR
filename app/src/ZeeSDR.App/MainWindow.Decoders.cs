@@ -24,7 +24,7 @@ public sealed partial class MainWindow : IDialogs
     }
 
     /// <summary>The notice before pager messages are first shown, through <see cref="DialogGate"/>; true only for "I understand".</summary>
-    public async Task<bool> ShowPagerNoticeAsync()
+    public async Task<bool?> ShowPagerNoticeAsync()
     {
         if (UiLifetime.IsClosed || closing)
         {
@@ -41,6 +41,11 @@ public sealed partial class MainWindow : IDialogs
         try
         {
             ContentDialogResult? r = await ShowDialogAsync(dialog).ConfigureAwait(true);
+            if (r is null)
+            {
+                return UiLifetime.IsClosed || closing ? false : null; // another window kept it from showing (review M-10)
+            }
+
             return r == ContentDialogResult.Primary && !UiLifetime.IsClosed && !closing;
         }
         finally

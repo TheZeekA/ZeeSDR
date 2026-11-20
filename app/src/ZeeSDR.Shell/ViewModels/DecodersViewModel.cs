@@ -201,6 +201,7 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
                 {
                     await StopClientAsync(card).ConfigureAwait(true);
                     Cards.Remove(card);
+                    Follower.Forget(card.Instance); // review M-9
                 }
 
                 continue;
@@ -214,6 +215,13 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
 
             if (found.Enabled && !card.IsOn)
             {
+                if (card.Info.NeedsNotice && !store.Current.PagerNoticeAccepted && !noticeForSession)
+                {
+                    // Review M-6: on without the notice ever accepted (another program, an old config): turned off, not shown.
+                    await engine.EnableInstanceAsync(card.Instance, false).ConfigureAwait(true);
+                    continue;
+                }
+
                 card.IsOn = true; // on already (another session's instance): show its output
                 await StartClientAsync(card).ConfigureAwait(true);
             }
@@ -221,6 +229,7 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
             {
                 await StopClientAsync(card).ConfigureAwait(true);
                 card.IsOn = false;
+                Follower.Forget(card.Instance); // review M-9
             }
         }
     }
@@ -249,7 +258,14 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
             card.Error = null;
             if (card.Info.NeedsNotice && !store.Current.PagerNoticeAccepted && !noticeForSession)
             {
-                if (Dialogs is not { } d || !await d.ShowPagerNoticeAsync().ConfigureAwait(true))
+                bool? accepted = Dialogs is { } d ? await d.ShowPagerNoticeAsync().ConfigureAwait(true) : false;
+                if (accepted is null)
+                {
+                    card.Error = help.Text(HelpKeys.DecodersDialogBusy); // review M-10: another window is open
+                    return false;
+                }
+
+                if (accepted is false)
                 {
                     return false; // Cancel: nothing sent
                 }
@@ -297,7 +313,9 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
             EngineResult off = await engine.EnableInstanceAsync(card.Instance, false).ConfigureAwait(true);
             if (!off.Ok)
             {
-                card.Error = off.Message;
+                // Review M-8: it is still on in the engine, so the card stays on (its rows were cleared) and says why.
+                card.Error = string.IsNullOrEmpty(off.Message) ? help.Text(HelpKeys.DecodersCouldNotTurnOff) : off.Message;
+                return;
             }
 
             await StopClientAsync(card).ConfigureAwait(true);

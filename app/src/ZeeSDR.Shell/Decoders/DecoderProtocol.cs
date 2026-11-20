@@ -19,6 +19,11 @@ public static partial class DecoderProtocol
     public const int MaxImageBytes = 393_216;
     public const int MaxJsonBytes = 1 << 20;
 
+    /// <summary>The range of a time cell (ms since the Unix epoch): what <see cref="DateTimeOffset"/> holds.</summary>
+    public const double MinTimeMs = -62135596800000d;
+
+    public const double MaxTimeMs = 253402300799999d;
+
     private static int dropped;
 
     /// <summary>How many replies (or rows) were dropped for breaking the protocol since start.</summary>
@@ -58,10 +63,11 @@ public static partial class DecoderProtocol
     }
 
     /// <summary>
-    /// A <c>rows</c> reply for <paramref name="view"/>. A row whose cells don't follow the columns is dropped (and
-    /// counted) on its own; a malformed reply is null.
+    /// A <c>rows</c> reply for <paramref name="view"/>. A row whose cells don't follow the columns, whose seq isn't
+    /// above <paramref name="sinceSeq"/> and above the row before it (review M-4), is dropped (and counted) on its own; a
+    /// malformed reply is null.
     /// </summary>
-    public static RowBatch? ParseRows(string json, DecoderView view)
+    public static RowBatch? ParseRows(string json, DecoderView view, long sinceSeq = long.MinValue)
     {
         ArgumentNullException.ThrowIfNull(view);
         if (view.Kind is not (DecoderViewKind.Table or DecoderViewKind.Log))
@@ -81,11 +87,13 @@ public static partial class DecoderProtocol
             }
 
             var list = new List<DecoderRow>();
+            long previous = sinceSeq;
             foreach (JsonElement row in rows.EnumerateArray())
             {
-                if (ParseRow(row, view) is { } ok)
+                if (ParseRow(row, view) is { } ok && ok.Seq > previous)
                 {
                     list.Add(ok);
+                    previous = ok.Seq;
                 }
                 else
                 {
@@ -290,6 +298,12 @@ public static partial class DecoderProtocol
         foreach (JsonElement c in cells.EnumerateArray())
         {
             CellKind kind = view.Columns[i++].Kind;
+            if (c.ValueKind == JsonValueKind.Null)
+            {
+                list.Add(new DecoderCell(kind == CellKind.Text ? "" : null, null)); // a missing value shows as "" (review M-2)
+                continue;
+            }
+
             if (kind == CellKind.Text)
             {
                 if (c.ValueKind != JsonValueKind.String)
@@ -301,9 +315,10 @@ public static partial class DecoderProtocol
             }
             else
             {
-                if (c.ValueKind != JsonValueKind.Number || !c.TryGetDouble(out double n) || !double.IsFinite(n))
+                if (c.ValueKind != JsonValueKind.Number || !c.TryGetDouble(out double n) || !double.IsFinite(n)
+                    || (kind == CellKind.Time && n is < MinTimeMs or > MaxTimeMs))
                 {
-                    return null;
+                    return null; // review M-3: a time outside what a date can hold drops the row
                 }
 
                 list.Add(new DecoderCell(null, n));

@@ -56,6 +56,9 @@ public sealed class DecoderOutputClient : IDisposable
 
     public string? Status { get; private set; }
 
+    /// <summary>Test seam: runs in the gap between a round's end and the "ring again" check.</summary>
+    internal Action? RoundEndedForTest { get; set; }
+
     /// <summary>How many fetch rounds have run (tests).</summary>
     public int Rounds { get; private set; }
 
@@ -91,8 +94,17 @@ public sealed class DecoderOutputClient : IDisposable
             return false;
         }
 
-        Description = d;
-        backstop = time.CreateTimer(_ => Ring(), null, BackstopPoll, BackstopPoll);
+        lock (gate)
+        {
+            if (disposed)
+            {
+                return false; // disposed while describe ran: no timer (review M-1)
+            }
+
+            Description = d;
+            backstop = time.CreateTimer(_ => Ring(), null, BackstopPoll, BackstopPoll);
+        }
+
         Ring();
         return true;
     }
@@ -195,6 +207,7 @@ public sealed class DecoderOutputClient : IDisposable
                 log($"decoder {Owner}: fetch failed: {e.GetType().Name}");
             }
 
+            RoundEndedForTest?.Invoke();
             lock (gate)
             {
                 if (!ringAgain || disposed)
@@ -238,7 +251,7 @@ public sealed class DecoderOutputClient : IDisposable
                 return;
             }
 
-            if (DecoderProtocol.ParseRows(r.Value, v) is not { } batch)
+            if (DecoderProtocol.ParseRows(r.Value, v, since) is not { } batch)
             {
                 log($"decoder {Owner}: rows of {v.Id} dropped (not protocol 1)");
                 return;

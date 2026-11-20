@@ -124,12 +124,13 @@ public sealed class SelfTestRunner
 
             // Last: a recording left running into the close path (the shutdown finalises it; SelfTestTests reads the file).
             await Step("record-close", TimeSpan.FromSeconds(30), RecordCloseAsync).ConfigureAwait(true);
-            await Step("decoders-close", TimeSpan.FromSeconds(30), DecodersCloseAsync).ConfigureAwait(true);
-
             if (cl.Screenshot is { } shot)
             {
                 await Step("screenshot", TimeSpan.FromSeconds(60), () => ScreenshotAsync(shot, look)).ConfigureAwait(true);
             }
+
+            // After the screenshot (review I-4): the pager is never on while a screenshot is taken.
+            await Step("decoders-close", TimeSpan.FromSeconds(30), DecodersCloseAsync).ConfigureAwait(true);
         }
         else
         {

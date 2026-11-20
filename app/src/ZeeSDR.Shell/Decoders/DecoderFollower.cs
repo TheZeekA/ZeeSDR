@@ -177,6 +177,20 @@ public sealed class DecoderFollower : IDisposable
             return;
         }
 
+        // Review I-1: the first sight of a decoder VFO (it appeared because the decoder was turned on, possibly after the
+        // turn-on's own move was sent) is recorded, never taken as a move.
+        if (!seen.TryGetValue(name, out double before))
+        {
+            seen[name] = state.OffsetHz;
+            return;
+        }
+
+        // Review I-2: an offset that didn't change is never a move by the user (a bandwidth or label update).
+        if (Math.Abs(before - state.OffsetHz) <= 1)
+        {
+            return;
+        }
+
         List<double> list = pending.TryGetValue(name, out List<double>? l) ? l : [];
         int match = list.FindIndex(o => Math.Abs(o - state.OffsetHz) <= 1);
         if (match >= 0)
@@ -186,18 +200,15 @@ public sealed class DecoderFollower : IDisposable
             return;
         }
 
+        // An engine clamp of our own move: at the band edge, on the side we asked for (review I-3).
         double half = main.BandHz / 2;
-        bool clamped = list.Count > 0 && half > 0 && Math.Abs(state.OffsetHz) >= half - (state.BandwidthHz / 2) - 1;
+        bool clamped = list.Count > 0 && half > 0 && Math.Abs(state.OffsetHz) >= half - (state.BandwidthHz / 2) - 1
+            && Math.Sign(state.OffsetHz) == Math.Sign(list[^1]);
+        seen[name] = state.OffsetHz;
         if (clamped)
         {
             list.Clear(); // the engine kept our move inside the band: still ours
-            seen[name] = state.OffsetHz;
             return;
-        }
-
-        if (list.Count == 0 && main.AllVfos.Count > 0 && IsFirstSight(name, state))
-        {
-            return; // the VFO just appeared (the decoder was turned on): not a move
         }
 
         list.Clear();
@@ -208,15 +219,6 @@ public sealed class DecoderFollower : IDisposable
     }
 
     private readonly Dictionary<string, double> seen = new(StringComparer.Ordinal);
-
-    /// <summary>True the first time a decoder VFO is seen (or seen again after it went), and when its offset didn't change.</summary>
-    private bool IsFirstSight(string name, VfoState state)
-    {
-        bool first = !seen.TryGetValue(name, out double before);
-        seen[name] = state.OffsetHz;
-        return first || Math.Abs(before - state.OffsetHz) <= 1;
-    }
-
     /// <summary>A decoder VFO went away (turned off): it will be new again when it comes back.</summary>
     public void Forget(string instance)
     {

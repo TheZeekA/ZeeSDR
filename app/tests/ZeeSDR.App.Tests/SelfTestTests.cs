@@ -40,6 +40,10 @@ public sealed class SelfTestTests
             CollectionAssert.Contains(lines, "PASS " + step, diag);
         }
 
+        // Ruling I5: the self-test accepted the pager notice for its run only; nothing was saved.
+        string shell = File.ReadAllText(Path.Combine(root, "shell.json"));
+        Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(shell, "\"pagerNoticeAccepted\"\\s*:\\s*true"), shell);
+
         // record-close left a recording running into the close: the shutdown finalised its WAV header.
         string[] wavs = Directory.GetFiles(Path.Combine(root, "recordings-close"), "*.wav");
         Assert.IsNotEmpty(wavs, "record-close made no file\n" + diag);

@@ -5,8 +5,8 @@ namespace ZeeSDR.Shell.ViewModels;
 public interface IDialogs
 {
     /// <summary>
-    /// The notice before pager messages are first shown (P4): true when the user chose "I understand"; false for
-    /// Cancel, or when the dialog couldn't show (the app closing, another dialog open).
+    /// The notice before pager messages are first shown (P4): true when the user chose "I understand", false for Cancel
+    /// (or the app closing), null when it couldn't show because another window is open.
     /// </summary>
-    Task<bool> ShowPagerNoticeAsync();
+    Task<bool?> ShowPagerNoticeAsync();
 }

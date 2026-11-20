@@ -103,6 +103,27 @@ internal sealed class FakeEngine : IEngineClient
     /// <summary>As a decoder module does: enabling an <see cref="Instances"/> entry adds its VFO (not selectable), disabling removes it.</summary>
     public double DecoderVfoBandwidth { get; set; } = 12_500;
 
+    /// <summary>When true, the events of <see cref="EnableInstanceAsync"/> (and the VFO moves after them) wait for <see cref="FlushDeferred"/>, in order (as the real engine's arrive after the call returns).</summary>
+    public bool DeferEnableEvents { get; set; }
+
+    private readonly List<EngineEvent> deferred = [];
+
+    /// <summary>Delivers the events <see cref="DeferEnableEvents"/> held back.</summary>
+    public void FlushDeferred()
+    {
+        List<EngineEvent> batch;
+        lock (gate)
+        {
+            batch = [.. deferred];
+            deferred.Clear();
+        }
+
+        if (batch.Count > 0)
+        {
+            EventsReceived?.Invoke(batch);
+        }
+    }
+
     public string ListVfosJson
     {
         get
@@ -510,6 +531,11 @@ internal sealed class FakeEngine : IEngineClient
             double half = EffectiveSampleRate / 2.0;
             found["offsetHz"] = Math.Clamp(offsetHz, -half, half);
             e = new EngineEvent(EngineEventType.VfoChanged, vfo, found.ToJsonString());
+            if (DeferEnableEvents)
+            {
+                deferred.Add(e); // after the held-back enable events, in order
+                return Task.FromResult(EngineResult.Success);
+            }
         }
 
         EventsReceived?.Invoke([e]);
@@ -564,7 +590,17 @@ internal sealed class FakeEngine : IEngineClient
 
         if (batch.Count > 0)
         {
-            EventsReceived?.Invoke(batch);
+            if (DeferEnableEvents)
+            {
+                lock (gate)
+                {
+                    deferred.AddRange(batch);
+                }
+            }
+            else
+            {
+                EventsReceived?.Invoke(batch);
+            }
         }
 
         return Task.FromResult(EngineResult.Success);

@@ -95,6 +95,17 @@ public class DecoderViewModelTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void TableDisposeClearsRowsAndRowsAreRedacted()
+    {
+        DecoderTableViewModel t = Table(Messages(), new FakeTimeProvider(), new QueueDispatcher());
+        t.Add(Batch(Row(1, "SYNTHETIC SECRET")), gap: false);
+        StringAssert.DoesNotMatch(t.Rows[0].ToString(), new System.Text.RegularExpressions.Regex("SECRET"));
+        StringAssert.DoesNotMatch(Row(1, "SYNTHETIC SECRET").ToString(), new System.Text.RegularExpressions.Regex("SECRET"));
+        StringAssert.DoesNotMatch(Batch(Row(1, "SYNTHETIC SECRET")).ToString(), new System.Text.RegularExpressions.Regex("SECRET"));
+        t.Dispose();
+        Assert.IsTrue(t.IsEmpty, "disposing forgets every row");
+    }
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void LogCappedAndFollowsTail()
     {
         var log = new DecoderLogViewModel(Activity(maxRows: 3));

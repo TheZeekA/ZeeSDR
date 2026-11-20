@@ -23,10 +23,12 @@ public class DecodersViewModelTests
     {
         public int Shown { get; private set; }
 
-        public Task<bool> ShowPagerNoticeAsync()
+        public bool? Answer { get; set; } = answer;
+
+        public Task<bool?> ShowPagerNoticeAsync()
         {
             Shown++;
-            return Task.FromResult(answer);
+            return Task.FromResult(Answer);
         }
     }
 
@@ -168,6 +170,105 @@ public class DecodersViewModelTests
         rows.Add("SYNTHETIC LAST"); // decoded just before the stop; its outSeq doorbell was throttled away
         rig.Engine.Emit(new EngineEvent(EngineEventType.SourceStopped, "File", "{}"));
         Pump(rig, () => d.Pane.Tab(Pager)!.Table("messages")!.Rows.Any(r => r.Cells[5] == "SYNTHETIC LAST"), "the last message", TestContext.CancellationToken);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void MoveIntervalIsFourPerSecond()
+    {
+        Assert.AreEqual(4, (int)(TimeSpan.FromSeconds(1) / DecoderFollower.MoveInterval));
+    }
+
+    /// <summary>Review I-1: the engine's enable events arrive after the call returned (and after the turn-on move): following stays on.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void LateEnableEventsAreAFirstSightNotAMove()
+    {
+        using MainRig rig = Rig(TestContext);
+        DecodersViewModel d = rig.Main.Decoders;
+        rig.Store.Update(s => s.PagerNoticeAccepted = true);
+        rig.Complete(rig.Main.TuneAsync(100_200_000));
+        rig.Engine.DeferEnableEvents = true;
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(d.Cards[0])));
+        rig.Engine.FlushDeferred(); // the VFO appears at the centre, not where the turn-on asked
+        rig.Ui.RunAll();
+        Assert.IsTrue(rig.Store.Current.DecodersFollowRadio, "turning a decoder on never stops following by itself: " + string.Join(" | ", rig.Engine.Calls.TakeLast(8)));
+        Assert.IsFalse(rig.Main.Notifications.Visible.Any(n => n.Id == DecodersViewModel.FollowStoppedId));
+    }
+
+    /// <summary>Review I-2: a VFO update with the offset unchanged (a move still pending) is not a move by the user.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void UnchangedOffsetWhilePendingIsNotAMove()
+    {
+        using MainRig rig = Rig(TestContext);
+        DecodersViewModel d = rig.Main.Decoders;
+        rig.Store.Update(s => s.PagerNoticeAccepted = true);
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(d.Cards[0])));
+        rig.Ui.RunAll();
+        double offset = rig.Main.AllVfos[Pager].OffsetHz;
+        rig.Engine.FailNext("SetVfoOffsetAsync", EngineStatus.Ok, ""); // the follower's next move is "sent" but not applied yet
+        rig.Complete(rig.Main.TuneAsync(100_300_000));
+        rig.Time.Advance(TimeSpan.FromSeconds(1));
+        rig.Ui.RunAll();
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, Pager,
+            "{\"name\":\"Pager Decoder\",\"offsetHz\":" + offset.ToString("R", System.Globalization.CultureInfo.InvariantCulture) +
+            ",\"bandwidthHz\":12500,\"minBw\":12500,\"maxBw\":12500,\"snapInterval\":1,\"reference\":1,\"bandwidthLocked\":true,\"selected\":false,\"selectable\":false}"));
+        Assert.IsTrue(rig.Store.Current.DecodersFollowRadio);
+    }
+
+    /// <summary>Review I-3: the band is the rate after decimation; a move past it is skipped.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void BandFollowsDecimation()
+    {
+        using MainRig rig = Rig(TestContext);
+        DecodersViewModel d = rig.Main.Decoders;
+        rig.Engine.Emit(new EngineEvent(EngineEventType.SampleRateChanged, "core", "{\"sampleRate\":2048000,\"effectiveSampleRate\":512000}"));
+        Assert.AreEqual(512_000d, rig.Main.BandHz);
+        rig.Store.Update(s => s.PagerNoticeAccepted = true);
+        rig.Complete(rig.Main.TuneAsync(100_300_000)); // 300 kHz up: inside the source's band, outside the decimated one
+        rig.Engine.ClearCalls();
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(d.Cards[0])));
+        Assert.AreEqual(0, rig.Engine.CountCalls("SetVfoOffsetAsync"));
+    }
+
+    /// <summary>Ruling I5: the self-test's acceptance works for the run only and is never saved.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AcceptNoticeForSelfTestIsNeverSaved()
+    {
+        using MainRig rig = Rig(TestContext);
+        DecodersViewModel d = rig.Main.Decoders;
+        d.AcceptNoticeForSelfTest();
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(d.Cards[0])), "no dialog needed for the run");
+        Assert.IsFalse(rig.Store.Current.PagerNoticeAccepted);
+    }
+
+    /// <summary>Review M-6: a pager decoder found on without the notice ever accepted is turned off, not shown.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void PagerFoundOnWithoutNoticeIsTurnedOff()
+    {
+        using MainRig rig = Rig(TestContext);
+        rig.Engine.Instances[Pager] = ("pager_decoder", true);
+        rig.Complete(rig.Main.Decoders.RefreshAsync());
+        Assert.IsFalse(rig.Main.Decoders.Cards[0].IsOn);
+        Assert.AreEqual("EnableInstanceAsync(Pager Decoder, 0)", rig.Engine.Calls.Last(c => c.StartsWith("EnableInstanceAsync", StringComparison.Ordinal)));
+        Assert.IsFalse(rig.Main.Decoders.Pane.IsVisible);
+    }
+
+    /// <summary>Review M-8 and M-10: a refused disable keeps the card on with a sentence; a busy dialog gate says why.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void RefusedDisableKeepsCardOnAndBusyDialogExplains()
+    {
+        using MainRig rig = Rig(TestContext);
+        DecodersViewModel d = rig.Main.Decoders;
+        var busy = new FakeDialogs(true) { Answer = null };
+        d.Dialogs = busy;
+        Assert.IsFalse(rig.Complete(d.TurnOnAsync(d.Cards[0])));
+        Assert.AreEqual("Close the other window first, then turn the decoder on again.", d.Cards[0].Error);
+
+        rig.Store.Update(s => s.PagerNoticeAccepted = true);
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(d.Cards[0])));
+        rig.Engine.FailNext("EnableInstanceAsync", EngineStatus.Rejected, "");
+        rig.Complete(d.TurnOffAsync(d.Cards[0]));
+        Assert.IsTrue(d.Cards[0].IsOn, "still on in the engine");
+        StringAssert.StartsWith(d.Cards[0].Error, "The decoder couldn't be turned off.");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

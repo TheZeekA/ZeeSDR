@@ -102,38 +102,56 @@ public sealed class DecoderOutputPane : UserControl
         }
     }
 
+    /// <summary>The tabs built so far, with the status handler to take off when the tab goes (review M-7).</summary>
+    private readonly Dictionary<DecoderTabViewModel, (TabViewItem Item, PropertyChangedEventHandler Handler)> built = [];
+
+    /// <summary>Adds a tab once for each new decoder and removes the tabs of decoders that went; existing tabs are kept.</summary>
     private void Build()
     {
         Visibility = vm.IsVisible ? Visibility.Visible : Visibility.Collapsed;
         Height = vm.Height;
-        tabs.TabItems.Clear();
+        foreach (DecoderTabViewModel gone in built.Keys.Where(t => !vm.Tabs.Contains(t)).ToList())
+        {
+            (TabViewItem item, PropertyChangedEventHandler handler) = built[gone];
+            gone.PropertyChanged -= handler;
+            tabs.TabItems.Remove(item);
+            built.Remove(gone);
+        }
+
         foreach (DecoderTabViewModel t in vm.Tabs)
         {
-            var item = new TabViewItem { Header = t.Title, IsClosable = false, Tag = t, Content = TabContent(t, vm.Help) };
+            if (built.ContainsKey(t))
+            {
+                continue;
+            }
+
+            var status = new TextBlock { Margin = new Thickness(12, 6, 12, 2), TextWrapping = TextWrapping.Wrap, FontSize = 12, Text = t.Status };
+            status.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+            PropertyChangedEventHandler handler = (_, _) =>
+            {
+                if (!UiLifetime.IsClosed)
+                {
+                    status.Text = t.Status;
+                }
+            };
+            t.PropertyChanged += handler;
+            var item = new TabViewItem { Header = t.Title, IsClosable = false, Tag = t, Content = TabContent(t, vm.Help, status) };
             AutomationProperties.SetAutomationId(item, AutomationIds.DecoderTab(t.Instance));
             tabs.TabItems.Add(item);
-            if (ReferenceEquals(t, vm.SelectedTab))
+            built[t] = (item, handler);
+        }
+
+        foreach (KeyValuePair<DecoderTabViewModel, (TabViewItem Item, PropertyChangedEventHandler Handler)> kv in built)
+        {
+            if (ReferenceEquals(kv.Key, vm.SelectedTab))
             {
-                tabs.SelectedItem = item;
+                tabs.SelectedItem = kv.Value.Item;
             }
         }
     }
 
-    private static Grid TabContent(DecoderTabViewModel t, Shell.Help.HelpPack help)
-    {
-        var status = new TextBlock { Margin = new Thickness(12, 6, 12, 2), TextWrapping = TextWrapping.Wrap, FontSize = 12 };
-        status.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
-        void ShowStatus() => status.Text = t.Status;
-        t.PropertyChanged += (_, _) =>
-        {
-            if (!UiLifetime.IsClosed)
-            {
-                ShowStatus();
-            }
-        };
-        ShowStatus();
-
-        var g = new Grid { ColumnSpacing = 8 };
+    private static Grid TabContent(DecoderTabViewModel t, Shell.Help.HelpPack help, TextBlock status)
+    {        var g = new Grid { ColumnSpacing = 8 };
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         g.Children.Add(status);

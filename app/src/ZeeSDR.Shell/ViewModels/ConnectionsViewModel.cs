@@ -151,15 +151,12 @@ public sealed class ConnectionToolViewModel : ObservableObject
         {
             case "status":
                 Status = Str(v);
-
                 break;
             case "notice":
                 Notice = Str(v);
-
                 break;
             case "address":
                 Address = Str(v);
-
                 break;
             case "clients":
                 // Every doorbell reads the list (a program replaced by another keeps the count; security review M5).
@@ -170,12 +167,18 @@ public sealed class ConnectionToolViewModel : ObservableObject
         }
     }
 
-
     /// <summary>The owner's values changed (enabled, allowLan): the card's warning follows.</summary>
     internal void OnValues() => OnPropertyChanged(nameof(OpenToNetwork));
 
-    /// <summary>Reads every readout again (the owner was replaced).</summary>
+    /// <summary>Reads every readout again and the connected programs (the owner was replaced; review M-11).</summary>
     internal void ReadAll()
+    {
+        ReadReadouts();
+        _ = ReadConnectionsAsync();
+    }
+
+    /// <summary>Reads the readouts the catalog holds (its telemetry changed); the doorbell itself reads the list.</summary>
+    internal void ReadReadouts()
     {
         Status = Str(catalog.TelemetryOf(new SettingId(Owner, "status")));
         Notice = Str(catalog.TelemetryOf(new SettingId(Owner, "notice")));
@@ -381,7 +384,7 @@ public sealed class ConnectionsViewModel : ObservableObject, IDisposable
                 Tool(c.Owner)?.OnValues();
                 break;
             case SettingsChangeKind.Telemetry:
-                Tool(c.Owner)?.ReadAll(); // the readouts the sync loaded (the first "Off.", for one)
+                Tool(c.Owner)?.ReadReadouts(); // the readouts the sync loaded (the first "Off.", for one)
                 break;
         }
     }

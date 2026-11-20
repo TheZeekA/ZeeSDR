@@ -203,6 +203,8 @@
     "decoders.offer": "Turn on the {title}",
     "decoders.couldNotTurnOn": "The decoder couldn't be turned on. Press Start, then try again.",
     "decoders.outsideBand": "The frequency you're listening to is outside what the decoder can reach. Tune inside the band first.",
+    "decoders.couldNotTurnOff": "The decoder couldn't be turned off. Its messages were cleared; try again.",
+    "decoders.dialogBusy": "Close the other window first, then turn the decoder on again.",
     "decoders.followStopped": "Decoders stopped following the radio because you moved one. Turn it back on in the Decoders settings.",
     "decoders.paletteOn": "Turn on the {title}",
     "decoders.paletteOff": "Turn off the {title}",

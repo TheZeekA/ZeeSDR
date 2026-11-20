@@ -32,12 +32,22 @@ public sealed record DecoderDescription(int Protocol, string Title, IReadOnlyLis
 }
 
 /// <summary>One table or log cell: text, or a number (time in ms since the Unix epoch, a number, or Hz).</summary>
-public readonly record struct DecoderCell(string? Text, double? Number);
+// Review M-5: decoded content never reaches a log or an exception through ToString (pager privacy, P4).
+public readonly record struct DecoderCell(string? Text, double? Number)
+{
+    public override string ToString() => "DecoderCell (redacted)";
+}
 
-public sealed record DecoderRow(long Seq, DateTimeOffset When, IReadOnlyList<DecoderCell> Cells);
+public sealed record DecoderRow(long Seq, DateTimeOffset When, IReadOnlyList<DecoderCell> Cells)
+{
+    public override string ToString() => $"DecoderRow {{ Seq = {Seq}, {Cells.Count} cells (redacted) }}";
+}
 
 /// <summary>A <c>rows</c> reply: the generation, the first and last seq the decoder still holds, and the new rows oldest first.</summary>
-public sealed record RowBatch(long Generation, long FirstSeq, long LastSeq, IReadOnlyList<DecoderRow> Rows);
+public sealed record RowBatch(long Generation, long FirstSeq, long LastSeq, IReadOnlyList<DecoderRow> Rows)
+{
+    public override string ToString() => $"RowBatch {{ Generation = {Generation}, FirstSeq = {FirstSeq}, LastSeq = {LastSeq}, {Rows.Count} rows (redacted) }}";
+}
 
 /// <summary>An <c>image</c> reply: <paramref name="Pixels"/> holds <c>RowCount × Width × bpp</c> bytes, rows top to bottom.</summary>
 public sealed record ImageChunk(long Generation, int Width, int Height, PixelFormat Format, int FromRow, int RowCount, byte[] Pixels);
