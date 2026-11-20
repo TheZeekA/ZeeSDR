@@ -40,6 +40,7 @@ add_library(zeesdr_core SHARED
     engine.cpp
     engine_vfo.cpp
     view/vfo_registry.cpp
+    detect/signal_detector.cpp
     abi/engine_abi.cpp
 )
 add_library(sdrpp_core ALIAS zeesdr_core)  # module CMake (sdrpp_module.cmake) links sdrpp_core
