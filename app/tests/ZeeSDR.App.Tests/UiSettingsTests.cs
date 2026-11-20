@@ -21,12 +21,15 @@ public sealed class UiSettingsTests
     /// </summary>
     private static readonly TimeSpan RowChangeTimeout = TimeSpan.FromSeconds(10);
 
-    /// <summary>The rows Simple shows with the File source selected (the brief's list).</summary>
+    /// <summary>
+    /// The rows Simple shows with the File source selected (the brief's list). <c>--mute</c> starts the stream on the
+    /// "None" sink (no test makes sound), so the Audio sink's device and refresh rows aren't there.
+    /// </summary>
     private static readonly string[] SimpleRows =
     [
         "Setting:Radio/bandwidth", "Setting:Radio/squelchEnabled", "Setting:Radio/volume",
         "Setting:source.File/path",
-        "Setting:core/stream.Radio.muted", "Setting:core/stream.Radio.sink", "Setting:sink.Radio.Audio/device", "Setting:sink.Radio.Audio/refresh",
+        "Setting:core/stream.Radio.muted", "Setting:core/stream.Radio.sink",
         "Setting:app.display/palette", "Setting:app.display/autoLevels",
     ];
 
@@ -51,7 +54,7 @@ public sealed class UiSettingsTests
         }
 
         Assert.IsTrue(ids.Count is >= 4 and <= 14, $"about ten controls: {ids.Count}");
-        Assert.HasCount(10, ids, Describe(ids));
+        Assert.HasCount(8, ids, Describe(ids));
         Assert.DoesNotContain(AutomationIds.Setting("core", "fft.size"), ids);
         Assert.DoesNotContain(AutomationIds.Setting("app.display", "bandPlan"), ids);
     }

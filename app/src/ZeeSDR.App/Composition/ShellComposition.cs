@@ -65,6 +65,7 @@ public sealed class ShellComposition
     private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(8);
 
     private readonly CommandLine cl;
+    private TestAudioMute? testMute;
     private readonly Window window;
     private readonly TaskCompletionSource<StartupResult> startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly string? pathError;
@@ -469,6 +470,14 @@ public sealed class ShellComposition
 
         await Bands.ReloadAsync().ConfigureAwait(true);
 
+        if (cl.Mute)
+        {
+            // Before zse_init: the Audio sink never opens, not even before the shell could change it.
+            string engineDir = Paths.EngineConfigDir;
+            testMute = await Task.Run(() => TestAudioMute.Prepare(engineDir, s => Log.Warn(s))).ConfigureAwait(true);
+            Engine.EventsReceived += KeepTestAudioMuted;
+        }
+
         StartupResult r = await Main.InitializeAsync(new StartupOptions(Paths.EngineConfigDir, ModulesDir, cl.Source, cl.IqFile)).ConfigureAwait(true);
         if (!r.Ok)
         {
@@ -489,6 +498,31 @@ public sealed class ShellComposition
         // A close during startup has begun shutting down: stay not-ready, so nothing reaches the disposed view-models.
         ready = shutdownTask is null;
         return r;
+    }
+
+    /// <summary>
+    /// <c>--mute</c> (tests only): a stream that becomes audible again (its sink set away from "None", or unmuted) is
+    /// silenced at once. The config was muted before zse_init (<see cref="TestAudioMute.Prepare"/>).
+    /// </summary>
+    private void KeepTestAudioMuted(IReadOnlyList<EngineEvent> batch)
+    {
+        foreach (EngineEvent e in batch)
+        {
+            if (TestAudioMute.Correction(e) is not { } fix)
+            {
+                continue;
+            }
+
+            _ = Engine.SetValueAsync(MuteOwner, fix.Key, fix.Json).ContinueWith(
+                t =>
+                {
+                    if (t.IsFaulted || !t.Result.Ok)
+                    {
+                        Log.Warn($"--mute: re-silencing {fix.Key} failed: {(t.IsFaulted ? t.Exception?.GetBaseException().Message : t.Result.Message)}");
+                    }
+                },
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
     }
 
     /// <summary>The engine and renderer DLLs must be present and of the ABI this app was built for.</summary>
@@ -605,6 +639,11 @@ public sealed class ShellComposition
 
         // 2. Save, then stop the engine on its own threads.
         EngineResult r = await Main.ShutdownAsync(EngineStopTimeout).ConfigureAwait(true);
+        if (testMute is { } mute && r.Ok)
+        {
+            Engine.EventsReceived -= KeepTestAudioMuted;
+            await Task.Run(mute.Restore).ConfigureAwait(true); // the mute is never persisted
+        }
         if (r.Status == EngineStatus.Timeout)
         {
             // A zse_* call is stuck and holds the engine's lock: freeing anything (the renderer, whose taps the

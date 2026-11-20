@@ -52,7 +52,10 @@ public sealed class CommandLine
     /// <summary><c>--simulate-engine-failure</c> (test only): startup fails as if the engine DLL were missing.</summary>
     public bool SimulateEngineFailure { get; private set; }
 
-    /// <summary><c>--mute</c> (test only): the radio's audio goes to the "None" sink right after startup.</summary>
+    /// <summary>
+    /// <c>--mute</c> (test only; no test may make sound): every stream starts on the "None" sink, muted, from before the
+    /// engine starts, is kept silent while the app runs, and gets its saved sink back at shutdown (never persisted).
+    /// </summary>
     public bool Mute { get; private set; }
 
     /// <summary>
