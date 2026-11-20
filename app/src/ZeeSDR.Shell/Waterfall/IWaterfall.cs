@@ -38,4 +38,10 @@ public interface IWaterfall
     /// (Ctrl+wheel zooms), true zooms (Ctrl+wheel tunes). Kept and applied again when the renderer is replaced.
     /// </summary>
     void SetWheelZoom(bool zoom);
+
+    /// <summary>
+    /// The selected receiver's wheel step in Hz (0 = none; renderer ABI 3, beta.6): the renderer shows the VFO at once on
+    /// the same grid the shell tunes to, before the engine answers. Kept and applied again on a new renderer.
+    /// </summary>
+    void SetWheelStep(double stepHz);
 }

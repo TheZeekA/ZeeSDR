@@ -103,6 +103,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private (string Vfo, double Hz, DateTimeOffset At)? wheelPending;
     private (string Vfo, double Hz, double Step, DateTimeOffset Until)? optimistic; // the wheel's target, shown before the engine confirms it
+    private double pushedWheelStep = double.NaN;
     private readonly Dictionary<string, double> wheelTargets = new(StringComparer.Ordinal);
     private readonly HashSet<string> wheelBusy = new(StringComparer.Ordinal);
     private bool disposed;
@@ -539,14 +540,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return Task.FromResult(new EngineResult(EngineStatus.Rejected, notches == 0 ? "no notches" : "no such receiver"));
         }
 
-        double step = v.SnapInterval > 1 ? v.SnapInterval : WheelFallbackStepHz;
+        double step = WheelStepOf(v);
         DateTimeOffset now = time.GetUtcNow();
         // From the target on screen while the engine hasn't confirmed it (a slow engine and a pause must never make a notch up
         // count from an older, lower value), else from where the receiver is.
         double from = optimistic is { } o && o.Vfo == v.Name ? o.Hz
             : wheelPending is { } p && p.Vfo == v.Name && (wheelBusy.Contains(v.Name) || now - p.At < WheelPendingFor) ? p.Hz
             : CentreHz + v.OffsetHz;
-        double hz = (Math.Round(from / step) * step) + (notches * step);
+        double hz = (Math.Round(from / step, MidpointRounding.AwayFromZero) + notches) * step; // the renderer's grid (std::round)
         wheelPending = (v.Name, hz, now);
         if (v.Name == vfos.Selected?.Name)
         {
@@ -563,6 +564,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// One tune in flight per receiver: notches that come meanwhile only move its target, and when the tune answers the
     /// latest target is sent (the latest wins; no per-notch round trip). A refusal resets the target and the display.
     /// </summary>
+    /// <summary>A receiver's wheel step: its tuning step (snap interval), or 1 kHz when it has none.</summary>
+    public static double WheelStepOf(VfoState v)
+    {
+        ArgumentNullException.ThrowIfNull(v);
+        return v.SnapInterval > 1 ? v.SnapInterval : WheelFallbackStepHz;
+    }
+
+    /// <summary>The selected receiver's wheel step to the renderer (beta.6), whenever it changes: the renderer shows the VFO at once on the same grid.</summary>
+    private void PushWheelStep()
+    {
+        double step = vfos.Selected is { Selectable: true } s ? WheelStepOf(s) : 0;
+        if (step != pushedWheelStep)
+        {
+            pushedWheelStep = step;
+            waterfall.SetWheelStep(step);
+        }
+    }
+
     private async Task<EngineResult> TuneWheelAsync(string vfo)
     {
         wheelBusy.Add(vfo);
@@ -1145,6 +1164,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void UpdateTuned()
     {
+        PushWheelStep();
         double hz = centreHz + (vfos.Selected?.OffsetHz ?? 0);
         if (optimistic is { } o)
         {

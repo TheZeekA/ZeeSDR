@@ -31,6 +31,7 @@ public sealed class DeferredWaterfall : IWaterfall
     private bool bandPlanSet;
     private readonly Dictionary<string, string> vfoLabels = new(StringComparer.Ordinal);
     private bool? wheelZoom;
+    private double? wheelStep;
 
     public bool IsAttached => real is not null;
 
@@ -94,6 +95,11 @@ public sealed class DeferredWaterfall : IWaterfall
         if (wheelZoom is { } zoom)
         {
             target.SetWheelZoom(zoom);
+        }
+
+        if (wheelStep is { } step)
+        {
+            target.SetWheelStep(step);
         }
 
         real = target;
@@ -217,6 +223,12 @@ public sealed class DeferredWaterfall : IWaterfall
     {
         wheelZoom = zoom;
         real?.SetWheelZoom(zoom);
+    }
+
+    public void SetWheelStep(double stepHz)
+    {
+        wheelStep = stepHz;
+        real?.SetWheelStep(stepHz);
     }
 
     /// <summary>The palette's <c>"name"</c>, or null when the JSON is too large, malformed or has none.</summary>
