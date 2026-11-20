@@ -1289,12 +1289,35 @@ public sealed class SelfTestRunner
     /// </summary>
     private async Task<string?> RigctlLoopbackAsync()
     {
+        if (string.IsNullOrEmpty(cl.ConfigRoot))
+        {
+            // Security review I1: only ever in an isolated --config-root (it turns a server on).
+            Write("INFO rigctl-loopback: skipped (no --config-root)");
+            return null;
+        }
+
         if (!c.Catalog.TryGet(new SettingId(RigctlOwner, "enabled"), out _))
         {
             return "the engine has no Rigctl Server";
         }
 
         string portBefore = c.Catalog.ValueOf(new SettingId(RigctlOwner, "port")).GetRawText();
+        string enabledBefore = c.Catalog.ValueOf(new SettingId(RigctlOwner, "enabled")).GetRawText();
+        string lanBefore = c.Catalog.ValueOf(new SettingId(RigctlOwner, "allowLan")).GetRawText();
+        if (lanBefore == "true")
+        {
+            // Never listen for other computers in a self-test: this computer only while the step runs, then put back.
+            EngineResult local = await c.Engine.SetValueAsync(RigctlOwner, "allowLan", "false").ConfigureAwait(true);
+            if (!local.Ok)
+            {
+                return "couldn't keep the server on this computer: " + local.Message;
+            }
+        }
+
+        if (enabledBefore == "true")
+        {
+            await c.Engine.SetValueAsync(RigctlOwner, "enabled", "false").ConfigureAwait(true); // its port can't change while on
+        }
         double hzBefore = Main.TunedHz;
         int port;
         var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
@@ -1364,8 +1387,19 @@ public sealed class SelfTestRunner
         }
         finally
         {
+            // Off first (the port and allowLan are refused while on), then the old port and allowLan, then on again if it was.
             await c.Engine.SetValueAsync(RigctlOwner, "enabled", "false").ConfigureAwait(true);
             await c.Engine.SetValueAsync(RigctlOwner, "port", portBefore).ConfigureAwait(true);
+            if (lanBefore == "true")
+            {
+                await c.Engine.SetValueAsync(RigctlOwner, "allowLan", "true").ConfigureAwait(true);
+            }
+
+            if (enabledBefore == "true")
+            {
+                await c.Engine.SetValueAsync(RigctlOwner, "enabled", "true").ConfigureAwait(true);
+            }
+
             await Main.TuneAsync(hzBefore).ConfigureAwait(true);
         }
     }

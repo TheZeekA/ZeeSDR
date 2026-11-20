@@ -42,15 +42,28 @@ public static class LaunchRules
 
     /// <summary>
     /// Why <paramref name="file"/> can't be opened with its Windows app, or null: a fully qualified local <c>.wav</c>
-    /// path (no device or UNC path) that exists and is not a link (checked again here, at the moment it is opened).
+    /// path (no device or UNC path, no ':' after the drive: no alternate data stream) directly inside the recordings
+    /// <paramref name="folder"/>, that exists and is not a link (checked again here, at the moment it is opened).
     /// </summary>
-    public static string? FileProblem(string? file, Func<string, bool> exists, Func<string, FileAttributes> attributes)
+    public static string? FileProblem(string? file, string? folder, Func<string, bool> exists, Func<string, FileAttributes> attributes)
     {
         ArgumentNullException.ThrowIfNull(exists);
         ArgumentNullException.ThrowIfNull(attributes);
         if (string.IsNullOrEmpty(file) || !Path.IsPathFullyQualified(file) || file.StartsWith(@"\\", StringComparison.Ordinal))
         {
             return "not a full local path";
+        }
+
+        if (file.IndexOf(':', 2) >= 0)
+        {
+            return "it contains ':' after the drive letter";
+        }
+
+        string? dir = Path.GetDirectoryName(file);
+        if (string.IsNullOrEmpty(folder) || dir is null
+            || !string.Equals(Path.TrimEndingDirectorySeparator(dir), Path.TrimEndingDirectorySeparator(folder), StringComparison.OrdinalIgnoreCase))
+        {
+            return "it isn't in the recordings folder";
         }
 
         if (!file.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))

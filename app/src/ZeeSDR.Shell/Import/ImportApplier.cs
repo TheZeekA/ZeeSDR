@@ -380,7 +380,7 @@ public sealed class ImportApplier
 
     private async Task SetAsync(ImportOp op, Run run)
     {
-        if (Connections.NetworkOwners.IsNetworkOwner(op.Target.Owner))
+        if (Connections.NetworkOwners.IsNetworkOwner(op.Target.Owner) || op.Target.Key == Connections.LanGuard.Key)
         {
             // Ruling I2: an import never turns on, opens to the network or points a network tool anywhere.
             run.Skip($"Didn't import {op.From}: network connections are only turned on by you, in Connections.");

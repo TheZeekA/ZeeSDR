@@ -55,6 +55,22 @@ public class PaletteProviderTests
         public void Dispose() => Main.Dispose();
     }
 
+    /// <summary>Ruling I2, security review M6: "Allow other computers" is never offered, in either tier.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NeverOffersAllowLan()
+    {
+        using var rig = new PaletteRig(TestContext);
+        foreach (Tier tier in new[] { Tier.Simple, Tier.Advanced })
+        {
+            rig.Main.Complete(rig.Main.Main.SetTierAsync(tier));
+            foreach (string q in new[] { "Allow other computers", "allow", "lan", "other computers", "rigctl" })
+            {
+                Assert.IsFalse(rig.Provider.Search(q).Any(i => i.Setting is { } s && s.Key == "allowLan"), $"{tier}: '{q}'");
+            }
+        }
+
+        Assert.IsTrue(rig.Provider.Search("rigctl").Any(i => i.Setting is { } s && s.Owner == "Rigctl Server"), "other Rigctl Server rows still are");
+    }
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void FrequencyFirst()
     {

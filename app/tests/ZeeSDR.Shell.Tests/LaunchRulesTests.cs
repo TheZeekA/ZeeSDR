@@ -7,6 +7,8 @@ namespace ZeeSDR.Shell.Tests;
 [TestClass]
 public class LaunchRulesTests
 {
+    private const string Rec = @"C:\Rec";
+
     private static bool Yes(string _) => true;
 
     private static FileAttributes Plain(string _) => FileAttributes.Directory;
@@ -28,14 +30,14 @@ public class LaunchRulesTests
     public void FileRefusals()
     {
         FileAttributes Archive(string _) => FileAttributes.Archive;
-        Assert.IsNull(LaunchRules.FileProblem(@"C:\Rec\audio_1.wav", Yes, Archive));
-        Assert.IsNull(LaunchRules.FileProblem(@"C:\Rec\AUDIO.WAV", Yes, Archive));
-        foreach (string bad in new[] { "", "audio.wav", @"\\nas\s\a.wav", @"\\?\C:\a.wav", @"C:\Rec\a.exe", @"C:\Rec\a.wav.lnk", @"C:\Rec\a.bat" })
+        Assert.IsNull(LaunchRules.FileProblem(@"C:\Rec\audio_1.wav", Rec, Yes, Archive));
+        Assert.IsNull(LaunchRules.FileProblem(@"C:\Rec\AUDIO.WAV", @"c:\rec\", Yes, Archive));
+        foreach (string bad in new[] { "", "audio.wav", @"\\nas\s\a.wav", @"\\?\C:\a.wav", @"C:\Rec\a.exe", @"C:\Rec\a.wav.lnk", @"C:\Rec\a.bat", @"C:\Rec\a.wav:evil.wav", @"C:\Other\a.wav", @"C:\Rec\sub\a.wav", @"C:\Rec\..\Other\a.wav" })
         {
-            Assert.IsNotNull(LaunchRules.FileProblem(bad, Yes, Archive), bad);
+            Assert.IsNotNull(LaunchRules.FileProblem(bad, Rec, Yes, Archive), bad);
         }
 
-        Assert.IsNotNull(LaunchRules.FileProblem(@"C:\Rec\gone.wav", _ => false, Archive), "deleted since it was listed");
-        Assert.AreEqual("it is a link", LaunchRules.FileProblem(@"C:\Rec\a.wav", Yes, _ => FileAttributes.ReparsePoint), "a link put in its place");
+        Assert.IsNotNull(LaunchRules.FileProblem(@"C:\Rec\gone.wav", Rec, _ => false, Archive), "deleted since it was listed");
+        Assert.AreEqual("it is a link", LaunchRules.FileProblem(@"C:\Rec\a.wav", Rec, Yes, _ => FileAttributes.ReparsePoint), "a link put in its place");
     }
 }

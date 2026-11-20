@@ -28,7 +28,7 @@ public class RecorderViewModelTests
             return Result;
         }
 
-        public bool OpenFile(string path)
+        public bool OpenFile(string path, string folder)
         {
             Opened.Add("file " + path);
             return Result;

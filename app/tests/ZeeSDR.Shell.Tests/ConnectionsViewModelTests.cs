@@ -35,7 +35,7 @@ public class ConnectionsViewModelTests
         Assert.IsFalse(LanGuard.NeedsConfirmation(new SettingId(Rigctl, "enabled"), "true"), "another key");
         Assert.IsTrue(LanGuard.NeedsConfirmation(new SettingId("IQ Exporter", "allowLan"), "true"), "any network owner");
         Assert.IsTrue(LanGuard.NeedsConfirmation(new SettingId("sink.Radio.Network", "allowLan"), "true"), "a network sink");
-        Assert.IsFalse(LanGuard.NeedsConfirmation(new SettingId("Radio", "allowLan"), "true"), "not a network owner");
+        Assert.IsTrue(LanGuard.NeedsConfirmation(new SettingId("Radio", "allowLan"), "true"), "any owner's allowLan (security review M2)");
         Assert.IsFalse(LanGuard.NeedsConfirmation(lan, "{"), "not JSON");
         Assert.IsTrue(NetworkOwners.IsGuarded(new SettingId(Rigctl, "port")));
         Assert.IsFalse(NetworkOwners.IsGuarded(new SettingId(Rigctl, "vfo")));
@@ -101,10 +101,10 @@ public class ConnectionsViewModelTests
         Assert.AreEqual("127.0.0.1:50123, connected 2 min", tool.Describe(tool.Connections[0]));
         Assert.AreEqual("", tool.NoPrograms);
 
-        // One program left as another came: the count stays 2, but the notice moved, so the list is read again.
-        Telemetry(rig, "notice", "\"A program stopped reading, so ZeeSDR disconnected it.\"");
+        // One program left as another came: the doorbell rings with the same count, and the list is read again (M5).
+        Telemetry(rig, "clients", "2");
         rig.Ui.RunAll();
-        Assert.AreEqual(2, calls, "any readout change re-reads while programs are connected");
+        Assert.AreEqual(2, calls, "every doorbell reads the list");
 
         Telemetry(rig, "clients", "0");
         rig.Ui.RunAll();

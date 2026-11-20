@@ -85,6 +85,7 @@ public sealed class ConnectionsSection : UserControl
             AutomationProperties.SetAutomationId(status, AutomationIds.ConnectionStatus(owner));
             AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
             AutomationProperties.SetAutomationId(list, AutomationIds.ConnectionList(owner));
+            AutomationProperties.SetAutomationId(address, AutomationIds.ConnectionAddress(owner));
             AutomationProperties.SetName(list, t.Title + ": connected programs");
             notice.Foreground = Secondary;
             none.Foreground = Secondary;

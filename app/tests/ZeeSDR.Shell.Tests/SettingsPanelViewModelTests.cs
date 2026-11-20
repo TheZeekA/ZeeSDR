@@ -595,6 +595,33 @@ public class SettingsPanelViewModelTests
         Assert.AreEqual("false", V(rig, "Rigctl Server", "allowLan"));
     }
 
+    /// <summary>Security review M1: turning on a server whose "Allow other computers" an earlier session left on asks first, once.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void EnabledWithEarlierLanAsksOnce()
+    {
+        using var rig = new Rig(TestContext);
+        Assert.IsTrue(rig.Engine.SetValueAsync("Rigctl Server", "allowLan", "true").GetAwaiter().GetResult().Ok);
+        rig.Engine.Emit(new EngineEvent(EngineEventType.SettingChanged, "Rigctl Server", "{\"key\":\"allowLan\",\"value\":true}"));
+        rig.Ui.RunAll();
+        var no = new FakeConfirm(false);
+        rig.Panel.Lan.Confirm = no;
+        SettingViewModel enabled = rig.Panel.Find(new SettingId("Rigctl Server", "enabled"))!;
+        enabled.BoolValue = true;
+        rig.Ui.RunAll();
+        Assert.HasCount(1, no.Asked);
+        Assert.AreEqual("false", V(rig, "Rigctl Server", "enabled"), "no: it stays off");
+
+        var yes = new FakeConfirm(true);
+        rig.Panel.Lan.Confirm = yes;
+        enabled.BoolValue = true;
+        rig.Ui.RunAll();
+        Assert.AreEqual("true", V(rig, "Rigctl Server", "enabled"));
+        enabled.BoolValue = false;
+        rig.Ui.RunAll();
+        enabled.BoolValue = true;
+        rig.Ui.RunAll();
+        Assert.HasCount(1, yes.Asked, "confirmed once this session");
+    }
     /// <summary>With no confirmation service (tests, a remote), a turn-on is refused.</summary>
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void LanWithoutConfirmRefused()

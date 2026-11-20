@@ -128,6 +128,8 @@ public static class AutomationIds
 
     public static string ConnectionCopy(string owner) => "ConnectionCopy:" + owner;
 
+    public static string ConnectionAddress(string owner) => "ConnectionAddress:" + owner;
+
     public static string ConnectionHowTo(string owner) => "ConnectionHowTo:" + owner;
 
     // About.

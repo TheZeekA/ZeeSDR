@@ -75,6 +75,11 @@ public sealed class UiConnectionsTests
     public void LanToggleAsksFirst()
     {
         UiSession.RequireDesktop();
+#if !DEBUG
+        // Security review I2: only a Debug (testing) engine honours ZEESDR_TEST_NETWORK_BIND; a Release engine would
+        // bind 0.0.0.0. This test never runs against one.
+        Assert.Inconclusive("needs a Debug build: only its engine binds 127.0.0.2 for \"Allow other computers\"");
+#endif
         using UiSession s = UiSession.Start("", TestContext.CancellationToken, environment: LoopbackOnly);
         UiToolbar.WaitReady(s);
         UiToolbar.SetTier(s, "Advanced");
@@ -108,6 +113,8 @@ public sealed class UiConnectionsTests
         confirm!.Patterns.Invoke.Pattern.Invoke();
         s.WaitUntil(() => Status(s).Contains("Anyone on your network", StringComparison.Ordinal), ReactTimeout, $"the status after Confirm (reads '{Status(s)}')");
         Assert.IsTrue(IsOn(Control(s, "allowLan")));
+        string address = s.FindAnywhere(AutomationIds.ConnectionAddress(Rigctl), FindTimeout).Properties.Name.ValueOrDefault ?? "";
+        StringAssert.StartsWith(address, "127.0.0.2:", "the test bind override, never a real network address");
         Assert.AreEqual(0, s.Close(), "exit code after closing");
     }
 

@@ -112,6 +112,9 @@ public sealed class ConnectionToolViewModel : ObservableObject
     /// <summary>True while the tool is on and other computers may connect (the warning stays visible on the card).</summary>
     public bool OpenToNetwork => Bool("enabled") && Bool(LanGuard.Key);
 
+    /// <summary>True while "Allow other computers" is on, whether or not the tool is (the next Turn on opens it to the network).</summary>
+    public bool AllowsOtherComputers => Bool(LanGuard.Key);
+
     public ObservableCollection<ConnectionRow> Connections { get; } = [];
 
     public IRelayCommand CopyAddressCommand { get; }
@@ -148,39 +151,25 @@ public sealed class ConnectionToolViewModel : ObservableObject
         {
             case "status":
                 Status = Str(v);
-                RereadIfConnected();
+
                 break;
             case "notice":
                 Notice = Str(v);
-                RereadIfConnected();
+
                 break;
             case "address":
                 Address = Str(v);
-                RereadIfConnected();
+
                 break;
             case "clients":
-                int n = v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int c) ? Math.Max(0, c) : 0;
-                if (n != clients)
-                {
-                    Clients = n; // the doorbell may also arrive through the catalog (ReadAll): one read per change
-                    _ = ReadConnectionsAsync();
-                }
-
+                // Every doorbell reads the list (a program replaced by another keeps the count; security review M5).
+                // ReadAll, which also sees the catalog's copy of this readout, never reads, so a doorbell reads once.
+                Clients = v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int c) ? Math.Max(0, c) : 0;
+                _ = ReadConnectionsAsync();
                 break;
         }
     }
 
-    /// <summary>
-    /// Any other readout of the tool changing (a program replaced by another keeps the count, but the server's status
-    /// or notice moves) reads the list again while programs are connected, so the rows never go stale.
-    /// </summary>
-    private void RereadIfConnected()
-    {
-        if (clients > 0)
-        {
-            _ = ReadConnectionsAsync();
-        }
-    }
 
     /// <summary>The owner's values changed (enabled, allowLan): the card's warning follows.</summary>
     internal void OnValues() => OnPropertyChanged(nameof(OpenToNetwork));
@@ -191,13 +180,8 @@ public sealed class ConnectionToolViewModel : ObservableObject
         Status = Str(catalog.TelemetryOf(new SettingId(Owner, "status")));
         Notice = Str(catalog.TelemetryOf(new SettingId(Owner, "notice")));
         Address = Str(catalog.TelemetryOf(new SettingId(Owner, "address")));
-        int was = clients;
         Clients = catalog.TelemetryOf(new SettingId(Owner, "clients")) is { ValueKind: JsonValueKind.Number } c && c.TryGetInt32(out int n) ? Math.Max(0, n) : 0;
         OnPropertyChanged(nameof(OpenToNetwork));
-        if (was != clients)
-        {
-            _ = ReadConnectionsAsync();
-        }
     }
 
     /// <summary>Reads the connected programs (the <c>connections</c> method); only the newest read lands.</summary>
@@ -281,7 +265,7 @@ public sealed class ConnectionsViewModel : ObservableObject, IDisposable
     private readonly SettingsCatalog catalog;
     private readonly MainViewModel main;
     private readonly TimeProvider time;
-    private bool warnedEarlier;
+    private readonly HashSet<string> checkedEarlier = new(StringComparer.Ordinal); // owners whose first sync was looked at
     private IClipboard? clipboard;
     private bool disposed;
 
@@ -358,15 +342,15 @@ public sealed class ConnectionsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsVisible));
     }
 
-    /// <summary>Ruling I2: a tool the engine loaded on and open to other computers is pointed out once per session.</summary>
+    /// <summary>Ruling I2: a tool the engine loaded with "Allow other computers" on is pointed out, once per owner, at its first sync.</summary>
     private void WarnIfOpenedEarlier(ConnectionToolViewModel tool)
     {
-        if (warnedEarlier || !tool.OpenToNetwork)
+        // Security review M1/M3: once per owner, at its first sync only, whenever "Allow other computers" is on.
+        if (!checkedEarlier.Add(tool.Owner) || !tool.AllowsOtherComputers)
         {
             return;
         }
 
-        warnedEarlier = true;
         main.Notifications.Show(new ShellNotification(TurnedOnEarlierId, NotificationSeverity.Warning, tool.Title,
             main.Help.Text(HelpKeys.ConnectionsTurnedOnEarlier), []));
     }

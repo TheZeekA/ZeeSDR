@@ -54,12 +54,12 @@ internal sealed class RecordingLauncher(Action<string> log) : IRecordingLauncher
         }
     }
 
-    public bool OpenFile(string path)
+    public bool OpenFile(string path, string folder)
     {
         string? why;
         try
         {
-            why = LaunchRules.FileProblem(path, File.Exists, File.GetAttributes);
+            why = LaunchRules.FileProblem(path, folder, File.Exists, File.GetAttributes);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

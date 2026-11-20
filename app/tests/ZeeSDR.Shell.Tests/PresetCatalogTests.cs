@@ -99,6 +99,11 @@ public class PresetCatalogTests
         Refused(Json(",\"gain\":40"), "gain");
         Refused(Json(",\"modulesDirectory\":\"x\""), "modulesDirectory");
         Refused(Json(",\"tuneHz\":{\"default\":150000000,\"extra\":1}"), "extra");
+        // Security review M6: a preset can never reach a network tool.
+        Refused(Json(",\"Rigctl Server/enabled\":true"), "Rigctl Server/enabled");
+        Refused(Json(",\"allowLan\":true"), "allowLan");
+        Refused(Json(",\"port\":4532"), "port");
+        Refused(Json(",\"host\":\"0.0.0.0\""), "host");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

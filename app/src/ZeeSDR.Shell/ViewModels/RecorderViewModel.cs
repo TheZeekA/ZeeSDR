@@ -18,8 +18,8 @@ public interface IRecordingLauncher
     /// <summary>Opens <paramref name="path"/> in Explorer; false when it couldn't.</summary>
     bool OpenFolder(string path);
 
-    /// <summary>Opens <paramref name="path"/> (a <c>.wav</c> the list read itself) with its Windows app; false when it couldn't.</summary>
-    bool OpenFile(string path);
+    /// <summary>Opens <paramref name="path"/> (a <c>.wav</c> the list read itself, in <paramref name="folder"/>) with its Windows app; false when it couldn't.</summary>
+    bool OpenFile(string path, string folder);
 }
 
 /// <summary>
@@ -304,7 +304,7 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (!l.OpenFile(f.Path))
+        if (!l.OpenFile(f.Path, Folder))
         {
             main.Status.PostMessage(Help.Text(HelpKeys.RecordingsOpenFailed).Replace("{file}", f.Name, StringComparison.Ordinal), StatusPriority.Warning, MessageTime);
         }

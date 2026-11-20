@@ -36,10 +36,19 @@ public static class LanGuard
 {
     public const string Key = "allowLan";
 
-    /// <summary>True when <paramref name="id"/> is a network owner's <c>allowLan</c> and <paramref name="json"/> turns it on.</summary>
-    public static bool NeedsConfirmation(SettingId id, string? json)
+    /// <summary>True when <paramref name="id"/> is an <c>allowLan</c> (of any owner: security review M2) and <paramref name="json"/> turns it on.</summary>
+    public static bool NeedsConfirmation(SettingId id, string? json) => id.Key == Key && IsTrue(json);
+
+    /// <summary>True when <paramref name="d"/> may never be pinned into Simple mode or offered by the palette (any owner's <c>allowLan</c>).</summary>
+    public static bool IsLanSwitch(SettingDescriptor d)
     {
-        if (id.Key != Key || !NetworkOwners.IsNetworkOwner(id.Owner) || string.IsNullOrWhiteSpace(json))
+        ArgumentNullException.ThrowIfNull(d);
+        return d.Id.Key == Key;
+    }
+
+    internal static bool IsTrue(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
         {
             return false;
         }
@@ -54,13 +63,6 @@ public static class LanGuard
             return false;
         }
     }
-
-    /// <summary>True when <paramref name="d"/> may never be pinned into Simple mode or offered by the palette.</summary>
-    public static bool IsLanSwitch(SettingDescriptor d)
-    {
-        ArgumentNullException.ThrowIfNull(d);
-        return d.Id.Key == Key && NetworkOwners.IsNetworkOwner(d.Id.Owner);
-    }
 }
 
 /// <summary>Asks the user before other computers can connect (the app shows the LAN warning dialog).</summary>
@@ -72,13 +74,16 @@ public interface IConfirmService
 
 /// <summary>
 /// The panel's engine backend with the LAN guard in front (ruling I2): every row's change passes here. A turn-on of
-/// <c>allowLan</c> waits for <see cref="Confirm"/>; with no confirmation service, or a "no", nothing is sent and the
-/// row goes back to the engine's value (a refusal without a message).
+/// <c>allowLan</c> waits for <see cref="Confirm"/>, and so does turning on (<c>enabled</c>) an owner whose
+/// <c>allowLan</c> was left on by an earlier session and hasn't been confirmed in this one (security review M1). With no
+/// confirmation service, or a "no", nothing is sent and the row goes back to the engine's value (a refusal without a
+/// message).
 /// </summary>
 public sealed class LanGuardBackend : ISettingBackend
 {
     private readonly ISettingBackend inner;
     private readonly SettingsCatalog catalog;
+    private readonly HashSet<string> confirmed = new(StringComparer.Ordinal); // owners the user allowed this session
 
     public LanGuardBackend(ISettingBackend inner, SettingsCatalog catalog)
     {
@@ -92,7 +97,9 @@ public sealed class LanGuardBackend : ISettingBackend
     public void Set(SettingId id, string json, Action<EngineResult> done)
     {
         ArgumentNullException.ThrowIfNull(done);
-        if (!LanGuard.NeedsConfirmation(id, json))
+        bool openingEarlierLan = id.Key == "enabled" && LanGuard.IsTrue(json) && !confirmed.Contains(id.Owner)
+            && catalog.ValueOf(new SettingId(id.Owner, LanGuard.Key)).ValueKind == JsonValueKind.True;
+        if (!LanGuard.NeedsConfirmation(id, json) && !openingEarlierLan)
         {
             inner.Set(id, json, done);
             return;
@@ -123,6 +130,7 @@ public sealed class LanGuardBackend : ISettingBackend
 
         if (yes)
         {
+            confirmed.Add(id.Owner);
             inner.Set(id, json, done);
         }
         else
