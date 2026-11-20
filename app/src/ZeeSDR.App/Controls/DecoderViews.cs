@@ -245,8 +245,8 @@ public sealed class DecoderMeterView : UserControl
 
 /// <summary>
 /// A decoder's compass meter (Phase 4a Task 10, the VOR radial): a dial with N, E, S and W, a needle at the bearing,
-/// and below it the radial in words ("Radial 123°: the direction from the beacon to you") and the signal quality. The
-/// needle is hidden while there is no bearing. Built in code; UI thread only.
+/// and below it the radial in words ("Radial 123° (from magnetic north): the direction from the beacon to you") and
+/// the signal quality. The needle is hidden while there is no bearing. Built in code; UI thread only.
 /// </summary>
 public sealed class CompassMeter : UserControl
 {
