@@ -150,6 +150,8 @@ private:
     void tune(double absHz, const InputContext&, std::vector<Request>& out);
     // ABI v3: TUNE_STEP for whole notches of the wheel (fractions accumulate)
     void tuneSteps(double notches, const InputContext&, std::vector<Request>& out);
+    // A double-click: TUNE with b = 1 (exact) on the snap grid when that is within 4 DIP, else on a grid finer than a pixel
+    void tuneClicked(double absHz, double hzPerPx, const InputContext&, std::vector<Request>& out);
     void pressDown(float x, float y, double t, uint32_t pointerId, const InputContext&, std::vector<Request>& out);
     void dragTo(float x, float y);  // applies a drag (past the threshold) at the pointer position
     void endPress(bool cancelled, float x, float y, double t, const InputContext&, std::vector<Request>& out);

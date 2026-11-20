@@ -14,6 +14,7 @@ constexpr double kKeyZoomIn = 0.8, kKeyZoomOut = 1.25;
 constexpr double kEchoWindowSec = 1.0;  // a host view equal to a VIEW sent this recently is an echo
 constexpr size_t kMaxSentViews = 4096;  // safety bound only: the deque is sized by the 1 s window
 constexpr double kHoldSec = 1.0;         // a drag preview / splitter override waits this long for the host
+constexpr double kClickSnapPx = 4.0;     // DIP: a double-click this close to the snap grid lands on it (beta.6)
 constexpr double kMaxTickDt = 0.1;      // a long gap between frames (idle) does not jump animations
 constexpr double kVfoSpringTolHz = 0.05;
 constexpr float kMinSplit = 0.1f, kMaxSplit = 0.8f;  // the range zsr_set_display accepts
@@ -224,6 +225,31 @@ void Interaction::tune(double absHz, const InputContext& c, std::vector<Request>
     const VfoInfo* sel = selectedVfo(c);
     if (sel && sel->nameTruncated) return;  // R27: never a request for a truncated name
     out.push_back({ZSR_REQ_TUNE, sel ? sel->name : std::string(), absHz, 0});
+}
+
+// Owner bug (beta.5: "when you double click on a frequency it misses it altogether and is a bit off to one side"): the
+// engine rounded the clicked frequency to the VFO's snap interval (50 kHz for AM after the VOR preset, 100 kHz for
+// WFM), up to half an interval away from the click. A double-click now lands where it was made: on the snap grid when
+// that point is within kClickSnapPx of the click (a station on its channel), else on the finest 1-2-5 step that is no
+// coarser than one pixel. It goes out as TUNE with b = 1: "exact", the host tunes without snapping.
+static double clickGridHz(double hzPerPx) {
+    if (!(hzPerPx > 1)) return 1;
+    const double p = std::pow(10.0, std::floor(std::log10(hzPerPx)));
+    for (double m : {5.0, 2.0, 1.0})
+        if (m * p <= hzPerPx) return m * p;
+    return p;
+}
+
+void Interaction::tuneClicked(double absHz, double hzPerPx, const InputContext& c, std::vector<Request>& out) {
+    if (!std::isfinite(absHz) || !(hzPerPx > 0)) return;
+    const VfoInfo* sel = selectedVfo(c);
+    if (sel && sel->nameTruncated) return;  // R27
+    double target = std::round(absHz / clickGridHz(hzPerPx)) * clickGridHz(hzPerPx);
+    if (sel && sel->snapInterval > 0) {
+        const double snapped = std::round(absHz / sel->snapInterval) * sel->snapInterval;
+        if (std::abs(snapped - absHz) <= kClickSnapPx * dpiScale_ * hzPerPx) target = snapped;
+    }
+    out.push_back({ZSR_REQ_TUNE, sel ? sel->name : std::string(), target, 1.0});
 }
 
 // ABI v3: whole notches go out as TUNE_STEP; fractions (precision touchpads) add up, and a change of direction drops
@@ -518,7 +544,7 @@ void Interaction::pressDown(float x, float y, double t, uint32_t pointerId, cons
             std::abs(x - lastClickX_) <= half && std::abs(y - lastClickY_) <= half) {
             lastClickValid_ = false;
             if (!truncated && p.startView.spanHz > 0 && w > 0)
-                tune(c.centerHz + pxToHz(x - layout_.freqAxis.x, p.startView, w), c, out);
+                tuneClicked(c.centerHz + pxToHz(x - layout_.freqAxis.x, p.startView, w), p.startView.spanHz / w, c, out);
             p.kind = Press::Inert;  // the second press belongs to the double-click
         } else {
             lastClickValid_ = true;

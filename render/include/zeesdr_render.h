@@ -138,7 +138,8 @@ typedef enum {
 typedef struct zsr_request {
     uint32_t struct_size;
     int32_t kind; /* zsr_request_kind */
-    double a, b;  /* VIEW a=offsetHz b=spanHz (as zse_set_view) | TUNE a=absolute Hz (zse_tune_vfo(vfo, a)) |
+    double a, b;  /* VIEW a=offsetHz b=spanHz (as zse_set_view) | TUNE a=absolute Hz (zse_tune_vfo(vfo, a); since beta.6
+                     b=1 means exact, a double-click: zse_tune_vfo_exact(vfo, a), already on the right grid) |
                      VFO_OFFSET a=reference-point offsetHz (zse_vfo_set_offset) | VFO_BANDWIDTH a=bandwidthHz,
                      b=offsetHz (also call zse_vfo_set_offset when b differs from the VFO's offsetHz) |
                      SPLIT a=spectrum fraction | CURSOR a=zsr_cursor | DEVICE_LOST (none) | SELECT_VFO (none) |

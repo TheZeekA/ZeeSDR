@@ -20,6 +20,7 @@ struct VfoInfo {
     bool selected;
     std::string label;
     bool nameTruncated;  // the engine name was longer; the renderer never sends requests for such a VFO
+    double snapInterval = 0;  // Hz; the engine rounds zse_tune_vfo targets to it (0 = none). For the double-click (beta.6)
 };
 // Replaces `out`; labels of VFOs that keep their name are carried over.
 bool parseVfoList(std::string_view json, std::vector<VfoInfo>& out, std::string& err);

@@ -105,8 +105,9 @@ bool parseVfoObject(const json& j, VfoInfo& v, std::string& err) {
     if (!finiteNum(j, "offsetHz", v.geom.offsetHz, err, true) ||
         !finiteNum(j, "bandwidthHz", v.geom.bandwidthHz, err, true) ||
         !finiteNum(j, "minBw", v.geom.minBw, err, false) || !finiteNum(j, "maxBw", v.geom.maxBw, err, false) ||
-        !finiteNum(j, "reference", ref, err, false, 1.0))
+        !finiteNum(j, "reference", ref, err, false, 1.0) || !finiteNum(j, "snapInterval", v.snapInterval, err, false))
         return false;
+    if (v.snapInterval < 0) v.snapInterval = 0;
     if (ref != 0 && ref != 1 && ref != 2) {
         err = "\"reference\" must be 0, 1 or 2";
         return false;

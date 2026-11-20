@@ -177,6 +177,11 @@ internal static unsafe partial class ZseApi
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     public static partial ZseStatus zse_tune_vfo(string? vfo, double hz);
 
+    /// <summary>Engine ABI v3 (additive, beta.6): zse_tune_vfo without snapping (a renderer TUNE with b = 1, the
+    /// double-click).</summary>
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial ZseStatus zse_tune_vfo_exact(string? vfo, double hz);
+
     /// <summary>Quick: worker only.</summary>
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     public static partial ZseStatus zse_vfo_set_bandwidth(string vfo, double hz);
