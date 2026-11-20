@@ -480,6 +480,7 @@ const BundledModule kBundledModules[] = {
     {"rigctl_server.dll", "rigctl_server", "Rigctl Server", true},
     {"pager_decoder.dll", "pager_decoder", "Pager Decoder", false},
     {"vor_receiver.dll", "vor_receiver", "VOR Receiver", false},
+    {"network_sink.dll", "network_sink", "Network Sink", true},
 };
 
 // Modules whose instances always start off at launch (Phase 4a ruling B2): Engine::init rewrites their "enabled" to
