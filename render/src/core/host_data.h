@@ -31,6 +31,7 @@ struct Bookmark {
     double hz;
     uint32_t rgba;
     int priority = 0;  // ABI v2: label priority 0..9 (an out-of-range number is clamped, a fraction rounded)
+    std::string hint;  // ABI v3: the chip card's text, at most 512 bytes (cut at a UTF-8 boundary)
 };
 bool parseBookmarks(std::string_view json, std::vector<Bookmark>& out, std::string& err);
 

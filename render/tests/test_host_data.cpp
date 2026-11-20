@@ -274,3 +274,24 @@ TEST(HostData, BookmarkUnknownKeysIgnored) {
     EXPECT_EQ(b[0].rgba, 0xF59E0BFFu);
     EXPECT_EQ(b[0].priority, 3);
 }
+
+// Renderer ABI v3: the bookmark hint (the chip's hover card) is parsed, cut at 512 bytes on a UTF-8 boundary
+TEST(HostData, BookmarkHintParsedAndClipped) {
+    std::vector<Bookmark> b;
+    std::string err;
+    ASSERT_TRUE(parseBookmarks(R"([{"name":"A","frequency":1,"hint":"Local news and talk"},{"name":"B","frequency":2}])", b, err))
+        << err;
+    ASSERT_EQ(b.size(), 2u);
+    EXPECT_EQ(b[0].hint, "Local news and talk");
+    EXPECT_TRUE(b[1].hint.empty());
+    // 300 two-byte characters = 600 bytes: cut to 512 bytes without splitting a character
+    std::string longHint;
+    for (int i = 0; i < 300; i++) longHint += "\xC3\xA9";
+    ASSERT_TRUE(parseBookmarks("[{\"name\":\"C\",\"frequency\":3,\"hint\":\"" + longHint + "\"}]", b, err)) << err;
+    EXPECT_EQ(b[0].hint.size(), 512u);
+    EXPECT_EQ(b[0].hint, longHint.substr(0, 512));
+    // A hint that is not a string is a parse error, and the list is left as it was
+    EXPECT_FALSE(parseBookmarks(R"([{"name":"D","frequency":4,"hint":7}])", b, err));
+    ASSERT_EQ(b.size(), 1u);
+    EXPECT_EQ(b[0].name, "C");
+}

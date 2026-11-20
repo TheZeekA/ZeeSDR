@@ -901,3 +901,112 @@ TEST(Interaction, TuneHereUsesBandCapturedAtPress) {
     ASSERT_EQ(tunes.size(), 1u);
     EXPECT_EQ(tunes[0].a, (99.9e6 + 100.1e6) / 2) << "the TUNE must use the band whose card was clicked";
 }
+
+// ---- Renderer ABI v3 (Phase 3c Task 7) ----
+
+namespace {
+const char* kTwoRadios =
+    R"([{"name":"Radio","offsetHz":-300000,"bandwidthHz":200000,"minBw":1000,"maxBw":400000,"snapInterval":100000,)"
+    R"("reference":1,"bandwidthLocked":false,"selected":true},)"
+    R"({"name":"Radio 2","offsetHz":300000,"bandwidthHz":200000,"minBw":1000,"maxBw":400000,"snapInterval":100000,)"
+    R"("reference":1,"bandwidthLocked":false,"selected":false}])";
+}  // namespace
+
+// Hovering a bookmark chip for 400 ms shows its card; the card's button tunes to the chip's frequency
+TEST(Interaction, ChipHoverShowsCardWithTuneHere) {
+    Fixture f;
+    f.bookmarks.push_back({"Station", 100.3e6, 0x22D3EEFFu, 0, "Local news"});
+    InputContext c = f.ctx();
+    const zsr::Rect chip{600.0f, c.layout.waterfall.y + 4.0f, 70.0f, 20.0f};
+    c.placed.bookmarkChips = {chip};
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_MOVE, 620.0f, chip.y + 10.0f, 0.0), c, out);
+    it.tick(0.1, c, out);
+    EXPECT_EQ(it.hover().region, 0) << "not before 400 ms";
+    EXPECT_TRUE(it.animating()) << "the renderer keeps ticking until the card is due";
+    it.tick(0.45, c, out);  // the timer started at the first tick after the move (0.1 s): 0.35 s so far
+    EXPECT_EQ(it.hover().region, 0);
+    it.tick(0.55, c, out);
+    ASSERT_EQ(it.hover().region, 2) << "the chip card";
+    EXPECT_EQ(it.hover().chipIndex, 0);
+    EXPECT_EQ(it.hover().chipHz, 100.3e6);
+    // The text layer places the card below the chip; on the way to its button the card stays
+    c.placed.hoverCard = {600.0f, chip.bottom() + 4.0f, 200.0f, 80.0f};
+    c.placed.tuneButton = {608.0f, c.placed.hoverCard.y + 50.0f, 80.0f, 24.0f};
+    const zsr::Rect& b = c.placed.tuneButton;
+    for (float k : {0.25f, 0.5f, 0.75f, 1.0f}) {
+        it.pointer(ev(ZSR_PTR_MOVE, 620.0f + (b.x + 10 - 620.0f) * k, chip.y + 10.0f + (b.y + 10 - chip.y - 10.0f) * k, 0.5), c, out);
+        EXPECT_EQ(it.hover().region, 2) << k;
+    }
+    EXPECT_TRUE(it.hover().overTuneButton);
+    out.clear();
+    it.pointer(ev(ZSR_PTR_DOWN, b.x + 12, b.y + 12, 0.6), c, out);
+    it.pointer(ev(ZSR_PTR_UP, b.x + 12, b.y + 12, 0.65), c, out);
+    const auto tunes = ofKind(out, ZSR_REQ_TUNE);
+    ASSERT_EQ(tunes.size(), 1u);
+    EXPECT_EQ(tunes[0].a, 100.3e6);
+    EXPECT_EQ(tunes[0].vfo, "Radio");
+    // Leaving ends the card
+    it.pointer(ev(ZSR_PTR_MOVE, 100.0f, 700.0f, 1.0), c, out);
+    EXPECT_EQ(it.hover().region, 0);
+    // A quick pass over the chip shows nothing
+    it.pointer(ev(ZSR_PTR_MOVE, 620.0f, chip.y + 10.0f, 1.1), c, out);
+    it.tick(1.2, c, out);
+    it.pointer(ev(ZSR_PTR_MOVE, 100.0f, 700.0f, 1.3), c, out);
+    it.tick(2.0, c, out);
+    EXPECT_EQ(it.hover().region, 0);
+}
+
+// A click on another VFO's passband selects it; a drag moves it; a click on the selected VFO does nothing
+TEST(Interaction, ClickOnOtherVfoSendsSelect) {
+    Fixture f;
+    f.vfos = vfosFrom(kTwoRadios);
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    const float x2 = static_cast<float>(hzPx(300000, kFull)), x1 = static_cast<float>(hzPx(-300000, kFull));
+    it.pointer(ev(ZSR_PTR_DOWN, x2, kWfY, 0.1), c, out);
+    it.pointer(ev(ZSR_PTR_MOVE, x2 + 1, kWfY, 0.12), c, out);  // within the drag threshold
+    it.pointer(ev(ZSR_PTR_UP, x2 + 1, kWfY, 0.15), c, out);
+    auto sel = ofKind(out, ZSR_REQ_SELECT_VFO);
+    ASSERT_EQ(sel.size(), 1u);
+    EXPECT_EQ(sel[0].vfo, "Radio 2");
+    EXPECT_EQ(countKind(out, ZSR_REQ_VFO_OFFSET), 0u);
+    // A drag past the threshold moves it instead
+    out.clear();
+    drag(it, c, out, x2, x2 + 60, kWfY, 2.0, 6);
+    settle(it, c, out, 2.1);
+    EXPECT_EQ(countKind(out, ZSR_REQ_SELECT_VFO), 0u);
+    EXPECT_GE(countKind(out, ZSR_REQ_VFO_OFFSET), 1u);
+    // A click on the selected VFO sends nothing
+    out.clear();
+    it.pointer(ev(ZSR_PTR_DOWN, x1, kWfY, 5.0), c, out);
+    it.pointer(ev(ZSR_PTR_UP, x1, kWfY, 5.05), c, out);
+    EXPECT_EQ(countKind(out, ZSR_REQ_SELECT_VFO), 0u);
+    EXPECT_EQ(countKind(out, ZSR_REQ_VFO_OFFSET), 0u);
+}
+
+// A click on another VFO's chip selects it too
+TEST(Interaction, ClickOnOtherVfoChipSendsSelect) {
+    Fixture f;
+    f.vfos = vfosFrom(kTwoRadios);
+    InputContext c = f.ctx();
+    const zsr::Rect chip1{100.0f, c.layout.spectrum.y + 4.0f, 120.0f, 20.0f}, chip2{700.0f, c.layout.spectrum.y + 4.0f, 120.0f, 20.0f};
+    c.placed.vfoChip = chip1;  // the selected VFO's chip
+    c.placed.vfoChips = {chip1, chip2};
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_DOWN, 750.0f, chip2.y + 10, 0.1), c, out);
+    it.pointer(ev(ZSR_PTR_UP, 751.0f, chip2.y + 10, 0.15), c, out);
+    auto sel = ofKind(out, ZSR_REQ_SELECT_VFO);
+    ASSERT_EQ(sel.size(), 1u);
+    EXPECT_EQ(sel[0].vfo, "Radio 2");
+    out.clear();
+    it.pointer(ev(ZSR_PTR_DOWN, 150.0f, chip1.y + 10, 1.0), c, out);
+    it.pointer(ev(ZSR_PTR_UP, 150.0f, chip1.y + 10, 1.05), c, out);
+    EXPECT_EQ(countKind(out, ZSR_REQ_SELECT_VFO), 0u) << "the selected VFO's chip";
+}

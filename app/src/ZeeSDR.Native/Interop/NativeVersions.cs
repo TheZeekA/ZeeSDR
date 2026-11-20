@@ -11,6 +11,6 @@ public static class NativeVersions
     /// <summary><c>zse_abi_version</c> (3 for this app).</summary>
     public static uint EngineAbi() => ZseApi.zse_abi_version();
 
-    /// <summary><c>zsr_abi_version</c> (2 for this app).</summary>
+    /// <summary><c>zsr_abi_version</c> (3 for this app).</summary>
     public static uint RendererAbi() => ZsrApi.zsr_abi_version();
 }

@@ -866,3 +866,29 @@ TEST(Text, BookmarkChipPriorityWinsRowsAndKeepsColour) {
     EXPECT_TRUE(edgeLeans(img, chips[2], true)) << "Charlie's outline is not amber";
     EXPECT_TRUE(edgeLeans(img, chips[1], false)) << "Bravo's outline is not cyan";
 }
+
+// Renderer ABI v3 (Phase 3c Task 7): resting the pointer on a bookmark chip for 400 ms shows its card below the chip,
+// with the name, the hint and "Tune here". A quick pass shows nothing.
+TEST(Overlays, ChipHoverCardGolden) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_BOOKMARKS);
+    ASSERT_EQ(zsr_set_bookmarks_json(s.o.r, R"([{"name":"Station","frequency":100300000,"hint":"Local news and talk, try WFM"}])"),
+              ZSR_OK)
+        << zsr_last_error();
+    s.frame();
+    const zsr::Rect chip = s.o.impl()->placedRects().bookmarkChips.at(0);
+    ASSERT_GT(chip.w, 0.0f);
+    ASSERT_EQ(pointer(s.o.r, ZSR_PTR_MOVE, chip.x + chip.w / 2, chip.y + chip.h / 2), ZSR_OK);
+    s.o.frame(s.now() + 100 * kMs);
+    EXPECT_EQ(s.o.impl()->placedRects().hoverCard.w, 0.0f) << "not before 400 ms";
+    s.o.frame(s.now() + 300 * kMs);
+    const Image img = s.o.frame(s.now() + 700 * kMs);
+    const zsr::PlacedRects pr = s.o.impl()->placedRects();
+    ASSERT_GT(pr.hoverCard.w, 60.0f);
+    EXPECT_GE(pr.hoverCard.y, chip.bottom()) << "below the chip";
+    EXPECT_NEAR(pr.hoverCard.x, chip.x, 1.0f) << "left-aligned with it";
+    EXPECT_TRUE(inside(pr.tuneButton, pr.hoverCard));
+    EXPECT_TRUE(inside(pr.hoverCard, zsr::Rect{0, 0, kW, kH}));
+    expectMatchesGolden(img, "overlay_chip_card");
+}

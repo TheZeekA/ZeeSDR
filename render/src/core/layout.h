@@ -19,6 +19,7 @@ struct Layout {
 // Rectangles the text layer places each frame; read by Interaction for hit testing.
 struct PlacedRects {
     Rect vfoChip{}, hoverCard{}, tuneButton{};
+    std::vector<Rect> vfoChips;  // ABI v3: every VFO's chip, index-aligned with the VFO list (empty rect = not drawn)
     std::vector<Rect> bookmarkChips;
 };
 

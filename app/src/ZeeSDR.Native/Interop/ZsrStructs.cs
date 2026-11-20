@@ -119,6 +119,7 @@ public static class ZsrConst
     public const int ReqSplit = 5;
     public const int ReqCursor = 6;
     public const int ReqDeviceLost = 7;
+    public const int ReqSelectVfo = 8;  // renderer ABI v3: a click on a VFO that is not the selected one (zse_select_vfo)
 
     // zsr_cursor
     public const int CursorArrow = 0;
