@@ -139,3 +139,14 @@ add_test(NAME Abi.InTreeRuntimeDlls
     COMMAND ${CMAKE_COMMAND} "-DDLLS=$<JOIN:$<TARGET_RUNTIME_DLLS:zeesdr_abi_intree_c>,|>"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/install_consumer/check_runtime_dlls.cmake)
 set_tests_properties(Abi.InTreeRuntimeDlls PROPERTIES TIMEOUT 30)
+
+# Third-party notices (Phase 5a): every vcpkg port, NuGet package and vendored tree has an entry in
+# licenses/third-party.json (source-only mode; package.ps1 runs the same script on the stage folder).
+set(ZEESDR_NOTICES_ARGS "")
+if(EXISTS "${CMAKE_BINARY_DIR}/vcpkg_installed/vcpkg/status")
+    set(ZEESDR_NOTICES_ARGS -VcpkgInstalled "${CMAKE_BINARY_DIR}/vcpkg_installed")
+endif()
+add_test(NAME Notices.CoverEveryDependency
+    COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/check-notices.ps1
+        ${ZEESDR_NOTICES_ARGS})
+set_tests_properties(Notices.CoverEveryDependency PROPERTIES TIMEOUT 120)

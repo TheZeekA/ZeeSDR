@@ -1,0 +1,6 @@
+Microsoft.Windows.SDK.NET.dll and Microsoft.Windows.UI.Xaml.dll are the C#/WinRT projection of the Windows SDK APIs,
+taken from the NuGet package Microsoft.Windows.SDK.NET.Ref 10.0.26100.57 (Copyright (c) Microsoft Corporation). That
+package states its terms only by link: https://aka.ms/WinSDKLicenseURL. ZeeSDR redistributes these files unmodified
+as part of the self-contained .NET publish, which is what the .NET SDK does for every self-contained Windows app.
+
+WinRT.Runtime.dll in the same package is the C#/WinRT runtime, MIT licensed; its text is given under its own entry.

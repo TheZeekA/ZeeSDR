@@ -153,8 +153,17 @@ foreach ($pe in $pes) {
 }
 if ($missing.Count) { throw "unresolved native imports:`n  $($missing -join "`n  ")" }
 
+# 4b. Third-party notices: every shipped DLL/EXE is ZeeSDR's own or has an entry in licenses/third-party.json (ruling
+# I3), then THIRD-PARTY-NOTICES.txt is written from that list.
+Write-Step 'Third-party notices'
+$vcpkgInstalled = Join-Path $repo 'build\all-x64-release\vcpkg_installed'
+$vcpkgArgs = if (Test-Path (Join-Path $vcpkgInstalled 'vcpkg\status')) { @('-VcpkgInstalled', $vcpkgInstalled) } else { @() }
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'check-notices.ps1') -Stage $stage @vcpkgArgs
+if ($LASTEXITCODE -ne 0) { throw 'check-notices.ps1 found gaps in licenses/third-party.json (listed above)' }
+& (Join-Path $PSScriptRoot 'make-notices.ps1') -Stage $stage @vcpkgArgs
+
 $required = @('ZeeSDR.exe', 'ZeeSDR.dll', 'zeesdr_core.dll', 'zeesdr_render.dll', 'Microsoft.WinUI.dll', 'coreclr.dll',
-    'ZeeSDR.pri', 'App.xbf', 'MainWindow.xbf', 'Assets\zeesdr.ico', 'LICENSE.txt', 'modules\radio.dll', 'modules\file_source.dll', 'modules\rtl_sdr_source.dll',
+    'ZeeSDR.pri', 'App.xbf', 'MainWindow.xbf', 'Assets\zeesdr.ico', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'modules\radio.dll', 'modules\file_source.dll', 'modules\rtl_sdr_source.dll',
     'modules\audio_sink.dll', 'modules\scanner.dll', 'modules\recorder.dll', 'modules\rigctl_server.dll', 'modules\pager_decoder.dll', 'modules\vor_receiver.dll', 'modules\network_sink.dll', 'modules\signal_finder.dll', 'vcruntime140.dll', 'msvcp140.dll',
     'stationlists\marine-vhf.json', 'bandplans\new-zealand.json')
 $absent = @($required | Where-Object { -not (Test-Path (Join-Path $stage $_)) })
