@@ -69,6 +69,8 @@ TEST(AbiInput, RequestsArriveOnFrameThread) {
     zsr_renderer* r = makeRenderer([](const zsr_request* q, void* u) { static_cast<Recorder*>(u)->add(q); }, &rec);
     ASSERT_NE(r, nullptr);
     ASSERT_EQ(send(r, ev(ZSR_PTR_MOVE, 300.0f, 300.0f)), ZSR_OK) << zsr_last_error();
+    EXPECT_EQ(zsr_set_wheel_mode(r, 7), ZSR_ERR_INVALID_ARG) << "an unknown wheel mode";
+    ASSERT_EQ(zsr_set_wheel_mode(r, ZSR_WHEEL_ZOOM), ZSR_OK) << zsr_last_error();  // ABI v3: the plain wheel zooms
     ASSERT_EQ(send(r, ev(ZSR_PTR_WHEEL, 300.0f, 300.0f, 0, 120.0f)), ZSR_OK);
     EXPECT_TRUE(rec.reqs.empty()) << "nothing is delivered from zsr_pointer itself";
     std::thread::id frameThread;

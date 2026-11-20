@@ -117,7 +117,7 @@ TEST(Interaction, WheelZoomsAroundCursor) {
     it.tick(0.0, c, out);
     EXPECT_EQ(it.view().spanHz, kBand);
     const double fA = pxToHz(750.0, kFull, kW);
-    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f, ZSR_MOD_CTRL), c, out);  // Ctrl: zoom (ABI v3)
     for (int i = 1; i <= 30; ++i) {  // 300 ms
         std::vector<Request> tickOut;
         const View v = it.tick(0.01 * i, c, tickOut);
@@ -599,7 +599,7 @@ TEST(Interaction, HostEchoOfSentViewIsIgnored) {
     Interaction it;
     std::vector<Request> out;
     it.tick(0.0, c, out);
-    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f, ZSR_MOD_CTRL), c, out);  // Ctrl: zoom (ABI v3)
     it.tick(0.01, c, out);
     it.tick(0.02, c, out);
     const auto views = ofKind(out, ZSR_REQ_VIEW);
@@ -686,7 +686,7 @@ TEST(Interaction, AcknowledgedEchoAllowsGenuineView) {
     Interaction it;
     std::vector<Request> out;
     it.tick(0.0, c, out);
-    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f, ZSR_MOD_CTRL), c, out);  // Ctrl: zoom (ABI v3)
     for (int i = 1; i <= 3; ++i) it.tick(0.01 * i, c, out);
     const auto views = ofKind(out, ZSR_REQ_VIEW);
     ASSERT_GE(views.size(), 3u);
@@ -699,7 +699,7 @@ TEST(Interaction, AcknowledgedEchoAllowsGenuineView) {
     EXPECT_EQ(it.view().offsetHz, v0.offsetHz);
     // After the window: a value sent more than 1 s ago is applied too.
     out.clear();
-    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 1.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 1.0, 120.0f, ZSR_MOD_CTRL), c, out);
     it.tick(1.0, c, out);
     it.tick(1.01, c, out);
     const auto later = ofKind(out, ZSR_REQ_VIEW);
@@ -1009,4 +1009,104 @@ TEST(Interaction, ClickOnOtherVfoChipSendsSelect) {
     it.pointer(ev(ZSR_PTR_DOWN, 150.0f, chip1.y + 10, 1.0), c, out);
     it.pointer(ev(ZSR_PTR_UP, 150.0f, chip1.y + 10, 1.05), c, out);
     EXPECT_EQ(countKind(out, ZSR_REQ_SELECT_VFO), 0u) << "the selected VFO's chip";
+}
+
+// ---- Renderer ABI v3: the wheel tunes (owner request) ----
+
+// The plain wheel tunes the selected receiver by one step per notch: away from the user (positive delta) = higher
+TEST(Interaction, WheelTunesByNotches) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.1, -240.0f), c, out);
+    const auto steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_EQ(steps[0].a, 1.0);
+    EXPECT_EQ(steps[0].vfo, "Radio");
+    EXPECT_EQ(steps[1].a, -2.0);
+    settle(it, c, out, 0.1);
+    EXPECT_EQ(countKind(out, ZSR_REQ_VIEW), 0u) << "the view does not change";
+    EXPECT_EQ(it.view().spanHz, kBand);
+}
+
+// A precision touchpad sends fractions of a notch: they add up, and only whole notches are sent
+TEST(Interaction, WheelTouchpadFractionsAccumulate) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    for (int i = 0; i < 5; ++i) it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.01 * i, 30.0f), c, out);  // 1.25 notches
+    auto steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].a, 1.0);
+    out.clear();
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.1, 90.0f), c, out);  // 0.25 + 0.75 = 1 more
+    steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].a, 1.0);
+    // A change of direction starts over (no leftover from the other way)
+    out.clear();
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.2, 60.0f), c, out);   // +0.5
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.3, -60.0f), c, out);  // reversed: -0.5, not 0
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.4, -60.0f), c, out);  // -1.0
+    steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].a, -1.0);
+}
+
+// Ctrl+wheel zooms (and Shift+wheel and the horizontal wheel pan): no TUNE_STEP
+TEST(Interaction, CtrlWheelZoomsShiftWheelPans) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f, ZSR_MOD_CTRL), c, out);
+    double t = settle(it, c, out, 0.0);
+    EXPECT_NEAR(it.view().spanHz, 1.6384e6, 1.0) << "Ctrl+wheel zoomed in";
+    const View zoomed = it.view();
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, t, -120.0f, ZSR_MOD_SHIFT), c, out);
+    t = settle(it, c, out, t);
+    EXPECT_NE(it.view().offsetHz, zoomed.offsetHz) << "Shift+wheel panned";
+    EXPECT_NEAR(it.view().spanHz, zoomed.spanHz, 1.0);
+    const View panned = it.view();
+    it.pointer(ev(ZSR_PTR_HWHEEL, 750.0f, kWfY, t, -120.0f), c, out);  // left: back from the band edge
+    settle(it, c, out, t);
+    EXPECT_NE(it.view().offsetHz, panned.offsetHz) << "the horizontal wheel panned";
+    EXPECT_EQ(countKind(out, ZSR_REQ_TUNE_STEP), 0u);
+}
+
+// The wheel mode "zoom": the plain wheel zooms and Ctrl+wheel tunes
+TEST(Interaction, WheelModeZoomSwapsTheActions) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    it.setWheelMode(ZSR_WHEEL_ZOOM);
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    const double t = settle(it, c, out, 0.0);
+    EXPECT_NEAR(it.view().spanHz, 1.6384e6, 1.0);
+    EXPECT_EQ(countKind(out, ZSR_REQ_TUNE_STEP), 0u);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, t, 120.0f, ZSR_MOD_CTRL), c, out);
+    ASSERT_EQ(countKind(out, ZSR_REQ_TUNE_STEP), 1u);
+    EXPECT_EQ(ofKind(out, ZSR_REQ_TUNE_STEP)[0].a, 1.0);
+}
+
+// No VFO: TUNE_STEP names no receiver (the host tunes the centre or ignores it); a truncated name sends nothing
+TEST(Interaction, WheelTuneWithoutSelectedVfo) {
+    Fixture f;
+    f.vfos.clear();
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    const auto steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].vfo, "");
 }

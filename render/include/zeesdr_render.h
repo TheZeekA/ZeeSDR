@@ -59,8 +59,9 @@
 #include <stdint.h>
 
 /* Version 2 (Phase 3a): bookmark "priority" and the chip placement rule (zsr_set_bookmarks_json). Additive only.
- * Version 3 (Phase 3c): the bookmark "hint" is drawn in a hover card over its chip (with "Tune here"), and
- * ZSR_REQ_SELECT_VFO. Additive only: a v2 host ignores the new request kind and sends no hints. */
+ * Version 3 (Phase 3c): the bookmark "hint" is drawn in a hover card over its chip (with "Tune here"),
+ * ZSR_REQ_SELECT_VFO, and the wheel tunes (ZSR_REQ_TUNE_STEP, zsr_set_wheel_mode; Ctrl+wheel zooms). Additive only: a
+ * host that ignores the new request kinds and sends no hints loses nothing else. */
 #define ZSR_ABI_VERSION 3u
 
 /* ZSR_API: empty when ZSR_STATIC, dllexport when ZEESDR_BUILDING_RENDER, else dllimport. */
@@ -116,7 +117,13 @@ typedef enum {
     /* Since ABI v3: the user clicked a VFO that is not the selected one (its chip or its passband: press and release
      * within the drag threshold). vfo = its name; the host calls zse_select_vfo(vfo). A drag moves the VFO instead
      * (VFO_OFFSET) and never sends this; a click on the selected VFO sends nothing. */
-    ZSR_REQ_SELECT_VFO = 8
+    ZSR_REQ_SELECT_VFO = 8,
+    /* Since ABI v3: the mouse wheel tunes (zsr_set_wheel_mode). a = a signed whole number of notches (positive = the
+     * wheel turned away from the user = a higher frequency); vfo = the selected VFO ("" when there is none). The host
+     * tunes by a = notches x its tuning step. Fractions of a notch from precision touchpads add up and are sent once
+     * they make a whole notch (a change of direction drops the leftover). A host that ignores this kind loses nothing
+     * else: the wheel then just does not tune. */
+    ZSR_REQ_TUNE_STEP = 9
 } zsr_request_kind;
 
 typedef enum {
@@ -134,8 +141,9 @@ typedef struct zsr_request {
     double a, b;  /* VIEW a=offsetHz b=spanHz (as zse_set_view) | TUNE a=absolute Hz (zse_tune_vfo(vfo, a)) |
                      VFO_OFFSET a=reference-point offsetHz (zse_vfo_set_offset) | VFO_BANDWIDTH a=bandwidthHz,
                      b=offsetHz (also call zse_vfo_set_offset when b differs from the VFO's offsetHz) |
-                     SPLIT a=spectrum fraction | CURSOR a=zsr_cursor | DEVICE_LOST (none) */
-    char vfo[128]; /* UTF-8 VFO name for TUNE, VFO_* and SELECT_VFO; "" in TUNE = retune the centre. Names are at most 127 bytes;
+                     SPLIT a=spectrum fraction | CURSOR a=zsr_cursor | DEVICE_LOST (none) | SELECT_VFO (none) |
+                     TUNE_STEP a=signed notches */
+    char vfo[128]; /* UTF-8 VFO name for TUNE, VFO_*, SELECT_VFO and TUNE_STEP; "" in TUNE = retune the centre. Names are at most 127 bytes;
                       a VFO whose name had to be truncated is drawn but never sends requests */
 } zsr_request;     /* valid only during the callback: copy it */
 
@@ -299,8 +307,10 @@ typedef struct zsr_pointer_event {
 /* Input: zsr_pointer, zsr_manipulation and zsr_key only validate and queue; the render thread consumes the queue at
  * the start of the next frame, computes the interaction locally (view, VFO drag previews, splitter, hover card) and
  * reports the outcome as requests through the callback after the frame:
- *   - Wheel zooms x0.8 per notch around the cursor (animated; the frequency under the cursor stays put); Shift+wheel
- *     (away = lower frequencies) and HWHEEL (right = higher) pan 10 % of the span per notch.
+ *   - Since ABI v3 the wheel tunes: each notch sends TUNE_STEP (away from the user = a higher frequency), and
+ *     Ctrl+wheel zooms x0.8 per notch around the cursor (animated; the frequency under the cursor stays put).
+ *     zsr_set_wheel_mode(ZSR_WHEEL_ZOOM) swaps the two (the plain wheel zooms, as in ABI v2, and Ctrl+wheel tunes).
+ *     Shift+wheel (away = lower frequencies) and HWHEEL (right = higher) pan 10 % of the span per notch.
  *   - A left drag in empty spectrum or waterfall pans, with inertia on release; touch pans the same way. A drag must
  *     move 4 DIP. A drag on a VFO body sends VFO_OFFSET, on a VFO edge VFO_BANDWIDTH (a = bandwidth, b = offset),
  *     each at most once per frame plus the final value on UP (only a left UP ends the press). The VFO is previewed
@@ -332,6 +342,12 @@ typedef struct zsr_pointer_event {
  * non-finite x, y or wheel_delta. MOVE also sets the cursor position and LEAVE clears it (the crosshair, the readout
  * and the hover card). Only button 0 (left) interacts. */
 ZSR_API zsr_status zsr_pointer(zsr_renderer* r, const zsr_pointer_event* e);
+/* Since ABI v3: what the plain mouse wheel does over the spectrum and the waterfall. ZSR_WHEEL_TUNE (the default):
+ * TUNE_STEP, and Ctrl+wheel zooms; ZSR_WHEEL_ZOOM: the plain wheel zooms and Ctrl+wheel tunes. Any other value is
+ * ZSR_ERR_INVALID_ARG. Applies to the next wheel event. */
+#define ZSR_WHEEL_TUNE 0
+#define ZSR_WHEEL_ZOOM 1
+ZSR_API zsr_status zsr_set_wheel_mode(zsr_renderer* r, int32_t mode);
 /* A pinch / two-finger pan delta since the previous call (precision touchpad, touch manipulation): zoom by `scale`
  * (> 1 spreads the fingers = zoom in) around (center_x_px, center_y_px), and move the content by translate_x_px.
  * All finite and scale > 0, otherwise ZSR_ERR_INVALID_ARG. */

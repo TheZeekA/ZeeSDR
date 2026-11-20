@@ -82,6 +82,8 @@ public:
     zsr_status applyVfoEventJson(const char* json, std::string& err);
     // ZSR_ERR_INVALID_ARG for a label over 32 bytes or invalid UTF-8; ZSR_ERR_NOT_FOUND for an unknown VFO name.
     zsr_status setVfoLabel(const char* vfo, const char* label, std::string& err);
+    // ABI v3: ZSR_WHEEL_TUNE or ZSR_WHEEL_ZOOM (validated by the ABI); any thread, applied to the next wheel event
+    void setWheelMode(int mode) { wheelMode_.store(mode); }
     zsr_status setBookmarksJson(const char* json, std::string& err);
     zsr_status setBandPlanJson(const char* json, std::string& err);
     // Input and the cursor readout (Task 11). `e` is validated by render_abi.cpp; queued (bounded, oldest MOVE dropped) and
@@ -351,6 +353,7 @@ private:
 
     std::atomic<bool> deviceLost_{false};
     std::atomic<bool> warp_{false};
+    std::atomic<int> wheelMode_{ZSR_WHEEL_TUNE};  // ABI v3 (zsr_set_wheel_mode)
     std::string adapterName_;  // set by createGpu on the creating thread, read after create
     std::atomic<uint64_t> framesRendered_{0}, ingested_{0}, dropped_{0};
     std::atomic<uint32_t> historyWidth_{0}, historyRows_{0};

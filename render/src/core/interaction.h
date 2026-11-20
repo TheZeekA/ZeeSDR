@@ -74,6 +74,8 @@ public:
     // The split to lay out with: the splitter drag's value while dragging (and after UP until the host's split changes,
     // at most 1 s of tick time), else the host's.
     float split() const;
+    // ABI v3 (zsr_set_wheel_mode): ZSR_WHEEL_TUNE (the plain wheel tunes, Ctrl+wheel zooms) or ZSR_WHEEL_ZOOM (swapped)
+    void setWheelMode(int mode) { wheelMode_ = mode; }
     void setHostSplit(float hostSplit);
 
     struct Hover {
@@ -141,6 +143,8 @@ private:
     const VfoInfo* selectedVfo(const InputContext&) const;
     // TUNE for the selected VFO (or "" without one); nothing when its name is truncated (R27).
     void tune(double absHz, const InputContext&, std::vector<Request>& out);
+    // ABI v3: TUNE_STEP for whole notches of the wheel (fractions accumulate)
+    void tuneSteps(double notches, const InputContext&, std::vector<Request>& out);
     void pressDown(float x, float y, double t, uint32_t pointerId, const InputContext&, std::vector<Request>& out);
     void dragTo(float x, float y);  // applies a drag (past the threshold) at the pointer position
     void endPress(bool cancelled, float x, float y, double t, const InputContext&, std::vector<Request>& out);
@@ -189,6 +193,8 @@ private:
     Hover hover_;
     // ABI v3 chip card: the chip under the pointer and since when (tick time), until its card shows
     int chipPending_ = -1;
+    int wheelMode_ = ZSR_WHEEL_TUNE;  // ABI v3
+    double wheelAcc_ = 0;             // fractions of a notch not sent yet (TUNE_STEP)
     double chipPendingSince_ = 0;
     bool cursorIn_ = false;
     float cursorX_ = 0, cursorY_ = 0;

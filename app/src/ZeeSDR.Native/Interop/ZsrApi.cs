@@ -130,6 +130,11 @@ internal static unsafe partial class ZsrApi
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     public static partial ZsrStatus zsr_set_vfo_label(nint r, string vfo, string label);
 
+    /// <summary>Quick. Renderer ABI v3: <see cref="ZsrConst.WheelTune"/> (the plain wheel sends TUNE_STEP, Ctrl+wheel
+    /// zooms) or <see cref="ZsrConst.WheelZoom"/> (swapped).</summary>
+    [LibraryImport(Lib)]
+    public static partial ZsrStatus zsr_set_wheel_mode(nint r, int mode);
+
     /// <summary>Quick.</summary>
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     public static partial ZsrStatus zsr_set_vfos_json(nint r, string json);
