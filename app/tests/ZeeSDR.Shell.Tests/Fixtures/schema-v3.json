@@ -2,6 +2,7 @@
   "owners": [
     "Radio",
     "Recorder",
+    "Rigctl Server",
     "Scanner",
     "core",
     "sink.Radio.Audio",
@@ -1699,6 +1700,269 @@
         }
       ]
     },
+    "Rigctl Server": {
+      "owner": "Rigctl Server",
+      "settings": [
+        {
+          "default": false,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "When on, ZeeSDR listens for those programs on the port below, on this computer only (127.0.0.1) unless you also allow other computers. In the program, choose the rig “Hamlib NET rigctl” and the address 127.0.0.1 with this port.",
+            "effect": "Programs can read and set the frequency and mode of the receiver while it is on.",
+            "short": "Lets programs control ZeeSDR through rigctl (the radio-control protocol used by WSJT-X, Gpredict and fldigi).",
+            "whenToChange": "Turn it on when you use WSJT-X, Gpredict, fldigi or another program that talks rigctl."
+          },
+          "key": "enabled",
+          "label": "Turn on",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "port",
+            "allowLan"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 4532,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "A port is a number that tells programs on a computer apart. rigctl programs use 4532 unless you change it in both places.",
+            "effect": "Programs must use the same port. It cannot be changed while the server is on.",
+            "short": "The network port programs connect to. Usually 4532.",
+            "whenToChange": "Only if another program already uses 4532."
+          },
+          "key": "port",
+          "label": "Port",
+          "max": 65535.0,
+          "min": 1024.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "enabled"
+          ],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": 4532,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "There is no password: anyone on your network could tune your radio. Only turn this on at home or on another network you trust. Windows may ask whether to allow ZeeSDR through the firewall: choose private networks only.",
+            "effect": "The server listens for other computers too. Turning it off disconnects them at once.",
+            "short": "Lets programs on other computers on your network connect, not just programs on this computer.",
+            "whenToChange": "Only when the program that controls ZeeSDR runs on another computer."
+          },
+          "key": "allowLan",
+          "label": "Allow other computers",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "enabled"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "",
+          "group": "Rigctl server",
+          "help": {
+            "detail": "With several receivers, pick the one the program should follow.",
+            "effect": "Frequency and mode commands go to this receiver.",
+            "short": "Which receiver the programs tune.",
+            "whenToChange": "Leave it on The selected receiver unless you use more than one receiver."
+          },
+          "key": "vfo",
+          "label": "Receiver",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Programs control whichever receiver is selected.",
+              "label": "The selected receiver",
+              "value": ""
+            },
+            {
+              "help": "",
+              "label": "Radio",
+              "value": "Radio"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": true,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "When off, programs can still read the frequency and mode, but changes they ask for are ignored.",
+            "effect": "Programs can change what you hear.",
+            "short": "Lets programs change the frequency and the mode, and start or stop the radio.",
+            "whenToChange": "Turn it off if you only want a program to follow what you tune."
+          },
+          "key": "control",
+          "label": "Let programs tune and change the mode",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": true,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "Gpredict can record each satellite pass automatically when this is on.",
+            "effect": "Programs can start and stop the Recorder.",
+            "short": "Lets programs start and stop recording (the AOS and LOS commands Gpredict sends when a satellite rises and sets).",
+            "whenToChange": "Turn it on to record satellite passes from Gpredict."
+          },
+          "key": "recorderControl",
+          "label": "Let programs start and stop the recorder",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Whether the server is on, and where programs can reach it.",
+            "whenToChange": ""
+          },
+          "key": "status",
+          "label": "Status",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many programs are connected now.",
+            "whenToChange": ""
+          },
+          "key": "clients",
+          "label": "Programs connected",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The address programs connect to, such as 127.0.0.1:4532.",
+            "whenToChange": ""
+          },
+          "key": "address",
+          "label": "Address",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The last thing that went wrong, such as a refused connection.",
+            "whenToChange": ""
+          },
+          "key": "notice",
+          "label": "Message",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
     "Scanner": {
       "owner": "Scanner",
       "settings": [
@@ -1706,16 +1970,21 @@
           "default": "range",
           "group": "Scanner",
           "help": {
-            "detail": "The scanner moves a receiver through the frequencies you choose and stops where it hears something. In this version it scans a frequency range; scanning a list of your bookmarks comes later.",
+            "detail": "The scanner moves a receiver through the frequencies you choose and stops where it hears something: either every step of a frequency range, or the channels of a list (the Scanner section fills it from one of your bookmark lists, each channel with its own mode).",
             "effect": "Decides which frequencies the scan visits.",
             "short": "What the scanner steps through.",
-            "whenToChange": "Leave it on A frequency range."
+            "whenToChange": "Choose Channels from a list to scan your bookmarks; A frequency range to search a whole band."
           },
           "key": "target",
           "label": "What to scan",
           "max": 0.0,
           "min": 0.0,
           "options": [
+            {
+              "help": "Visits each channel of a list, such as one of your bookmark lists.",
+              "label": "Channels from a list",
+              "value": "list"
+            },
             {
               "help": "Steps through every frequency between Start and End.",
               "label": "A frequency range",

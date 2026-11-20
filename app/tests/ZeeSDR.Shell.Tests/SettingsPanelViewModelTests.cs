@@ -344,7 +344,7 @@ public class SettingsPanelViewModelTests
         using var rig = new Rig(TestContext);
         SettingsPanelViewModel p = rig.Panel;
         // The fixed sections in their default order, then one per other engine owner (the ABI 3 dump has Recorder and Scanner).
-        string[] owners = [SectionIds.OwnerPrefix + "Scanner"]; // the Recorder has its own fixed section (in DefaultOrder)
+        string[] owners = [SectionIds.OwnerPrefix + "Rigctl Server", SectionIds.OwnerPrefix + "Scanner"]; // the Recorder has its own fixed section (in DefaultOrder)
         CollectionAssert.AreEqual(SectionIds.DefaultOrder.Concat(owners).ToArray(), p.Sections.Select(s => s.Id).ToArray());
         Assert.AreEqual("\uE704", Section(p, SectionIds.Radio).Glyph);
         Assert.AreEqual("Radio", Section(p, SectionIds.Radio).Title);

@@ -28,7 +28,7 @@ public class SchemaParserTests
     public void ParsesEveryOwnerOfTheRealDump()
     {
         (IReadOnlyList<string> owners, Dictionary<string, string> schemas) = LoadFixture();
-        Assert.HasCount(8, owners);
+        Assert.HasCount(9, owners);
         CollectionAssert.IsSubsetOf((string[])["Recorder", "Scanner"], owners.ToList());
         CollectionAssert.Contains(owners.ToList(), "source.RTL-TCP");
         var parsed = owners.ToDictionary(o => o, o => SchemaParser.Parse(schemas[o]));
