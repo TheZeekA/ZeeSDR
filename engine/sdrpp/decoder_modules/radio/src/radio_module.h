@@ -880,9 +880,11 @@ private:
     // Replaces the waterfall's onUserChangedBandwidth: a bandwidth edit made in the UI through zeesdr::vfos()
     void onVfoChanged(const std::string& vfoName) {
         if (vfoName != name) { return; }
+        std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(name);
+        // The offset for the telemetry tick's retune check (any change, including the radio's own)
+        tickOffsetHz.store(st ? st->offsetHz : NAN);
         std::lock_guard<std::recursive_mutex> lck(radioMtx);
         if (internalUpdates > 0 || !vfo || !selectedDemod || bandwidthLocked) { return; }
-        std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(name);
         if (!st || st->bandwidthHz == (double)bandwidth) { return; }
         InternalUpdate iu(this);
         setBandwidth(st->bandwidthHz);
@@ -976,6 +978,11 @@ private:
         }
         values["ctcssDetected"] = std::move(tone);
 
+        // A retune or a centre move (the receiver's absolute frequency changed) clears the demodulator's station data
+        // before it is read, so its keys are published as null in this very tick. Atomics only: no API lock here.
+        if (selectedDemod && retuneWatch.changed(zeesdr::vfos().viewCenterHz.load() + tickOffsetHz.load())) {
+            selectedDemod->onRetune();
+        }
         const nlohmann::json demodTm = selectedDemod ? selectedDemod->telemetry() : nlohmann::json::object();
         for (const char* key : kDemodTelemetryKeys) {
             values[key] = demodTm.contains(key) ? demodTm[key] : nlohmann::json();  // missing -> null
@@ -1569,5 +1576,7 @@ private:
     std::mutex telemetryMtx;  // guards the selectedDemod pointer swap against the tick (never radioMtx)
     std::atomic<SquelchMode> tickSquelchMode{ SQUELCH_MODE_OFF };  // mirrors squelchModes[squelchModeId]
     std::atomic<dsp::noise_reduction::CTCSSTone> tickRequiredTone{ dsp::noise_reduction::CTCSS_TONE_ANY };  // = ctcss.rtone
+    std::atomic<double> tickOffsetHz{ NAN };  // the VFO's offset, cached by onVfoChanged for the retune check
+    rds::RetuneWatch retuneWatch;             // used by publishTelemetry only (telemetryMtx)
     std::chrono::steady_clock::time_point lastTick{};               // probe thread only
 };
