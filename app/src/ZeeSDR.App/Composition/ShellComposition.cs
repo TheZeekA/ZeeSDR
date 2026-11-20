@@ -136,6 +136,7 @@ public sealed class ShellComposition
         {
             Log = s => Log.Info(s),
             BandPlanJson = Bands.RawJson,
+            BandPlanLookup = Bands.Get,
             ModeBackend = Observed(new EngineSettingBackend(Engine)),
         };
         main = Main;
@@ -165,6 +166,8 @@ public sealed class ShellComposition
         AppBackends.Register(AppHelpSchema.Owner, HelpBackend);
         AppBackends.Register(AppDecodersSchema.Owner, Main.Decoders.Settings);
         Main.Decoders.Log = s => Log.Info(s);
+        AppBackends.Register(AppSignalsSchema.Owner, Main.Signals.Settings);
+        Main.Signals.Log = s => Log.Info(s);
         Coach = new Coach(Main, Catalog, Store, HelpPack, Ui, Time)
         {
             ChoosePreset = OpenPresetPickerOrNotReady,

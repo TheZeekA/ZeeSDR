@@ -10,7 +10,9 @@ using CommunityToolkit.Mvvm.Input;
 using ZeeSDR.Shell.Bookmarks;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Help;
+using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Signals;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.Waterfall;
@@ -156,6 +158,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Connections = new ConnectionsViewModel(engine, catalog, this, time);
         Decoders = new DecodersViewModel(engine, this, catalog, store, waterfall, ui, time);
         Receivers = new ReceiversViewModel(engine, this, catalog);
+        Signals = new SignalsViewModel(engine, this, catalog, store, ui, time);
         // Enabled exactly when RunState says Start or Stop (CanStartStop), not also by whether a previous click is still
         // executing: SOURCE_STARTED can make the button read "Stop" before zse_start has returned, and a disabled "Stop"
         // would contradict its label. Such a click waits on the source gate, so it is queued behind the start, not lost;
@@ -402,6 +405,26 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>The Decoders section and the decoder output pane (Phase 4a P7, P8).</summary>
     public DecodersViewModel Decoders { get; }
 
+    /// <summary>The Signal Finder: the found-signals list, waterfall chips, click snapping, next and previous (Phase 5a P16).</summary>
+    public SignalsViewModel Signals { get; }
+
+    /// <summary>The bands of a band plan by name (<c>BandPlanCatalog.Get</c> in the app); unset: no band names.</summary>
+    public Func<string, BandPlan?>? BandPlanLookup { get; set; }
+
+    /// <summary>The bands of the band plan chosen in the display settings, or none.</summary>
+    public IReadOnlyList<Band> CurrentBands()
+    {
+        string plan = store.Current.Display.BandPlan;
+        return plan == NoBandPlan || BandPlanLookup?.Invoke(plan) is not { } p ? [] : p.Bands;
+    }
+
+    /// <summary>The bookmark that names <paramref name="hz"/> (any list, shown or not), by the station matcher's tolerance, or null.</summary>
+    public StationMatch? MatchStation(double hz) => matcher.Match(hz, SelectedRadioMode());
+
+    /// <summary>The selected receiver's mode value (for example <c>"WFM"</c>), or null.</summary>
+    public string? SelectedRadioMode() =>
+        vfos.Selected is { } v && catalog.ValueOf(new SettingId(v.Name, "mode")) is { ValueKind: JsonValueKind.String } m ? m.GetString() : null;
+
     /// <summary>The receivers (3c): at most four radios; the Radio section follows the selected one.</summary>
     public ReceiversViewModel Receivers { get; }
 
@@ -458,9 +481,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         RefreshDisplayOwner();
         RefreshHelpOwner();
         RefreshDecodersOwner();
+        RefreshSignalsOwner();
         ApplyDisplay();
         PushBookmarks(force: true);
         _ = Decoders.RefreshAsync(); // the cards (a read only: loading sends nothing)
+        _ = Signals.RefreshAsync(); // whether the finder is on (a read only)
         return new StartupResult(true, "", "");
     }
 
@@ -700,6 +725,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         RefreshStationLabel(); // app.display/stationNames may have changed
+        Signals.RefreshSnap(); // the band plan may have changed (band names, band centres)
     }
 
     /// <summary>Rebuilds the <c>app.display</c> owner from the current palette and band-plan names (after an import). Nothing happens when they are unchanged.</summary>
@@ -715,6 +741,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppDecodersSchema.Build(store.Current);
         catalog.ReplaceOwner(AppDecodersSchema.Owner, s, v);
+    }
+
+    /// <summary>Adds (or refreshes) the <c>app.signals</c> owner (Phase 5a P16).</summary>
+    public void RefreshSignalsOwner()
+    {
+        (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppSignalsSchema.Build(store.Current);
+        catalog.ReplaceOwner(AppSignalsSchema.Owner, s, v);
     }
 
     /// <summary>Adds (or refreshes) the <c>app.help</c> owner beside <c>app.display</c>. Nothing happens when it is unchanged.</summary>
@@ -770,6 +803,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Recorder.Dispose();
         Connections.Dispose();
         Decoders.Dispose();
+        Signals.Dispose();
         Receivers.Dispose();
         Status.Dispose();
     }
@@ -1270,9 +1304,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        string? radioMode = vfos.Selected is { } v && catalog.ValueOf(new SettingId(v.Name, "mode")) is { ValueKind: JsonValueKind.String } m
-            ? m.GetString() : null;
-        StationMatch? match = matcher.Match(TunedHz, radioMode);
+        StationMatch? match = matcher.Match(TunedHz, SelectedRadioMode());
         Bookmark? named = store.Current.Display.StationNames && match?.Bookmark is { } mb && !string.IsNullOrWhiteSpace(mb.Name) ? mb : null;
         if (StationName is { } rds)
         {
@@ -1584,7 +1616,27 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
         }
 
+        // The found signals' chips follow the bookmark chips (Phase 5a P16); the bookmarks keep the room first.
+        foreach (WaterfallBookmark s in Signals.Chips(chips))
+        {
+            if (chips.Count >= WaterfallBookmarkJson.MaxCount)
+            {
+                break;
+            }
+
+            chips.Add(s);
+        }
+
         return chips;
+    }
+
+    /// <summary>Resends the waterfall's chips when they changed (the found signals changed); at most 4 a second like every push.</summary>
+    public void RefreshWaterfallChips()
+    {
+        if (initialized)
+        {
+            PushBookmarks(force: false);
+        }
     }
 
     private void OnEvents(IReadOnlyList<EngineEvent> batch)

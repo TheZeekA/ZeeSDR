@@ -26,6 +26,8 @@ internal sealed class FakeEngine : IEngineClient
     private readonly List<string> owners;
     private readonly List<string> sources = ["File", "RTL-SDR"];
     private string? selectedSource = "File";
+    private string sfSignals = "[]";
+    private long sfSeq;
     private bool running;
     private JsonArray vfos;
 
@@ -708,6 +710,24 @@ internal sealed class FakeEngine : IEngineClient
             {
                 RadioInstanceStates[instance] = enabled;
             }
+            else if (instance == SignalFinderOwner && Instances.TryGetValue(instance, out (string Module, bool Enabled) sf))
+            {
+                // The Signal Finder has no VFO. Disabling empties its list, and the doorbell rings (I8: seq + 1).
+                if (sf.Enabled == enabled)
+                {
+                    return Task.FromResult(EngineResult.Success); // idempotent
+                }
+
+                Instances[instance] = (sf.Module, enabled);
+                if (!enabled)
+                {
+                    sfSignals = "[]";
+                }
+
+                sfSeq++;
+                batch.Add(new EngineEvent(EngineEventType.Telemetry, SignalFinderOwner, $"{{\"key\":\"state\",\"value\":\"{(enabled ? "waiting" : "off")}\"}}"));
+                batch.Add(new EngineEvent(EngineEventType.Telemetry, SignalFinderOwner, $"{{\"key\":\"seq\",\"value\":{sfSeq}}}"));
+            }
             else if (Instances.TryGetValue(instance, out (string Module, bool Enabled) info))
             {
                 if (info.Enabled == enabled)
@@ -820,6 +840,76 @@ internal sealed class FakeEngine : IEngineClient
             : new EngineResult<string>(EngineStatus.NotFound, $"no method {owner}.{method}", null);
         return CallGate is { } g ? g.ContinueWith(_ => Run(), TaskScheduler.Default) : Task.FromResult(Run());
     }
+
+    public const string SignalFinderOwner = "Signal Finder";
+
+    /// <summary>The finder's doorbell (<c>seq</c>) as the fake last published it.</summary>
+    public long SignalSeq
+    {
+        get
+        {
+            lock (gate)
+            {
+                return sfSeq;
+            }
+        }
+    }
+
+    /// <summary>How many times the shell asked the finder for its <c>signals</c>.</summary>
+    public int SignalsCalls
+    {
+        get
+        {
+            lock (gate)
+            {
+                return calls.Count(c => c.StartsWith("CallAsync(Signal Finder, signals", StringComparison.Ordinal));
+            }
+        }
+    }
+
+    /// <summary>
+    /// A scriptable Signal Finder (Phase 5a contract): an instance <c>Signal Finder</c> of module <c>signal_finder</c>, on or
+    /// off, and a <c>signals</c> method that answers the list set by <see cref="SetSignals"/> (empty while it is off).
+    /// </summary>
+    public void ScriptSignalFinder(bool enabled = false)
+    {
+        lock (gate)
+        {
+            Instances[SignalFinderOwner] = ("signal_finder", enabled);
+        }
+
+        Methods[(SignalFinderOwner, "signals")] = _ =>
+        {
+            lock (gate)
+            {
+                bool on = Instances.TryGetValue(SignalFinderOwner, out (string Module, bool Enabled) i) && i.Enabled;
+                return new EngineResult<string>(EngineStatus.Ok, "", on
+                    ? $"{{\"seq\":{sfSeq},\"centerHz\":{CenterHz.ToString("R", CultureInfo.InvariantCulture)},\"sampleRate\":{EffectiveSampleRate},\"noiseFloorDb\":-92.5,\"signals\":{sfSignals}}}"
+                    : $"{{\"seq\":{sfSeq},\"signals\":[]}}");
+            }
+        };
+    }
+
+    /// <summary>Sets the finder's list (a JSON array of signal objects) and, unless <paramref name="ring"/> is false, bumps <c>seq</c> and emits it as telemetry.</summary>
+    public void SetSignals(string signalsJson, bool ring = true)
+    {
+        long seq;
+        lock (gate)
+        {
+            sfSignals = signalsJson;
+            seq = ring ? ++sfSeq : sfSeq;
+        }
+
+        if (ring)
+        {
+            Emit(new EngineEvent(EngineEventType.Telemetry, SignalFinderOwner, $"{{\"key\":\"seq\",\"value\":{seq}}}"));
+        }
+    }
+
+    /// <summary>One signal of a <see cref="SetSignals"/> list.</summary>
+    public static string SignalJson(uint id, double hz, double bandwidthHz, double snrDb = 30, bool active = true) =>
+        $"{{\"id\":{id},\"hz\":{hz.ToString("R", CultureInfo.InvariantCulture)},\"bandwidthHz\":{bandwidthHz.ToString("R", CultureInfo.InvariantCulture)},"
+        + $"\"peakDb\":-40,\"snrDb\":{snrDb.ToString("R", CultureInfo.InvariantCulture)},\"active\":{(active ? "true" : "false")},\"ageMs\":1000}}";
 
     /// <summary>Logs the call and returns an injected failure if one is queued for it.</summary>
     private EngineResult? Begin(string method, params string[] args)

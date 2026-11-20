@@ -628,6 +628,35 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
         HandleRequest(RendererCallbacks.Copy(&copy));
     }
 
+    /// <summary>
+    /// Phase 5a P16: maps the Hz of a tune request (a click on the waterfall) to the Hz to tune to, for snapping a click to a
+    /// found signal. Called on the render thread, so it must be quick and must not block or touch UI state. An exception or
+    /// a result that is not finite leaves the clicked Hz. Unset: no snapping.
+    /// </summary>
+    public Func<double, double>? SnapTune { get; set; }
+
+    private double SnapRequest(double hz)
+    {
+        Func<double, double>? snap = SnapTune;
+        if (snap is null)
+        {
+            return hz;
+        }
+
+        try
+        {
+            double s = snap(hz);
+            return double.IsFinite(s) ? s : hz;
+        }
+#pragma warning disable CA1031 // A failing snap must never lose the click: it tunes where it was made.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            SafeLog("snapping a tune request failed: " + ex.GetType().Name);
+            return hz;
+        }
+    }
+
     // The render thread (via RendererCallbacks), or a test. Routes only: never blocks, never calls zse_* here.
     internal void HandleRequest(RendererRequest q)
     {
@@ -650,8 +679,15 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
                 {
                     string? vfo = q.Vfo.Length == 0 ? null : q.Vfo;
                     double hz = q.A;
-                    // b = 1: a double-click (renderer ABI 3, beta.6): exactly where it was made, not snapped to the step.
-                    (q.B == 1 ? engine.TuneVfoExactAsync(vfo, hz) : engine.TuneVfoAsync(vfo, hz)).ContinueWith(t =>
+                    bool exact = q.B == 1; // b = 1: a double-click (renderer ABI 3, beta.6): exactly where it was made, not snapped to the step
+                    double snapped = SnapRequest(hz);
+                    if (snapped != hz)
+                    {
+                        hz = snapped;
+                        exact = true; // a found signal's centre is not moved onto the step grid again
+                    }
+
+                    (exact ? engine.TuneVfoExactAsync(vfo, hz) : engine.TuneVfoAsync(vfo, hz)).ContinueWith(t =>
                     {
                         if (!t.Result.Ok)
                         {

@@ -71,6 +71,12 @@ public sealed partial class AppSettings
     /// <summary><c>app.decoders/followRadio</c>: decoders follow the frequency you listen to (P12).</summary>
     public bool DecodersFollowRadio { get; set; } = true;
 
+    /// <summary><c>app.signals/snapClicks</c>: a double-click near a found signal tunes to its centre (Phase 5a P16).</summary>
+    public bool SignalsSnapClicks { get; set; } = true;
+
+    /// <summary><c>app.signals/showOnWaterfall</c>: found signals are marked on the waterfall (Phase 5a P16).</summary>
+    public bool SignalsShowOnWaterfall { get; set; } = true;
+
     /// <summary>The decoder output pane's height under the waterfall (Phase 4a P7), 120–600 DIP.</summary>
     public double DecoderPaneHeight { get; set; } = DefaultDecoderPaneHeight;
 

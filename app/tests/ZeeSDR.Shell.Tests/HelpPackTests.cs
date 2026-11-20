@@ -245,7 +245,8 @@ public class HelpCoverageTests
     {
         (IReadOnlyList<SettingDescriptor> display, _) = AppDisplaySchema.Build(HelpPackTests.Palettes, HelpPackTests.Plans, DisplayPrefs.Default);
         var gaps = new List<string>();
-        foreach (SettingDescriptor d in TierFilterTests.Fixture().Concat(display))
+        (IReadOnlyList<SettingDescriptor> signals, _) = AppSignalsSchema.Build(new ZeeSDR.Shell.Storage.AppSettings());
+        foreach (SettingDescriptor d in TierFilterTests.Fixture().Concat(display).Concat(signals))
         {
             if (d.ReadOnly || d.Type == SettingType.Action)
             {

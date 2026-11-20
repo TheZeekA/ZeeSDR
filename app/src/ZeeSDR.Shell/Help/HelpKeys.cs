@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using ZeeSDR.Shell.Signals;
+
 namespace ZeeSDR.Shell.Help;
 
 /// <summary>
@@ -238,6 +240,40 @@ public static class HelpKeys
     public const string RecordingsPlayInZeeSdr = "recordings.playInZeeSdr";
     public const string RecordingsKindAudio = "recordings.kindAudio";
     public const string RecordingsKindBaseband = "recordings.kindBaseband";
+
+    // Signals (Phase 5a Task 10, P16): {freq}, {strength}, {width}, {guess}, {name} and {n} are substituted.
+    public const string SignalsTitle = "signals.title";
+    public const string SignalsSectionHelp = "signals.sectionHelp";
+    public const string SignalsTurnOn = "signals.turnOn";
+    public const string SignalsTurnOff = "signals.turnOff";
+    public const string SignalsTune = "signals.tune";
+    public const string SignalsBookmark = "signals.bookmark";
+    public const string SignalsRow = "signals.row";
+    public const string SignalsAnnounce = "signals.announce";
+    public const string SignalsAnnounceNamed = "signals.announceNamed";
+    public const string SignalsCount = "signals.count";
+    public const string SignalsCountOne = "signals.countOne";
+    public const string SignalsNoneAbove = "signals.noneAbove";
+    public const string SignalsNoneBelow = "signals.noneBelow";
+    public const string SignalsStrengthWeak = "signals.strength.weak";
+    public const string SignalsStrengthMedium = "signals.strength.medium";
+    public const string SignalsStrengthStrong = "signals.strength.strong";
+    public const string SignalsGuessWfm = ModeGuess.Wfm;
+    public const string SignalsGuessAirband = ModeGuess.Airband;
+    public const string SignalsGuessNfm = ModeGuess.Nfm;
+    public const string SignalsGuessSsb = ModeGuess.Ssb;
+    public const string SignalsGuessCarrier = ModeGuess.Carrier;
+    public const string SignalsGuessData = ModeGuess.Data;
+    public const string SignalsChipHint = "signals.chipHint";
+    public const string SignalsChipHintPlain = "signals.chipHintPlain";
+    public const string SignalsOffExplain = "signals.offExplain";
+    public const string SignalsEmptyExplain = "signals.emptyExplain";
+    public const string SignalsCouldNotTurnOn = "signals.couldNotTurnOn";
+    public const string SignalsCouldNotTune = "signals.couldNotTune";
+    public const string SignalsPaletteOn = "signals.paletteOn";
+    public const string SignalsPaletteOff = "signals.paletteOff";
+    public const string SignalsPaletteNext = "signals.paletteNext";
+    public const string SignalsPalettePrevious = "signals.palettePrevious";
 }
 
 /// <summary>

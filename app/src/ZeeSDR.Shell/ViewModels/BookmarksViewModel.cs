@@ -361,6 +361,15 @@ public sealed class BookmarksViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>Opens the editor for a new bookmark that starts from <paramref name="template"/> (a found signal); the list is the selected one.</summary>
+    public void RequestAdd(Bookmark template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        string[] names = [.. store.Lists.Select(l => l.Name)];
+        string list = selectedList ?? DefaultList;
+        EditRequested?.Invoke(new BookmarkEditorViewModel(null, names, list, Commit, Help, template: template with { List = list }));
+    }
+
     private void Edit(Bookmark? existing)
     {
         string[] names = [.. store.Lists.Select(l => l.Name)];

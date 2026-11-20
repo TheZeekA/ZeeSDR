@@ -14,6 +14,7 @@ public static class SectionIds
     public const string Recorder = "recorder";
     public const string Connections = "connections";
     public const string Decoders = "decoders";
+    public const string Signals = "signals";
     public const string General = "general";
     public const string OwnerPrefix = "owner:";
 
@@ -91,6 +92,11 @@ public static class SectionMapper
             return SectionIds.Decoders; // a decoder's rows sit inside its card (Phase 4a P8)
         }
 
+        if (owner == AppSignalsSchema.Owner)
+        {
+            return SectionIds.Signals; // Phase 5a P16; the section itself (and its place in DefaultOrder) comes with Task 11
+        }
+
         if (owner == AppHelpSchema.Owner)
         {
             return SectionIds.General;
@@ -137,6 +143,7 @@ public static class SectionMapper
             SectionIds.Recorder => "Recorder",
             SectionIds.Connections => "Connections",
             SectionIds.Decoders => "Decoders",
+            SectionIds.Signals => "Signals",
             SectionIds.General => "General",
             _ when sectionId.StartsWith(SectionIds.OwnerPrefix, StringComparison.Ordinal) => sectionId[SectionIds.OwnerPrefix.Length..],
             _ => sectionId,

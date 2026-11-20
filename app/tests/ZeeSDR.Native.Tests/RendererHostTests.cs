@@ -768,7 +768,7 @@ public class RendererHostTests
             : null;
     }
 
-    private static RendererHost Create() =>
+    internal static RendererHost Create() =>
         RendererHost.CreateOffscreen(Host, new ImmediateDispatcher(), Width, Height, ZsrConst.AdapterWarp);
 
     // FFT frames a test waits to see ingested: a drawn spectrum and several waterfall rows (one frame ingests every ring
@@ -835,7 +835,7 @@ public class RendererHostTests
         task.GetAwaiter().GetResult();
     }
 
-    private static unsafe ZsrRequest Request(int kind, double a, double b, string vfo)
+    internal static unsafe ZsrRequest Request(int kind, double a, double b, string vfo)
     {
         var req = new ZsrRequest { StructSize = (uint)sizeof(ZsrRequest), Kind = kind, A = a, B = b };
         byte[] name = Encoding.UTF8.GetBytes(vfo);
@@ -848,7 +848,7 @@ public class RendererHostTests
         return req;
     }
 
-    private static double? Offset(string payload)
+    internal static double? Offset(string payload)
     {
         using var doc = JsonDocument.Parse(payload);
         return doc.RootElement.TryGetProperty("offsetHz", out JsonElement o) && o.ValueKind == JsonValueKind.Number

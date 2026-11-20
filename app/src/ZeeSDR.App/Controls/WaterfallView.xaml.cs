@@ -130,6 +130,7 @@ public sealed partial class WaterfallView : UserControl
             }
 
             host.Log = s => c.Log.Warn("renderer: " + s);
+            host.SnapTune = hz => c.Main.Signals.SnapHz(hz); // a double-click near a found signal (Phase 5a P16); runs on the render thread
             host.CursorRequested += cursor => SwapPanel.SetCursor((int)cursor);
             host.SplitRequested += OnSplitRequested;
             host.DeviceLost += OnDeviceLost;

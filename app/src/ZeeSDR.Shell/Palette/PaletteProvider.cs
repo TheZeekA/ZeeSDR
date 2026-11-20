@@ -830,7 +830,7 @@ public sealed class PaletteProvider
 
     private void AddActions(FuzzyQuery q, List<(PaletteItem, int, double)> hits)
     {
-        foreach (PaletteAction a in actions.Concat(DynamicActions?.Invoke() ?? []))
+        foreach (PaletteAction a in actions.Concat(DynamicActions?.Invoke() ?? []).Concat(main.Signals.PaletteActions()))
         {
             string search = a.Title + " " + a.Keywords;
             if (ScoreOf(q, a.Title, search) is int s)
