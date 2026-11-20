@@ -181,3 +181,42 @@ TEST(ScanLogic, HitRingFirstSeq) {
     EXPECT_EQ(ring.firstSeq(), 45);
     EXPECT_EQ(ring.lastSeq(), 300);
 }
+
+// ---- List mode (Phase 3b Task 3) ----
+
+TEST(ScanLogic, ListCursorWrapsSkipsLockoutsAndCountsUnreachable) {
+    // 4 channels: the 2nd locked out, the 4th outside the band -> 2 visited per pass; the summary counts 1 unreachable
+    auto c = ChannelCursor::fromList({{100e6}, {100.1e6}, {100.2e6}, {105e6}});
+    auto reachable = [](const Channel& ch) { return ch.hz < 101e6; };
+    auto locked = [](double hz) { return std::fabs(hz - 100.1e6) < 1; };
+    std::vector<size_t> visits;
+    ChannelCursor::Summary s;
+    for (int k = 0; k < 4; k++) {
+        auto i = c.next(reachable, locked);
+        ASSERT_TRUE(i.has_value());
+        visits.push_back(*i);
+    }
+    EXPECT_EQ(visits, (std::vector<size_t>{0, 2, 0, 2}));
+    ASSERT_TRUE(c.passCompleted(s)) << "the cursor wrapped";
+    EXPECT_EQ(s.visited, 2);
+    EXPECT_EQ(s.lockedOut, 1);
+    EXPECT_EQ(s.unreachable, 1);
+    EXPECT_FALSE(c.passCompleted(s)) << "reported once";
+    // A channel that next() returned but could not be tuned
+    c.markUnreachable();
+    auto none = ChannelCursor::fromList({{105e6}, {100.1e6}});
+    EXPECT_FALSE(none.next(reachable, locked).has_value()) << "nothing reachable and unlocked";
+}
+
+TEST(ScanLogic, ListCursorEmptyNeverAdvances) {
+    auto c = ChannelCursor::fromList({});
+    EXPECT_TRUE(c.empty());
+    EXPECT_FALSE(c.next([](const Channel&) { return true; }, [](double) { return false; }).has_value());
+    ChannelCursor::Summary s;
+    EXPECT_FALSE(c.passCompleted(s));
+}
+
+TEST(ScanLogic, RadioModes) {
+    for (const char* m : {"WFM", "NFM", "AM", "DSB", "USB", "LSB", "CW", "RAW"}) EXPECT_TRUE(validRadioMode(m)) << m;
+    for (const char* m : {"XYZ", "FM", "wfm", ""}) EXPECT_FALSE(validRadioMode(m)) << m;
+}

@@ -11,6 +11,8 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace zeesdr::scan {
@@ -193,6 +195,87 @@ public:
 private:
     std::deque<Hit> hits_;
     int64_t last_ = 0;
+};
+
+// ---- List mode (Phase 3b Task 3) ----
+
+// One channel of a list scan. mode (WFM, NFM, AM, DSB, USB, LSB, CW, RAW) and bandwidthHz, when set, are applied to the
+// scanned radio before it is tuned there.
+struct Channel {
+    double hz = 0;
+    std::optional<double> bandwidthHz;
+    std::optional<std::string> mode;
+};
+
+inline bool validRadioMode(std::string_view m) {
+    return m == "WFM" || m == "NFM" || m == "AM" || m == "DSB" || m == "USB" || m == "LSB" || m == "CW" || m == "RAW";
+}
+
+// Walks a channel list in order, wrapping. Locked-out and unreachable channels are passed over and counted; a pass ends
+// when the cursor wraps past the last channel, and its summary is then available once through passCompleted().
+class ChannelCursor {
+public:
+    struct Summary {
+        int visited = 0;      // channels returned by next() in the pass
+        int lockedOut = 0;
+        int unreachable = 0;  // passed over by the reachable predicate, or reported with markUnreachable()
+    };
+
+    static ChannelCursor fromList(std::vector<Channel> channels) {
+        ChannelCursor c;
+        c.channels_ = std::move(channels);
+        return c;
+    }
+    bool empty() const { return channels_.empty(); }
+    size_t size() const { return channels_.size(); }
+    const Channel& at(size_t i) const { return channels_[i]; }
+
+    // The index of the next channel that is reachable and not locked out, or nullopt when none is, after a whole loop
+    // (or when the list is empty).
+    template <class Reachable, class Locked>
+    std::optional<size_t> next(Reachable reachable, Locked locked) {
+        const size_t n = channels_.size();
+        for (size_t tries = 0; tries < n; tries++) {
+            const size_t i = pos_ < 0 ? 0 : (static_cast<size_t>(pos_) + 1) % n;
+            if (pos_ >= 0 && i == 0) wrap();
+            pos_ = static_cast<int64_t>(i);
+            const Channel& ch = channels_[i];
+            if (locked(ch.hz)) {
+                cur_.lockedOut++;
+                continue;
+            }
+            if (!reachable(ch)) {
+                cur_.unreachable++;
+                continue;
+            }
+            cur_.visited++;
+            return i;
+        }
+        return std::nullopt;
+    }
+    // The channel next() returned could not be tuned after all (counted as unreachable instead of visited).
+    void markUnreachable() {
+        if (cur_.visited > 0) cur_.visited--;
+        cur_.unreachable++;
+    }
+    // True once after each wrap; `out` gets that pass's summary.
+    bool passCompleted(Summary& out) {
+        if (!passDone_) return false;
+        passDone_ = false;
+        out = last_;
+        return true;
+    }
+
+private:
+    void wrap() {
+        last_ = cur_;
+        cur_ = Summary{};
+        passDone_ = true;
+    }
+    std::vector<Channel> channels_;
+    int64_t pos_ = -1;
+    Summary cur_, last_;
+    bool passDone_ = false;
 };
 
 }  // namespace zeesdr::scan
