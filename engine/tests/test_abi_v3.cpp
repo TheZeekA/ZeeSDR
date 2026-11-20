@@ -5,7 +5,9 @@
 #include "module_env.h"
 #include <zeesdr/engine.h>
 #include <zeesdr/methods/method_registry.h>
+#include <zeesdr/view/vfo_registry.h>
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <future>
 #include <optional>
@@ -445,4 +447,27 @@ TEST(AbiV3, CancelWaitsOnlyForTheTaskRunningAtTheCall) {
     poster.join();
     zeesdr::cancelEngineTasks("AbiV3Busy");
     EXPECT_LT(took, 2s) << "cancel kept waiting for tasks posted after it was called";
+}
+
+// Owner bug (beta.5, double-click off-target): zse_tune_vfo rounds to the VFO's snap interval; zse_tune_vfo_exact
+// (additive, beta.6) lands on the frequency itself.
+TEST(AbiV3, TuneVfoExactSkipsTheSnap) {
+    REQUIRE_ENGINE();
+    ASSERT_EQ(zse_set_value("Radio", "mode", "\"NFM\""), ZSE_OK) << zse_last_error();
+    const auto st = zeesdr::vfos().get("Radio");
+    ASSERT_TRUE(st.has_value());
+    ASSERT_GT(st->snapInterval, 1.0) << "NFM snaps (2.5 kHz by default)";
+    double centre = 0;
+    int locked = 0;
+    ASSERT_EQ(zse_get_center_frequency(&centre, &locked), ZSE_OK);
+    const double target = centre + 10000 + st->snapInterval * 0.37;
+    ASSERT_EQ(zse_tune_vfo_exact("Radio", target), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_get_center_frequency(&centre, &locked), ZSE_OK);
+    EXPECT_NEAR(centre + zeesdr::vfos().get("Radio")->offsetHz, target, 1e-3) << "exactly there";
+    ASSERT_EQ(zse_tune_vfo("Radio", target), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_get_center_frequency(&centre, &locked), ZSE_OK);
+    const double snapped = std::round(target / st->snapInterval) * st->snapInterval;
+    EXPECT_NEAR(centre + zeesdr::vfos().get("Radio")->offsetHz, snapped, 1e-3) << "zse_tune_vfo still snaps";
+    EXPECT_EQ(zse_tune_vfo_exact("Radio", -5), ZSE_ERR_INVALID_ARG);
+    EXPECT_EQ(zse_tune_vfo_exact("No such VFO", 100e6), ZSE_ERR_NOT_FOUND);
 }

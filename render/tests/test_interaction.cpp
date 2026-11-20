@@ -197,7 +197,9 @@ TEST(Interaction, DoubleClickTunesSelectedVfo) {
     const auto tunes = ofKind(out, ZSR_REQ_TUNE);
     ASSERT_EQ(tunes.size(), 1u);
     EXPECT_EQ(tunes[0].vfo, "Radio");
-    EXPECT_NEAR(tunes[0].a, kCenter + pxToHz(600.0, kFull, kW), 1e-6);
+    // beta.6: 2.3 px from the VFO's 100 kHz grid, so it lands on 100.2 MHz, exactly (b = 1)
+    EXPECT_DOUBLE_EQ(tunes[0].a, 100200000.0);
+    EXPECT_DOUBLE_EQ(tunes[0].b, 1.0);
     // Two clicks too far apart in time are not a double-click.
     out.clear();
     it.pointer(ev(ZSR_PTR_DOWN, 600.0f, kWfY, 2.0), c, out);
@@ -220,7 +222,9 @@ TEST(Interaction, DoubleClickNoVfoTunesCentre) {
     const auto tunes = ofKind(out, ZSR_REQ_TUNE);
     ASSERT_EQ(tunes.size(), 1u);
     EXPECT_EQ(tunes[0].vfo, "");
-    EXPECT_NEAR(tunes[0].a, kCenter + pxToHz(600.0, kFull, kW), 1e-6);
+    // beta.6: no snap grid: the clicked frequency on a grid finer than a pixel (2048 Hz here)
+    EXPECT_NEAR(tunes[0].a, kCenter + pxToHz(600.0, kFull, kW), 1024.0);
+    EXPECT_DOUBLE_EQ(tunes[0].b, 1.0);
 }
 
 TEST(Interaction, EdgeDragChangesBandwidth) {
@@ -1109,4 +1113,99 @@ TEST(Interaction, WheelTuneWithoutSelectedVfo) {
     const auto steps = ofKind(out, ZSR_REQ_TUNE_STEP);
     ASSERT_EQ(steps.size(), 1u);
     EXPECT_EQ(steps[0].vfo, "");
+}
+
+// Owner bug (beta.5, "when you scroll the wheel it doesn't move in real time"): with a wheel step the renderer draws
+// the VFO at the target at once, before the engine's VFO list comes back; TUNE_STEP goes out as always.
+TEST(Interaction, WheelStepMovesTheVfoAtOnce) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    it.setWheelStep(12500);
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.setHostVfos(f.vfos);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.01, 240.0f), c, out);  // two more before the host answers
+    const auto steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_EQ(steps[0].vfo, "Radio");
+    EXPECT_EQ(steps[0].a, 1.0);
+    EXPECT_EQ(steps[1].a, 2.0);
+    EXPECT_EQ(countKind(out, ZSR_REQ_TUNE), 0u);
+    EXPECT_DOUBLE_EQ(it.displayedVfoOffset("Radio"), 3 * 12500.0) << "drawn there at once";
+    EXPECT_DOUBLE_EQ(it.displayedVfos(f.vfos)[0].geom.offsetHz, 3 * 12500.0);
+    // The host's late echo of the first notch does not pull it back; the final value releases the preview in place
+    std::vector<VfoInfo> echo = f.vfos;
+    echo[0].geom.offsetHz = 12500;
+    it.setHostVfos(echo);
+    EXPECT_DOUBLE_EQ(it.displayedVfoOffset("Radio"), 3 * 12500.0);
+    echo[0].geom.offsetHz = 3 * 12500;
+    it.setHostVfos(echo);
+    it.tick(0.05, c, out);
+    EXPECT_NEAR(it.displayedVfoOffset("Radio"), 3 * 12500.0, 1.0) << "no jump when the host agrees";
+}
+
+// Off the view (the engine would move the band or the view), nothing is drawn ahead of the host
+TEST(Interaction, WheelStepOutsideTheViewWaitsForTheHost) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    it.setWheelStep(2e6);
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.setHostVfos(f.vfos);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    EXPECT_EQ(countKind(out, ZSR_REQ_TUNE_STEP), 1u);
+    EXPECT_DOUBLE_EQ(it.displayedVfoOffset("Radio"), 0.0);
+}
+
+// Owner bug (beta.5: "when you double click on a frequency it misses it altogether and is a bit off to one side"):
+// a double-click lands where it was made. Close to the VFO's snap grid (within 4 DIP) it lands on the grid; otherwise
+// on a grid finer than one pixel. TUNE carries b = 1 (exact: the host tunes without snapping). At 1.0x and 1.5x.
+namespace {
+Request doubleClickAt(float x, float dpi) {
+    Fixture f;
+    InputContext c = f.ctx();
+    c.layout = computeLayout(static_cast<int>(1000 * dpi), static_cast<int>(800 * dpi), dpi, 0.3f, true);
+    c.dpiScale = dpi;
+    c.doubleClickPx = 4 * dpi;
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    const float y = c.layout.waterfall.y + 50 * dpi;
+    it.pointer(ev(ZSR_PTR_DOWN, x, y, 0.10), c, out);
+    it.pointer(ev(ZSR_PTR_UP, x, y, 0.15), c, out);
+    it.pointer(ev(ZSR_PTR_DOWN, x, y, 0.30), c, out);
+    it.pointer(ev(ZSR_PTR_UP, x, y, 0.35), c, out);
+    const auto t = ofKind(out, ZSR_REQ_TUNE);
+    EXPECT_EQ(t.size(), 1u);
+    return t.empty() ? Request{} : t[0];
+}
+}  // namespace
+
+TEST(Interaction, DoubleClickLandsOnTheClickedFrequency) {
+    // 1.0x: 1000 px over 2.048 MHz = 2048 Hz per pixel; the VFO snaps to 100 kHz
+    Request r = doubleClickAt(623.0f, 1.0f);  // 251.904 kHz above the centre: 48 kHz from the grid, far
+    EXPECT_EQ(r.vfo, "Radio");
+    EXPECT_DOUBLE_EQ(r.b, 1.0) << "exact";
+    EXPECT_DOUBLE_EQ(r.a, 100252000.0) << "the clicked frequency on a 2 kHz grid (one pixel is 2048 Hz)";
+    r = doubleClickAt(600.0f, 1.0f);  // 204.8 kHz: 4.8 kHz (2.3 px) from the 100.2 MHz channel
+    EXPECT_DOUBLE_EQ(r.a, 100200000.0) << "on the snap grid when that is where the click is";
+    EXPECT_DOUBLE_EQ(r.b, 1.0);
+    // 1.5x: 1500 px over 2.048 MHz = 1365 Hz per pixel; the snap distance scales with the DPI too
+    r = doubleClickAt(934.0f, 1.5f);  // 251.221 kHz
+    EXPECT_DOUBLE_EQ(r.a, 100251000.0);
+    r = doubleClickAt(900.0f, 1.5f);  // 204.8 kHz: 4.8 kHz = 3.5 px < 6 px
+    EXPECT_DOUBLE_EQ(r.a, 100200000.0);
+}
+
+// The pixel under the pointer maps to the frequency drawn there: the waterfall and the frequency axis share x
+TEST(Interaction, DoubleClickXMapsLikeTheAxis) {
+    for (float dpi : {1.0f, 1.5f}) {
+        const zsr::Layout l = computeLayout(static_cast<int>(1000 * dpi), static_cast<int>(800 * dpi), dpi, 0.3f, true);
+        EXPECT_EQ(l.waterfall.x, l.freqAxis.x);
+        EXPECT_EQ(l.waterfall.w, l.freqAxis.w);
+        EXPECT_EQ(l.spectrum.x, l.freqAxis.x);
+    }
 }

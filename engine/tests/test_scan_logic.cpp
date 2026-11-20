@@ -3,7 +3,9 @@
 // the frame gate of ruling I5, the level modes, range stepping and the hit ring of ruling B2.
 #include <gtest/gtest.h>
 #include "scan_logic.h"
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cmath>
 #include <vector>
 
@@ -251,4 +253,30 @@ TEST(ScanLogic, PlaceCentrePutsThePositionAtTheBottomOfALongRange) {
     // USB: the passband centre is above the tuned frequency
     const double cu = placeCentre(14e6, 14e6, 15e6, 1e3, band, 2800, 1400);
     EXPECT_FALSE(needsPlacement(14e6, cu, band, 2800, 1400));
+}
+
+// Owner bug (beta.5): the automatic level is the margin above the noise floor, never below the expected noise peak
+// plus kNoiseGuardDb. With the owner's 18 dB a VOR beacon 28 dB up (measured live) is found; before, it needed 31 dB.
+TEST(ScanLogic, AutoLevelIsMarginAboveTheFloorWithANoiseGuard) {
+    const float floorDb = -96.0f;
+    const size_t bins = 78;  // a 2.85 kHz measurement at 36.6 Hz per bin
+    EXPECT_FLOAT_EQ(autoLevel(floorDb, bins, 18.0f), floorDb + 18.0f);
+    EXPECT_FLOAT_EQ(autoLevel(floorDb, bins, 3.0f), expectedNoisePeak(floorDb, bins) + kNoiseGuardDb) << "never down in the noise";
+    EXPECT_LT(autoLevel(floorDb, bins, 18.0f), floorDb + 27.9f) << "the live VOR beacon clears it";
+    // Plain noise (exponential power per bin) reaches the guarded level in well under 1 % of windows
+    uint32_t seed = 99;
+    auto uni = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return (static_cast<double>(seed >> 8) + 0.5) / 16777216.0;
+    };
+    int hits = 0, windows = 0;
+    std::vector<float> frame(8192);
+    for (int t = 0; t < 100; t++) {
+        for (auto& v : frame) v = static_cast<float>(10.0 * std::log10(-std::log(uni())));
+        const float fl = noiseFloor(std::span<const float>(frame.data(), frame.size()));
+        const float lvl = autoLevel(fl, bins, 3.0f);
+        for (size_t w = 0; w + bins <= frame.size(); w += bins, windows++)
+            if (*std::max_element(frame.begin() + w, frame.begin() + w + bins) >= lvl) hits++;
+    }
+    EXPECT_LT(hits, windows / 200) << hits << " of " << windows;
 }

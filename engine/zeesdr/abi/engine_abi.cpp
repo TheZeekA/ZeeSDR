@@ -587,11 +587,13 @@ zse_status zse_get_center_frequency(double* hz, int* locked) {
     });
 }
 
-zse_status zse_tune_vfo(const char* vfo, double hz) {
-    return call("zse_tune_vfo", [&] {
+namespace {
+// zse_tune_vfo and (beta.6) zse_tune_vfo_exact: the same checks and messages; exact skips the snap
+zse_status tuneVfoAbi(const char* vfo, double hz, bool exact) {
+    return call(exact ? "zse_tune_vfo_exact" : "zse_tune_vfo", [&] {
         if (vfo != nullptr && !validUtf8(vfo)) return fail(ZSE_ERR_INVALID_ARG, "zse_tune_vfo: vfo must be a UTF-8 string or NULL");
         const std::string name = vfo ? vfo : "";
-        switch (Engine::tuneVfo(name, hz)) {
+        switch (exact ? Engine::tuneVfoExact(name, hz) : Engine::tuneVfo(name, hz)) {
             case Engine::OK: return ok();
             case Engine::ERR_INVALID_ARG:
                 return fail(ZSE_ERR_INVALID_ARG, std::isfinite(hz) && hz >= 0 && hz <= Engine::kMaxFrequencyHz
@@ -607,6 +609,11 @@ zse_status zse_tune_vfo(const char* vfo, double hz) {
         }
     });
 }
+}  // namespace
+
+zse_status zse_tune_vfo(const char* vfo, double hz) { return tuneVfoAbi(vfo, hz, false); }
+
+zse_status zse_tune_vfo_exact(const char* vfo, double hz) { return tuneVfoAbi(vfo, hz, true); }
 
 zse_status zse_set_view(double offset_hz, double span_hz) {
     return call("zse_set_view", [&] {

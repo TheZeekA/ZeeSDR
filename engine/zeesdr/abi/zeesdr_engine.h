@@ -278,6 +278,9 @@ ZSE_API zse_status zse_get_center_frequency(double* hz, int* locked);
  * saved offset. Engine clamps (restore, sample-rate re-clamp) are not saved: a VFO clamped during a temporary rate
  * drop returns to its saved position when the rate rises again. */
 ZSE_API zse_status zse_tune_vfo(const char* vfo, double hz);
+/* Since ABI v3 (additive, beta.6): zse_tune_vfo without rounding to the VFO's snapInterval: the VFO lands on hz itself
+ * (a double-click, renderer TUNE with b = 1). Same errors and behaviour otherwise. */
+ZSE_API zse_status zse_tune_vfo_exact(const char* vfo, double hz);
 /* ABI v2: renderer zoom window, as a centre offset from the centre frequency and a width (Hz). Default: the full band.
  * Clamped into the band (a span >= the band selects the full band). Engine tuning keeps the VFO inside it; a change
  * of the effective sample rate resets it to the full band (ZSE_EVT_VIEW_CHANGED; the same rate again keeps it).

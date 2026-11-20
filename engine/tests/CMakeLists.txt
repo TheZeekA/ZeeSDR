@@ -11,9 +11,10 @@ add_executable(zeesdr_tests
     test_smoke.cpp test_signal.cpp test_registry.cpp test_visible_when.cpp test_lint.cpp
     test_vfo_registry.cpp test_engine_init.cpp test_fft_ring.cpp test_event_bus.cpp test_config.cpp test_log_forwarder.cpp
     test_tuner.cpp test_telemetry.cpp test_ring_buffer.cpp test_frame_buffer.cpp test_scan_logic.cpp test_recorder_logic.cpp
-    test_net_policy.cpp test_net_listener.cpp test_net_send.cpp test_rigctl_proto.cpp
+    test_net_policy.cpp test_net_listener.cpp test_net_send.cpp test_rigctl_proto.cpp test_dsp_guards.cpp
     test_rds_decoder.cpp test_decoder_output.cpp test_decoders_bundled.cpp test_pocsag_logic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src/rds.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src/rds_region.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/pager_decoder/src/pocsag/pocsag.cpp)
 target_link_libraries(zeesdr_tests PRIVATE zeesdr_core zeesdr_net GTest::gtest GTest::gtest_main)
 # Pure logic headers that live with their (unported upstream layout) module sources
@@ -68,6 +69,7 @@ add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radi
 # overload_meter.h (rtl_sdr_source), network_path.h (file_source) and the rtl_tcp units (endpoint.h, rtl_tcp_proto.h,
 # bounded_tcp.h; bounded_tcp.cpp is compiled in) are private to the module sources; the tests include them directly.
 target_include_directories(zeesdr_module_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/rtl_sdr_source/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/misc_modules/scanner/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/file_source/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/rtl_tcp_source/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/misc_modules/rigctl_server/src

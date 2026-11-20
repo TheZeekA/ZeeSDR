@@ -138,3 +138,14 @@ TEST(RdsDecoder, RetuneWatchNeedsTwoAgreeingSamples) {
     EXPECT_FALSE(w.changed(99.8e6));
     EXPECT_TRUE(w.changed(99.8e6));
 }
+
+// Owner request (beta.6): the RDS region defaults from the Windows region: RBDS ("na") in the US, Canada and Mexico,
+// RDS ("eu", "Most of the world") everywhere else, New Zealand included.
+#include "rds_region.h"
+TEST(RdsRegion, DefaultFollowsTheCountry) {
+    using zeesdr::rds_region::forCountry;
+    for (const char* c : {"US", "CA", "MX", "us", "Ca"}) EXPECT_EQ(forCountry(c), "na") << c;
+    for (const char* c : {"NZ", "AU", "GB", "DE", "JP", "BR", "", "XX"}) EXPECT_EQ(forCountry(c), "eu") << c;
+    const std::string sys = zeesdr::rds_region::windowsCountry();
+    EXPECT_TRUE(sys.empty() || sys.size() == 2) << sys;
+}
