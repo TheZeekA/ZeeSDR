@@ -209,11 +209,11 @@ std::vector<SettingDescriptor> makeDescriptors(const std::vector<std::string>& v
     margin.min = 3;
     margin.max = 30;
     margin.step = 1;
-    margin.defaultValue = 10.0;
+    margin.defaultValue = 16.0;
     margin.visibleWhen = "levelMode!='manual'";
     margin.help = { "How much stronger than the background noise a signal must be to stop the scan.",
-                    "Measured in decibels (dB) above the noise floor, the level of the hiss between stations. Because "
-                    "plain noise has random peaks, the automatic level also adds 11 to 15 dB on top of floor and margin.",
+                    "Measured in decibels (dB) above the noise floor, the level of the hiss between stations. Plain noise "
+                    "has random peaks, so the level never goes below where those peaks reach plus 5 dB, whatever the margin.",
                     "A larger margin stops only on strong signals; a smaller one also on faint ones, and sometimes on noise.",
                     "Raise it when the scan stops on empty frequencies; lower it when it skips stations you can hear." };
     margin.related = { "levelMode" };
@@ -439,7 +439,7 @@ private:
         params.vfo = c.contains("vfo") && c["vfo"].is_string() ? c["vfo"].get<std::string>() : "";
         params.list = c.contains("target") && c["target"].is_string() && c["target"].get<std::string>() == "list";
         levelMode = levelModeFrom(c.contains("levelMode") && c["levelMode"].is_string() ? c["levelMode"].get<std::string>() : "auto");
-        marginDb = (float)num("marginDb", 10, 3, 30);
+        marginDb = (float)num("marginDb", 16, 3, 30);
         manualDb = (float)num("level", -50, -150, 0);
         dwellMs = (int)num("dwellMs", 250, 50, 2000);
         lingerMs = (int)num("lingerMs", 2000, 0, 10000);
@@ -925,8 +925,8 @@ private:
                 if (on && on->is_boolean() && on->get<bool>() && lvl && lvl->is_number()) squelch = lvl->get<float>();
             }
             const float floorDb = scan::noiseFloor(std::span<const float>(f.bins, f.count));
-            return scan::effectiveLevel(mode, scan::expectedNoisePeak(floorDb, scan::binsIn(f, widthHz)), marginDb.load(),
-                                        squelch, manualDb.load());
+            return scan::effectiveLevel(mode, scan::autoLevel(floorDb, scan::binsIn(f, widthHz), marginDb.load()), 0.0f, squelch,
+                                        manualDb.load());
         };
         // The receiver's signal on a frame: meter::vfoSignalInfo over the measured width at the VFO's passband centre.
         auto strength = [&](const scan::Frame& f, double widthHz) -> double {
@@ -1190,7 +1190,7 @@ private:
     bool vfoGone = false;    // it was removed while scanning (mtx)
     scan::HitRing hits;
     std::atomic<int> levelMode{ (int)scan::LevelMode::Auto };
-    std::atomic<float> marginDb{ 10 }, manualDb{ -50 };
+    std::atomic<float> marginDb{ 16 }, manualDb{ -50 };
     std::atomic<int> dwellMs{ 250 }, lingerMs{ 2000 };
     std::atomic<double> passbandRatio{ 10 };
 

@@ -68,6 +68,7 @@ add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radi
 # overload_meter.h (rtl_sdr_source), network_path.h (file_source) and the rtl_tcp units (endpoint.h, rtl_tcp_proto.h,
 # bounded_tcp.h; bounded_tcp.cpp is compiled in) are private to the module sources; the tests include them directly.
 target_include_directories(zeesdr_module_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/rtl_sdr_source/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/misc_modules/scanner/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/file_source/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/rtl_tcp_source/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/misc_modules/rigctl_server/src
