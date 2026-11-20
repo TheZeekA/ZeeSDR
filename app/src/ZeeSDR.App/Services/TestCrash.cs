@@ -18,8 +18,15 @@ internal static class TestCrash
     public static void Run(string kind, FileLog log)
     {
         ArgumentNullException.ThrowIfNull(log);
-        _ = SetErrorMode(SemNoGpFaultErrorBox);
-        _ = WerSetFlags(WerFaultReportingNoUi);
+        try
+        {
+            _ = SetErrorMode(SemNoGpFaultErrorBox);
+            _ = WerSetFlags(WerFaultReportingNoUi);
+        }
+        catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException)
+        {
+            log.Warn("test crash: couldn't switch the crash dialog off: " + e.Message);
+        }
         log.Info("test crash: " + kind);
         string message = "ZeeSDR test crash (" + kind + ")";
         switch (kind)
@@ -50,6 +57,6 @@ internal static class TestCrash
     [DllImport("kernel32.dll")]
     private static extern uint SetErrorMode(uint mode);
 
-    [DllImport("wer.dll")]
+    [DllImport("kernel32.dll")] // WerSetFlags lives in kernel32, not wer.dll
     private static extern int WerSetFlags(uint flags);
 }
