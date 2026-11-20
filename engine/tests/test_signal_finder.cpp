@@ -252,13 +252,16 @@ TEST(SignalFinder, EnabledPersistsAcrossInit) {
     REQUIRE_ENGINE();
     if (!g_persistRun) GTEST_SKIP() << "needs its own process (ctest runs it so): the engine starts with Signal Finder enabled in its config";
     // Unlike a decoder, the finder keeps its on state through a restart (the config said enabled)
-    EXPECT_TRUE(enabledInList());
-    EXPECT_EQ(testHook().value("threads", -1), 1);
+    // Polled, not asserted at once: the instance's enabled flag and its worker settle on the engine's post-init pass, which a
+    // loaded machine can delay (this test failed once under a full ctest -j 2 and passed 5/5 alone)
+    EXPECT_TRUE(waitUntil([&] { return enabledInList(); }, 10s));
+    EXPECT_TRUE(waitUntil([&] { return testHook().value("threads", -1) == 1; }, 10s));
     ASSERT_EQ(zse_select_source("File"), ZSE_OK);
     ASSERT_EQ(zse_set_value("source.File", "float32", "false"), ZSE_OK);
     ASSERT_EQ(zse_set_value("source.File", "path", nlohmann::json(u8(recording())).dump().c_str()), ZSE_OK);
     ASSERT_EQ(zse_start(), ZSE_OK);
-    EXPECT_TRUE(waitUntil([&] { return !carrierIn(signals()).is_null(); }, 5s)) << "finding resumes";
+    // 20 s, not 5 s: this is the process's first start of the source (cold Debug FFT and ring allocation) on a loaded runner
+    EXPECT_TRUE(waitUntil([&] { return !carrierIn(signals()).is_null(); }, 20s)) << "finding resumes";
     zse_enable_instance(kOwner, 0);
     zse_stop();
 }
