@@ -32,6 +32,8 @@ public:
     bool isOpen() const { return sock_ != kInvalid; }
     // "127.0.0.1:7355" ("[::1]:7355" for IPv6), "" when closed.
     const std::string& destination() const { return dest_; }
+    // True when the destination is on this computer (a loopback address).
+    bool toThisComputer() const { return loopback_; }
 
 private:
     static constexpr uintptr_t kInvalid = ~uintptr_t(0);
@@ -39,6 +41,7 @@ private:
     alignas(8) unsigned char addr_[128] = {};  // sockaddr_storage
     int addrLen_ = 0;
     std::string dest_;
+    bool loopback_ = false;
 };
 
 // "Couldn't find the computer “{host}”. Check the address." (a name that does not resolve)

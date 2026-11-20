@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "udp_sender.h"
+#include "resolve.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -24,18 +25,6 @@ void ensureWinsock() {
     (void)ok;
 }
 
-std::string numericHost(const sockaddr* a) {
-    char ip[INET6_ADDRSTRLEN] = {};
-    if (a->sa_family == AF_INET) inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(a)->sin_addr, ip, sizeof ip);
-    else inet_ntop(AF_INET6, &reinterpret_cast<const sockaddr_in6*>(a)->sin6_addr, ip, sizeof ip);
-    return ip;
-}
-
-std::string unbracketed(const std::string& h) {
-    if (h.size() >= 2 && h.front() == '[' && h.back() == ']') return h.substr(1, h.size() - 2);
-    return h;
-}
-
 }  // namespace
 
 std::string hostNotFoundText(const std::string& host) {
@@ -47,42 +36,28 @@ std::string UdpSender::open(const std::string& host, int port, bool allowLan) {
     if (!portValid(port, 1)) return "Pick a port from 1 to 65535.";
     if (std::string p = destinationProblem(host, allowLan); !p.empty()) return p;
     ensureWinsock();
-
-    addrinfo hints{};
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_DGRAM;
-    hints.ai_protocol = IPPROTO_UDP;
-    addrinfo* res = nullptr;
-    const std::string name = unbracketed(host);
-    if (getaddrinfo(name.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return hostNotFoundText(host);
-
-    // IPv4 first, then IPv6; the first address the policy allows
-    std::vector<const addrinfo*> order;
-    for (const addrinfo* ai = res; ai; ai = ai->ai_next)
-        if (ai->ai_family == AF_INET) order.push_back(ai);
-    for (const addrinfo* ai = res; ai; ai = ai->ai_next)
-        if (ai->ai_family == AF_INET6) order.push_back(ai);
-    const addrinfo* chosen = nullptr;
+    // Bounded lookup (at most 5 s; a slow DNS server must not hold the API thread), then the policy on every address
+    std::vector<ResolvedAddress> addrs;
+    const ResolveResult rr = resolveBounded(host, port, SOCK_DGRAM, std::chrono::milliseconds(5000), addrs);
+    if (rr == ResolveResult::Timeout) return "Looking up “" + host + "” took too long. Check the address, or type its numbers instead.";
+    if (rr != ResolveResult::Ok) return hostNotFoundText(host);
+    const ResolvedAddress* chosen = nullptr;
     std::string problem;
-    for (const addrinfo* ai : order) {
-        const std::string p = destinationProblem(numericHost(ai->ai_addr), allowLan);
+    for (const auto& a : addrs) {
+        const std::string p = addressProblem(a, allowLan);
         if (p.empty()) {
-            chosen = ai;
+            chosen = &a;
             break;
         }
         if (problem.empty()) problem = p;
     }
-    if (!chosen) {
-        freeaddrinfo(res);
-        return problem.empty() ? hostNotFoundText(host) : problem;
-    }
+    if (!chosen) return problem.empty() ? hostNotFoundText(host) : problem;
 
-    const int family = chosen->ai_family;
-    const std::string numeric = numericHost(chosen->ai_addr);
+    const int family = chosen->family;
+    const std::string numeric = chosen->numeric;
     const bool loopback = isLoopbackHost(numeric);
-    std::memcpy(addr_, chosen->ai_addr, std::min<size_t>(chosen->ai_addrlen, sizeof addr_));
-    addrLen_ = static_cast<int>(chosen->ai_addrlen);
-    freeaddrinfo(res);
+    std::memcpy(addr_, chosen->addr, std::min<size_t>(static_cast<size_t>(chosen->len), sizeof addr_));
+    addrLen_ = chosen->len;
 
     SOCKET s = socket(family, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) return "ZeeSDR couldn't open a network socket (" + std::to_string(WSAGetLastError()) + ").";
@@ -95,6 +70,8 @@ std::string UdpSender::open(const std::string& host, int port, bool allowLan) {
         rc = bind(s, reinterpret_cast<sockaddr*>(&local), sizeof local);
     }
     else {
+        DWORD v6only = 1;  // M2: never a dual-stack socket
+        setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&v6only), sizeof v6only);
         sockaddr_in6 local{};
         local.sin6_family = AF_INET6;
         local.sin6_addr = loopback ? in6addr_loopback : in6addr_any;
@@ -114,6 +91,7 @@ std::string UdpSender::open(const std::string& host, int port, bool allowLan) {
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&sndBuf), sizeof sndBuf);
 
     sock_ = static_cast<uintptr_t>(s);
+    loopback_ = loopback;
     dest_ = (family == AF_INET6 ? "[" + numeric + "]" : numeric) + ":" + std::to_string(port);
     return "";
 }

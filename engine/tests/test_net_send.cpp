@@ -6,7 +6,11 @@
 #include "support/free_port.h"
 #include <zeesdr/net/byte_ring.h>
 #include <zeesdr/net/udp_sender.h>
+#include <zeesdr/net/resolve.h>
+#include <zeesdr/net/listener.h>
+#include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <chrono>
 #include <cstring>
 #include <numeric>
@@ -240,4 +244,137 @@ TEST(UdpSender, CloseIsIdempotentAndSendAfterCloseFails) {
     const auto a = seq(8);
     EXPECT_FALSE(tx.send(a.data(), a.size()));
     EXPECT_FALSE(tx.isOpen());
+}
+
+TEST(ByteRing, LimitBelowCapacityDropsEarlier) {
+    ByteRing r(64, 4);
+    r.setLimit(10);  // rounds down to 8
+    EXPECT_EQ(r.limit(), 8u);
+    const auto a = seq(12);
+    r.push(a.data(), a.size());
+    EXPECT_EQ(r.size(), 8u);
+    EXPECT_EQ(r.droppedBytes(), 4u);
+    r.setLimit(0);
+    EXPECT_EQ(r.limit(), 64u);
+}
+
+TEST(Resolve, LocalhostIsLoopback) {
+    std::vector<ResolvedAddress> out;
+    ASSERT_EQ(resolveBounded("localhost", 1234, SOCK_STREAM, 5000ms, out), ResolveResult::Ok);
+    ASSERT_FALSE(out.empty());
+    for (const auto& a : out) EXPECT_TRUE(isLoopbackHost(a.numeric)) << a.numeric;
+    EXPECT_EQ(out.front().family, AF_INET) << "IPv4 first";
+}
+
+TEST(Resolve, NumericAndBracketed) {
+    std::vector<ResolvedAddress> out;
+    ASSERT_EQ(resolveBounded("127.0.0.1", 1, SOCK_DGRAM, 1000ms, out), ResolveResult::Ok);
+    EXPECT_EQ(out.front().numeric, "127.0.0.1");
+    ASSERT_EQ(resolveBounded("[::1]", 1, SOCK_DGRAM, 1000ms, out), ResolveResult::Ok);
+    EXPECT_EQ(out.front().numeric, "::1");
+    EXPECT_EQ(resolveBounded("", 1, SOCK_DGRAM, 1000ms, out), ResolveResult::NotFound);
+}
+
+// The budget bounds the wait whatever the DNS server does (a name under .invalid never resolves).
+TEST(Resolve, BudgetBoundsTheWait) {
+    std::vector<ResolvedAddress> out;
+    const auto t0 = std::chrono::steady_clock::now();
+    const ResolveResult r = resolveBounded("zeesdr-test-name.invalid", 1, SOCK_STREAM, 50ms, out);
+    EXPECT_NE(r, ResolveResult::Ok);
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 3s) << "50 ms budget plus at most the 2 s cancel wait";
+}
+
+TEST(Resolve, CancelStopsTheWait) {
+    std::vector<ResolvedAddress> out;
+    std::atomic<bool> cancel{true};
+    const auto t0 = std::chrono::steady_clock::now();
+    const ResolveResult r = resolveBounded("zeesdr-test-name2.invalid", 1, SOCK_STREAM, 5000ms, out, &cancel);
+    EXPECT_NE(r, ResolveResult::Ok);
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 3s);
+}
+
+TEST(ConnectTcp, ConnectsToALoopbackListener) {
+    TcpListener l;
+    std::atomic<int> got{0};
+    auto st = l.start(Scope::ThisComputer, 0, {}, [&](Connection& c) {
+        uint8_t b[16];
+        const int n = c.recvSome(b, sizeof b, 2000ms);
+        if (n > 0) got = n;
+    }, {});
+    ASSERT_TRUE(st.ok) << st.error;
+    const Connected c = connectTcp("127.0.0.1", st.boundPort, false);
+    ASSERT_TRUE(c.conn) << c.error;
+    EXPECT_EQ(c.peer, "127.0.0.1:" + std::to_string(st.boundPort));
+    const auto a = seq(5);
+    EXPECT_TRUE(c.conn->sendAll(a.data(), a.size()));
+    for (int i = 0; i < 200 && got == 0; i++) std::this_thread::sleep_for(10ms);
+    EXPECT_EQ(got.load(), 5);
+    l.stop();
+}
+
+TEST(ConnectTcp, RefusedPortIsUnreachable) {
+    const int port = zeesdr::test::freePort();
+    const Connected c = connectTcp("127.0.0.1", port, false);
+    EXPECT_FALSE(c.conn);
+    EXPECT_EQ(c.error, unreachableText("127.0.0.1", port));
+}
+
+TEST(ConnectTcp, PolicyBeforeAnyLookup) {
+    Connected c = connectTcp("192.168.1.20", 1234, false);
+    EXPECT_FALSE(c.conn);
+    EXPECT_EQ(c.error, destinationProblem("192.168.1.20", false));
+    c = connectTcp("239.0.0.1", 1234, true);
+    EXPECT_EQ(c.error, destinationProblem("239.0.0.1", true));
+}
+
+// Security review M2: the policy is judged on the socket address, so a v4-mapped multicast address is refused even
+// though its text does not look like multicast.
+TEST(UdpSender, V4MappedMulticastIsRefused) {
+    UdpSender tx;
+    const std::string err = tx.open("::ffff:239.1.2.3", 7355, true);
+    EXPECT_EQ(err, destinationProblem("239.1.2.3", true));
+    EXPECT_FALSE(tx.isOpen());
+    EXPECT_FALSE(tx.open("::ffff:192.168.1.20", 7355, false).empty()) << "a v4-mapped LAN address needs allowLan";
+    EXPECT_FALSE(tx.open("0.0.0.0", 7355, true).empty()) << "the unspecified address is not a computer";
+    EXPECT_FALSE(tx.open("::", 7355, true).empty());
+    EXPECT_FALSE(tx.open("127.0.0.1\n", 7355, false).empty()) << "control characters are refused";
+}
+
+TEST(UdpSender, V4MappedLoopbackIsSentAsIpv4) {
+    UdpReceiver rx;
+    UdpSender tx;
+    ASSERT_EQ(tx.open("::ffff:127.0.0.1", rx.port, false), "");
+    EXPECT_TRUE(tx.toThisComputer());
+    EXPECT_EQ(tx.destination(), "127.0.0.1:" + std::to_string(rx.port));
+    const auto a = seq(8);
+    ASSERT_TRUE(tx.send(a.data(), a.size()));
+    EXPECT_EQ(rx.recv(), a);
+}
+
+// Security review M3: a consumer popping large amounts never holds the lock for long; the producer's push latency stays
+// small (the 99th percentile well under a millisecond on any machine that runs the tests).
+TEST(ByteRing, PushLatencyWithASlowConsumer) {
+    ByteRing r(4 << 20, 4);
+    std::atomic<bool> done{false};
+    std::thread consumer([&] {
+        std::vector<uint8_t> out(1 << 20);
+        while (!done) {
+            r.pop(out.data(), out.size());  // big pops, done in 16 KiB pieces
+            std::this_thread::sleep_for(1ms);  // slow
+        }
+    });
+    std::vector<uint8_t> pkt(2048, 7);
+    std::vector<double> us;
+    us.reserve(20000);
+    for (int i = 0; i < 20000; i++) {
+        const auto t0 = std::chrono::steady_clock::now();
+        r.push(pkt.data(), pkt.size());
+        us.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
+    }
+    done = true;
+    consumer.join();
+    std::sort(us.begin(), us.end());
+    const double p99 = us[us.size() * 99 / 100];
+    std::printf("[ measure  ] push latency p50 %.2f us, p99 %.2f us, max %.1f us\n", us[us.size() / 2], p99, us.back());
+    EXPECT_LT(p99, 1000.0);
 }

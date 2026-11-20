@@ -8,8 +8,8 @@
 // (zeesdr/net/byte_ring.h). It never blocks, allocates or makes a system call. Each TCP program has its own ring of one
 // second, drained by its connection thread; UDP has one ring drained by the worker thread (ruling I6: UdpSender).
 // A full ring drops its oldest sound (counted in the "droppedBytes" readout). A program that stops reading is
-// disconnected once a send has made no progress for 3 s, with a notice. Data a program sends is read and thrown away in
-// reads of at most 4 KiB.
+// disconnected once a send has made no progress for 3 s, with a notice; every end the server causes closes abortively.
+// Data a program sends is read and thrown away (zeesdr/net/pump.h: bounded reads; sending goes on after a half-close).
 //
 // Lifetime: "sending" is cleared, then the handler is waited out (inFlight; both are sequentially consistent, so a
 // handler either sees "sending" cleared or is waited for), then the listener and the worker are joined; only then are
@@ -29,6 +29,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -38,6 +39,7 @@
 #include <zeesdr/net/byte_ring.h>
 #include <zeesdr/net/listener.h>
 #include <zeesdr/net/policy.h>
+#include <zeesdr/net/pump.h>
 #include <zeesdr/net/udp_sender.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/telemetry/telemetry.h>
@@ -65,8 +67,6 @@ constexpr const char* kGroup = "Send sound to another program";
 constexpr int kDefaultPort = 7355;
 constexpr int kMaxClients = 4;
 constexpr int kFramesPerPacket = 512;  // upstream's packer size: one UDP datagram per packet
-constexpr size_t kTcpChunk = 64 * 1024;
-constexpr size_t kDiscardRead = 4096;
 constexpr const char* kTurnOffFirst = "Turn the network output off before changing this.";
 constexpr const char* kStalledNotice = "A program stopped reading, so ZeeSDR disconnected it.";
 constexpr const char* kListenPortText = "Pick a port from 1024 to 65535 for programs to connect to.";
@@ -216,10 +216,12 @@ public:
         zeesdr::telemetry().publishNow(owner, "notice", "");
         zeesdr::telemetry().publishNow(owner, "clients", 0);
         zeesdr::telemetry().publishNow(owner, "droppedBytes", 0);
-        // "enabled" as the user left it (a failure turns it off with the sentence)
+        // "enabled" as the user left it (a failure turns it off with the sentence). Ruling I2: started by itself with
+        // "Allow other computers" on, it says so.
         if (enabled) {
             std::lock_guard<std::mutex> lk(mtx);
             restartAfterStopLocked();
+            if (enabled && allowLan) zeesdr::telemetry().publishNow(owner, "notice", net::lanTurnedOnEarlierText());
             saveConfig();
         }
     }
@@ -275,8 +277,12 @@ private:
         }
         if (c.contains("protocol") && c["protocol"].is_number_integer()) tcp = c["protocol"].get<long long>() == 0;
         if (c.contains("sampleRate") && c["sampleRate"].is_number()) {
-            const auto r = static_cast<unsigned int>(c["sampleRate"].get<double>());
-            if (std::find(sampleRates.begin(), sampleRates.end(), r) != sampleRates.end()) sampleRate = r;
+            // Range-checked before the cast (M7): a hand-edited 1e300 or -1 must not reach static_cast
+            const double r = c["sampleRate"].get<double>();
+            if (std::isfinite(r) && r > 0 && r < 1e6) {
+                const auto u = static_cast<unsigned int>(r);
+                if (std::find(sampleRates.begin(), sampleRates.end(), u) != sampleRates.end()) sampleRate = u;
+            }
         }
         auto flag = [&](const char* k, bool def) { return c.contains(k) && c[k].is_boolean() ? c[k].get<bool>() : def; };
         stereo = flag("stereo", false);
@@ -318,8 +324,18 @@ private:
     // ---- start / stop sending (mtx held) ----
     size_t frameBytes() const { return stereo ? 4 : 2; }
 
-    // "" on success, else the sentence.
+    // "" on success, else the sentence. Never throws (I-2): an allocation or thread failure runs the stop path.
     std::string startSendingLocked() {
+        try {
+            return startSendingImplLocked();
+        }
+        catch (const std::exception& e) {
+            flog::error("Network sink: couldn't start: {}", e.what());
+            stopSendingLocked();
+            return "ZeeSDR couldn't start the network output (out of memory or resources). Try again.";
+        }
+    }
+    std::string startSendingImplLocked() {
         const size_t unit = frameBytes();
         const size_t oneSecond = static_cast<size_t>(sampleRate) * unit;
         packetBytes = static_cast<size_t>(kFramesPerPacket) * unit;
@@ -347,7 +363,9 @@ private:
             const std::string err = udp.open(host, port, allowLan);
             if (!err.empty()) return err;
             udpRing = std::make_unique<net::ByteRing>(oneSecond, unit);
-            zeesdr::telemetry().publishNow(owner, "status", "Sending to " + host + ":" + std::to_string(port) + ".");
+            // M7: the address actually used, and whether it is this computer
+            zeesdr::telemetry().publishNow(owner, "status", "Sending to " + udp.destination() +
+                                                                (udp.toThisComputer() ? " (this computer)." : " (another computer)."));
             zeesdr::telemetry().publishNow(owner, "address", "");
         }
         workerStop = false;
@@ -404,7 +422,8 @@ private:
                     if (s.ring) dropped += s.ring->droppedBytes();
                 zeesdr::telemetry().publish(owner, "droppedBytes", dropped);
             }
-            if (!sent) std::this_thread::sleep_for(milliseconds(2));
+            // M6: UDP drains every 5 ms; in TCP mode this thread only reports
+            if (!sent) std::this_thread::sleep_for(udpRing ? milliseconds(5) : milliseconds(100));
         }
     }
 
@@ -420,32 +439,30 @@ private:
                     break;
                 }
         }
-        if (!slot) return;  // cannot happen: the listener admits at most kMaxClients
+        if (!slot) {  // cannot happen: the listener admits at most kMaxClients
+            conn.cancel();
+            return;
+        }
+        // M8: the slot is released however this ends (also by an exception), and the connection is always ended
+        // abortively by the server side (I-1: cancel() before the socket closes, so no TIME_WAIT blocks a rebind)
+        struct Release {
+            NetworkSink* self;
+            Slot* slot;
+            net::Connection& conn;
+            ~Release() {
+                slot->active.store(false);
+                {
+                    std::lock_guard<std::mutex> lk(self->slotMtx);
+                    slot->taken = false;
+                }
+                conn.cancel();
+                zeesdr::telemetry().publish(self->owner, "clients", std::max(0, self->listener.count() - 1));
+            }
+        } release{ this, slot, conn };
         slot->ring->clear();
         slot->active.store(true);
         zeesdr::telemetry().publish(owner, "clients", listener.count());
-
-        std::vector<uint8_t> out(kTcpChunk);
-        uint8_t discard[kDiscardRead];
-        while (!conn.cancelled()) {
-            const size_t n = slot->ring->pop(out.data(), out.size());
-            if (n > 0) {
-                const auto t0 = steady_clock::now();
-                if (!conn.sendAll(out.data(), n)) {
-                    if (!conn.cancelled() && steady_clock::now() - t0 >= milliseconds(2500))
-                        zeesdr::telemetry().publish(owner, "notice", kStalledNotice);
-                    break;
-                }
-                if (conn.recvSome(discard, sizeof discard, milliseconds(0)) < 0) break;  // read and throw away
-            }
-            else if (conn.recvSome(discard, sizeof discard, milliseconds(5)) < 0) break;  // also the wait for sound
-        }
-        slot->active.store(false);
-        {
-            std::lock_guard<std::mutex> lk(slotMtx);
-            slot->taken = false;
-        }
-        zeesdr::telemetry().publish(owner, "clients", std::max(0, listener.count() - 1));
+        if (net::pumpRing(*slot->ring, conn) == net::PumpEnd::Stalled) zeesdr::telemetry().publish(owner, "notice", kStalledNotice);
     }
 
     // ---- settings ----
@@ -477,6 +494,8 @@ private:
             const std::string h = v.get<std::string>();
             if (h != host && enabled) return refuse(kTurnOffFirst);
             if (h.size() > 253) return refuse("That address is too long.");
+            for (unsigned char ch : h)
+                if (ch < 0x20 || ch == 0x7F) return refuse("Type the address without spaces or control characters.");  // M7
             host = h;
         }
         else if (key == "port") {

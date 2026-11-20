@@ -95,6 +95,14 @@ std::string mhz(double hz) {
     return b;
 }
 
+// "74.000–76.000 MHz" (a range of positions), or one frequency when both ends are the same
+std::string mhzSpan(double lo, double hi) {
+    char b[80];
+    if (std::fabs(hi - lo) < 0.5) std::snprintf(b, sizeof b, "%.3f MHz", lo / 1e6);
+    else std::snprintf(b, sizeof b, "%.3f\xE2\x80\x93%.3f MHz", lo / 1e6, hi / 1e6);
+    return b;
+}
+
 std::string khz(double hz) {
     char b[48];
     std::snprintf(b, sizeof b, "%g kHz", hz / 1e3);
@@ -291,6 +299,8 @@ std::vector<SettingDescriptor> makeDescriptors(const std::vector<std::string>& v
     };
     readout("state", "Status", SettingType::String, "", "What the scanner is doing: idle, scanning or listening.");
     readout("currentHz", "Now checking", SettingType::Frequency, "Hz", "The frequency the scanner is on.");
+    readout("activity", "Doing", SettingType::String, "",
+            "What the scanner is doing right now, such as the frequencies it is checking for signals.");
     readout("hitSeq", "Signals found", SettingType::Int, "", "Counts up each time the scan stops on a signal.");
     readout("passes", "Passes", SettingType::Int, "", "How many times the scan has gone through the whole range.");
     readout("notice", "Message", SettingType::String, "", "Why the scan stopped, or advice such as raising the level.");
@@ -335,8 +345,17 @@ public:
 #ifdef ZEESDR_TESTING  // test hooks exist only in Debug builds (security review of 3b)
             char flag[4] = {};
             if (GetEnvironmentVariableA("ZEESDR_SCANNER_TEST_HOOKS", flag, sizeof flag) == 1 && flag[0] == '1') {
-                zeesdr::methods().registerMethod(name, "_test", [this](const json& p, json&) {
+                zeesdr::methods().registerMethod(name, "_test", [this](const json& p, json& r) {
                     if (!p.is_object()) return ZSE_ERR_TYPE_MISMATCH;
+                    if (p.contains("coverage")) {
+                        // The positions examined in the last completed pass, as [first, last] ranges, and how many
+                        // times that pass moved the centre
+                        std::lock_guard<std::mutex> lk(mtx);
+                        json ranges = json::array();
+                        for (const auto& [lo, hi] : lastPassRanges) ranges.push_back(json::array({ lo, hi }));
+                        r = { { "ranges", ranges }, { "centres", lastPassCentres } };
+                        return ZSE_OK;
+                    }
                     if (p.contains("tuneWaitDelayMs") && p["tuneWaitDelayMs"].is_number_integer())
                         tuneWaitDelayMs = std::clamp(p["tuneWaitDelayMs"].get<int>(), 0, 1000);
                     if (p.contains("noBackstop") && p["noBackstop"].is_boolean()) noBackstop = p["noBackstop"].get<bool>();
@@ -348,6 +367,7 @@ public:
             publish("notice", "", true);
             publish("hitSeq", 0, true);
             publish("passes", 0, true);
+            publish("activity", "", true);
             // The receiver list follows the VFOs, and the removal of the scanned VFO is noted (a VFO removed and
             // created again in between two checks would otherwise look like a manual tune). Signal::unsubscribe does not
             // wait for a handler in flight, so the handler reaches the module only through `alive`, which the
@@ -729,9 +749,9 @@ private:
     // M1: a refused mode or bandwidth is reported (TuneResult::warning; the radio keeps its own), and when the tune
     // fails the radio's previous mode and bandwidth are put back, so a channel that is not tuned changes nothing.
     std::optional<TuneResult> tune(const std::string& vfo, double hz, std::optional<std::string> mode = std::nullopt,
-                                   std::optional<double> bandwidthHz = std::nullopt) {
+                                   std::optional<double> bandwidthHz = std::nullopt, std::optional<double> centreHz = std::nullopt) {
         const uint64_t ticket = ++tuneTicket;
-        zeesdr::postEngineTask(name, [this, vfo, hz, ticket, mode, bandwidthHz] {
+        zeesdr::postEngineTask(name, [this, vfo, hz, ticket, mode, bandwidthHz, centreHz] {
             TuneResult r;
             r.ticket = ticket;
             const std::optional<json> oldMode = mode ? zeesdr::settings().get(vfo, "mode") : std::nullopt;
@@ -744,6 +764,8 @@ private:
                             (m && m->is_string() ? m->get<std::string>() : std::string("this mode")) + " for " + mhz(hz) +
                             "; it keeps its own.";
             }
+            // A movable centre placed by the scanner first (scan::placeCentre); the VFO then lands inside the band
+            if (centreHz) zeesdr::Engine::tuneVfoExact("", *centreHz);
             r.result = zeesdr::Engine::tuneVfoExact(vfo, hz);
             if (r.result != zeesdr::Engine::OK) {
                 if (oldMode) zeesdr::settings().set(vfo, "mode", *oldMode);
@@ -788,6 +810,7 @@ private:
         // The reason first: whoever sees "idle" can read why (a reader polling state, then notice, raced between them)
         publish("notice", notice, true);
         publish("state", "idle", true);
+        publish("activity", "", true);
     }
 
     void run(Params p) {
@@ -798,6 +821,9 @@ private:
         int64_t skipped = 0;
         // Pass accounting (review I1, M3): positions tuned, and positions examined / found quiet, in this pass
         int64_t tunedThisPass = 0, visitedThisPass = 0, quietThisPass = 0;
+        // What a pass examined (test hook "_test" {"coverage"}) and how often it moved the centre
+        std::vector<std::pair<double, double>> passRanges;
+        int centresThisPass = 0;
         bool busyShown = false, nothingReachable = false;
         bool haveTune = false;
         double expOffset = NAN, expCenter = NAN, expBand = NAN;
@@ -840,6 +866,13 @@ private:
                               : "Skipped " + std::to_string(skipped) + " frequencies of the range that the radio can't reach now.");
             skipped = 0;
             tunedThisPass = visitedThisPass = quietThisPass = 0;
+            {
+                std::lock_guard<std::mutex> lk(mtx);
+                lastPassRanges = passRanges;
+                lastPassCentres = centresThisPass;
+            }
+            passRanges.clear();
+            centresThisPass = 0;
             if (!p.list) pos = p.startHz;
         };
         auto advance = [&] {
@@ -1009,8 +1042,15 @@ private:
                             continue;
                         }
                     }
-                    auto r = tune(vfo, pos);
+                    // A movable centre (a live radio): put the band where it shows as much of the range as possible
+                    // (owner bug, 0.2.0-beta.3: normal tuning put each position at the far edge of the band)
+                    std::optional<double> centre;
+                    const double before = zeesdr::vfos().viewCenterHz.load();
+                    if (!zeesdr::vfos().centerFrequencyLocked.load() && scan::needsPlacement(pos, before, band, st->bandwidthHz, shift))
+                        centre = scan::placeCentre(pos, p.startHz, p.stopHz, p.stepHz, band, st->bandwidthHz, shift);
+                    auto r = tune(vfo, pos, std::nullopt, std::nullopt, centre);
                     if (!r) return;
+                    if (r->result == zeesdr::Engine::OK && std::fabs(r->centerHz - before) > 1.0) centresThisPass++;
                     if (r->result == zeesdr::Engine::ERR_CENTER_LOCKED) {
                         skipped++;
                         advance();
@@ -1047,6 +1087,10 @@ private:
                     }
                     const scan::Search s = scan::findSignalUp(f, pos, p.stopHz, p.stepHz, width, lvl, locks, shift);
                     visitedThisPass += s.quiet + (s.found ? 1 : 0);
+                    if (!std::isnan(s.firstChecked)) {
+                        passRanges.emplace_back(s.firstChecked, s.lastChecked);
+                        publish("activity", "Checking " + mhzSpan(s.firstChecked, s.lastChecked) + " for signals\xE2\x80\xA6");
+                    }
                     quietThisPass += s.quiet;
                     if (s.found) {
                         const bool here = std::fabs(*s.found - pos) < 0.5;
@@ -1070,6 +1114,7 @@ private:
                 case Phase::Confirm: {
                     scan::Frame f;
                     if (!frame(f)) break;
+                    publish("activity", "Checking the signal on " + mhzSpan(pos, pos) + "\xE2\x80\xA6");
                     const double sdb = strength(f, width);
                     if (p.list) visitedThisPass++;  // range mode counts its visits in the search
                     if (sdb >= levelFor(f, width)) {
@@ -1086,6 +1131,7 @@ private:
                             listening = true;
                         }
                         publish("state", "listening", true);
+                        publish("activity", "Listening to " + mhzSpan(pos, pos) + ".", true);
                         publish("hitSeq", seq, true);
                         lastActive = std::chrono::steady_clock::now();
                         phase = Phase::Listen;
@@ -1138,6 +1184,8 @@ private:
     std::mutex mtx;  // guards params, lockouts and hits; never held while calling the registry or joining
     Params params;
     std::vector<double> lockouts;
+    std::vector<std::pair<double, double>> lastPassRanges;  // test hook "coverage"; guarded by mtx
+    int lastPassCentres = 0;
     std::string scannedVfo;  // the VFO of the running scan (mtx)
     bool vfoGone = false;    // it was removed while scanning (mtx)
     scan::HitRing hits;

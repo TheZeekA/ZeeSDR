@@ -228,3 +228,27 @@ TEST(ScanLogic, RadioModes) {
     EXPECT_EQ(modeDefaultBandwidth("USB"), 2800);
     EXPECT_EQ(modeDefaultBandwidth("CW"), 200);
 }
+
+// Owner bug (0.2.0-beta.3): a 74-76 MHz scan on a live RTL-SDR at 2.4 MS/s retuned twice per pass and only ever
+// showed 74.0 and 74.3. The centre is placed so the band shows as much of the range as possible.
+TEST(ScanLogic, PlaceCentreFitsARangeInOneBand) {
+    const double band = 2.4e6, bw = 12500;
+    EXPECT_FALSE(needsPlacement(74e6, 73.04625e6, band, bw, 0)) << "74.0 is inside the usable band at 73.046";
+    EXPECT_TRUE(needsPlacement(74.3e6, 73.04625e6, band, bw, 0)) << "74.3 is past it";
+    const double c = placeCentre(74e6, 74e6, 76e6, 1e5, band, bw, 0);
+    // Every position 74.0 .. 76.0 is inside the usable part of the band
+    for (int k = 0; k <= 20; k++) EXPECT_FALSE(needsPlacement(74e6 + k * 1e5, c, band, bw, 0)) << k;
+    // The centre (the tuner's DC spike) sits half a step off the grid
+    const double d = std::fmod(c - 74e6, 1e5);
+    EXPECT_NEAR(d, 5e4, 1.0) << c;
+}
+
+TEST(ScanLogic, PlaceCentrePutsThePositionAtTheBottomOfALongRange) {
+    const double band = 1.024e6, bw = 12500;
+    const double c = placeCentre(88e6, 88e6, 108e6, 1e5, band, bw, 0);
+    EXPECT_FALSE(needsPlacement(88e6, c, band, bw, 0));
+    EXPECT_GT(c, 88e6 + usableHalfSpan(band, bw) - 1e5) << "the rest of the band lies above the position";
+    // USB: the passband centre is above the tuned frequency
+    const double cu = placeCentre(14e6, 14e6, 15e6, 1e3, band, 2800, 1400);
+    EXPECT_FALSE(needsPlacement(14e6, cu, band, 2800, 1400));
+}
