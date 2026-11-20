@@ -30,6 +30,7 @@ public sealed class DeferredWaterfall : IWaterfall
     private string? bandPlan;
     private bool bandPlanSet;
     private readonly Dictionary<string, string> vfoLabels = new(StringComparer.Ordinal);
+    private bool? wheelZoom;
 
     public bool IsAttached => real is not null;
 
@@ -88,6 +89,11 @@ public sealed class DeferredWaterfall : IWaterfall
         foreach (KeyValuePair<string, string> kv in vfoLabels)
         {
             target.SetVfoLabel(kv.Key, kv.Value);
+        }
+
+        if (wheelZoom is { } zoom)
+        {
+            target.SetWheelZoom(zoom);
         }
 
         real = target;
@@ -205,6 +211,12 @@ public sealed class DeferredWaterfall : IWaterfall
         }
 
         real?.SetVfoLabel(vfo, label);
+    }
+
+    public void SetWheelZoom(bool zoom)
+    {
+        wheelZoom = zoom;
+        real?.SetWheelZoom(zoom);
     }
 
     /// <summary>The palette's <c>"name"</c>, or null when the JSON is too large, malformed or has none.</summary>

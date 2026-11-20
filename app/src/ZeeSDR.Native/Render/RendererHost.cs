@@ -110,6 +110,12 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
     /// <summary>The GPU device was lost: call <see cref="TryRecover"/> on the owner thread. UI thread.</summary>
     public event Action? DeviceLost;
 
+    /// <summary>
+    /// The wheel over the waterfall asked to tune (renderer ABI 3, ZSR_REQ_TUNE_STEP): the receiver (null for the selected
+    /// one) and the signed notches (up is positive). Raised on the UI thread.
+    /// </summary>
+    public event Action<string?, int>? TuneStepRequested;
+
     /// <summary>Where failures are reported. Default: the engine host's log. Any thread; must not block.</summary>
     public Action<string> Log
     {
@@ -377,6 +383,10 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
     /// while a hint was only bytes the renderer parsed and dropped, review minor 1).
     /// </summary>
     internal const bool DrawsBookmarkHints = true;
+
+    /// <inheritdoc/>
+    public void SetWheelZoom(bool zoom) =>
+        Quick(r => ZsrApi.zsr_set_wheel_mode(r, zoom ? ZsrConst.WheelZoom : ZsrConst.WheelTune), "zsr_set_wheel_mode");
 
     /// <inheritdoc/>
     public void SetBandPlan(string? bandPlanJson) =>
@@ -703,6 +713,15 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
                             SafeLog($"selecting {vfo}: {t.Result.Status} {t.Result.Message}");
                         }
                     }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                }
+
+                break;
+            case ZsrConst.ReqTuneStep:
+                if (double.IsFinite(q.A) && Math.Round(q.A) is double n && n != 0)
+                {
+                    int notches = (int)Math.Clamp(n, -1000, 1000);
+                    string? vfo = q.Vfo.Length == 0 ? null : q.Vfo;
+                    RaiseOnUi(() => TuneStepRequested, h => h(vfo, notches));
                 }
 
                 break;

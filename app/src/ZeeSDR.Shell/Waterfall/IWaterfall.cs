@@ -32,4 +32,10 @@ public interface IWaterfall
     /// it is set to null. It wins over the label the VFO's mode would give.
     /// </summary>
     void SetVfoLabel(string vfo, string? label);
+
+    /// <summary>
+    /// What the plain mouse wheel does over the waterfall (renderer ABI 3): false tunes the selected receiver by its step
+    /// (Ctrl+wheel zooms), true zooms (Ctrl+wheel tunes). Kept and applied again when the renderer is replaced.
+    /// </summary>
+    void SetWheelZoom(bool zoom);
 }

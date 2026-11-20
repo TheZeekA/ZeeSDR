@@ -178,6 +178,13 @@ public static class AppDisplaySchema
                 "Only the look changes.",
                 "Pick the one that is easiest on your eyes; Same as Windows follows your Windows setting."),
             options: [new("system", "Same as Windows", ""), new("dark", "Dark", ""), new("light", "Light", "")]);
+        Add(s, v, "wheelMode", "Mouse", "Mouse wheel on the waterfall", SettingType.Enum, Tier.Advanced, Json(c.WheelMode), Json(d.WheelMode),
+            new SettingHelp(
+                "What the mouse wheel does over the waterfall and spectrum: tune the radio or zoom in and out.",
+                "Tune: each notch of the wheel moves the selected receiver by one tuning step (up tunes higher); hold Ctrl to zoom. Zoom: the wheel zooms around the pointer; hold Ctrl to tune.",
+                "Only the mouse wheel changes; dragging, clicking and the keyboard work as before.",
+                "Keep Tune to step through channels with the wheel. Pick Zoom if you are used to other SDR programs that zoom with the wheel."),
+            options: [new("tune", "Tune", ""), new("zoom", "Zoom", "")]);
         return (s, v);
     }
 

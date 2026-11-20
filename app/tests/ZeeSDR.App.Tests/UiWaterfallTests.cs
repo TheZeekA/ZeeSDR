@@ -43,7 +43,7 @@ public sealed partial class UiWaterfallTests
         Assert.IsGreaterThan(before, after, $"70 % of the width is above the centre: {before} -> {after} MHz");
     }
 
-    /// <summary>A smoke test: wheel notches over the waterfall crash nothing and drawing goes on (it does not prove the zoom).</summary>
+    /// <summary>A smoke test: Ctrl+wheel notches over the waterfall (the zoom, since the plain wheel tunes) crash nothing and drawing goes on (it does not prove the zoom).</summary>
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]
     public void WheelZoomKeepsRunning()
@@ -57,9 +57,12 @@ public sealed partial class UiWaterfallTests
         var at = new System.Drawing.Point(r.Left + (r.Width / 2), r.Top + (r.Height / 2));
         s.Window.Focus();
         Mouse.MoveTo(at);
-        for (int i = 0; i < 3; i++)
+        using (Keyboard.Pressing(FlaUI.Core.WindowsAPI.VirtualKeyShort.CONTROL))
         {
-            Mouse.Scroll(1);
+            for (int i = 0; i < 3; i++)
+            {
+                Mouse.Scroll(1);
+            }
         }
 
         Assert.IsNotNull(s.Find(AutomationIds.StartButton, FindTimeout), "the app still responds");
@@ -67,6 +70,30 @@ public sealed partial class UiWaterfallTests
         long now = first;
         s.WaitUntil(() => (now = Frames(s)) > first, DataTimeout, $"the frame count to rise after zooming (stuck at {first})");
         Assert.IsGreaterThan(first, now);
+    }
+
+    /// <summary>The owner's wish: the plain mouse wheel over the waterfall tunes the selected receiver by its step (up is higher).</summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void WheelTunes()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        StartAndWaitForData(s);
+
+        AutomationElement box = s.Find(AutomationIds.FrequencyBox, FindTimeout);
+        double before = double.NaN;
+        s.WaitUntil(() => double.IsFinite(before = Mhz(box)) && before > 0, FindTimeout, "the frequency box to show a frequency");
+        AutomationElement view = s.Find(AutomationIds.WaterfallView, FindTimeout);
+        System.Drawing.Rectangle r = view.BoundingRectangle;
+        var at = new System.Drawing.Point(r.Left + (r.Width / 2), r.Top + (r.Height / 2));
+        s.Window.Focus();
+        Mouse.MoveTo(at);
+        Mouse.Scroll(1);
+
+        double after = before;
+        s.WaitUntil(() => double.IsFinite(after = Mhz(box)) && after != before, TimeSpan.FromSeconds(5), $"the frequency to change after a wheel notch up (was {before} MHz)");
+        Assert.IsGreaterThan(before, after, $"a notch up tunes higher: {before} -> {after} MHz");
     }
 
     [TestMethod]

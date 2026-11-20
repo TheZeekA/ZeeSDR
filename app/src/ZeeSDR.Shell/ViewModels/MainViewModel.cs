@@ -92,6 +92,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private double? effectiveSampleRateHz;
     private bool overloadOn;
     private bool initialized;
+    /// <summary>The wheel step for a receiver without a tuning step of its own (Hz).</summary>
+    private const double WheelFallbackStepHz = 1000;
+
+    /// <summary>How long a wheel move counts as still on its way (its VFO_CHANGED not yet seen).</summary>
+    private static readonly TimeSpan WheelPendingFor = TimeSpan.FromMilliseconds(600);
+
+    private (string Vfo, double Hz, DateTimeOffset At)? wheelPending;
     private bool disposed;
     private bool onBattery;
     private bool lightTheme;
@@ -512,6 +519,39 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Tunes the selected VFO (the centre without one) to <paramref name="hz"/>.</summary>
     public Task<EngineResult> TuneAsync(double hz) => engine.TuneVfoAsync(vfos.Selected?.Name, hz);
 
+    /// <summary>
+    /// The wheel over the waterfall (renderer ABI 3): moves receiver <paramref name="vfo"/> (null or empty: the selected
+    /// one) by <paramref name="notches"/> of its tuning step, from its frequency put on the step's grid, so a notch
+    /// always lands on a channel. Notches that come before the last move has been seen count from where it is going. A
+    /// decoder's VFO is never moved this way. Refusals come back in the result.
+    /// </summary>
+    public Task<EngineResult> TuneByStepsAsync(string? vfo, int notches)
+    {
+        VfoState? v = string.IsNullOrEmpty(vfo) ? vfos.Selected : vfos.All.GetValueOrDefault(vfo);
+        if (notches == 0 || v is not { Selectable: true })
+        {
+            return Task.FromResult(new EngineResult(EngineStatus.Rejected, notches == 0 ? "no notches" : "no such receiver"));
+        }
+
+        double step = v.SnapInterval > 1 ? v.SnapInterval : WheelFallbackStepHz;
+        DateTimeOffset now = time.GetUtcNow();
+        double from = wheelPending is { } p && p.Vfo == v.Name && now - p.At < WheelPendingFor ? p.Hz : CentreHz + v.OffsetHz;
+        double hz = (Math.Round(from / step) * step) + (notches * step);
+        wheelPending = (v.Name, hz, now);
+        return TuneWheelAsync(v.Name, hz);
+    }
+
+    private async Task<EngineResult> TuneWheelAsync(string vfo, double hz)
+    {
+        EngineResult r = await engine.TuneVfoAsync(vfo, hz).ConfigureAwait(true);
+        if (!r.Ok && wheelPending is { } p && p.Vfo == vfo && p.Hz == hz)
+        {
+            wheelPending = null; // refused: the next notch counts from where the receiver really is
+        }
+
+        return r;
+    }
+
     /// <summary>The toolbar's tier toggle: shown at once, then written to <c>core/ui.tier</c>.</summary>
     public async Task SetTierAsync(Tier t)
     {
@@ -587,6 +627,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         DisplayPrefs prefs = store.Current.Display;
         waterfall.ApplyDisplay(AppDisplaySchema.ToDisplaySettings(prefs, waterfall.PaletteNames, onBattery, lightTheme));
+        waterfall.SetWheelZoom(prefs.Clamped().WheelMode == "zoom");
         string plan = prefs.BandPlan;
         string? json = plan == NoBandPlan ? null : BandPlanJson?.Invoke(plan);
         if (!bandPlanPushed || !string.Equals(json, lastBandPlanJson, StringComparison.Ordinal))

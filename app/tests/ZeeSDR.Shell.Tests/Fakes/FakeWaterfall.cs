@@ -75,6 +75,14 @@ internal sealed class FakeWaterfall : IWaterfall
 
     public void ResetView() => Calls.Add("ResetView");
 
+    public bool WheelZoom { get; private set; }
+
+    public void SetWheelZoom(bool zoom)
+    {
+        Calls.Add($"SetWheelZoom({zoom})");
+        WheelZoom = zoom;
+    }
+
     public Dictionary<string, string> VfoLabels { get; } = new(StringComparer.Ordinal);
 
     public void SetVfoLabel(string vfo, string? label)

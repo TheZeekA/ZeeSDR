@@ -342,6 +342,7 @@ public sealed class AppDisplayBackend : ISettingBackend
         "reduction" => p with { Reduction = s },
         "maxFps" => p with { MaxFps = s },
         "theme" => p with { Theme = s },
+        "wheelMode" => p with { WheelMode = s },
         _ => p,
     };
 

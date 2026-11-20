@@ -133,6 +133,7 @@ public sealed partial class WaterfallView : UserControl
             host.CursorRequested += cursor => SwapPanel.SetCursor((int)cursor);
             host.SplitRequested += OnSplitRequested;
             host.DeviceLost += OnDeviceLost;
+            host.TuneStepRequested += OnTuneStepRequested;
             renderer = host;
             c.Renderer = host;
             lastSent = (w, h, scale);
@@ -283,6 +284,30 @@ public sealed partial class WaterfallView : UserControl
     }
 
     // ---- Renderer requests. ----
+
+    /// <summary>The wheel over the waterfall: tune the receiver by notches of its tuning step (the app.display wheel mode decides plain or Ctrl).</summary>
+    private async void OnTuneStepRequested(string? vfo, int notches)
+    {
+        if (Composition is not { IsShuttingDown: false } c)
+        {
+            return;
+        }
+
+        try
+        {
+            Shell.Engine.EngineResult r = await c.Main.TuneByStepsAsync(vfo, notches).ConfigureAwait(true);
+            if (!r.Ok)
+            {
+                c.Log.Info($"wheel tune {vfo ?? "(selected)"} {notches}: {r.Status} {r.Message}");
+            }
+        }
+#pragma warning disable CA1031 // A UI event handler: a failed tune is logged.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            c.Log.Warn("wheel tune failed: " + ex.Message);
+        }
+    }
 
     /// <summary>The splitter was dragged: store it as the spectrum height, through the display settings (the panel shows it).</summary>
     private void OnSplitRequested(float split)

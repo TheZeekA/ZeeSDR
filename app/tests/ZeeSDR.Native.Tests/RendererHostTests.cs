@@ -322,6 +322,31 @@ public class RendererHostTests
     }
 
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void TuneStepRequestReachesTheUi()
+    {
+        // Renderer ABI 3: the wheel asks to tune by signed notches; "" is the selected receiver; 0 and NaN are dropped.
+        var ui = new PumpDispatcher();
+        RendererHost r = RendererHost.CreateOffscreen(Host, ui, Width, Height, ZsrConst.AdapterWarp);
+        var seen = new List<(string? Vfo, int Notches)>();
+        r.TuneStepRequested += (v, n) => seen.Add((v, n));
+        try
+        {
+            r.InjectRequestForTest(Request(ZsrConst.ReqTuneStep, 2, 0, ""));
+            r.InjectRequestForTest(Request(ZsrConst.ReqTuneStep, -1, 0, "Radio 2"));
+            r.InjectRequestForTest(Request(ZsrConst.ReqTuneStep, 0, 0, ""));
+            r.InjectRequestForTest(Request(ZsrConst.ReqTuneStep, double.NaN, 0, ""));
+            ui.RunAll();
+            CollectionAssert.AreEqual(new (string?, int)[] { (null, 2), ("Radio 2", -1) }, seen);
+            r.SetWheelZoom(true); // the renderer takes either mode
+            r.SetWheelZoom(false);
+        }
+        finally
+        {
+            r.Dispose();
+        }
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
     public void StopRequestsRoutesNothingMore()
     {
         var ui = new PumpDispatcher();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
@@ -610,6 +611,83 @@ public class MainViewModelTests
         rig.Main.ApplyDisplay();
         Assert.HasCount(pushes + 1, rig.Waterfall.BandPlans);
         Assert.AreEqual(json, rig.Waterfall.BandPlans[^1]);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ApplyDisplayPushesTheWheelMode()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        rig.Main.ApplyDisplay();
+        Assert.IsFalse(rig.Waterfall.WheelZoom, "the wheel tunes by default");
+        CollectionAssert.Contains(rig.Waterfall.Calls, "SetWheelZoom(False)");
+
+        rig.Store.Update(a => a.Display = a.Display with { WheelMode = "zoom" });
+        rig.Main.ApplyDisplay();
+        Assert.IsTrue(rig.Waterfall.WheelZoom);
+    }
+
+    private static string Vfo(string name, double offset, double snap, bool selected, bool selectable = true) =>
+        $"{{\"name\":\"{name}\",\"offsetHz\":{offset.ToString(CultureInfo.InvariantCulture)},\"bandwidthHz\":12500.0,\"minBw\":1000.0,\"maxBw\":250000.0," +
+        $"\"snapInterval\":{snap.ToString(CultureInfo.InvariantCulture)},\"reference\":1,\"bandwidthLocked\":false,\"selected\":{(selected ? "true" : "false")}" +
+        (selectable ? "" : ",\"selectable\":false") + "}";
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void WheelTunesTheSelectedReceiverByItsStep()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        double centre = rig.Main.CentreHz;
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio", Vfo("Radio", 112_340, 25_000, true)));
+        rig.Ui.RunAll();
+        rig.Engine.ClearCalls();
+
+        rig.Engine.DeferVfoEvents = true; // as the real engine: the move is seen after the call returns
+        // 112.34 kHz above the centre on a 25 kHz step: the next notch up is the 125 kHz grid point, then 150 kHz.
+        Assert.IsTrue(rig.Complete(rig.Main.TuneByStepsAsync(null, 1)).Ok);
+        Assert.AreEqual($"TuneVfoAsync(Radio, {centre + 125_000})", rig.CallsOf("TuneVfoAsync").Single());
+        rig.Engine.ClearCalls();
+        rig.Complete(rig.Main.TuneByStepsAsync("", -2));
+        Assert.AreEqual($"TuneVfoAsync(Radio, {centre + 75_000})", rig.CallsOf("TuneVfoAsync").Single(), "two notches down from 125 kHz");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void WheelTunesANamedReceiverNeverADecoder()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        double centre = rig.Main.CentreHz;
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio 2", Vfo("Radio 2", -50_000, 12_500, false)));
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Pager Decoder", Vfo("Pager Decoder", 0, 1, false, selectable: false)));
+        rig.Ui.RunAll();
+        rig.Engine.ClearCalls();
+
+        rig.Complete(rig.Main.TuneByStepsAsync("Radio 2", 3));
+        Assert.AreEqual($"TuneVfoAsync(Radio 2, {centre - 12_500})", rig.CallsOf("TuneVfoAsync").Single());
+        rig.Engine.ClearCalls();
+        Assert.IsFalse(rig.Complete(rig.Main.TuneByStepsAsync("Pager Decoder", 1)).Ok, "a decoder's VFO is never tuned by the wheel");
+        Assert.IsFalse(rig.Complete(rig.Main.TuneByStepsAsync("Nobody", 1)).Ok);
+        Assert.IsFalse(rig.Complete(rig.Main.TuneByStepsAsync(null, 0)).Ok, "no notches, nothing to do");
+        Assert.IsEmpty(rig.CallsOf("TuneVfoAsync"));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void QuickNotchesAddUpWhileATuneIsOnItsWay()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        double centre = rig.Main.CentreHz;
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio", Vfo("Radio", 0, 10_000, true)));
+        rig.Ui.RunAll();
+        rig.Engine.ClearCalls();
+
+        // The VFO_CHANGED of the first notch hasn't arrived when the next ones come: they count from the target.
+        rig.Engine.DeferVfoEvents = true;
+        rig.Complete(rig.Main.TuneByStepsAsync(null, 1));
+        rig.Complete(rig.Main.TuneByStepsAsync(null, 1));
+        rig.Complete(rig.Main.TuneByStepsAsync(null, 1));
+        CollectionAssert.AreEqual(new[] { $"TuneVfoAsync(Radio, {centre + 10_000})", $"TuneVfoAsync(Radio, {centre + 20_000})", $"TuneVfoAsync(Radio, {centre + 30_000})" },
+            rig.CallsOf("TuneVfoAsync"));
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]

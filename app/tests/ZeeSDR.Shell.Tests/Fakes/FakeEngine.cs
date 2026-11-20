@@ -106,6 +106,9 @@ internal sealed class FakeEngine : IEngineClient
     /// <summary>When true, the events of <see cref="EnableInstanceAsync"/> (and the VFO moves after them) wait for <see cref="FlushDeferred"/>, in order (as the real engine's arrive after the call returns).</summary>
     public bool DeferEnableEvents { get; set; }
 
+    /// <summary>When true, the events of <see cref="TuneVfoAsync"/> wait for <see cref="FlushDeferred"/> (the real engine's arrive after the call returns).</summary>
+    public bool DeferVfoEvents { get; set; }
+
     private readonly List<EngineEvent> deferred = [];
 
     /// <summary>Delivers the events <see cref="DeferEnableEvents"/> held back.</summary>
@@ -500,6 +503,16 @@ internal sealed class FakeEngine : IEngineClient
 
             found["offsetHz"] = offset;
             batch.Add(new EngineEvent(EngineEventType.VfoChanged, found["name"]!.GetValue<string>(), found.ToJsonString()));
+        }
+
+        if (DeferVfoEvents)
+        {
+            lock (gate)
+            {
+                deferred.AddRange(batch);
+            }
+
+            return Task.FromResult(EngineResult.Success);
         }
 
         EventsReceived?.Invoke(batch);
