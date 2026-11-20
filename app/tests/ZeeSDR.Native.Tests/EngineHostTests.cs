@@ -97,6 +97,62 @@ public class EngineHostTests
         }
     }
 
+    /// <summary>
+    /// The method runs exactly once whatever the result size: counted through the zse_call seam, with a result that
+    /// doesn't fit the first buffer (the kept result is read instead), one that fits, and a refusal.
+    /// </summary>
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public unsafe void CallRunsTheMethodOnce()
+    {
+        const string Result = "{\"hits\":[],\"firstSeq\":0,\"lastSeq\":42}";
+        byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(Result + "\0");
+        int calls = 0, reads = 0;
+        ZeeSDR.Native.Interop.ZseStatus status = ZeeSDR.Native.Interop.ZseStatus.Ok;
+        EngineHost.CallFn call = (string owner, string method, string? p, byte* buf, nuint cap, out nuint needed) =>
+        {
+            calls++;
+            needed = (nuint)utf8.Length;
+            if (status != ZeeSDR.Native.Interop.ZseStatus.Ok)
+            {
+                return status;
+            }
+
+            if (cap < (nuint)utf8.Length)
+            {
+                return ZeeSDR.Native.Interop.ZseStatus.BufferTooSmall;
+            }
+
+            utf8.CopyTo(new Span<byte>(buf, (int)cap));
+            return ZeeSDR.Native.Interop.ZseStatus.Ok;
+        };
+        ZeeSDR.Native.Interop.FetchFn last = (byte* buf, nuint cap, out nuint needed) =>
+        {
+            reads++;
+            needed = (nuint)utf8.Length;
+            if (cap < (nuint)utf8.Length)
+            {
+                return (int)ZeeSDR.Native.Interop.ZseStatus.BufferTooSmall;
+            }
+
+            utf8.CopyTo(new Span<byte>(buf, (int)cap));
+            return 0;
+        };
+
+        var small = EngineHost.CallOnce(call, last, "Scanner", "hits", null, 8);
+        Assert.AreEqual((ZeeSDR.Native.Interop.ZseStatus.Ok, Result), small);
+        Assert.AreEqual(1, calls, "the method ran once; its kept result was read");
+        Assert.IsGreaterThanOrEqualTo(1, reads);
+
+        calls = reads = 0;
+        Assert.AreEqual((ZeeSDR.Native.Interop.ZseStatus.Ok, Result), EngineHost.CallOnce(call, last, "Scanner", "hits", null, 4096));
+        Assert.AreEqual((1, 0), (calls, reads), "a result that fits needs no second read");
+
+        calls = 0;
+        status = ZeeSDR.Native.Interop.ZseStatus.Rejected;
+        Assert.AreEqual(ZeeSDR.Native.Interop.ZseStatus.Rejected, EngineHost.CallOnce(call, last, "Scanner", "hits", null, 8).Status);
+        Assert.AreEqual(1, calls, "a refusal is not retried");
+    }
+
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]
     public async Task SchemaIsJsonWithOwner()
     {

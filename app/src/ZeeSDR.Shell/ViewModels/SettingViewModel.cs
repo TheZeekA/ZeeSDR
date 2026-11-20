@@ -243,18 +243,14 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// A typed, pasted or picked path: it must be a full local path (<see cref="LocalFilePath"/>) to a file that exists.
-    /// The existence check runs off the UI thread, bounded by <see cref="FileCheckTimeout"/>; only the latest path is
-    /// sent. A refused path shows a plain message and the owner's path again; nothing is sent.
-    /// </summary>
-    /// <summary>
-    /// A typed or picked folder: checked with the engine's own rules (<see cref="FolderPath"/>) and sent only when it
-    /// passes; <c>""</c> goes back to the default folder. A refused folder shows why and the owner's folder again. The
-    /// folder need not exist: the module creates it when it first needs it.
+    /// A typed, pasted or picked folder: trimmed and one pair of surrounding quotes taken off (Explorer's "Copy as
+    /// path"), then checked with the engine's own rules (<see cref="FolderPath"/>) and sent only when it passes;
+    /// <c>""</c> goes back to the default folder. A refused folder shows why and the owner's folder again. The folder
+    /// need not exist: the module creates it when it first needs it.
     /// </summary>
     private void SubmitFolder(string raw)
     {
-        string path = raw.Trim();
+        string path = FolderPath.Clean(raw);
         if (FolderPath.Problem(path) is { } problem)
         {
             Error = FolderPath.Sentence(problem);
@@ -270,6 +266,11 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         Edit(WriteString(path));
     }
 
+    /// <summary>
+    /// A typed, pasted or picked path: it must be a full local path (<see cref="LocalFilePath"/>) to a file that exists.
+    /// The existence check runs off the UI thread, bounded by <see cref="FileCheckTimeout"/>; only the latest path is
+    /// sent. A refused path shows a plain message and the owner's path again; nothing is sent.
+    /// </summary>
     private void SubmitFile(string raw)
     {
         int ticket = ++fileCheck;

@@ -137,22 +137,34 @@ public static class CsvCodec
     private static bool Dangerous(char c) => c is '=' or '+' or '-' or '@' or '\t' or '\r';
 
     /// <summary>
-    /// A cell as written: a leading <c>'</c> before a formula start, and before text that already starts with <c>'</c>
-    /// and a formula start (so import, which strips one, gives the same text back); then RFC 4180 quoting when needed.
+    /// A cell as written: a leading <c>'</c> before text that starts with any number of <c>'</c> and then a formula start
+    /// (<c>^'*[=+-@\t\r]</c>), so import, which strips one, gives the same text back (M9: lossless for <c>''=x</c> too);
+    /// then RFC 4180 quoting when needed.
     /// </summary>
     private static string Guard(string s)
     {
-        bool guarded = s.Length > 0 && (Dangerous(s[0]) || (s.Length >= 2 && s[0] == '\'' && Dangerous(s[1])));
+        bool guarded = QuotesThenFormula(s, 0);
         string v = guarded ? "'" + s : s;
         return v.AsSpan().IndexOfAny(",\"\r\n;") >= 0 ? "\"" + v.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : v;
     }
 
     /// <summary>
-    /// Strips one formula guard: a <c>'</c> before <c>= + - @</c>, tab or CR, or before another <c>'</c> and one of them
-    /// (the guard <see cref="Guard"/> adds to text that already starts with <c>'</c> and a formula start).
+    /// Strips one formula guard: a <c>'</c> before any number of <c>'</c> and then <c>= + - @</c>, tab or CR
+    /// (<c>^'+[=+-@\t\r]</c>, the guard <see cref="Guard"/> adds).
     /// </summary>
-    private static string Unguard(string s) =>
-        s.Length >= 2 && s[0] == '\'' && (Dangerous(s[1]) || (s.Length >= 3 && s[1] == '\'' && Dangerous(s[2]))) ? s[1..] : s;
+    private static string Unguard(string s) => s.Length >= 2 && s[0] == '\'' && QuotesThenFormula(s, 1) ? s[1..] : s;
+
+    /// <summary>True when <paramref name="s"/> from <paramref name="from"/> is any number of <c>'</c> and then a formula start.</summary>
+    private static bool QuotesThenFormula(string s, int from)
+    {
+        int i = from;
+        while (i < s.Length && s[i] == '\'')
+        {
+            i++;
+        }
+
+        return i < s.Length && Dangerous(s[i]);
+    }
 
     private static bool TryFrequency(string cell, FreqKind kind, out double hz)
     {

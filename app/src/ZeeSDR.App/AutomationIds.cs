@@ -99,6 +99,7 @@ public static class AutomationIds
     public const string BookmarkFindStations = "BookmarkFindStations";
     public const string FindStationsDialog = "FindStationsDialog";
     public const string FindStationsStart = "FindStationsStart";
+    public const string FindStationsStop = "FindStationsStop";
     public const string FindStationsProgress = "FindStationsProgress";
     public const string FindStationsResults = "FindStationsResults";
     public const string FindStationsSave = "FindStationsSave";

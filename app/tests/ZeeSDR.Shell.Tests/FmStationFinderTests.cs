@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+﻿// SPDX-License-Identifier: GPL-3.0-or-later
 using System.Globalization;
 using System.Text;
 using ZeeSDR.Shell.Engine;
@@ -45,17 +45,61 @@ public class FmStationFinderTests
 
         public int Count(string call) => Main.Engine.Calls.Count(c => c == call);
 
-        public void AddHit(double hz, double dbfs)
+        /// <summary>What the finder logged.</summary>
+        public List<string> Log { get; } = [];
+
+        /// <summary>The next seq a hit gets (set lower to act as a scanner created again).</summary>
+        public long NextSeq { get; set; } = 1;
+
+        /// <summary>When set, the "hits" method reports this first seq (hits before it were dropped).</summary>
+        public long? FirstSeq { get; set; }
+
+        /// <summary>How many of the next "hits" calls fail.</summary>
+        public int FailCalls { get; set; }
+
+        public int HitCalls { get; private set; }
+
+        public FmStationFinder Finder() =>
+            new(Main.Engine, Main.Main, Presets(), "NZ", Main.Time) { Log = s => { lock (Log) { Log.Add(s); } } };
+
+        public void AddHit(double hz, double dbfs, bool ring = true)
         {
             long seq;
             lock (gate)
             {
-                seq = Hits.Count + 1;
+                seq = NextSeq++;
                 Hits.Add((seq, hz, dbfs));
             }
 
-            Telemetry("Scanner", "hitSeq", seq.ToString(CultureInfo.InvariantCulture));
+            if (ring)
+            {
+                Ring(seq);
+            }
         }
+
+        public void ClearHits()
+        {
+            lock (gate)
+            {
+                Hits.Clear();
+            }
+        }
+
+        public void Ring(long seq) => Telemetry("Scanner", "hitSeq", seq.ToString(CultureInfo.InvariantCulture));
+
+        /// <summary>Waits for <paramref name="cond"/>, moving the clock on 100 ms at a time.</summary>
+        public void Pump(Func<bool> cond, string what) => WaitFor(() =>
+        {
+            if (cond())
+            {
+                return true;
+            }
+
+            Main.Time.Advance(TimeSpan.FromMilliseconds(100));
+            return false;
+        }, what);
+
+        public int Skips => Count("InvokeActionAsync(Scanner, skip)");
 
         public void Telemetry(string owner, string key, string json) =>
             Main.Engine.Emit(new EngineEvent(EngineEventType.Telemetry, owner, "{\"owner\":\"" + owner + "\",\"key\":\"" + key + "\",\"value\":" + json + "}"));
@@ -77,6 +121,13 @@ public class FmStationFinderTests
             long last = 0;
             lock (gate)
             {
+                HitCalls++;
+                if (FailCalls > 0)
+                {
+                    FailCalls--;
+                    return new EngineResult<string>(EngineStatus.Internal, "busy", null);
+                }
+
                 bool first = true;
                 foreach ((long seq, double hz, double db) in Hits)
                 {
@@ -92,7 +143,8 @@ public class FmStationFinderTests
                 }
             }
 
-            sb.Append(CultureInfo.InvariantCulture, $"],\"firstSeq\":{(last > 0 ? 1 : 0)},\"lastSeq\":{last}}}");
+            long firstSeq = FirstSeq ?? (Hits.Count > 0 ? Hits[0].Seq : 0);
+            sb.Append(CultureInfo.InvariantCulture, $"],\"firstSeq\":{firstSeq},\"lastSeq\":{last}}}");
             return new EngineResult<string>(EngineStatus.Ok, "", sb.ToString());
         }
     }
@@ -116,31 +168,25 @@ public class FmStationFinderTests
         Task<FinderResult> run = finder.RunAsync(new SyncProgress<FinderProgress>(progress.Add), Ct);
         rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
         CollectionAssert.IsSubsetOf(
-            (string[])["SetValueAsync(Radio, mode, \"WFM\")", "SetValueAsync(Radio, rds, true)", "SetValueAsync(Scanner, target, \"range\")",
+            (string[])["SetValueAsync(Radio, mode, \"WFM\")", "SetValueAsync(Radio, rds, true)", "SetValueAsync(Radio, rdsIncremental, false)",
+                "SetValueAsync(Scanner, target, \"range\")", "SetValueAsync(Scanner, vfo, \"Radio\")", "SetValueAsync(Scanner, lingerMs, 7000)",
                 "SetValueAsync(Scanner, startHz, 87500000)", "SetValueAsync(Scanner, stopHz, 108000000)", "SetValueAsync(Scanner, stepHz, 100000)",
                 "SetValueAsync(Scanner, levelMode, \"auto\")"],
             rig.Main.Engine.Calls.ToArray());
 
         rig.Telemetry("Scanner", "state", "\"scanning\"");
         rig.AddHit(99_000_000, -30);
+        rig.Telemetry("Radio", "rdsPI", "\"C201\"");
         rig.Telemetry("Radio", "rdsPS", "\" HAURAKI \"");
-        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, skip)") == 1, "a skip after the first station");
+        rig.Pump(() => rig.Skips == 1, "a skip after the first station");
 
         rig.AddHit(90_200_000, -35);
+        rig.Telemetry("Radio", "rdsPI", "\"C202\"");
         rig.Telemetry("Radio", "rdsPS", "\"ROCK\"");
-        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, skip)") == 2, "a skip after the second station");
+        rig.Pump(() => rig.Skips == 2, "a skip after the second station");
 
         rig.AddHit(100_400_000, -40); // no RDS: named after its frequency once the 6 s are up
-        rig.WaitFor(() =>
-        {
-            if (rig.Count("InvokeActionAsync(Scanner, skip)") == 3)
-            {
-                return true;
-            }
-
-            rig.Main.Time.Advance(TimeSpan.FromSeconds(1));
-            return false;
-        }, "a skip after the station without a name");
+        rig.Pump(() => rig.Skips == 3, "a skip after the station without a name");
 
         rig.Telemetry("Scanner", "passes", "1");
         rig.WaitFor(() => run.IsCompleted, "the finder to end after one pass");
@@ -217,6 +263,166 @@ public class FmStationFinderTests
         Assert.AreEqual(0, rig.Engine.Calls.Count(c => c.StartsWith("InvokeActionAsync(Scanner", StringComparison.Ordinal)));
     }
 
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void PassEndingWhileNamingEndsTheSweep()
+    {
+        // I1: the name wait handles every event: the pass ending while a station is being named ends the sweep at once.
+        using var rig = new FinderRig(TestContext);
+        Task<FinderResult> run = rig.Finder().RunAsync(null, Ct);
+        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
+        rig.AddHit(99_000_000, -30);
+        rig.WaitFor(() => rig.HitCalls >= 2, "the hit to be read");
+        rig.Telemetry("Scanner", "passes", "1");
+        rig.WaitFor(() => run.IsCompleted, "the finder to end without waiting out the name");
+        FinderResult r = run.GetAwaiter().GetResult();
+        CollectionAssert.AreEqual((string[])["99 MHz FM"], r.Stations.Select(s => s.Name).ToArray(), "the station still counts");
+        Assert.AreEqual(0, rig.Skips, "no skip after the scan ended");
+        Assert.IsFalse(r.Cancelled);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LeavingTheStationEndsTheNameWait()
+    {
+        // I1: the scanner moving on (its linger ran out) ends the wait with no skip; the next hit is read and named.
+        using var rig = new FinderRig(TestContext);
+        Task<FinderResult> run = rig.Finder().RunAsync(null, Ct);
+        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
+        rig.Telemetry("Scanner", "state", "\"scanning\"");
+        rig.AddHit(99_000_000, -30);
+        rig.WaitFor(() => rig.HitCalls >= 2, "the first hit to be read");
+        rig.Telemetry("Scanner", "state", "\"listening\"");
+        rig.Telemetry("Scanner", "state", "\"scanning\"");
+        rig.AddHit(100_400_000, -35);
+        rig.Telemetry("Radio", "rdsPI", "\"C201\"");
+        rig.Telemetry("Radio", "rdsPS", "\"BREEZE\"");
+        rig.Pump(() => rig.Skips == 1, "a skip after the named station");
+        rig.Telemetry("Scanner", "passes", "1");
+        rig.WaitFor(() => run.IsCompleted, "the finder to end");
+        CollectionAssert.AreEqual((string[])["99 MHz FM", "BREEZE"], run.GetAwaiter().GetResult().Stations.Select(s => s.Name).ToArray());
+        Assert.AreEqual(1, rig.Skips, "only the station it waited on");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LingerAndRdsPieceByPieceAreSetAndPutBack()
+    {
+        using var rig = new FinderRig(TestContext);
+        Assert.IsTrue(rig.Main.Complete(rig.Main.Engine.SetValueAsync("Radio", "rdsIncremental", "true")).Ok);
+        Task<FinderResult> run = rig.Finder().RunAsync(null, Ct);
+        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
+        Assert.AreEqual("7000", Value(rig, "Scanner", "lingerMs"), "the scanner stays at least as long as the name wait");
+        Assert.AreEqual("false", Value(rig, "Radio", "rdsIncremental"), "only complete names during the sweep");
+        Assert.AreEqual("\"Radio\"", Value(rig, "Scanner", "vfo"), "this receiver, by name (M1)");
+        rig.Telemetry("Scanner", "passes", "1");
+        rig.WaitFor(() => run.IsCompleted, "the finder to end");
+        Assert.AreEqual("2000", Value(rig, "Scanner", "lingerMs"));
+        Assert.AreEqual("true", Value(rig, "Radio", "rdsIncremental"));
+        Assert.AreEqual("\"\"", Value(rig, "Scanner", "vfo"));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void EveryDoorbellMovesTheScanOn()
+    {
+        // I2: a hit from before the sweep is not new; a doorbell that brings no new hit, or a failed read, still skips.
+        using var rig = new FinderRig(TestContext);
+        rig.AddHit(120_000_000, -20, ring: false);
+        Task<FinderResult> run = rig.Finder().RunAsync(null, Ct);
+        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
+        rig.Ring(1);
+        rig.WaitFor(() => rig.Skips == 1, "a skip for a doorbell with nothing new");
+        rig.FailCalls = 1;
+        rig.AddHit(99_000_000, -30);
+        rig.WaitFor(() => rig.Skips == 2, "a skip when the read failed");
+        rig.AddHit(100_400_000, -35); // the next doorbell reads both
+        rig.Pump(() => rig.Skips == 3, "a skip after the station");
+        rig.Telemetry("Scanner", "passes", "1");
+        rig.WaitFor(() => run.IsCompleted, "the finder to end");
+        CollectionAssert.AreEqual((double[])[99_000_000, 100_400_000], run.GetAwaiter().GetResult().Stations.Select(s => s.Hz).ToArray());
+        Assert.IsTrue(rig.Log.Exists(l => l.Contains("failed", StringComparison.Ordinal)), "the failed read is logged");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ResetAndGapRules()
+    {
+        using var rig = new FinderRig(TestContext);
+        Task<FinderResult> run = rig.Finder().RunAsync(null, Ct);
+        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
+        rig.AddHit(90_000_000, -30, ring: false);
+        rig.AddHit(91_000_000, -30);
+        rig.Pump(() => rig.Skips == 1, "the first two");
+
+        rig.NextSeq = 5; // seqs 3 and 4 were dropped before they were read
+        rig.FirstSeq = 5;
+        rig.AddHit(92_000_000, -30);
+        rig.Pump(() => rig.Skips == 2, "the one after the gap");
+        Assert.IsTrue(rig.Log.Exists(l => l.Contains("2 hit(s) were dropped", StringComparison.Ordinal)), string.Join(" | ", rig.Log));
+
+        rig.ClearHits(); // the scanner was created again: its seqs start over
+        rig.FirstSeq = null;
+        rig.NextSeq = 1;
+        rig.AddHit(93_000_000, -30);
+        rig.Pump(() => rig.Skips == 3, "the one after the reset");
+        Assert.IsTrue(rig.Log.Exists(l => l.Contains("restarted", StringComparison.Ordinal)));
+        rig.Telemetry("Scanner", "passes", "1");
+        rig.WaitFor(() => run.IsCompleted, "the finder to end");
+        CollectionAssert.AreEqual((double[])[90_000_000, 91_000_000, 92_000_000, 93_000_000], run.GetAwaiter().GetResult().Stations.Select(s => s.Hz).ToArray());
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void TakesOnlyTheStationsOwnSettledName()
+    {
+        // I3: the last station's name is not taken (no new PI); a name being sent is taken once it has settled.
+        using var rig = new FinderRig(TestContext);
+        Task<FinderResult> run = rig.Finder().RunAsync(null, Ct);
+        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
+        rig.Telemetry("Radio", "rdsPI", "\"C201\""); // before the doorbell: kept
+        rig.Telemetry("Radio", "rdsPS", "\"FIRST\"");
+        rig.AddHit(90_000_000, -30);
+        rig.Pump(() => rig.Skips == 1, "the first station");
+
+        rig.AddHit(95_000_000, -30); // the radio still shows the first station's name
+        rig.Pump(() => rig.Skips == 2, "the second station, after the name wait");
+
+        rig.AddHit(100_000_000, -30);
+        rig.Telemetry("Radio", "rdsPI", "\"C303\"");
+        rig.Telemetry("Radio", "rdsPS", "\"TH\"");
+        rig.Main.Time.Advance(TimeSpan.FromMilliseconds(500));
+        rig.Telemetry("Radio", "rdsPS", "\"THIRD\"");
+        rig.Pump(() => rig.Skips == 3, "the third station");
+        rig.Telemetry("Scanner", "passes", "1");
+        rig.WaitFor(() => run.IsCompleted, "the finder to end");
+        CollectionAssert.AreEqual((string[])["FIRST", "95 MHz FM", "THIRD"], run.GetAwaiter().GetResult().Stations.Select(s => s.Name).ToArray());
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void RestoresRdsBeforeTheModeFromNfm()
+    {
+        // I4: the radio refuses RDS settings outside WFM, so they go back before the mode does.
+        using var rig = new FinderRig(TestContext);
+        Assert.IsTrue(rig.Main.Complete(rig.Main.Engine.SetValueAsync("Radio", "rds", "false")).Ok);
+        Assert.IsTrue(rig.Main.Complete(rig.Main.Engine.SetValueAsync("Radio", "mode", "\"NFM\"")).Ok);
+        Assert.IsFalse(rig.Main.Complete(rig.Main.Engine.SetValueAsync("Radio", "rds", "true")).Ok, "the fake refuses RDS outside WFM");
+        Task<FinderResult> run = rig.Finder().RunAsync(null, Ct);
+        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
+        Assert.AreEqual("true", Value(rig, "Radio", "rds"));
+        rig.Telemetry("Scanner", "passes", "1");
+        rig.WaitFor(() => run.IsCompleted, "the finder to end");
+        Assert.AreEqual("false", Value(rig, "Radio", "rds"), "RDS is off again");
+        Assert.AreEqual("\"NFM\"", Value(rig, "Radio", "mode"));
+        Assert.IsEmpty(rig.Log, string.Join(" | ", rig.Log));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void RefusedWhileAScanRuns()
+    {
+        // I6: a scan the user started is left alone: nothing set, nothing stopped.
+        using var rig = new FinderRig(TestContext);
+        rig.Main.Engine.SetTelemetry("Scanner", "state", "\"listening\"");
+        FinderResult r = rig.Main.Complete(rig.Finder().RunAsync(null, Ct));
+        StringAssert.StartsWith(r.Problem, "Stop the scan first");
+        Assert.AreEqual(0, rig.Main.Engine.Calls.Count(c => c.StartsWith("SetValueAsync", StringComparison.Ordinal) || c.StartsWith("InvokeActionAsync", StringComparison.Ordinal)),
+            string.Join(" | ", rig.Main.Engine.Calls));
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void MergesNearDuplicates()
     {
@@ -230,6 +436,14 @@ public class FmStationFinderTests
         CollectionAssert.AreEqual((string[])["A strong", "C"], merged.Select(s => s.Name).ToArray());
         Assert.HasCount(2, FmStationFinder.Merge([new FoundStation(1e8, "x", false, -1), new FoundStation(1e8 + 75_000, "y", false, -1)]),
             "75 kHz apart: two stations");
+
+        // M3: the anchor moves with the stronger station, so a rising chain 70 kHz apart is one station (140 kHz across).
+        IReadOnlyList<FoundStation> chain = FmStationFinder.Merge(
+            [new FoundStation(99_000_000, "a", false, -40), new FoundStation(99_070_000, "b", false, -30), new FoundStation(99_140_000, "c", false, -20)]);
+        CollectionAssert.AreEqual((string[])["c"], chain.Select(s => s.Name).ToArray());
+        IReadOnlyList<FoundStation> falling = FmStationFinder.Merge(
+            [new FoundStation(99_000_000, "a", false, -20), new FoundStation(99_070_000, "b", false, -30), new FoundStation(99_140_000, "c", false, -40)]);
+        CollectionAssert.AreEqual((string[])["a", "c"], falling.Select(s => s.Name).ToArray(), "a falling chain keeps its anchor: c is 140 kHz from a");
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
@@ -256,7 +470,7 @@ public class FmStationFinderTests
         CollectionAssert.AreEqual((string[])["Other", FmStationFinder.ListName, "After"], rig.Bookmarks.Lists.Select(l => l.Name).ToArray(), "its place kept");
     }
 
-    /// <summary>A value as JSON, numbers written plainly (88000000.0 → 88000000).</summary>
+    /// <summary>A value as JSON, numbers written plainly (88000000.0 â†’ 88000000).</summary>
     private static string Value(FinderRig rig, string owner, string key)
     {
         string raw = rig.Main.Complete(rig.Main.Engine.GetValueJsonAsync(owner, key)).Value!;

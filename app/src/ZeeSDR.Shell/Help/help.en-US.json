@@ -152,6 +152,8 @@
     "bookmarks.paletteHideList": "Hide list ‘{list}’ on the waterfall",
     "finder.notRunning": "Press Start first: ZeeSDR listens to the band to find the stations.",
     "finder.couldNotStart": "The scan couldn't start. Check that the radio is running and try again.",
+    "finder.stopHint": "Stop and keep these ends the search early and shows the stations found so far. Close throws them away.",
+    "finder.scanRunning": "Stop the scan first: Find FM stations uses the scanner, and it is scanning now.",
     "finder.fallbackName": "{freq} MHz FM",
     "finder.explain": "ZeeSDR listens across the FM band once and stops on every station it hears. It waits a few seconds on each for the name the station sends by RDS; a station without one is named after its frequency. It takes about three minutes. You can rename stations or leave some out before you save them as your list ‘FM stations’.",
     "finder.found": "Found {n} so far",

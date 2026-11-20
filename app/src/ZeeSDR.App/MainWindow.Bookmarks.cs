@@ -37,25 +37,50 @@ public sealed partial class MainWindow
     /// <summary>The open Find FM stations dialog, or null (the self-test drives it).</summary>
     internal FindStationsDialog? FindStations { get; private set; }
 
-    /// <summary>Opens Find FM stations (P5). Closing it while it runs cancels the sweep, which restores the radio.</summary>
-    internal async Task ShowFindStationsAsync()
+    private Task findStationsShown = Task.CompletedTask;
+
+    /// <summary>
+    /// Opens Find FM stations (P5). Closing it while it runs cancels the sweep, which restores the radio; the returned
+    /// task ends only once that restore has finished (I5), and opening it again meanwhile waits for it first.
+    /// </summary>
+    internal Task ShowFindStationsAsync()
     {
-        if (UiLifetime.IsClosed)
+        Task previous = findStationsShown;
+        findStationsShown = ShowFindStationsCoreAsync(previous);
+        return findStationsShown;
+    }
+
+    private async Task ShowFindStationsCoreAsync(Task previous)
+    {
+        await previous.ConfigureAwait(true); // never faults: each one logs its own failure
+        if (UiLifetime.IsClosed || Composition.IsShuttingDown)
         {
             return;
         }
 
         var finder = new Shell.Scanning.FmStationFinder(Composition.Engine, Main, Composition.Presets, Main.Bookmarks.Region, Composition.Time,
-            Composition.HelpPack);
+            Composition.HelpPack) { Log = s => Composition.Log.Warn(s) };
         var dialog = new FindStationsDialog(finder, Main.Bookmarks, Composition.HelpPack, s => Composition.Log.Info(s));
         FindStations = dialog;
+        Composition.StopActiveSweep = dialog.CancelAndWaitAsync;
         try
         {
             await ShowDialogAsync(dialog).ConfigureAwait(true);
+            await dialog.Running.ConfigureAwait(true); // the restore after a close mid-sweep
+        }
+#pragma warning disable CA1031 // A failed dialog is logged; it must not stop the next one from opening.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Composition.Log.Error("find stations: " + e.Message);
         }
         finally
         {
             FindStations = null;
+            if (Composition.StopActiveSweep == dialog.CancelAndWaitAsync)
+            {
+                Composition.StopActiveSweep = null;
+            }
         }
     }
 

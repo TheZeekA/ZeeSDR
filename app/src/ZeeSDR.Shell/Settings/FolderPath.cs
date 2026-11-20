@@ -81,13 +81,14 @@ public static class FolderPath
                 return "a folder name in it ends with a space or a dot";
             }
 
-            // Reserved device names, also with an extension ("NUL.txt"), compared without case.
+            // Reserved device names, also with an extension ("NUL.txt") or spaces before it ("NUL .txt"), compared
+            // without case (ASCII letters only: Windows doesn't fold other letters here).
             int dot = seg.IndexOf('.', StringComparison.Ordinal);
-            string name = dot < 0 ? seg : seg[..dot];
-            string upper = name.ToUpperInvariant();
+            string name = (dot < 0 ? seg : seg[..dot]).TrimEnd(' ');
+            string upper = AsciiUpper(name);
             bool numbered = upper.Length == 4 && (upper.StartsWith("COM", StringComparison.Ordinal) || upper.StartsWith("LPT", StringComparison.Ordinal))
                 && upper[3] is >= '1' and <= '9';
-            if (upper is "CON" or "PRN" or "AUX" or "NUL" || numbered)
+            if (upper is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" || numbered)
             {
                 return "it contains the reserved Windows name " + name;
             }
@@ -95,6 +96,29 @@ public static class FolderPath
 
         return null;
     }
+
+    /// <summary>
+    /// A typed or pasted folder as it is checked and sent: trimmed, and one pair of surrounding double quotes taken off
+    /// (Explorer's "Copy as path" adds them), trimmed again.
+    /// </summary>
+    public static string Clean(string? raw)
+    {
+        string s = (raw ?? "").Trim();
+        if (s.Length >= 2 && s[0] == '"' && s[^1] == '"')
+        {
+            s = s[1..^1].Trim();
+        }
+
+        return s;
+    }
+
+    private static string AsciiUpper(string s) => string.Create(s.Length, s, static (span, src) =>
+    {
+        for (int i = 0; i < src.Length; i++)
+        {
+            span[i] = char.IsAsciiLetterLower(src[i]) ? (char)(src[i] - 32) : src[i];
+        }
+    });
 
     /// <summary>A plain sentence for a refused folder (<paramref name="problem"/> from <see cref="Problem"/>).</summary>
     public static string Sentence(string problem) =>

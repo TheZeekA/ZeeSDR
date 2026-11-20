@@ -25,6 +25,8 @@ public sealed class FindStationsDialog : ContentDialog
     private readonly HelpPack help;
     private readonly Action<string> log;
     private readonly Button start = new() { Content = "Start" };
+    private readonly Button stop = new() { Content = "Stop and keep these", Visibility = Visibility.Collapsed };
+    private readonly TextBlock stopHint = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly ProgressBar progress = new() { Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel results = new() { Spacing = 6 };
@@ -49,6 +51,10 @@ public sealed class FindStationsDialog : ContentDialog
         AutomationProperties.SetName(results, "Stations found");
         AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         start.Click += (_, _) => _ = RunAsync();
+        AutomationProperties.SetAutomationId(stop, AutomationIds.FindStationsStop);
+        stop.Click += (_, _) => cancel?.Invoke(); // M5: ends the sweep early and shows what it found
+        stopHint.Text = help.Text(HelpKeys.FinderStopHint);
+        stopHint.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
 
         var save = new Button { Content = "Save as ‘FM stations’", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         AutomationProperties.SetAutomationId(save, AutomationIds.FindStationsSave);
@@ -73,7 +79,8 @@ public sealed class FindStationsDialog : ContentDialog
                 Children =
                 {
                     new TextBlock { Text = help.Text(HelpKeys.FinderExplain), TextWrapping = TextWrapping.Wrap },
-                    start, progress, status, results, saveButtons,
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { start, stop } },
+                    stopHint, progress, status, results, saveButtons,
                 },
             },
         };
@@ -89,6 +96,17 @@ public sealed class FindStationsDialog : ContentDialog
 
     /// <summary>Starts the sweep as the Start button does (the self-test drives it).</summary>
     internal void StartForTest() => _ = RunAsync();
+
+    /// <summary>Stops the sweep early as the Stop button does, keeping what it found (the self-test drives it).</summary>
+    internal void StopForTest() => cancel?.Invoke();
+
+    /// <summary>Cancels the sweep in progress, if any, and waits until it has put the radio back (the window's close runs it).</summary>
+    public Task CancelAndWaitAsync()
+    {
+        closing = true;
+        cancel?.Invoke();
+        return Running;
+    }
 
     private Task RunAsync()
     {
@@ -106,6 +124,8 @@ public sealed class FindStationsDialog : ContentDialog
         using var source = new CancellationTokenSource();
         cancel = source.Cancel;
         start.IsEnabled = false;
+        stop.Visibility = Visibility.Visible;
+        stopHint.Visibility = Visibility.Visible;
         progress.Visibility = Visibility.Visible;
         progress.Value = 0;
         results.Children.Clear();
@@ -137,11 +157,13 @@ public sealed class FindStationsDialog : ContentDialog
         }
 
         cancel = null;
-        if (UiLifetime.IsClosed || closing || source.IsCancellationRequested)
+        if (UiLifetime.IsClosed || closing)
         {
-            return; // closed: nothing more to show
+            return; // closed: nothing more to show (Close discards what was found)
         }
 
+        stop.Visibility = Visibility.Collapsed;
+        stopHint.Visibility = Visibility.Collapsed;
         start.IsEnabled = true;
         start.Content = "Search again";
         progress.Visibility = Visibility.Collapsed;

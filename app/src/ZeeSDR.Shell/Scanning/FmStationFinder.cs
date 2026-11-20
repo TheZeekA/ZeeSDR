@@ -19,18 +19,34 @@ public sealed record FoundStation(double Hz, string Name, bool FromRds, double P
 /// <summary>How far the sweep is: the frequency being checked, the share of the band done (0–1), and how many stations so far.</summary>
 public sealed record FinderProgress(double Hz, double Fraction, int Found);
 
-/// <summary>How a sweep ended: the stations found (merged, by frequency) and a plain sentence when it couldn't run.</summary>
-public sealed record FinderResult(IReadOnlyList<FoundStation> Stations, string? Problem);
+/// <summary>
+/// How a sweep ended: the stations found so far (merged, by frequency), a plain sentence when it couldn't run, and whether
+/// it was cancelled before the end of the band (the stations are then a partial list).
+/// </summary>
+public sealed record FinderResult(IReadOnlyList<FoundStation> Stations, string? Problem, bool Cancelled = false);
 
 /// <summary>
 /// "Find FM stations" (P5): sweeps the FM band once with the engine's scanner in range mode and builds a named list.
-/// It saves the scanner's settings and the radio's mode and RDS switch, applies WFM with RDS on and the FM preset's band
-/// and step for the region (ruling I8: 200 kHz in the Americas), automatic level, and starts the scan. On each hit (the
-/// <c>hitSeq</c> doorbell; the hits are read with the <c>hits</c> method, ruling B2) it waits up to
-/// <see cref="NameWait"/> for an RDS name that arrives after the hit, records the station and sends <c>skip</c>. It ends
-/// after one pass, when the scan stops (for example the source stopped), or on cancel; then it stops the scan, puts
-/// back what it saved and tunes back to the frequency the user was on. Stations within <see cref="MergeHz"/> of each
-/// other merge, the stronger kept. UI thread only.
+/// <para>
+/// It refuses while a scan is already running (and then changes nothing). Otherwise it saves, then applies, in this
+/// order: the scanned receiver's mode (WFM), RDS on, RDS piece-by-piece off (only complete names), and the scanner's
+/// target (range), receiver (this receiver, by name), automatic level, a linger at least as long as
+/// <see cref="NameWait"/>, and the FM preset's band and step for the region (ruling I8: 200 kHz in the US and Canada,
+/// 100 kHz elsewhere). Then it starts the scan.
+/// </para>
+/// <para>
+/// One event loop handles everything: the receiver's latest RDS name (PS) and code (PI) are tracked all the time; on a
+/// <c>hitSeq</c> doorbell it reads the new hits with the <c>hits</c> method (ruling B2; the reset and gap rules of the
+/// scanner's header), and a doorbell with no new hit still sends <c>skip</c>, so the scan never waits on a hit nobody
+/// read. For the newest hit it takes a name only once a new PI has arrived and the PS has stayed the same for
+/// <see cref="StableFor"/> (a station's own name, not the last one's); it gives up after <see cref="NameWait"/> or as
+/// soon as the scanner leaves the station, names it after its frequency, and sends <c>skip</c>.
+/// </para>
+/// <para>
+/// It ends after one pass, when the scan stops by itself, or on cancel (keeping what it found). Then it stops the scan
+/// it started, puts back what it saved in the reverse order (RDS before the mode, which refuses RDS outside WFM), logs
+/// any refusal, and tunes the receiver back to where it was. UI thread only.
+/// </para>
 /// </summary>
 public sealed class FmStationFinder
 {
@@ -45,7 +61,7 @@ public sealed class FmStationFinder
 
     private const string Scanner = "Scanner";
     private const string FmPresetId = "fm-broadcast";
-    private static readonly string[] SavedScannerKeys = ["target", "startHz", "stopHz", "stepHz", "levelMode", "vfo"];
+    private const int MaxLingerMs = 10_000;
 
     private readonly IEngineClient engine;
     private readonly MainViewModel main;
@@ -67,6 +83,12 @@ public sealed class FmStationFinder
     /// <summary>How long a hit waits for its station's RDS name (the station-name hold, 6 s).</summary>
     public TimeSpan NameWait { get; init; } = MainViewModel.StationNameHold;
 
+    /// <summary>How long a PS must stay the same before it is taken as the name (a name being sent changes as it arrives).</summary>
+    public TimeSpan StableFor { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Where refused restores, gaps in the hits and failed reads are logged.</summary>
+    public Action<string>? Log { get; init; }
+
     /// <summary>The band and step the sweep uses for the region (the FM broadcast preset's first range).</summary>
     public (double StartHz, double StopHz, double StepHz) Band()
     {
@@ -76,7 +98,10 @@ public sealed class FmStationFinder
         return (r.Low, r.High, step);
     }
 
-    /// <summary>Sweeps the band once (see the class remarks). Never throws for engine refusals: they become <see cref="FinderResult.Problem"/>.</summary>
+    /// <summary>
+    /// Sweeps the band once (see the class remarks). Cancelling ends it early with what was found so far
+    /// (<see cref="FinderResult.Cancelled"/>). Never throws for engine refusals: they become <see cref="FinderResult.Problem"/>.
+    /// </summary>
     public async Task<FinderResult> RunAsync(IProgress<FinderProgress>? progress, CancellationToken ct)
     {
         string? vfo = main.SelectedVfo?.Name;
@@ -85,91 +110,109 @@ public sealed class FmStationFinder
             return new FinderResult([], help.Text(HelpKeys.FinderNotRunning));
         }
 
+        if (await ScannerStateAsync().ConfigureAwait(true) is "scanning" or "listening")
+        {
+            return new FinderResult([], help.Text(HelpKeys.FinderScanRunning)); // I6: nothing changed, nothing stopped
+        }
+
         (double start, double stop, double step) = Band();
         var events = Channel.CreateUnbounded<(string Owner, string Key, JsonElement Value)>(new UnboundedChannelOptions { SingleReader = true });
         void OnTelemetry(SettingId id, JsonElement v)
         {
-            if (id.Owner == Scanner || (id.Owner == vfo && id.Key == "rdsPS"))
+            if (id.Owner == Scanner || (id.Owner == vfo && id.Key is "rdsPS" or "rdsPI"))
             {
                 events.Writer.TryWrite((id.Owner, id.Key, v.Clone()));
             }
         }
 
-        Dictionary<string, string> savedScanner = await SaveAsync(Scanner, SavedScannerKeys).ConfigureAwait(true);
-        Dictionary<string, string> savedRadio = await SaveAsync(vfo, ["mode", "rds"]).ConfigureAwait(true);
         double tunedBefore = main.TunedHz;
+        main.TelemetryUpdated += OnTelemetry; // from now on no RDS update is missed (I3)
+        List<(string Owner, string Key, string Json)> applied = [];
+        Dictionary<(string, string), string> saved = [];
+        bool started = false;
         var found = new List<FoundStation>();
-        main.TelemetryUpdated += OnTelemetry;
         try
         {
-            string? refused = await ApplyAsync(vfo, start, stop, step).ConfigureAwait(true);
+            string? linger = await GetAsync(Scanner, "lingerMs").ConfigureAwait(true);
+            int lingerMs = Math.Min(MaxLingerMs, Math.Max(linger is not null && int.TryParse(linger, NumberStyles.Integer, CultureInfo.InvariantCulture, out int l) ? l : 0,
+                (int)NameWait.TotalMilliseconds + 1000));
+            List<(string Owner, string Key, string Json)> plan =
+            [
+                (vfo, "mode", "\"WFM\""), (vfo, "rds", "true"), (vfo, "rdsIncremental", "false"),
+                (Scanner, "target", "\"range\""), (Scanner, "vfo", MainViewModel.JsonString(vfo)), (Scanner, "levelMode", "\"auto\""),
+                (Scanner, "lingerMs", lingerMs.ToString(CultureInfo.InvariantCulture)),
+                (Scanner, "startHz", Num(start)), (Scanner, "stopHz", Num(stop)), (Scanner, "stepHz", Num(step)),
+            ];
+            foreach ((string owner, string key, _) in plan)
+            {
+                if (await GetAsync(owner, key).ConfigureAwait(true) is { } v)
+                {
+                    saved[(owner, key)] = v;
+                }
+            }
+
+            string? refused = await SetAllAsync(plan, applied).ConfigureAwait(true);
             if (refused is not null)
             {
                 return new FinderResult([], refused);
             }
 
-            EngineResult started = await engine.InvokeActionAsync(Scanner, "start").ConfigureAwait(true);
-            if (!started.Ok)
+            long lastSeq = await LastSeqAsync().ConfigureAwait(true); // before start: every hit of this sweep is new (I2)
+            EngineResult go = await engine.InvokeActionAsync(Scanner, "start").ConfigureAwait(true);
+            if (!go.Ok)
             {
-                return new FinderResult([], string.IsNullOrEmpty(started.Message) ? help.Text(HelpKeys.FinderCouldNotStart) : started.Message);
+                return new FinderResult([], string.IsNullOrEmpty(go.Message) ? help.Text(HelpKeys.FinderCouldNotStart) : go.Message);
             }
 
-            long lastSeq = await LastSeqAsync().ConfigureAwait(true);
-            bool sawScanning = false;
-            while (!ct.IsCancellationRequested)
-            {
-                (string owner, string key, JsonElement value)? ev = await NextAsync(events.Reader, null, ct).ConfigureAwait(true);
-                if (ev is not { } e || e.owner != Scanner)
-                {
-                    continue;
-                }
-
-                if (e.key == "currentHz" && e.value.ValueKind == JsonValueKind.Number)
-                {
-                    double hz = e.value.GetDouble();
-                    progress?.Report(new FinderProgress(hz, Math.Clamp((hz - start) / Math.Max(1, stop - start), 0, 1), Merge(found).Count));
-                }
-                else if (e.key == "passes" && e.value.ValueKind == JsonValueKind.Number && e.value.GetDouble() >= 1)
-                {
-                    break; // one pass over the band
-                }
-                else if (e.key == "state" && e.value.ValueKind == JsonValueKind.String)
-                {
-                    string state = e.value.GetString()!;
-                    sawScanning |= state != "idle";
-                    if (state == "idle" && sawScanning)
-                    {
-                        break; // the scan ended by itself (the source stopped, the radio was removed)
-                    }
-                }
-                else if (e.key == "hitSeq")
-                {
-                    foreach ((double hz, double dbfs) in await NewHitsAsync(lastSeq, s => lastSeq = s).ConfigureAwait(true))
-                    {
-                        string? rds = await WaitForNameAsync(events.Reader, vfo, ct).ConfigureAwait(true);
-                        found.Add(new FoundStation(hz, rds ?? FallbackName(hz), rds is not null, dbfs));
-                        progress?.Report(new FinderProgress(hz, Math.Clamp((hz - start) / Math.Max(1, stop - start), 0, 1), Merge(found).Count));
-                        if (!ct.IsCancellationRequested)
-                        {
-                            await engine.InvokeActionAsync(Scanner, "skip").ConfigureAwait(true);
-                        }
-                    }
-                }
-            }
+            started = true;
+            var sweep = new Sweep(this, events.Reader, vfo, start, stop, progress, found, lastSeq);
+            await sweep.RunAsync(ct).ConfigureAwait(true);
         }
         finally
         {
             main.TelemetryUpdated -= OnTelemetry;
-            await engine.InvokeActionAsync(Scanner, "stop").ConfigureAwait(true);
-            await RestoreAsync(Scanner, savedScanner).ConfigureAwait(true);
-            await RestoreAsync(vfo, savedRadio).ConfigureAwait(true);
-            await main.TuneAsync(tunedBefore).ConfigureAwait(true); // the scan moved the radio: back to where the user was
+            if (started)
+            {
+                await engine.InvokeActionAsync(Scanner, "stop").ConfigureAwait(true);
+            }
+
+            // I4: the reverse of the apply order (RDS before the mode: the radio refuses RDS settings outside WFM).
+            List<(string Owner, string Key, string Json)> restore = [];
+            for (int i = applied.Count - 1; i >= 0; i--)
+            {
+                (string owner, string key, _) = applied[i];
+                if (saved.TryGetValue((owner, key), out string? json))
+                {
+                    restore.Add((owner, key, json));
+                }
+            }
+
+            if (await SetAllAsync(restore, null).ConfigureAwait(true) is { } problem)
+            {
+                Log?.Invoke("find stations: a setting could not be put back: " + problem);
+            }
+
+            if (applied.Count > 0)
+            {
+                // M1: the same receiver the scan moved, back to where it was.
+                EngineResult back = await engine.TuneVfoAsync(vfo, tunedBefore).ConfigureAwait(true);
+                if (!back.Ok)
+                {
+                    Log?.Invoke("find stations: could not tune back: " + back.Message);
+                }
+            }
         }
 
-        return new FinderResult(Merge(found), null);
+        return new FinderResult(Merge(found), null, ct.IsCancellationRequested);
     }
 
-    /// <summary>Stations within <see cref="MergeHz"/> of each other become one, the stronger kept (an RDS name wins a tie); sorted by frequency.</summary>
+    /// <summary>
+    /// Stations within <see cref="MergeHz"/> of each other become one, the stronger kept (an RDS name wins a tie); sorted
+    /// by frequency. Each station is compared with the stations kept so far, in frequency order, so a kept station that is
+    /// replaced by a stronger neighbour moves the anchor with it: a chain of stations each within 75 kHz of the kept one
+    /// can merge across more than 75 kHz (FM stations are 100 kHz apart or more, so a chain is one station seen at
+    /// several steps).
+    /// </summary>
     public static IReadOnlyList<FoundStation> Merge(IEnumerable<FoundStation> stations)
     {
         ArgumentNullException.ThrowIfNull(stations);
@@ -197,142 +240,338 @@ public sealed class FmStationFinder
     private string FallbackName(double hz) =>
         help.Text(HelpKeys.FinderFallbackName).Replace("{freq}", FrequencyText.Short(hz).Replace(" MHz", "", StringComparison.Ordinal), StringComparison.Ordinal);
 
-    /// <summary>The next event, or null at <paramref name="deadline"/> (no deadline: wait until one comes or cancel).</summary>
-    private async Task<(string, string, JsonElement)?> NextAsync(ChannelReader<(string, string, JsonElement)> reader, DateTimeOffset? deadline, CancellationToken ct)
+    private static string Num(double x) => x.ToString("R", CultureInfo.InvariantCulture);
+
+    private async Task<string?> ScannerStateAsync()
     {
-        if (reader.TryRead(out var item))
+        EngineResult<string> t = await engine.GetTelemetryJsonAsync(Scanner).ConfigureAwait(true);
+        if (!t.Ok || string.IsNullOrEmpty(t.Value))
         {
-            return item;
+            return null;
         }
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        Task<bool> wait = reader.WaitToReadAsync(cts.Token).AsTask();
-        Task delay = deadline is { } d
-            ? Task.Delay(d - time.GetUtcNow() > TimeSpan.Zero ? d - time.GetUtcNow() : TimeSpan.Zero, time, cts.Token)
-            : Task.Delay(Timeout.InfiniteTimeSpan, time, cts.Token);
-        Task done = await Task.WhenAny(wait, delay).ConfigureAwait(true);
-        await cts.CancelAsync().ConfigureAwait(true);
-        if (done == wait && wait.IsCompletedSuccessfully && wait.Result && reader.TryRead(out item))
+        try
         {
-            return item;
+            using JsonDocument doc = JsonDocument.Parse(t.Value);
+            return doc.RootElement.TryGetProperty("state", out JsonElement s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
         }
-
-        return null;
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
-    /// <summary>The station's RDS name: the first non-blank <c>rdsPS</c> of the scanned radio after the hit, within <see cref="NameWait"/>.</summary>
-    private async Task<string?> WaitForNameAsync(ChannelReader<(string, string, JsonElement)> reader, string vfo, CancellationToken ct)
+    private async Task<string?> GetAsync(string owner, string key)
     {
-        DateTimeOffset deadline = time.GetUtcNow() + NameWait;
-        while (!ct.IsCancellationRequested && time.GetUtcNow() < deadline)
-        {
-            if (await NextAsync(reader, deadline, ct).ConfigureAwait(true) is not { } e)
-            {
-                break;
-            }
-
-            if (e.Item1 == vfo && e.Item2 == "rdsPS" && e.Item3.ValueKind == JsonValueKind.String && e.Item3.GetString()!.Trim() is { Length: > 0 } name)
-            {
-                return name;
-            }
-        }
-
-        return null;
+        EngineResult<string> v = await engine.GetValueJsonAsync(owner, key).ConfigureAwait(true);
+        return v.Ok && !string.IsNullOrEmpty(v.Value) ? v.Value : null;
     }
-
-    private async Task<long> LastSeqAsync()
-    {
-        EngineResult<string> r = await engine.CallAsync(Scanner, "hits", "{\"sinceSeq\":0}").ConfigureAwait(true);
-        if (!r.Ok)
-        {
-            return 0;
-        }
-
-        using JsonDocument doc = JsonDocument.Parse(r.Value!);
-        return doc.RootElement.TryGetProperty("lastSeq", out JsonElement l) && l.TryGetInt64(out long v) ? v : 0;
-    }
-
-    /// <summary>The hits after <paramref name="sinceSeq"/> (hz, dBFS), oldest first; reports the new last seq.</summary>
-    private async Task<IReadOnlyList<(double Hz, double Dbfs)>> NewHitsAsync(long sinceSeq, Action<long> setLast)
-    {
-        EngineResult<string> r = await engine.CallAsync(Scanner, "hits", "{\"sinceSeq\":" + sinceSeq.ToString(CultureInfo.InvariantCulture) + "}")
-            .ConfigureAwait(true);
-        if (!r.Ok)
-        {
-            return [];
-        }
-
-        var list = new List<(double, double)>();
-        using JsonDocument doc = JsonDocument.Parse(r.Value!);
-        foreach (JsonElement h in doc.RootElement.GetProperty("hits").EnumerateArray())
-        {
-            if (h.TryGetProperty("hz", out JsonElement hz) && hz.TryGetDouble(out double f) && double.IsFinite(f))
-            {
-                double db = h.TryGetProperty("dbfs", out JsonElement d) && d.TryGetDouble(out double x) ? x : double.NaN;
-                list.Add((f, db));
-            }
-        }
-
-        if (doc.RootElement.TryGetProperty("lastSeq", out JsonElement last) && last.TryGetInt64(out long l))
-        {
-            setLast(l);
-        }
-
-        return list;
-    }
-
-    private async Task<Dictionary<string, string>> SaveAsync(string owner, IEnumerable<string> keys)
-    {
-        var saved = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (string k in keys)
-        {
-            EngineResult<string> v = await engine.GetValueJsonAsync(owner, k).ConfigureAwait(true);
-            if (v.Ok && !string.IsNullOrEmpty(v.Value))
-            {
-                saved[k] = v.Value;
-            }
-        }
-
-        return saved;
-    }
-
-    private Task<string?> RestoreAsync(string owner, Dictionary<string, string> saved) =>
-        SetAllAsync([.. saved.Select(kv => (owner, kv.Key, kv.Value))]);
-
-    /// <summary>WFM with RDS on the scanned radio, the band and step on the scanner. A refusal's sentence, or null.</summary>
-    private Task<string?> ApplyAsync(string vfo, double start, double stop, double step) => SetAllAsync(
-    [
-        (vfo, "mode", "\"WFM\""), (vfo, "rds", "true"),
-        (Scanner, "target", "\"range\""), (Scanner, "vfo", "\"\""), (Scanner, "levelMode", "\"auto\""),
-        (Scanner, "startHz", Num(start)), (Scanner, "stopHz", Num(stop)), (Scanner, "stepHz", Num(step)),
-    ]);
 
     /// <summary>
-    /// Sets each value; what was refused is tried once more after the rest (a range's start must stay below its stop, so
-    /// the right order depends on the old range). Returns the sentence of a refusal that stayed, or null.
+    /// Sets each value in order (recording the applied ones in <paramref name="applied"/>); what was refused is tried
+    /// once more after the rest (a range's start must stay below its stop, so the right order depends on the old range).
+    /// Returns the sentence of a refusal that stayed, or null.
     /// </summary>
-    private async Task<string?> SetAllAsync(IReadOnlyList<(string Owner, string Key, string Json)> sets)
+    private async Task<string?> SetAllAsync(IReadOnlyList<(string Owner, string Key, string Json)> sets, List<(string, string, string)>? applied)
     {
         var refused = new List<(string Owner, string Key, string Json)>();
         foreach (var s in sets)
         {
-            if (!(await engine.SetValueAsync(s.Owner, s.Key, s.Json).ConfigureAwait(true)).Ok)
+            if ((await engine.SetValueAsync(s.Owner, s.Key, s.Json).ConfigureAwait(true)).Ok)
+            {
+                applied?.Add(s);
+            }
+            else
             {
                 refused.Add(s);
             }
         }
 
+        string? problem = null;
         foreach (var s in refused)
         {
             EngineResult r = await engine.SetValueAsync(s.Owner, s.Key, s.Json).ConfigureAwait(true);
-            if (!r.Ok)
+            if (r.Ok)
             {
-                return string.IsNullOrEmpty(r.Message) ? help.Text(HelpKeys.FinderCouldNotStart) : r.Message;
+                applied?.Add(s);
+            }
+            else
+            {
+                Log?.Invoke($"find stations: {s.Owner}/{s.Key} refused: {r.Message}");
+                problem ??= string.IsNullOrEmpty(r.Message) ? help.Text(HelpKeys.FinderCouldNotStart) : r.Message;
             }
         }
 
-        return null;
+        return problem;
     }
 
-    private static string Num(double x) => x.ToString("R", CultureInfo.InvariantCulture);
+    private async Task<long> LastSeqAsync()
+    {
+        (_, long last, _) = await ReadHitsAsync(0).ConfigureAwait(true);
+        return last;
+    }
+
+    /// <summary>The hits after <paramref name="sinceSeq"/> (hz, dBFS) oldest first, the last seq and the first seq kept; empty on any failure (M2).</summary>
+    private async Task<(IReadOnlyList<(double Hz, double Dbfs)> Hits, long LastSeq, long FirstSeq)> ReadHitsAsync(long sinceSeq)
+    {
+        EngineResult<string> r = await engine.CallAsync(Scanner, "hits", "{\"sinceSeq\":" + sinceSeq.ToString(CultureInfo.InvariantCulture) + "}")
+            .ConfigureAwait(true);
+        if (!r.Ok || string.IsNullOrEmpty(r.Value))
+        {
+            Log?.Invoke("find stations: reading the hits failed: " + r.Message);
+            return ([], sinceSeq, 0);
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(r.Value);
+            JsonElement root = doc.RootElement;
+            var list = new List<(double, double)>();
+            if (root.TryGetProperty("hits", out JsonElement hits) && hits.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement h in hits.EnumerateArray())
+                {
+                    if (h.ValueKind == JsonValueKind.Object && h.TryGetProperty("hz", out JsonElement hz) && hz.ValueKind == JsonValueKind.Number
+                        && hz.TryGetDouble(out double f) && double.IsFinite(f))
+                    {
+                        double db = h.TryGetProperty("dbfs", out JsonElement d) && d.ValueKind == JsonValueKind.Number && d.TryGetDouble(out double x) ? x : double.NaN;
+                        list.Add((f, db));
+                    }
+                }
+            }
+
+            long last = root.TryGetProperty("lastSeq", out JsonElement ls) && ls.ValueKind == JsonValueKind.Number && ls.TryGetInt64(out long lv) ? lv : sinceSeq;
+            long first = root.TryGetProperty("firstSeq", out JsonElement fs) && fs.ValueKind == JsonValueKind.Number && fs.TryGetInt64(out long fv) ? fv : 0;
+            return (list, last, first);
+        }
+        catch (JsonException e)
+        {
+            Log?.Invoke("find stations: the hits were not readable: " + e.Message);
+            return ([], sinceSeq, 0);
+        }
+    }
+
+    /// <summary>The event loop of one sweep (see the class remarks).</summary>
+    private sealed class Sweep(FmStationFinder f, ChannelReader<(string Owner, string Key, JsonElement Value)> reader, string vfo, double start, double stop,
+        IProgress<FinderProgress>? progress, List<FoundStation> found, long lastSeq)
+    {
+        private string? ps;
+        private string? pi;
+        private DateTimeOffset psSince;
+        private DateTimeOffset piSince;
+        private string? basePi; // the PI and PS when the last station ended (or the sweep began): a name must be newer
+        private string? basePs;
+        private string? state;
+        private bool sawScanning;
+        private bool ended;
+        private bool doorbell;
+        private Naming? naming;
+
+        public async Task RunAsync(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested && !ended)
+            {
+                (string Owner, string Key, JsonElement Value)? e = await NextAsync(Wake(), ct).ConfigureAwait(true);
+                if (e is { } ev)
+                {
+                    Apply(ev);
+                }
+
+                if (naming is not null)
+                {
+                    await CheckNamingAsync(ct).ConfigureAwait(true);
+                }
+
+                if (naming is null && doorbell && !ended && !ct.IsCancellationRequested)
+                {
+                    doorbell = false;
+                    await DoorbellAsync().ConfigureAwait(true);
+                }
+            }
+
+            if (naming is { } n)
+            {
+                Record(n, null); // ended or cancelled while naming: the station still counts
+            }
+        }
+
+        /// <summary>When the loop must look again without an event: the name deadline, or when the PS will have been stable long enough.</summary>
+        private DateTimeOffset? Wake()
+        {
+            if (naming is not { } n)
+            {
+                return null;
+            }
+
+            DateTimeOffset wake = n.Deadline;
+            if (NewPi())
+            {
+                DateTimeOffset stableAt = psSince + f.StableFor;
+                if (stableAt < wake)
+                {
+                    wake = stableAt;
+                }
+            }
+
+            return wake;
+        }
+
+        private void Apply((string Owner, string Key, JsonElement Value) e)
+        {
+            DateTimeOffset now = f.time.GetUtcNow();
+            string? text = e.Value.ValueKind switch
+            {
+                JsonValueKind.String => e.Value.GetString()?.Trim(),
+                JsonValueKind.Number => e.Value.GetRawText(),
+                _ => null,
+            };
+            if (e.Owner == vfo)
+            {
+                if (e.Key == "rdsPS" && !string.Equals(text, ps, StringComparison.Ordinal))
+                {
+                    ps = text;
+                    psSince = now;
+                }
+                else if (e.Key == "rdsPI" && !string.Equals(text, pi, StringComparison.Ordinal))
+                {
+                    pi = text;
+                    piSince = now;
+                }
+
+                return;
+            }
+
+            switch (e.Key)
+            {
+                case "currentHz" when e.Value.ValueKind == JsonValueKind.Number:
+                    Report(e.Value.GetDouble());
+                    break;
+                case "passes" when e.Value.ValueKind == JsonValueKind.Number && e.Value.GetDouble() >= 1:
+                    ended = true; // one pass over the band
+                    break;
+                case "state" when text is not null:
+                    state = text;
+                    sawScanning |= text != "idle";
+                    if (text == "idle" && sawScanning)
+                    {
+                        ended = true; // the scan ended by itself (the source stopped, the receiver was removed)
+                    }
+
+                    break;
+                case "hitSeq":
+                    doorbell = true;
+                    break;
+            }
+        }
+
+        private async Task CheckNamingAsync(CancellationToken ct)
+        {
+            Naming n = naming!;
+            DateTimeOffset now = f.time.GetUtcNow();
+            // I3: the station's own name: a PI other than the last station's, then a PS that changed after it (or differs
+            // from the last station's) and has stayed the same for StableFor.
+            if (NewPi() && (psSince >= piSince || !string.Equals(ps, basePs, StringComparison.Ordinal)) && now - psSince >= f.StableFor)
+            {
+                Record(n, ps);
+                await SkipAsync(ct).ConfigureAwait(true);
+                return;
+            }
+
+            if (state is not null && state != "listening")
+            {
+                Record(n, null); // I1: the scanner left the station: no skip, it has moved on
+                return;
+            }
+
+            if (now >= n.Deadline)
+            {
+                Record(n, null);
+                await SkipAsync(ct).ConfigureAwait(true);
+            }
+        }
+
+        /// <summary>True when a PI other than the last station's has come, with a PS.</summary>
+        private bool NewPi() =>
+            !string.IsNullOrEmpty(pi) && !string.Equals(pi, basePi, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(ps);
+
+        private void Record(Naming n, string? name)
+        {
+            naming = null;
+            basePi = pi;
+            basePs = ps;
+            found.Add(new FoundStation(n.Hz, name ?? f.FallbackName(n.Hz), name is not null, n.Dbfs));
+            Report(n.Hz);
+        }
+
+        private async Task SkipAsync(CancellationToken ct)
+        {
+            if (!ct.IsCancellationRequested && !ended)
+            {
+                await f.engine.InvokeActionAsync(Scanner, "skip").ConfigureAwait(true);
+            }
+        }
+
+        /// <summary>
+        /// Reads the new hits (ruling B2): the reset rule (a last seq below ours: the scanner was created again, read from
+        /// 0) and the gap rule (a first seq past ours + 1: hits were dropped, logged). Older new hits are recorded with
+        /// their frequency's name; the newest is named. No new hit (or a failed read) still sends skip (I2).
+        /// </summary>
+        private async Task DoorbellAsync()
+        {
+            var (hits, last, first) = await f.ReadHitsAsync(lastSeq).ConfigureAwait(true);
+            if (last < lastSeq)
+            {
+                f.Log?.Invoke("find stations: the scanner restarted its hits; reading them again");
+                (hits, last, _) = await f.ReadHitsAsync(0).ConfigureAwait(true);
+                lastSeq = last;
+            }
+            else
+            {
+                if (first > lastSeq + 1 && lastSeq > 0)
+                {
+                    f.Log?.Invoke($"find stations: {first - lastSeq - 1} hit(s) were dropped before they were read");
+                }
+
+                lastSeq = Math.Max(lastSeq, last);
+            }
+
+            if (hits.Count == 0)
+            {
+                await f.engine.InvokeActionAsync(Scanner, "skip").ConfigureAwait(true);
+                return;
+            }
+
+            foreach ((double hz, double dbfs) in hits.Take(hits.Count - 1))
+            {
+                found.Add(new FoundStation(hz, f.FallbackName(hz), false, dbfs));
+            }
+
+            (double h, double d) = hits[^1];
+            naming = new Naming(h, d, f.time.GetUtcNow() + f.NameWait);
+            state = "listening"; // a hit means the scanner listens there until it says otherwise (its state may come just after)
+        }
+
+        private void Report(double hz) =>
+            progress?.Report(new FinderProgress(hz, Math.Clamp((hz - start) / Math.Max(1, stop - start), 0, 1), Merge(found).Count));
+
+        /// <summary>The next event, or null at <paramref name="deadline"/> (none: wait until one comes or cancel).</summary>
+        private async Task<(string, string, JsonElement)?> NextAsync(DateTimeOffset? deadline, CancellationToken ct)
+        {
+            if (reader.TryRead(out var item))
+            {
+                return item;
+            }
+
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task<bool> wait = reader.WaitToReadAsync(cts.Token).AsTask();
+            TimeSpan left = deadline is { } d ? d - f.time.GetUtcNow() : Timeout.InfiniteTimeSpan;
+            Task delay = Task.Delay(deadline is null ? Timeout.InfiniteTimeSpan : (left > TimeSpan.Zero ? left : TimeSpan.Zero), f.time, cts.Token);
+            Task done = await Task.WhenAny(wait, delay).ConfigureAwait(true);
+            await cts.CancelAsync().ConfigureAwait(true);
+            return done == wait && wait.IsCompletedSuccessfully && wait.Result && reader.TryRead(out item) ? item : null;
+        }
+
+        /// <summary>A station being named: where, how strong, and until when.</summary>
+        private sealed record Naming(double Hz, double Dbfs, DateTimeOffset Deadline);
+    }
 }

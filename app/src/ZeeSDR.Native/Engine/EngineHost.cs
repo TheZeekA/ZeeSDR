@@ -292,17 +292,24 @@ public sealed unsafe class EngineHost : IEngineClient
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(method);
-        return Run(() => CallOnce(owner, method, paramsJson));
+        return Run(() => CallOnce(ZseApi.zse_call, (byte* b, nuint c, out nuint n) => (int)ZseApi.zse_last_call_result(b, c, out n),
+            owner, method, paramsJson, CallInitialCapacity));
     }
 
-    // Engine worker thread.
-    private static (ZseStatus Status, string Value) CallOnce(string owner, string method, string? paramsJson)
+    /// <summary>The shape of <c>zse_call</c> (a seam: the tests count how often the method runs).</summary>
+    internal delegate ZseStatus CallFn(string owner, string method, string? paramsJson, byte* buf, nuint cap, out nuint needed);
+
+    /// <summary>
+    /// Runs <paramref name="call"/> exactly once; on BUFFER_TOO_SMALL reads the kept result with
+    /// <paramref name="lastResult"/> (the usual buffer protocol). Engine worker thread.
+    /// </summary>
+    internal static (ZseStatus Status, string Value) CallOnce(CallFn call, FetchFn lastResult, string owner, string method, string? paramsJson, int capacity)
     {
-        byte[] buffer = new byte[Math.Max(1, CallInitialCapacity)];
+        byte[] buffer = new byte[Math.Max(1, capacity)];
         ZseStatus st;
         fixed (byte* p = buffer)
         {
-            st = ZseApi.zse_call(owner, method, paramsJson, p, (nuint)buffer.Length, out _);
+            st = call(owner, method, paramsJson, p, (nuint)buffer.Length, out _);
         }
 
         if (st == ZseStatus.Ok)
@@ -316,7 +323,7 @@ public sealed unsafe class EngineHost : IEngineClient
             return (st, "");
         }
 
-        int kept = NativeJson.Fetch((byte* b, nuint c, out nuint n) => (int)ZseApi.zse_last_call_result(b, c, out n), out string json);
+        int kept = NativeJson.Fetch(lastResult, out string json);
         return ((ZseStatus)kept, json);
     }
 

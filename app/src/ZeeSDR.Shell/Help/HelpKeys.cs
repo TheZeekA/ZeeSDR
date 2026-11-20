@@ -109,6 +109,8 @@ public static class HelpKeys
     // Find FM stations (Phase 3a P5): {freq} is the frequency in MHz.
     public const string FinderNotRunning = "finder.notRunning";
     public const string FinderCouldNotStart = "finder.couldNotStart";
+    public const string FinderScanRunning = "finder.scanRunning";
+    public const string FinderStopHint = "finder.stopHint";
     public const string FinderFallbackName = "finder.fallbackName";
     public const string FinderExplain = "finder.explain";
     public const string FinderFound = "finder.found";

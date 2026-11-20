@@ -82,6 +82,7 @@ public sealed partial class FirstRunWizard : UserControl
             focusTimer?.Stop();
         };
         AddHandler(KeyDownEvent, new KeyEventHandler(OnKey), handledEventsToo: true); // the presets list marks Enter handled
+        AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => StopFocusRetry()), handledEventsToo: true);
         Sync();
     }
 
@@ -207,23 +208,35 @@ public sealed partial class FirstRunWizard : UserControl
 
         focusTries = 0;
         focusStep = step;
+        focusFrom = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+        focusFirstPending = true;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FocusFirst);
     }
 
     private const int MaxFocusTries = 20;
     private int focusTries;
     private WizardStep focusStep;
+    private DependencyObject? focusFrom; // what had the focus when the page was shown
+    private bool focusFirstPending; // the page's first focus is queued: the key or click that showed the page doesn't stop it
 
     /// <summary>
     /// Focuses the shown page's first control. A page that has just become visible may not be laid out yet, and then the
     /// focus doesn't take (the presets list on a busy PC: the focus stayed on Next, so the arrow keys did nothing). It is
-    /// checked and tried again on later frames, up to <see cref="MaxFocusTries"/> times, while the page is the same.
+    /// checked and tried again on later frames, up to <see cref="MaxFocusTries"/> times, while the page is the same and
+    /// the user hasn't acted: the retries stop at the first key or click, or once the focus has moved somewhere else
+    /// (M8: the wizard never pulls the focus back from where the user put it).
     /// </summary>
     private void FocusFirst()
     {
-        if (UiLifetime.IsClosed || !IsLoaded || vm.Step != focusStep)
+        focusFirstPending = false;
+        if (UiLifetime.IsClosed || !IsLoaded || vm.Step != focusStep || focusTries >= MaxFocusTries)
         {
             return;
+        }
+
+        if (focusTries > 0 && FocusManager.GetFocusedElement(XamlRoot) is DependencyObject now && !ReferenceEquals(now, focusFrom))
+        {
+            return; // the focus moved since the page was shown (into the target, or where the user put it)
         }
 
         Control target = vm.Step switch
@@ -250,6 +263,17 @@ public sealed partial class FirstRunWizard : UserControl
     }
 
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? focusTimer;
+
+    private void StopFocusRetry()
+    {
+        if (focusFirstPending)
+        {
+            return;
+        }
+
+        focusTries = MaxFocusTries;
+        focusTimer?.Stop();
+    }
 
     private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateFocusTimer()
     {
@@ -294,6 +318,7 @@ public sealed partial class FirstRunWizard : UserControl
     /// <summary>Enter = Next or Finish (a focused button handles its own Enter); Esc = Skip, after asking.</summary>
     private void OnKey(object sender, KeyRoutedEventArgs e)
     {
+        StopFocusRetry(); // the user is using the keyboard: the focus stays where it is
         if (UiLifetime.IsClosed)
         {
             return;

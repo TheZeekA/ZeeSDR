@@ -326,6 +326,13 @@ public sealed class ShellComposition
     /// <summary>Opens the About dialog (set by the window).</summary>
     public Func<Task>? ShowAbout { get; set; }
 
+    /// <summary>
+    /// Cancels the Find FM stations sweep in progress and waits until it has stopped the scan and put the radio and the
+    /// scanner back (set by the window while a sweep runs; null otherwise). The window runs it before
+    /// <see cref="ShutdownAsync"/>, while the engine can still take the restores.
+    /// </summary>
+    public Func<Task>? StopActiveSweep { get; set; }
+
     /// <summary>Reads the window's placement to save at shutdown (set by the window).</summary>
     public Func<WindowPlacementData>? CapturePlacement { get; set; }
 

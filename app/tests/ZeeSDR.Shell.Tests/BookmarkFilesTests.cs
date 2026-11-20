@@ -221,6 +221,13 @@ public class BookmarkFilesTests
         StringAssert.StartsWith(lines[1], "''=x,");
         StringAssert.StartsWith(lines[2], "''-2,");
         CollectionAssert.AreEqual((string[])["'=x", "'-2"], BookmarkFiles.Parse(csv, BookmarkFileFormat.Csv, "x").Lists[0].Bookmarks.Select(b => b.Name).ToArray());
+
+        // M9: any number of quotes before a formula start round-trips; quotes before plain text are left alone.
+        string[] names = ["''=x", "'''@y", "'plain", "''", "'", "=z"];
+        BookmarkList many = new("L", true, [.. names.Select((n, i) => new Bookmark(n, 1e6 * (i + 1), null, null, "L"))]);
+        string csv2 = BookmarkFiles.Write([many], BookmarkFileFormat.Csv);
+        CollectionAssert.AreEqual(names, BookmarkFiles.Parse(csv2, BookmarkFileFormat.Csv, "x").Lists[0].Bookmarks.Select(b => b.Name).ToArray(), csv2);
+        StringAssert.Contains(csv2, "'''=x,", "one guard more");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

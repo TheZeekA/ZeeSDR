@@ -544,6 +544,13 @@ internal sealed class FakeEngine : IEngineClient
                 return new EngineResult(EngineStatus.Rejected, $"'{owner}'/'{key}' is read-only");
             }
 
+            // As the radio: its RDS settings exist only in WFM (visibleWhen mode=='WFM'), so they are refused in any other mode.
+            if (key.StartsWith("rds", StringComparison.Ordinal) && values.TryGetValue((owner, "mode"), out JsonElement m)
+                && m.ValueKind == JsonValueKind.String && m.GetString() != "WFM")
+            {
+                return new EngineResult(EngineStatus.Rejected, "RDS settings are only for WFM.");
+            }
+
             string type = s["type"]!.GetValue<string>();
             switch (type)
             {

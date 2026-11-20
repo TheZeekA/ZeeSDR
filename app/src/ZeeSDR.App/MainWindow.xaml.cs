@@ -273,6 +273,21 @@ public sealed partial class MainWindow : Window
         }
 
         closing = true;
+        if (Composition.StopActiveSweep is { } stopSweep)
+        {
+            try
+            {
+                // A Find FM stations sweep puts the radio and the scanner back while the engine still runs (I5).
+                await stopSweep().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(true);
+            }
+#pragma warning disable CA1031 // Close regardless.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                Composition.Log.Warn("find stations: the sweep did not stop before closing: " + e.Message);
+            }
+        }
+
         try
         {
             await Composition.ShutdownAsync().ConfigureAwait(true);

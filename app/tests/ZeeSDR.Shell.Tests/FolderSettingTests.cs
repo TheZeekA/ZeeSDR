@@ -22,7 +22,7 @@ public class FolderSettingTests
         string[] ok =
         [
             "", @"C:\Rec", @"c:\Users\Zoë\ZeeSDR Recordings", @"D:\", @"C:\a\\b\", @"C:\a/b", @"C:\.hidden\x", @"C:\name.with.dots\y",
-            @"C:\CONSOLE", @"C:\COM0", @"C:\LPT10", @"C:\x" + new string('a', 1010),
+            @"C:\CONSOLE", @"C:\COM0", @"C:\LPT10", "C:\\con\u0131n$", @"C:\CONINX", @"C:\x" + new string('a', 1010),
         ];
         foreach (string p in ok)
         {
@@ -35,7 +35,7 @@ public class FolderSettingTests
             (@"é:\rec", "':'"), (@"C:\a\..\b", "\"..\""), (@"C:\a\b.", "space or a dot"), (@"C:\a \b", "space or a dot"), (@"C:\.", "space or a dot"),
             (@"C:\a" + "\0" + "b", "NUL"), (@"C:\a" + "\t" + "b", "control"), (@"C:\a<b", "<"), (@"C:\a?b", "?"), (@"C:\a*b", "*"), (@"C:\a|b", "|"), ("C:\\a\"b", "\""),
             (@"C:\a:b", "':'"), (@"C:\rec\NUL", "NUL"), (@"C:\rec\nul.txt", "nul"), (@"C:\Com1\x", "Com1"), (@"C:\LPT9", "LPT9"), (@"C:\con", "con"), (@"C:\aux.log", "aux"),
-            (@"C:\x" + new string('a', 1030), "1024"), ("C:\\a\ud800", "UTF-8"),
+            (@"C:\NUL .txt", "NUL"), (@"C:\rec\CONIN$", "CONIN$"), (@"C:\conout$.log", "conout$"), (@"C:\x" + new string('a', 1030), "1024"), ("C:\\a\ud800", "UTF-8"),
         ];
         foreach ((string p, string why) in bad)
         {
@@ -74,6 +74,18 @@ public class FolderSettingTests
         backend.Release(Shell.Engine.EngineResult.Success);
         vm.TextValue = "";
         Assert.AreEqual("\"\"", backend.Sent[^1], "empty means back to the default folder");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CopyAsPathQuotesAreTakenOff()
+    {
+        Assert.AreEqual(@"D:\Radio", FolderPath.Clean("  \"D:\\Radio\"  "), "Explorer's Copy as path");
+        Assert.AreEqual("\"D:\\Radio", FolderPath.Clean("\"D:\\Radio"), "an unpaired quote stays (and is refused)");
+        Assert.AreEqual("", FolderPath.Clean("\"\""));
+        var backend = new SettingViewModelTests.DeferredBackend();
+        using SettingViewModel vm = Make(backend, out _);
+        vm.TextValue = "\"D:\\Radio\\Recordings\"";
+        CollectionAssert.AreEqual((string[])["\"D:\\\\Radio\\\\Recordings\""], backend.Sent.ToArray());
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
