@@ -14,6 +14,7 @@ using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Signals;
 using ZeeSDR.Shell.Text;
+using ZeeSDR.Shell.Waterfall;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App.SelfTest;
@@ -35,6 +36,8 @@ public sealed class SelfTestRunner
 
     /// <summary>The shutdown step's bound: up to 10 s of settings flush plus the 20 s engine stop, with room to spare.</summary>
     private static readonly TimeSpan ShutdownStepTimeout = TimeSpan.FromSeconds(40);
+    /// <summary>The steps a <c>--self-test-steps</c> run keeps: the start and the orderly end.</summary>
+    private static readonly string[] AlwaysSteps = ["startup", "waterfall-attached", "startup-error-page", "shutdown", "finalizers", "close-with-pending-tip"];
     private static readonly string[] RequiredSources = ["File", "RTL-SDR"];
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -125,6 +128,17 @@ public sealed class SelfTestRunner
             await Step("rtl-tcp", TimeSpan.FromSeconds(120), RtlTcpAsync).ConfigureAwait(true);
             await Step("rtl-tcp-refused", TimeSpan.FromSeconds(120), RtlTcpRefusedAsync).ConfigureAwait(true);
 
+            // The accessibility steps change the window and the tier, and put them back; they need nothing the steps above leave.
+            if (Wanted("layout-audit", Services.TextScale.Factor > 1 || cl.UiLanguage == "qps-ploc"))
+            {
+                await Step("layout-audit", TimeSpan.FromSeconds(40), LayoutAuditAsync).ConfigureAwait(true);
+            }
+
+            if (Wanted("high-contrast", cl.HighContrastTest))
+            {
+                await Step("high-contrast", TimeSpan.FromSeconds(15), HighContrastAsync).ConfigureAwait(true);
+            }
+
             // Last: a recording left running into the close path (the shutdown finalises it; SelfTestTests reads the file).
             await Step("record-close", TimeSpan.FromSeconds(30), RecordCloseAsync).ConfigureAwait(true);
             if (cl.Screenshot is { } shot)
@@ -202,6 +216,11 @@ public sealed class SelfTestRunner
 
     private async Task Step(string name, TimeSpan timeout, Func<Task<string?>> body)
     {
+        if (cl.SelfTestSteps is { } only && !only.Contains(name) && !AlwaysSteps.Contains(name))
+        {
+            return; // not asked for (--self-test-steps)
+        }
+
         string? problem;
         try
         {
@@ -235,6 +254,120 @@ public sealed class SelfTestRunner
     {
         string[] missing = [.. RequiredSources.Where(s => !Main.Sources.Contains(s))];
         return Task.FromResult(missing.Length == 0 ? null : $"missing {string.Join(", ", missing)} (have {string.Join(", ", Main.Sources)})");
+    }
+
+
+    /// <summary>
+    /// The steps the 5a accessibility pass adds. They run when asked for by name (<c>--self-test-steps</c>), and in a full
+    /// run only when the switch they test is on (<c>--text-scale</c> above 1 or <c>qps-ploc</c> for the layout audit,
+    /// <c>--high-contrast-test</c> for the high-contrast one), so a plain self-test is unchanged.
+    /// </summary>
+    private bool Wanted(string name, bool switchedOn) => cl.SelfTestSteps is { } list ? list.Contains(name) : switchedOn;
+
+    /// <summary>
+    /// Layout audit: every section open in Advanced, then <see cref="LayoutAudit"/> over the main window, at the window's
+    /// size and again at the narrowest. Puts the tier and the open sections back.
+    /// </summary>
+    private async Task<string?> LayoutAuditAsync()
+    {
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        if (w.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } max)
+        {
+            max.Restore();
+        }
+
+        Tier tier = Main.Tier;
+        (SectionViewModel Section, bool Open)[] open = [.. c.Panel.Sections.Select(s => (s, s.IsExpanded))];
+        SizeInt32 before = w.AppWindow.Size;
+        double scale = w.Content?.XamlRoot?.RasterizationScale ?? 1;
+        try
+        {
+            await Main.SetTierAsync(Tier.Advanced).ConfigureAwait(true);
+            foreach (SectionViewModel s in c.Panel.Sections.Where(s => s.IsShown))
+            {
+                s.IsExpanded = true;
+            }
+
+            var problems = new List<string>();
+            foreach (double widthDip in new[] { before.Width / scale, Services.WindowPlacement.MinWidthDip })
+            {
+                w.AppWindow.Resize(new SizeInt32((int)Math.Ceiling(widthDip * scale), before.Height));
+                await WaitFor(() => Math.Abs(w.AppWindow.Size.Width - (int)Math.Ceiling(widthDip * scale)) <= 2, TimeSpan.FromSeconds(3)).ConfigureAwait(true);
+                await Task.Delay(700).ConfigureAwait(true); // two layout passes and the toolbar's refit
+                foreach (string p in LayoutAudit.Run(w.AuditRoot))
+                {
+                    problems.Add($"at {widthDip:0} DIP: {p}");
+                }
+
+                if (w.ToolbarProblem() is { } t)
+                {
+                    problems.Add($"at {widthDip:0} DIP: toolbar: {t}");
+                }
+            }
+
+            Write($"INFO layout-audit text scale {Services.TextScale.Factor:0.##} (body {Services.TextScale.Body:0.#} DIP, start button {((w.AuditRoot.FindName("StartButton") as Button)?.ActualHeight ?? 0):0.#} DIP high), language {cl.UiLanguage ?? "default"}, {problems.Count} problem(s)");
+            return problems.Count == 0 ? null : string.Join(" | ", problems.Distinct().Take(12));
+        }
+        finally
+        {
+            w.AppWindow.Resize(before);
+            foreach ((SectionViewModel s, bool o) in open)
+            {
+                s.IsExpanded = o;
+            }
+
+            await Main.SetTierAsync(tier).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>
+    /// High contrast: the renderer got the mapping (Grayscale, no glow, bloom, vignette, fill or persistence, the theme of
+    /// the system's background), and the application's focus visuals are the high-visibility kind.
+    /// </summary>
+    private async Task<string?> HighContrastAsync()
+    {
+        HcColors? colors = Main.HighContrast;
+        if (colors is null)
+        {
+            return "the high-contrast mapping is not on (no high contrast and no --high-contrast-test)";
+        }
+
+        int gray = c.Waterfall.PaletteNames.ToList().IndexOf("Grayscale");
+        DisplaySettings? shown = null;
+        bool ok = await WaitFor(() =>
+        {
+            shown = c.Renderer?.AppliedDisplayForTest;
+            return shown is not null && shown.Palette == gray;
+        }, TimeSpan.FromSeconds(8)).ConfigureAwait(true);
+        if (shown is null)
+        {
+            return "the renderer has no display settings yet";
+        }
+
+        if (!ok)
+        {
+            return $"the renderer's palette is {shown.Palette}, not Grayscale ({gray})";
+        }
+
+        const uint Effects = 0x001 | 0x002 | 0x008 | 0x010 | 0x040; // glow, fill, persistence, bloom, vignette
+        if ((shown.Features & Effects) != 0)
+        {
+            return $"effects are still on (features 0x{shown.Features:X})";
+        }
+
+        int theme = HighContrastDisplay.Luminance(colors.Window) >= 0.5 ? 1 : 0;
+        if (shown.Theme != theme)
+        {
+            return $"the renderer's theme is {shown.Theme}, expected {theme}";
+        }
+
+        return Application.Current.FocusVisualKind == FocusVisualKind.HighVisibility
+            ? null
+            : $"focus visuals are {Application.Current.FocusVisualKind}, not HighVisibility";
     }
 
     private async Task<string?> StartAsync()

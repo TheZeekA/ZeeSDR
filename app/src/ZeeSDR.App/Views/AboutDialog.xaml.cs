@@ -13,6 +13,7 @@ using ZeeSDR.App.Composition;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Shell;
 using ZeeSDR.Shell.Help;
+using ZeeSDR.Shell.Waterfall;
 
 namespace ZeeSDR.App.Views;
 
@@ -165,6 +166,18 @@ public sealed partial class AboutDialog : ContentDialog
     /// <summary>The wordmark as the brand files draw it: on Night with warm white in dark, on white with Night in light.</summary>
     private void ApplyWordmarkTheme()
     {
+        if (Services.ContrastWatcher.SystemHighContrast)
+        {
+            // The system colours, never the brand ones (5a P8): the text colour on the window colour.
+            HcColors sys = Services.ContrastWatcher.SystemColors();
+            Wordmark.Background = new SolidColorBrush(Services.ContrastWatcher.ToColor(sys.Window));
+            var text = new SolidColorBrush(Services.ContrastWatcher.ToColor(sys.WindowText));
+            Zee.Foreground = text;
+            Sdr.Foreground = text;
+            Tagline.Foreground = text;
+            return;
+        }
+
         bool light = ActualTheme == ElementTheme.Light;
         var night = (Color)Application.Current.Resources["ZsNight"];
         var warm = (Color)Application.Current.Resources["ZsWarmWhite"];

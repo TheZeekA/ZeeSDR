@@ -388,6 +388,11 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
     public void SetWheelStep(double stepHz) =>
         Quick(r => ZsrApi.zsr_set_wheel_step(r, double.IsFinite(stepHz) && stepHz > 0 ? stepHz : 0), "zsr_set_wheel_step");
 
+    private volatile bool animateViews = true;
+
+    /// <inheritdoc/>
+    public void SetAnimateViews(bool animate) => animateViews = animate;
+
     /// <inheritdoc/>
     public void SetWheelZoom(bool zoom) =>
         Quick(r => ZsrApi.zsr_set_wheel_mode(r, zoom ? ZsrConst.WheelZoom : ZsrConst.WheelTune), "zsr_set_wheel_mode");
@@ -492,7 +497,7 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             return;
         }
 
-        Quick(r => ZsrApi.zsr_set_view(r, 0, band, 1), "zsr_set_view");
+        Quick(r => ZsrApi.zsr_set_view(r, 0, band, animateViews ? 1 : 0), "zsr_set_view");
         engine.Worker.PostView(0, band);
     }
 
@@ -826,7 +831,7 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             case EngineEventType.ViewChanged:
                 if (TryNumbers(e.PayloadJson, "offsetHz", "spanHz", out double off, out double span) && span > 0)
                 {
-                    Quick(r => ZsrApi.zsr_set_view(r, off, span, 1), "zsr_set_view");
+                    Quick(r => ZsrApi.zsr_set_view(r, off, span, animateViews ? 1 : 0), "zsr_set_view");
                 }
 
                 break;

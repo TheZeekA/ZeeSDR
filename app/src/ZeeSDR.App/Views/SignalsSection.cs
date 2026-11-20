@@ -25,7 +25,7 @@ public sealed class SignalsSection : UserControl
     private readonly SignalsViewModel vm;
     private readonly HelpPack help;
     private readonly Button toggle = new() { HorizontalAlignment = HorizontalAlignment.Left };
-    private readonly TextBlock count = new() { FontSize = 12 };
+    private readonly TextBlock count = new() { FontSize = Services.TextScale.Caption };
     private readonly TextBlock explain = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel list = new() { Spacing = 4 };
     private bool rebuildQueued;
@@ -68,7 +68,7 @@ public sealed class SignalsSection : UserControl
             Spacing = 6,
             Children =
             {
-                new TextBlock { Text = help.Text(HelpKeys.SignalsSectionHelp), TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = secondary },
+                new TextBlock { Text = help.Text(HelpKeys.SignalsSectionHelp), TextWrapping = TextWrapping.Wrap, FontSize = Services.TextScale.Caption, Foreground = secondary },
                 top, explain, list,
             },
         };

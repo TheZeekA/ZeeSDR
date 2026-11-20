@@ -1313,4 +1313,32 @@ public class MainViewModelTests
         Assert.AreEqual(4096, capped.RootElement.GetArrayLength());
         Assert.AreEqual("b0", capped.RootElement[0].GetProperty("name").GetString());
     }
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void ReducedMotionSendsNoAnimation()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        rig.Main.ZoomToBand();
+        rig.Main.SetAnimationsEnabled(false);
+        rig.Main.ZoomToBand();
+        rig.Main.SetAnimationsEnabled(true);
+        rig.Main.ZoomToBand();
+        CollectionAssert.AreEqual((bool[])[true, false, true], rig.Waterfall.ResetViewAnimated.ToArray());
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void HighContrastMapsTheDisplayAndGivesItBack()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        rig.Waterfall.Displays.Clear();
+        rig.Main.HighContrast = HcColors.TestBlack;
+        DisplaySettings hc = rig.Waterfall.Displays.Last();
+        Assert.AreEqual(Array.IndexOf(FakeWaterfall.BuiltIns, "Grayscale"), hc.Palette);
+        Assert.AreEqual(0u, hc.Features & 0x001u, "glow off");
+        rig.Main.HighContrast = null;
+        DisplaySettings back = rig.Waterfall.Displays.Last();
+        Assert.AreNotEqual(hc, back);
+        Assert.AreNotEqual(0u, back.Features & 0x001u, "the user's glow is back (default on)");
+    }
 }

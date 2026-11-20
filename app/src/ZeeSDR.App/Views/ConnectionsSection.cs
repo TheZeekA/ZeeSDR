@@ -69,10 +69,10 @@ public sealed class ConnectionsSection : UserControl
         private readonly ConnectionToolViewModel t;
         private readonly HelpPack help;
         private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
-        private readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        private readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap, FontSize = Services.TextScale.Caption };
         private readonly TextBlock address = new() { VerticalAlignment = VerticalAlignment.Center, FontFamily = new FontFamily("Consolas") };
         private readonly StackPanel list = new() { Spacing = 2 };
-        private readonly TextBlock none = new() { FontSize = 12 };
+        private readonly TextBlock none = new() { FontSize = Services.TextScale.Caption };
         private readonly Button disconnect = new();
 
         public ToolCard(ConnectionToolViewModel t, HelpPack help)
@@ -125,7 +125,7 @@ public sealed class ConnectionsSection : UserControl
 
                 var howTo = new Expander
                 {
-                    Header = help.Text(HelpKeys.ConnectionsRigctlHowToTitle),
+                    Header = new TextBlock { Text = help.Text(HelpKeys.ConnectionsRigctlHowToTitle), TextWrapping = TextWrapping.Wrap },
                     Content = steps,
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -186,7 +186,7 @@ public sealed class ConnectionsSection : UserControl
             list.Children.Clear();
             foreach (ConnectionRow r in t.Connections)
             {
-                var row = new TextBlock { Text = t.Describe(r), FontSize = 12 };
+                var row = new TextBlock { Text = t.Describe(r), FontSize = Services.TextScale.Caption };
                 AutomationProperties.SetName(row, row.Text);
                 list.Children.Add(row);
             }

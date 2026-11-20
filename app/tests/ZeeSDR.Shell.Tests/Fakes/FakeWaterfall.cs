@@ -73,7 +73,22 @@ internal sealed class FakeWaterfall : IWaterfall
         return Task.FromResult(EngineResult.Success);
     }
 
-    public void ResetView() => Calls.Add("ResetView");
+    public void ResetView()
+    {
+        Calls.Add("ResetView");
+        ResetViewAnimated.Add(AnimateViews);
+    }
+
+    /// <summary>Whether each <c>ResetView</c> would glide (the state of <see cref="AnimateViews"/> at the time).</summary>
+    public List<bool> ResetViewAnimated { get; } = [];
+
+    public bool AnimateViews { get; private set; } = true;
+
+    public void SetAnimateViews(bool animate)
+    {
+        Calls.Add($"SetAnimateViews({animate})");
+        AnimateViews = animate;
+    }
 
     public bool WheelZoom { get; private set; }
 

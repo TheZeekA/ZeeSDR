@@ -18,27 +18,27 @@
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
-        <TextBlock Grid.Column="0" VerticalAlignment="Center" FontFamily="{StaticResource ZsMonoFont}" FontSize="12"
+        <TextBlock Grid.Column="0" VerticalAlignment="Center" FontFamily="{StaticResource ZsMonoFont}" FontSize="{StaticResource ZsCaptionFontSize}"
                    Text="{x:Bind ViewModel.SignalText, Mode=OneWay}"
                    AutomationProperties.AutomationId="StatusSignal" />
         <Border Grid.Column="1" VerticalAlignment="Center" Padding="8,1" CornerRadius="9"
-                Background="{StaticResource ZsMagentaBrush}"
+                Background="{ThemeResource ZsMagentaBrush}"
                 Visibility="{x:Bind ViewModel.OverloadVisible, Mode=OneWay}">
-            <TextBlock Text="{loc:S Key=statusBar.overload}" FontSize="12" Foreground="{StaticResource ZsNightBrush}" />
+            <TextBlock Text="{loc:S Key=statusBar.overload}" FontSize="{StaticResource ZsCaptionFontSize}" Foreground="{ThemeResource ZsOnMagentaBrush}" />
         </Border>
-        <TextBlock Grid.Column="2" VerticalAlignment="Center" FontSize="12"
+        <TextBlock Grid.Column="2" VerticalAlignment="Center" FontSize="{StaticResource ZsCaptionFontSize}"
                    Text="{x:Bind ViewModel.SourceText, Mode=OneWay}" />
-        <TextBlock Grid.Column="3" VerticalAlignment="Center" FontFamily="{StaticResource ZsMonoFont}" FontSize="12"
+        <TextBlock Grid.Column="3" VerticalAlignment="Center" FontFamily="{StaticResource ZsMonoFont}" FontSize="{StaticResource ZsCaptionFontSize}"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                    Text="{x:Bind ViewModel.CpuText, Mode=OneWay}" />
         <HyperlinkButton x:Name="RecordingIndicator" Grid.Column="4" VerticalAlignment="Center" Padding="4,0" MinHeight="0"
                          Visibility="Collapsed" Click="OnRecordingClick"
                          ToolTipService.ToolTip="{loc:S Key=statusBar.stopRecording}"
                          AutomationProperties.AutomationId="StatusRecording">
-            <TextBlock x:Name="RecordingText" FontSize="12" FontFamily="{StaticResource ZsMonoFont}" Foreground="#E5484D" />
+            <TextBlock x:Name="RecordingText" FontSize="{StaticResource ZsCaptionFontSize}" FontFamily="{StaticResource ZsMonoFont}" Foreground="{ThemeResource ZsRecordBrush}" />
         </HyperlinkButton>
-        <TextBlock Grid.Column="5" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12"
-                   TextTrimming="CharacterEllipsis" MaxLines="1"
+        <TextBlock Grid.Column="5" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="{StaticResource ZsCaptionFontSize}"
+                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2" x:Name="MessageText" ToolTipService.ToolTip="{x:Bind ViewModel.Message, Mode=OneWay}"
                    Text="{x:Bind ViewModel.Message, Mode=OneWay}"
                    AutomationProperties.AutomationId="StatusMessage"
                    AutomationProperties.LiveSetting="Polite" />

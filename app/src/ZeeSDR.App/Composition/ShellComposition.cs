@@ -917,7 +917,7 @@ public sealed class ShellComposition
         new("Show the spectrum", "spectrum show", () => SetSpectrumShown(true)),
         new("Zoom out to the whole band", "zoom out reset view whole band", () =>
         {
-            Waterfall.ResetView();
+            Main.ZoomToBand();
             return Task.CompletedTask;
         }),
         new("Add a bookmark here", "bookmark add save frequency favourite favorite", () =>

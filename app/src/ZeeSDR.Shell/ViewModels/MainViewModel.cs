@@ -111,6 +111,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool disposed;
     private bool onBattery;
     private bool lightTheme;
+    private HcColors? highContrast;
     private string? lastBandPlanJson;
     private bool bandPlanPushed;
     private IReadOnlyList<WaterfallBookmark>? lastChips;
@@ -387,6 +388,34 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Set by the app while Windows high contrast is on (or <c>--high-contrast-test</c>): the display settings go through
+    /// <see cref="HighContrastDisplay"/> and the chips take the system colours. Null otherwise.
+    /// </summary>
+    public HcColors? HighContrast
+    {
+        get => highContrast;
+        set
+        {
+            if (!Equals(highContrast, value))
+            {
+                highContrast = value;
+                OnPropertyChanged();
+                if (initialized)
+                {
+                    ApplyDisplay();
+                    PushBookmarks(force: true);
+                }
+            }
+        }
+    }
+
+    /// <summary>Set by the app from Windows "Animation effects": off makes the view changes the shell asks for jump instead of glide.</summary>
+    public void SetAnimationsEnabled(bool enabled) => waterfall.SetAnimateViews(enabled);
+
+    /// <summary>Zooms the waterfall out to the whole band (glides unless animations are off).</summary>
+    public void ZoomToBand() => waterfall.ResetView();
 
     public SettingsPanelViewModel Panel { get; }
 
@@ -713,7 +742,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public void ApplyDisplay()
     {
         DisplayPrefs prefs = store.Current.Display;
-        waterfall.ApplyDisplay(AppDisplaySchema.ToDisplaySettings(prefs, waterfall.PaletteNames, onBattery, lightTheme));
+        DisplaySettings display = AppDisplaySchema.ToDisplaySettings(prefs, waterfall.PaletteNames, onBattery, lightTheme);
+        if (highContrast is { } hc)
+        {
+            int gray = -1;
+            IReadOnlyList<string> names = waterfall.PaletteNames;
+            for (int i = 0; i < names.Count && gray < 0; i++)
+            {
+                if (string.Equals(names[i], "Grayscale", StringComparison.Ordinal))
+                {
+                    gray = i;
+                }
+            }
+
+            display = HighContrastDisplay.Apply(display, hc, gray);
+        }
+
+        waterfall.ApplyDisplay(display);
         waterfall.SetWheelZoom(prefs.Clamped().WheelMode == "zoom");
         string plan = prefs.BandPlan;
         string? json = plan == NoBandPlan ? null : BandPlanJson?.Invoke(plan);
@@ -1578,7 +1623,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 continue;
             }
 
-            string color = l.Color ?? DefaultChipColor;
+            string color = highContrast?.BookmarkChipColor ?? l.Color ?? DefaultChipColor;
             int priority = Math.Max(0, 5 - shownIndex++);
             string? listHint = null;
             foreach (Bookmark b in l.Bookmarks)

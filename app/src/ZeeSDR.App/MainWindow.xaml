@@ -19,9 +19,9 @@
           AutomationProperties.AutomationId="ZeeSDR.Main"
           AutomationProperties.Name="ZeeSDR">
         <Grid.RowDefinitions>
-            <RowDefinition Height="48" />
+            <RowDefinition Height="Auto" MinHeight="48" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="28" />
+            <RowDefinition Height="Auto" MinHeight="28" />
         </Grid.RowDefinitions>
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Modifiers="Control" Key="K" Invoked="OnPaletteAccelerator" />
@@ -110,7 +110,7 @@
                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="Collapsed"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                        AutomationProperties.AutomationId="StationName"
-                       AutomationProperties.Name="{loc:S Key=toolbar.stationName}"><Run x:Name="StationGlyph" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Text="&#xEC05;" /><Run Text=" " /><Run Text="{x:Bind Main.StationLabel, Mode=OneWay}" /></TextBlock>
+                       AutomationProperties.Name="{loc:S Key=toolbar.stationName}"><Run x:Name="StationGlyph" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="{StaticResource ZsSmallFontSize}" Text="&#xEC05;" /><Run Text=" " /><Run Text="{x:Bind Main.StationLabel, Mode=OneWay}" /></TextBlock>
 
             <ComboBox x:Name="ModePicker" Grid.Column="6" MinWidth="96" VerticalAlignment="Center" Margin="0,0,8,0"
                       PlaceholderText="{loc:S Key=toolbar.mode}"
@@ -130,7 +130,7 @@
                     Background="Transparent" BorderThickness="0" Click="OnRecordClick" Visibility="Collapsed"
                     AutomationProperties.AutomationId="RecordButton"
                     AutomationProperties.Name="{loc:S Key=toolbar.record}">
-                <FontIcon x:Name="RecordGlyph" Glyph="&#xE7C8;" FontSize="16" Foreground="#E5484D" />
+                <FontIcon x:Name="RecordGlyph" Glyph="&#xE7C8;" FontSize="16" Foreground="{ThemeResource ZsRecordBrush}" />
             </Button>
 
             <!--
@@ -219,7 +219,7 @@
             <local:ResizeThumb x:Name="SidePanelThumb" Grid.Column="1" Grid.RowSpan="2" Background="Transparent"
                                AutomationProperties.Name="{loc:S Key=toolbar.resizeTheSettingsPanel}" />
 
-            <Border x:Name="WaterfallArea" Grid.Column="2" Background="{StaticResource ZsNightBrush}">
+            <Border x:Name="WaterfallArea" Grid.Column="2" Background="{ThemeResource ZsNightBrush}">
                 <Grid>
                     <controls:WaterfallView x:Name="Waterfall" />
                     <ItemsControl x:Name="NotificationArea" VerticalAlignment="Top" HorizontalAlignment="Center"

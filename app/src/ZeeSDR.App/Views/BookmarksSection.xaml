@@ -53,6 +53,7 @@
             </ToggleButton>
         </Grid>
         <TextBox x:Name="Search" Margin="4,0,4,0" PlaceholderText="{loc:S Key=bookmarks.searchByNameOrFrequency}"
+                 ToolTipService.ToolTip="{loc:S Key=bookmarks.searchByNameOrFrequency}"
                  TextChanged="OnSearchChanged"
                  AutomationProperties.AutomationId="BookmarkSearch"
                  AutomationProperties.Name="{loc:S Key=bookmarks.searchBookmarks}" />
@@ -100,7 +101,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="#FF22D3EE" />
+                        <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{ThemeResource ZsCyanBrush}" />
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{x:Bind views:BookmarksSection.Detail(FrequencyHz, Mode, List)}"

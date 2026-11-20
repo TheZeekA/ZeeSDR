@@ -13,7 +13,7 @@
              xmlns:loc="using:ZeeSDR.App.Localization"
                DefaultButton="Close"
                AutomationProperties.AutomationId="AboutDialog">
-    <StackPanel Width="440" Spacing="14">
+    <StackPanel MaxWidth="440" Spacing="14">
         <!-- The wordmark: the glyph, "Zee" in the text colour, "SDR" in the cyan-violet-magenta gradient, the tagline. -->
         <Border x:Name="Wordmark" CornerRadius="8" Padding="20,16">
             <StackPanel Orientation="Horizontal" Spacing="16">
@@ -24,8 +24,8 @@
                 </Image>
                 <StackPanel VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="Zee" Text="Zee" FontSize="40" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" CharacterSpacing="-20" />
-                        <TextBlock Text="SDR" FontSize="40" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" CharacterSpacing="-20">
+                        <TextBlock x:Name="Zee" Text="Zee" FontSize="{StaticResource ZsTitleFontSize}" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" CharacterSpacing="-20" />
+                        <TextBlock x:Name="Sdr" Text="SDR" FontSize="{StaticResource ZsTitleFontSize}" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" CharacterSpacing="-20">
                             <TextBlock.Foreground>
                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                                     <GradientStop Offset="0" Color="{StaticResource ZsCyan}" />
@@ -35,7 +35,7 @@
                             </TextBlock.Foreground>
                         </TextBlock>
                     </StackPanel>
-                    <TextBlock x:Name="Tagline" Text="{loc:S Key=about.sEEEVERYSIGNAL}" FontSize="11" CharacterSpacing="150" />
+                    <TextBlock x:Name="Tagline" Text="{loc:S Key=about.sEEEVERYSIGNAL}" FontSize="{StaticResource ZsSmallFontSize}" CharacterSpacing="150" />
                 </StackPanel>
             </StackPanel>
         </Border>

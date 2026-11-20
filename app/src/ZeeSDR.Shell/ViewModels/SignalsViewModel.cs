@@ -208,7 +208,7 @@ public sealed partial class SignalsViewModel : ObservableObject, IDisposable
             string hint = guess is null
                 ? TextTemplate.Fill(Help.Text(HelpKeys.SignalsChipHintPlain), ("width", width))
                 : TextTemplate.Fill(Help.Text(HelpKeys.SignalsChipHint), ("guess", guess), ("width", width));
-            chips.Add(new WaterfallBookmark(FrequencyText.Short(s.Hz, UiFormat.Culture), s.Hz, s.Active ? ActiveChipColor : InactiveChipColor, s.Active ? 2 : 1, hint));
+            chips.Add(new WaterfallBookmark(FrequencyText.Short(s.Hz, UiFormat.Culture), s.Hz, main.HighContrast?.ChipColor(s.Active) ?? (s.Active ? ActiveChipColor : InactiveChipColor), s.Active ? 2 : 1, hint));
         }
 
         return chips;

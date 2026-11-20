@@ -143,7 +143,10 @@ public sealed partial class SettingRow : UserControl
     /// <summary>Highlights the row in Signal cyan at 20 % for <see cref="FlashTime"/> (a revealed setting).</summary>
     public void Flash()
     {
-        var cyan = (Windows.UI.Color)Application.Current.Resources["ZsCyan"];
+        // The brand cyan, or the system Highlight in high contrast (5a P8).
+        Windows.UI.Color cyan = Services.ContrastWatcher.SystemHighContrast
+            ? Services.ContrastWatcher.ToColor(Services.ContrastWatcher.SystemColors().Highlight)
+            : (Windows.UI.Color)Application.Current.Resources["ZsCyan"];
         RootGrid.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, cyan.R, cyan.G, cyan.B));
         flashTimer ??= DispatcherQueue.CreateTimer();
         flashTimer.Stop();
@@ -312,11 +315,11 @@ public sealed partial class SettingRow : UserControl
         PlaceParts(vm.Kind);
     }
 
-    /// <summary>The label above the control for wide controls; left of it for compact ones.</summary>
+    /// <summary>The label above the control for wide controls (and for every control at large text); left of it for compact ones.</summary>
     private void PlaceParts(ControlKind kind)
     {
-        bool above = kind is ControlKind.Slider or ControlKind.Percent or ControlKind.Choice or ControlKind.Text
-            or ControlKind.File or ControlKind.Folder or ControlKind.Frequency;
+        bool above = Services.TextScale.IsLarge || kind is ControlKind.Slider or ControlKind.Percent or ControlKind.Choice or ControlKind.Text
+            or ControlKind.File or ControlKind.Folder or ControlKind.Frequency or ControlKind.Segmented or ControlKind.Readout;
         if (above)
         {
             Grid.SetRow(ControlHost, 1);
@@ -331,7 +334,7 @@ public sealed partial class SettingRow : UserControl
             Grid.SetColumn(ControlHost, 1);
             Grid.SetColumnSpan(ControlHost, 1);
             Grid.SetColumnSpan(LabelPanel, 1);
-            ControlHost.HorizontalAlignment = kind == ControlKind.Segmented ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+            ControlHost.HorizontalAlignment = HorizontalAlignment.Right;
         }
     }
 

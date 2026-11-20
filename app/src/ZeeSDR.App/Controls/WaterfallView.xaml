@@ -12,7 +12,7 @@
              xmlns:controls="using:ZeeSDR.App.Controls"
              IsTabStop="True"
              UseSystemFocusVisuals="True"
-             FocusVisualPrimaryBrush="{StaticResource ZsCyanBrush}"
+             FocusVisualPrimaryBrush="{ThemeResource ZsCyanBrush}"
              FocusVisualPrimaryThickness="2"
              FocusVisualSecondaryThickness="0"
              FocusVisualMargin="2"

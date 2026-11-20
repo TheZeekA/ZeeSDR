@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
     private PresetPickerViewModel? presets;
     private bool presetArmed;
     private bool syncingPreset;
+    private readonly ContrastWatcher contrast;
 
     public MainWindow(CommandLine cl)
     {
@@ -117,6 +118,11 @@ public sealed partial class MainWindow : Window
         Main.Notifications.Visible.CollectionChanged += OnNotificationsChanged;
         Composition.Catalog.Changed += OnCatalogChanged;
         RootGrid.ActualThemeChanged += (_, _) => OnActualTheme();
+        contrast = new ContrastWatcher(DispatcherQueue, cl.HighContrastTest);
+        Main.HighContrast = contrast.Colors; // before the first display push
+        contrast.Changed += () => Main.HighContrast = contrast.Colors;
+        ApplyAnimationSetting();
+        Activated += (_, _) => ApplyAnimationSetting(); // "Animation effects" has no change event
         RootGrid.Loaded += (_, _) => UpdateCaptionInset();
         RootGrid.SizeChanged += (_, _) => FitToolbar();
         SourcePicker.SizeChanged += OnToolbarItemSizeChanged; // the selected source's name sets its width
@@ -325,6 +331,7 @@ public sealed partial class MainWindow : Window
             Composition.Log.Warn("closing the tips failed: " + e.Message);
         }
 
+        contrast.Stop();
         closeAllowed = true;
         UiLifetime.MarkClosed(); // queued UI work that runs after this leaves the window alone
         Close();
@@ -719,6 +726,19 @@ public sealed partial class MainWindow : Window
         OnActualTheme();
     }
 
+    /// <summary>Windows "Animation effects" off makes the view changes the shell asks for jump instead of glide (5a P8).</summary>
+    private void ApplyAnimationSetting()
+    {
+        try
+        {
+            Main.SetAnimationsEnabled(new Windows.UI.ViewManagement.UISettings().AnimationsEnabled);
+        }
+        catch (Exception e) when (e is COMException or InvalidOperationException)
+        {
+            // keep the last setting
+        }
+    }
+
     /// <summary>The renderer's theme and the caption buttons follow the theme actually shown.</summary>
     private void OnActualTheme()
     {
@@ -874,6 +894,9 @@ public sealed partial class MainWindow : Window
 
         return sum;
     }
+
+    /// <summary>The window's content root, for the layout audit.</summary>
+    internal FrameworkElement AuditRoot => RootGrid;
 
     /// <summary>
     /// For the self-test: null when every shown toolbar control ends left of the drag area and the caption buttons

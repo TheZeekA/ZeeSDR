@@ -265,6 +265,17 @@ public class SignalsViewModelTests
     }
 
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void HighContrastChipsTakeTheSystemColours()
+    {
+        using MainViewModelTests.MainRig rig = Rig(TestContext);
+        rig.Main.HighContrast = HcColors.TestBlack;
+        SignalsViewModel s = On(rig, Row(1, 101_000_000, 175_000, 30, active: true), Row(2, 99_900_000, 175_000, 30, active: false));
+        IReadOnlyList<WaterfallBookmark> chips = s.Chips([]);
+        Assert.AreEqual(HcColors.TestBlack.Highlight, chips.Single(c => c.FrequencyHz == 101_000_000).Color);
+        Assert.AreEqual(HcColors.TestBlack.HotTrack, chips.Single(c => c.FrequencyHz == 99_900_000).Color);
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
     public void TogglesThroughEnableInstance()
     {
         using MainViewModelTests.MainRig rig = Rig(TestContext);

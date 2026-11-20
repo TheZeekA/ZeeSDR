@@ -44,4 +44,10 @@ public interface IWaterfall
     /// the same grid the shell tunes to, before the engine answers. Kept and applied again on a new renderer.
     /// </summary>
     void SetWheelStep(double stepHz);
+
+    /// <summary>
+    /// Whether view changes the shell asks for (zoom to the whole band, the engine's view changes) glide (true, the default)
+    /// or jump (false, when Windows animations are off). Kept and applied again on a new renderer; drag inertia is the renderer's own.
+    /// </summary>
+    void SetAnimateViews(bool animate);
 }

@@ -126,7 +126,7 @@ public sealed class DecoderOutputPane : UserControl
                 continue;
             }
 
-            var status = new TextBlock { Margin = new Thickness(12, 6, 12, 2), TextWrapping = TextWrapping.Wrap, FontSize = 12, Text = t.Status };
+            var status = new TextBlock { Margin = new Thickness(12, 6, 12, 2), TextWrapping = TextWrapping.Wrap, FontSize = Services.TextScale.Caption, Text = t.Status };
             status.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
             PropertyChangedEventHandler handler = (_, _) =>
             {

@@ -183,7 +183,7 @@ public sealed partial class BookmarksSection : UserControl
 
         foreach (StarterList s in vm.StarterOffer)
         {
-            var b = new Button { Content = s.Title, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+            var b = new Button { Content = new TextBlock { Text = s.Title, TextWrapping = TextWrapping.Wrap }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
             ToolTipService.SetToolTip(b, s.Description);
             AutomationProperties.SetName(b, Localization.S.Fill(HelpKeys.StarterListsAddName, ("title", s.Title)));
             StarterList chosen = s;

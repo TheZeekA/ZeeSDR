@@ -256,7 +256,7 @@ public sealed class CompassMeter : UserControl
     private readonly RotateTransform turn = new() { CenterX = Size / 2, CenterY = Size / 2 };
     private readonly Microsoft.UI.Xaml.Shapes.Line needle;
     private readonly TextBlock radial = new() { TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
-    private readonly TextBlock quality = new() { FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock quality = new() { FontSize = Services.TextScale.Caption, HorizontalAlignment = HorizontalAlignment.Center };
 
     public CompassMeter(DecoderMeterViewModel vm, Shell.Help.HelpPack help, string automationId)
     {
@@ -268,7 +268,7 @@ public sealed class CompassMeter : UserControl
         dial.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = Size, Height = Size, Stroke = dim, StrokeThickness = 2 });
         foreach ((string label, double x, double y) in new[] { ("N", (Size / 2) - 5, 4d), ("E", Size - 14, (Size / 2) - 9), ("S", (Size / 2) - 4, Size - 22), ("W", 6d, (Size / 2) - 9) })
         {
-            var t = new TextBlock { Text = label, FontSize = 12, Foreground = dim };
+            var t = new TextBlock { Text = label, FontSize = Services.TextScale.Caption, Foreground = dim };
             Canvas.SetLeft(t, x);
             Canvas.SetTop(t, y);
             dial.Children.Add(t);

@@ -32,6 +32,7 @@ public sealed class DeferredWaterfall : IWaterfall
     private readonly Dictionary<string, string> vfoLabels = new(StringComparer.Ordinal);
     private bool? wheelZoom;
     private double? wheelStep;
+    private bool? animateViews;
 
     public bool IsAttached => real is not null;
 
@@ -90,6 +91,11 @@ public sealed class DeferredWaterfall : IWaterfall
         foreach (KeyValuePair<string, string> kv in vfoLabels)
         {
             target.SetVfoLabel(kv.Key, kv.Value);
+        }
+
+        if (animateViews is { } animate)
+        {
+            target.SetAnimateViews(animate);
         }
 
         if (wheelZoom is { } zoom)
@@ -217,6 +223,12 @@ public sealed class DeferredWaterfall : IWaterfall
         }
 
         real?.SetVfoLabel(vfo, label);
+    }
+
+    public void SetAnimateViews(bool animate)
+    {
+        animateViews = animate;
+        real?.SetAnimateViews(animate);
     }
 
     public void SetWheelZoom(bool zoom)

@@ -47,8 +47,12 @@ public sealed partial class SettingTemplates : ResourceDictionary
     public static Visibility WhenEmpty(string? text, bool whenText) =>
         string.IsNullOrEmpty(text) != whenText ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>One column per segment.</summary>
-    public static int Columns(IReadOnlyList<OptionViewModel>? options) => Math.Max(1, options?.Count ?? 1);
+    /// <summary>
+    /// Segments side by side, two to a row at most (three or four labels do not fit the 320 DIP panel in one row), and one to a
+    /// row at large text.
+    /// </summary>
+    public static int Columns(IReadOnlyList<OptionViewModel>? options) =>
+        Services.TextScale.IsLarge ? 1 : Math.Clamp(options?.Count ?? 1, 1, 2);
 
     /// <summary>A Frequency row's Up/Down step: the descriptor's step, else 1 kHz.</summary>
     public static double FrequencyStep(SettingDescriptor? d) => d is { Step: > 0 } ? d.Step : DefaultFrequencyStep;

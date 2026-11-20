@@ -12,6 +12,7 @@ public partial class App : Application
     {
         this.commandLine = commandLine ?? throw new ArgumentNullException(nameof(commandLine));
         InitializeComponent();
+        FocusVisualKind = FocusVisualKind.HighVisibility; // a thick two-colour focus rectangle on every focusable element (5a P8)
         UnhandledException += OnUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
@@ -22,6 +23,12 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // Windows "Text size" is scaled by WinUI itself; --text-scale stands in for it (test only). The resources exist only now, and no window yet.
+        if (commandLine.TextScale is { } scale)
+        {
+            Services.TextScale.Apply(scale, Resources);
+        }
+
         MainWindow w = new(commandLine);
         Window = w;
         Microsoft.UI.Dispatching.DispatcherQueue dq = w.DispatcherQueue;

@@ -22,8 +22,8 @@ public sealed class RecordingsSection : UserControl
 {
     private readonly RecorderViewModel vm;
     private readonly HelpPack help;
-    private readonly TextBlock folder = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
-    private readonly TextBlock estimate = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+    private readonly TextBlock folder = new() { TextWrapping = TextWrapping.Wrap, FontSize = Services.TextScale.Caption };
+    private readonly TextBlock estimate = new() { TextWrapping = TextWrapping.Wrap, FontSize = Services.TextScale.Caption };
     private readonly TextBlock empty = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel list = new() { Spacing = 4 };
 
@@ -137,7 +137,8 @@ public sealed class RecordingsSection : UserControl
         var detail = new TextBlock
         {
             Text = Localization.S.Fill(HelpKeys.RecordingsDetail, ("kind", kind), ("parts", parts.Skip(1).Aggregate(parts[0], (a, b) => Localization.S.Fill(HelpKeys.RecordingsPartsJoin, ("a", a), ("b", b))))),
-            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = Services.TextScale.Caption,
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         };
         var text = new StackPanel { Children = { name, detail } };
