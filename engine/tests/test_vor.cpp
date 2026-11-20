@@ -80,7 +80,7 @@ std::string u8p(const fs::path& p) {
 }
 
 struct VorFixture {
-    VorFixture(const std::string& tag, const std::vector<std::complex<float>>& iq) {
+    VorFixture(const std::string& tag, const std::vector<std::complex<float>>& iq, double tuneErrHz = 0) {
         const fs::path wav = moduletest::root() / (tag + "_100000000Hz.wav");
         zeesdr::test::writeIqWav(wav, iq, kRate, true);
         EXPECT_EQ(zse_select_source("File"), ZSE_OK) << zse_last_error();
@@ -88,7 +88,7 @@ struct VorFixture {
         EXPECT_EQ(zse_set_value("source.File", "path", nlohmann::json(u8p(wav)).dump().c_str()), ZSE_OK) << zse_last_error();
         EXPECT_EQ(zse_start(), ZSE_OK) << zse_last_error();
         EXPECT_EQ(zse_enable_instance(kOwner, 1), ZSE_OK) << zse_last_error();
-        EXPECT_EQ(zse_tune_vfo(kOwner, kCenter + kOffset), ZSE_OK) << zse_last_error();
+        EXPECT_EQ(zse_tune_vfo(kOwner, kCenter + kOffset + tuneErrHz), ZSE_OK) << zse_last_error();
     }
     ~VorFixture() {
         zse_enable_instance(kOwner, 0);
@@ -262,6 +262,56 @@ TEST(Vor, NoiseNeverFound) {
     EXPECT_GT(readings, 0) << "the receiver produced readings on the noise";
     auto act = activityRows();
     for (const auto& row : act["rows"]) EXPECT_NE(row["cells"][0], "Beacon found.");
+}
+
+// Owner bug (beta.6): clicking a beacon on the waterfall lands a kHz or so off its carrier and the compass swung
+// around. The radial must settle on the truth, and be shown only while locked.
+TEST(Vor, ClickedOffCentreStillSettles) {
+    REQUIRE_ENGINE();
+    for (double err : {-1500.0, 1500.0}) {
+        VorFixture fx("vor_off" + std::to_string(static_cast<int>(err)), beacon(137.0, 8.0, 0.03), err);
+        EXPECT_TRUE(waitUntil([] {
+            auto t = tel();
+            return t.value("state", std::string()) == "receiving" && t.contains("bearingDeg");
+        }, 20s)) << "error " << err << ": " << tel().dump();
+        const auto end = std::chrono::steady_clock::now() + 2s;
+        int seen = 0;
+        while (std::chrono::steady_clock::now() < end) {
+            auto t = tel();
+            if (t.contains("bearingDeg") && t["bearingDeg"].is_number()) {
+                seen++;
+                EXPECT_LT(angleDiff(t["bearingDeg"].get<double>(), 137.0), 5.0) << "error " << err << ": " << t.dump();
+            }
+            std::this_thread::sleep_for(50ms);
+        }
+        EXPECT_GT(seen, 0);
+        EXPECT_EQ(tel().value("locked", false), true) << tel().dump();
+    }
+}
+
+// Owner bug: with no beacon the compass showed a random radial. Without a lock there is no bearing at all.
+TEST(Vor, NoLockShowsNoBearing) {
+    REQUIRE_ENGINE();
+    std::vector<std::complex<float>> noise(6 * kRate);
+    uint32_t s = 7;
+    for (auto& v : noise) {
+        s = s * 1664525u + 1013904223u;
+        const float a = (static_cast<float>(s >> 8) / 16777216.0f - 0.5f) * 0.4f;
+        s = s * 1664525u + 1013904223u;
+        const float b = (static_cast<float>(s >> 8) / 16777216.0f - 0.5f) * 0.4f;
+        v = {a, b};
+    }
+    VorFixture fx("vor_nolock", noise);
+    int readings = 0;
+    const auto end = std::chrono::steady_clock::now() + 5s;
+    while (std::chrono::steady_clock::now() < end) {
+        auto t = tel();
+        if (t.contains("qualityPct")) readings++;
+        EXPECT_FALSE(t.contains("bearingDeg") && t["bearingDeg"].is_number()) << "a bearing without a lock: " << t.dump();
+        EXPECT_NE(t.value("locked", false), true) << t.dump();
+        std::this_thread::sleep_for(50ms);
+    }
+    EXPECT_GT(readings, 0);
 }
 
 TEST(Lint, VorOwnerClean) {
