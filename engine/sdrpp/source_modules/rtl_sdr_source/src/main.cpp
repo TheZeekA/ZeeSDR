@@ -1,4 +1,5 @@
 #define NOMINMAX
+#include <windows.h>  // ZeeSDR: GetEnvironmentVariableA (ZEESDR_TEST_NO_RTLSDR)
 #include <utils/flog.h>
 #include <module.h>
 #include <signal_path/signal_path.h>
@@ -124,6 +125,12 @@ namespace {
 
     std::vector<DevInfo> enumerateDevices() {
         std::vector<DevInfo> devs;
+        // ZeeSDR: the engine tests set ZEESDR_TEST_NO_RTLSDR=1 (engine/tests/support/no_audio.cpp): a dongle the owner
+        // is using must never be opened by a test, not even briefly to read its gain table. It is then not listed.
+        {
+            char v[4] = {};  // GetEnvironmentVariableA: the CRT copy of the environment misses later changes
+            if (GetEnvironmentVariableA("ZEESDR_TEST_NO_RTLSDR", v, sizeof v) == 1 && v[0] == '1') { return devs; }
+        }
         int count = std::clamp<int>(rtlsdr_get_device_count(), 0, (int)MAX_DEVICES);
         std::set<std::string> used;
         for (int i = 0; i < count; i++) {
