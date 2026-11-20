@@ -12,7 +12,7 @@ add_executable(zeesdr_tests
     test_vfo_registry.cpp test_engine_init.cpp test_fft_ring.cpp test_event_bus.cpp test_config.cpp test_log_forwarder.cpp
     test_tuner.cpp test_telemetry.cpp test_ring_buffer.cpp test_frame_buffer.cpp test_scan_logic.cpp test_recorder_logic.cpp
     test_net_policy.cpp test_net_listener.cpp test_rigctl_proto.cpp
-    test_rds_decoder.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src/rds.cpp)
+    test_rds_decoder.cpp test_decoder_output.cpp test_decoders_bundled.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src/rds.cpp)
 target_link_libraries(zeesdr_tests PRIVATE zeesdr_core zeesdr_net GTest::gtest GTest::gtest_main)
 # Pure logic headers that live with their (unported upstream layout) module sources
 target_include_directories(zeesdr_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/misc_modules/scanner/src

@@ -465,24 +465,24 @@ void handleSourceLost(const std::string& name, uint64_t run) {
 
 bool isValidFFTSize(long long s) { return s >= 1024 && s <= 524288 && (s & (s - 1)) == 0; }
 
-const char* const kDefaultModules[] = {"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll", "recorder.dll", "scanner.dll", "rigctl_server.dll"};
 
-// The default instance of each bundled module (defaultConfig's moduleInstances; ensureBundledModules).
-struct BundledModule {
-    const char* file;
-    const char* module;
-    const char* instance;
-};
+// The default instance of each bundled module (defaultConfig's moduleInstances; ensureBundledModules). Decoders are
+// bundled with enabledByDefault = false (Phase 4a: a decoder that is off costs nothing).
+using config::BundledModule;
 const BundledModule kBundledModules[] = {
-    {"file_source.dll", "file_source", "File Source"},
-    {"rtl_sdr_source.dll", "rtl_sdr_source", "RTL-SDR Source"},
-    {"radio.dll", "radio", "Radio"},
-    {"audio_sink.dll", "audio_sink", "Audio Sink"},
-    {"rtl_tcp_source.dll", "rtl_tcp_source", "RTL-TCP Source"},
-    {"recorder.dll", "recorder", "Recorder"},
-    {"scanner.dll", "scanner", "Scanner"},
-    {"rigctl_server.dll", "rigctl_server", "Rigctl Server"},
+    {"file_source.dll", "file_source", "File Source", true},
+    {"rtl_sdr_source.dll", "rtl_sdr_source", "RTL-SDR Source", true},
+    {"radio.dll", "radio", "Radio", true},
+    {"audio_sink.dll", "audio_sink", "Audio Sink", true},
+    {"rtl_tcp_source.dll", "rtl_tcp_source", "RTL-TCP Source", true},
+    {"recorder.dll", "recorder", "Recorder", true},
+    {"scanner.dll", "scanner", "Scanner", true},
+    {"rigctl_server.dll", "rigctl_server", "Rigctl Server", true},
 };
+
+// Modules whose instances always start off at launch (Phase 4a ruling B2): Engine::init rewrites their "enabled" to
+// false, so a decoder left on last time never starts by itself.
+const char* const kDecoderModules[] = {"pager_decoder", "meteor_demodulator", "vor_receiver"};
 
 // Config "modules" entries name files case-insensitively (Windows).
 bool sameFileName(const std::string& a, const std::string& b) {
@@ -491,14 +491,14 @@ bool sameFileName(const std::string& a, const std::string& b) {
            });
 }
 
-bool ensureBundledModulesImpl(json& conf) {
+bool ensureBundledModulesImpl(json& conf, const std::vector<BundledModule>& bundled) {
     if (!conf.is_object()) { return false; }
     if (!conf.contains("modules") || !conf["modules"].is_array()) { return false; }  // repair() makes it an array
     if (!conf.contains("moduleInstances") || !conf["moduleInstances"].is_object()) { conf["moduleInstances"] = json::object(); }
     json& modules = conf["modules"];
     json& instances = conf["moduleInstances"];
     bool changed = false;
-    for (const BundledModule& b : kBundledModules) {
+    for (const BundledModule& b : bundled) {
         const bool listed = std::any_of(modules.begin(), modules.end(), [&](const json& m) {
             return m.is_string() && sameFileName(m.get<std::string>(), b.file);
         });
@@ -514,12 +514,31 @@ bool ensureBundledModulesImpl(json& conf) {
             flog::warn("Config: module instance name '{0}' is taken by another module; {1} gets no instance", b.instance, b.module);
             continue;
         }
-        instances[b.instance] = {{"module", b.module}, {"enabled", true}};
+        instances[b.instance] = {{"module", b.module}, {"enabled", b.enabledByDefault}};
     }
     return changed;
 }
 
-json defaultConfig() {
+std::vector<BundledModule> bundledList() { return std::vector<BundledModule>(std::begin(kBundledModules), std::end(kBundledModules)); }
+
+// Ruling B2: every instance of a decoder module starts off. Returns true if anything changed.
+bool decodersStartOffImpl(json& conf) {
+    if (!conf.is_object() || !conf.contains("moduleInstances") || !conf["moduleInstances"].is_object()) { return false; }
+    bool changed = false;
+    for (auto& [name, inst] : conf["moduleInstances"].items()) {
+        if (!inst.is_object() || !inst.contains("module") || !inst["module"].is_string()) { continue; }
+        const std::string module = inst["module"].get<std::string>();
+        const bool decoder = std::any_of(std::begin(kDecoderModules), std::end(kDecoderModules), [&](const char* d) { return module == d; });
+        if (!decoder) { continue; }
+        if (!inst.contains("enabled") || !inst["enabled"].is_boolean() || inst["enabled"].get<bool>()) {
+            inst["enabled"] = false;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+json defaultConfigImpl(const std::vector<BundledModule>& bundled) {
     json defConfig;
     defConfig["bandColors"]["amateur"] = "#FF0000FF";
     defConfig["bandColors"]["aviation"] = "#00FF00FF";
@@ -559,20 +578,7 @@ json defaultConfig() {
     defConfig["min"] = -120.0;
 
     // Module instances: the bundled modules (kBundledModules)
-    defConfig["moduleInstances"]["File Source"]["module"] = "file_source";
-    defConfig["moduleInstances"]["File Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["RTL-SDR Source"]["module"] = "rtl_sdr_source";
-    defConfig["moduleInstances"]["RTL-SDR Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["RTL-TCP Source"]["module"] = "rtl_tcp_source";
-    defConfig["moduleInstances"]["RTL-TCP Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["Recorder"]["module"] = "recorder";
-    defConfig["moduleInstances"]["Recorder"]["enabled"] = true;
-    defConfig["moduleInstances"]["Scanner"]["module"] = "scanner";
-    defConfig["moduleInstances"]["Scanner"]["enabled"] = true;
-    defConfig["moduleInstances"]["Rigctl Server"]["module"] = "rigctl_server";
-    defConfig["moduleInstances"]["Rigctl Server"]["enabled"] = true;
-    defConfig["moduleInstances"]["Audio Sink"] = "audio_sink";
-    defConfig["moduleInstances"]["Radio"] = "radio";
+    for (const BundledModule& b : bundled) { defConfig["moduleInstances"][b.instance] = {{"module", b.module}, {"enabled", b.enabledByDefault}}; }
 
     defConfig["theme"] = "Dark";
     defConfig["uiScale"] = 1.0f;
@@ -580,7 +586,7 @@ json defaultConfig() {
 
     // Module files to load: bare file names inside Engine::init's modulesDir (moduleFileNameProblem)
     defConfig["modules"] = json::array();
-    for (const char* m : kDefaultModules) { defConfig["modules"].push_back(m); }
+    for (const BundledModule& b : bundled) { defConfig["modules"].push_back(b.file); }
 
     defConfig["offsets"]["SpyVerter"] = 120000000.0;
     defConfig["offsets"]["Ham-It-Up"] = 125000000.0;
@@ -815,6 +821,8 @@ void loadModules(const std::filesystem::path& modulesDir) {
     core::moduleManager.doPostInitAll();
 }
 
+json defaultConfig() { return defaultConfigImpl(bundledList()); }
+
 // Engine::init after the config directory checks, with engineMtx held. `irreversible` is set before the first step
 // that cannot be undone (binding SDR++ handlers, starting the IQ front end, loading modules). Returns the FFT ring
 // generation to announce (0 = none).
@@ -838,6 +846,7 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
         ConfigLock cfg;
         config::repair(cfg.conf(), defConfig);
         config::ensureBundledModules(cfg.conf());  // a config from an older version gains the modules bundled since
+        config::decodersStartOff(cfg.conf());      // ruling B2: decoders never start by themselves
         cfg.conf()["modulesDirectory"] = u8str(absModules);
         cfg.modified = true;
         fftSize = validFFTSize(cfg.conf()["fftSize"]);
@@ -928,7 +937,9 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     std::optional<std::string> selectVfo;
     {
         std::vector<std::string> names;
-        for (const VfoState& v : vfos().list()) { names.push_back(v.name); }
+        for (const VfoState& v : vfos().list()) {
+            if (v.selectable) { names.push_back(v.name); }  // never a decoder VFO (ruling I3)
+        }
         ConfigLock cfg;
         selectVfo = config::selectedVfoToRestore(cfg.conf(), names);
     }
@@ -941,7 +952,11 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
 namespace config {
 json defaultConfig() { return ::zeesdr::defaultConfig(); }
 bool repair(json& conf, const json& defConfig) { return repairConfigImpl(conf, defConfig); }
-bool ensureBundledModules(json& conf) { return ensureBundledModulesImpl(conf); }
+bool ensureBundledModules(json& conf) { return ensureBundledModulesImpl(conf, bundledList()); }
+std::vector<BundledModule> bundledModules() { return bundledList(); }
+json defaultConfigWith(const std::vector<BundledModule>& bundled) { return defaultConfigImpl(bundled); }
+bool ensureBundledModulesWith(json& conf, const std::vector<BundledModule>& bundled) { return ensureBundledModulesImpl(conf, bundled); }
+bool decodersStartOff(json& conf) { return decodersStartOffImpl(conf); }
 std::optional<std::string> selectedVfoToRestore(const json& conf, const std::vector<std::string>& vfoNames) {
     if (!conf.is_object()) { return std::nullopt; }
     auto it = conf.find("selectedVfo");

@@ -9,7 +9,7 @@ namespace {
     enum { REF_LOWER = zeesdr::VfoRef::Lower, REF_CENTER = zeesdr::VfoRef::Center, REF_UPPER = zeesdr::VfoRef::Upper, _REF_COUNT };
 }
 
-VFOManager::VFO::VFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked) {
+VFOManager::VFO::VFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked, bool selectable) {
     this->name = name;
     _bandwidth = bandwidth;
     dspVFO = sigpath::iqFrontEnd.addVFO(name, sampleRate, bandwidth, offset);
@@ -19,6 +19,7 @@ VFOManager::VFO::VFO(std::string name, int reference, double offset, double band
     this->minBandwidth = minBandwidth;
     this->maxBandwidth = maxBandwidth;
     this->bandwidthLocked = bandwidthLocked;
+    this->selectable = selectable;  // ZeeSDR
     output = &dspVFO->out;
     publish();
 }
@@ -86,6 +87,7 @@ void VFOManager::VFO::publish() {
     st.snapInterval = snapInterval;
     st.reference = reference;
     st.bandwidthLocked = bandwidthLocked;
+    st.selectable = selectable;  // ZeeSDR
     zeesdr::vfos().add(st);
 }
 
@@ -190,11 +192,11 @@ void VFOManager::applyRegistryState(const std::string& name) {
     if (vfo->centerOffset != oldCenter) { vfo->dspVFO->setOffset(vfo->centerOffset); }
 }
 
-VFOManager::VFO* VFOManager::createVFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked) {
+VFOManager::VFO* VFOManager::createVFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked, bool selectable) {
     if (vfos.find(name) != vfos.end() || name == "") {
         return NULL;
     }
-    VFOManager::VFO* vfo = new VFO(name, reference, offset, bandwidth, sampleRate, minBandwidth, maxBandwidth, bandwidthLocked);
+    VFOManager::VFO* vfo = new VFO(name, reference, offset, bandwidth, sampleRate, minBandwidth, maxBandwidth, bandwidthLocked, selectable);
     vfos[name] = vfo;
     onVfoCreated.emit(vfo);
     return vfo;

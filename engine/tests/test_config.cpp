@@ -46,16 +46,14 @@ std::string u8(const fs::path& p) {
 
 }  // namespace
 
-TEST(ConfigRepair, DefaultsOnlyGetLegacyInstancesConverted) {
+// Phase 4a M1: the defaults are built from the bundled module list, every instance as {"module", "enabled"} (upstream's
+// legacy string form is gone from the defaults), so repair has nothing to change in them.
+TEST(ConfigRepair, DefaultsNeedNoRepair) {
     json conf = defaultConfig();
-    // Legacy string module instances are converted (as upstream sdrpp_main does), so the defaults change once
-    EXPECT_TRUE(repair(conf, defaultConfig()));
-    json expected = defaultConfig();
-    expected["moduleInstances"]["Radio"] = {{"module", "radio"}, {"enabled", true}};
-    expected["moduleInstances"]["Audio Sink"] = {{"module", "audio_sink"}, {"enabled", true}};
-    EXPECT_EQ(conf, expected);
-    EXPECT_FALSE(repair(conf, defaultConfig()));  // idempotent
-    EXPECT_EQ(conf, expected);
+    EXPECT_FALSE(repair(conf, defaultConfig()));
+    EXPECT_EQ(conf, defaultConfig());
+    EXPECT_EQ(conf["moduleInstances"]["Radio"], (json{{"module", "radio"}, {"enabled", true}}));
+    EXPECT_EQ(conf["moduleInstances"]["Audio Sink"], (json{{"module", "audio_sink"}, {"enabled", true}}));
 }
 
 TEST(ConfigRepair, WrongTypedTopLevelValuesGetDefaults) {
