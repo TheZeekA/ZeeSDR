@@ -128,4 +128,22 @@ public sealed class UiDecodersTests
         s.FindAnywhere(AutomationIds.DecoderTab(Pager), FindTimeout);
         Assert.AreEqual(0, s.Close(), "exit code with a decoder on");
     }
+
+    /// <summary>Task 10 (compass only): the VOR receiver's tab shows its bearing as a compass, with words while there is no beacon.</summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void VorCompassShows()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiToolbar.WaitReady(s);
+        StartRadio(s);
+        Expand(s);
+        const string Vor = "VOR Receiver";
+        s.FindAnywhere(AutomationIds.DecoderToggle(Vor), FindTimeout).Patterns.Invoke.Pattern.Invoke(); // no notice for VOR
+        AutomationElement compass = s.FindAnywhere(AutomationIds.DecoderMeter(Vor, "bearing"), FindTimeout);
+        Assert.IsNotNull(compass);
+        Assert.IsNull(s.TryFindAnywhere(AutomationIds.PagerNoticeDialog), "the notice is only for pagers");
+        Assert.AreEqual(0, s.Close(), "exit code after closing");
+    }
 }

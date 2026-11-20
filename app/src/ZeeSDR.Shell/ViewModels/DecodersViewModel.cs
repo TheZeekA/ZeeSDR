@@ -154,7 +154,7 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
         this.time = time ?? throw new ArgumentNullException(nameof(time));
         help = main.Help;
-        Pane = new DecoderOutputPaneViewModel(store);
+        Pane = new DecoderOutputPaneViewModel(store) { Help = help };
         Settings = new AppDecodersBackend(store, catalog);
         Follower = new DecoderFollower(engine, main, () => store.Current.DecodersFollowRadio, StopFollowing,
             () => Cards.Where(c => c.IsOn).Select(c => c.Instance), time, ui);

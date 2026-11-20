@@ -109,7 +109,7 @@ public sealed class DecoderOutputPane : UserControl
         tabs.TabItems.Clear();
         foreach (DecoderTabViewModel t in vm.Tabs)
         {
-            var item = new TabViewItem { Header = t.Title, IsClosable = false, Tag = t, Content = TabContent(t) };
+            var item = new TabViewItem { Header = t.Title, IsClosable = false, Tag = t, Content = TabContent(t, vm.Help) };
             AutomationProperties.SetAutomationId(item, AutomationIds.DecoderTab(t.Instance));
             tabs.TabItems.Add(item);
             if (ReferenceEquals(t, vm.SelectedTab))
@@ -119,7 +119,7 @@ public sealed class DecoderOutputPane : UserControl
         }
     }
 
-    private static Grid TabContent(DecoderTabViewModel t)
+    private static Grid TabContent(DecoderTabViewModel t, Shell.Help.HelpPack help)
     {
         var status = new TextBlock { Margin = new Thickness(12, 6, 12, 2), TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         status.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
@@ -146,6 +146,7 @@ public sealed class DecoderOutputPane : UserControl
             {
                 DecoderTableViewModel table => new DecoderTableView(table, AutomationIds.DecoderTable(t.Instance, table.View.Id)),
                 DecoderLogViewModel log => new DecoderLogView(log, AutomationIds.DecoderLog(t.Instance, log.View.Id)),
+                DecoderMeterViewModel { Style: "compass" } compass => new CompassMeter(compass, help, AutomationIds.DecoderMeter(t.Instance, compass.View.Id)),
                 DecoderMeterViewModel meter => new DecoderMeterView(meter),
                 _ => null,
             };

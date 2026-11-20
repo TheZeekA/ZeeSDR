@@ -215,7 +215,10 @@
     "meteor.title": "Weather satellite pictures",
     "meteor.summary": "Turns the signal of a passing Russian Meteor-M weather satellite into a picture of the clouds below it.",
     "vor.title": "Airport beacon direction",
-    "vor.summary": "Tells you which direction you are from an airport's navigation beacon."
+    "vor.summary": "Tells you which direction you are from an airport's navigation beacon.",
+    "vor.radial": "Radial {deg}°: the direction from the beacon to you",
+    "vor.quality": "Signal quality {pct} %",
+    "vor.noBearing": "No direction yet: tune a VOR beacon (108–117.95 MHz) near you."
   },
   "lines": {
     "coach.checklistSteps": [

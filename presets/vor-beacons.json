@@ -1,0 +1,14 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "vor-beacons",
+  "order": 25,
+  "label": "Airport beacons (VOR)",
+  "description": "The navigation beacons near airports that tell aircraft which way they are from the beacon.",
+  "rangesHz": [[108000000, 117950000]],
+  "tuneHz": 113000000,
+  "mode": "AM",
+  "bandwidthHz": 25000,
+  "stepHz": 50000,
+  "decoder": "vor_receiver",
+  "note": "A VOR is an aircraft navigation beacon. Tune one near you (look up the beacons around your nearest airport), then turn on the airport beacon decoder: it shows the radial, the direction from the beacon to you."
+}

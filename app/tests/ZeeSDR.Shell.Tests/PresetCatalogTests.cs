@@ -14,7 +14,7 @@ public class PresetCatalogTests
 
     private static readonly string[] ShippedOrder =
     [
-        "fm-broadcast", "airband", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs",
+        "fm-broadcast", "airband", "vor-beacons", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs",
         "weather-satellites", "pagers", "adsb",
     ];
 
@@ -231,7 +231,7 @@ public class PresetCatalogTests
 
         PresetCatalog c = PresetCatalog.Load(ShippedDir, user, log.Add);
 
-        Assert.HasCount(11, c.All);
+        Assert.HasCount(12, c.All);
         Assert.AreEqual("my-repeater", c.All[^1].Id, "user presets come after the shipped ones, whatever their order");
         Assert.IsFalse(c.Get("my-repeater")!.Shipped);
         Assert.AreEqual("FM broadcast", c.Get("fm-broadcast")!.Label);

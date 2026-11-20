@@ -153,6 +153,8 @@ public static class AutomationIds
 
     public static string DecoderLog(string instance, string view) => "DecoderLog:" + instance + ":" + view;
 
+    public static string DecoderMeter(string instance, string view) => "DecoderMeter:" + instance + ":" + view;
+
     // About.
     public const string AboutDialog = "AboutDialog";
 

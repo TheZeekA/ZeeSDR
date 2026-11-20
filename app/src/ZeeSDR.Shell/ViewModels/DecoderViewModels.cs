@@ -408,6 +408,9 @@ public sealed class DecoderOutputPaneViewModel : ObservableObject
 
     public ObservableCollection<DecoderTabViewModel> Tabs { get; } = [];
 
+    /// <summary>The copy the views read (the compass's sentences).</summary>
+    public HelpPack Help { get; init; } = HelpPack.Embedded;
+
     public bool IsVisible => Tabs.Count > 0;
 
     public DecoderTabViewModel? SelectedTab

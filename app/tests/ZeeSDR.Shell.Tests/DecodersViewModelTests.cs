@@ -266,6 +266,9 @@ public class DecodersViewModelTests
         Assert.AreEqual("pager_decoder", pagers.Decoder);
         StringAssert.Contains(pagers.Note, "against the law");
         Assert.IsNull(presets.Get("weather-satellites")!.Decoder, "Meteor is 4b");
+        Preset vor = presets.Get("vor-beacons")!;
+        Assert.AreEqual(("vor_receiver", "AM", 25_000d), (vor.Decoder, vor.Mode, vor.BandwidthHz));
+        Assert.IsTrue(vor.Covers(108_000_000, "NZ") && vor.Covers(117_950_000, "NZ") && !vor.Covers(118_000_000, "NZ"));
         StringAssert.Contains(presets.Get("weather-satellites")!.Note, "2025");
 
         using var pr = new PresetRig(TestContext, "NZ", e => e.Instances[Pager] = ("pager_decoder", false));

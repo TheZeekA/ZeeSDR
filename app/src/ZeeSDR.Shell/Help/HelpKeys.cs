@@ -173,6 +173,9 @@ public static class HelpKeys
     public const string MeteorSummary = "meteor.summary";
     public const string VorTitle = "vor.title";
     public const string VorSummary = "vor.summary";
+    public const string VorRadial = "vor.radial";
+    public const string VorQuality = "vor.quality";
+    public const string VorNoBearing = "vor.noBearing";
     public const string ConnectionsRigctlHowToWsjtxSteps = "connections.rigctlHowToWsjtxSteps";
     public const string ConnectionsRigctlHowToGpredictSteps = "connections.rigctlHowToGpredictSteps";
     public const string ConnectionsRigctlHowToFldigiSteps = "connections.rigctlHowToFldigiSteps";

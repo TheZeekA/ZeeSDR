@@ -115,6 +115,7 @@ public sealed class SelfTestRunner
             await Step("coach", TimeSpan.FromSeconds(30), CoachAsync).ConfigureAwait(true);
             // After the coaching checks: it plays another recording (and puts the first one back).
             await Step("pager-decode", TimeSpan.FromSeconds(40), PagerDecodeAsync).ConfigureAwait(true);
+            await Step("decoders-off-cost", TimeSpan.FromSeconds(10), DecodersOffCostAsync).ConfigureAwait(true);
             await Step("dialog-gate", TimeSpan.FromSeconds(60), DialogGateAsync).ConfigureAwait(true);
             await Step("wizard", TimeSpan.FromSeconds(120), WizardAsync).ConfigureAwait(true);
             await Step("driver-dialog", TimeSpan.FromSeconds(60), DriverDialogAsync).ConfigureAwait(true);
@@ -1394,6 +1395,42 @@ public sealed class SelfTestRunner
                 Main.StartStopCommand.Execute(null);
             }
         }
+    }
+
+    /// <summary>
+    /// The owner's CPU rule: a decoder that is off runs nothing. Each decoder card that is off answers its test-only
+    /// <c>_test</c> method (Debug engines) with no running blocks and no threads. Skipped where the method doesn't exist.
+    /// </summary>
+    private async Task<string?> DecodersOffCostAsync()
+    {
+        int checkedCount = 0;
+        foreach (DecoderCardViewModel card in Main.Decoders.Cards.Where(x => !x.IsOn))
+        {
+            EngineResult<string> r = await c.Engine.CallAsync(card.Instance, "_test", "{}").ConfigureAwait(true);
+            if (r.Status == EngineStatus.NotFound)
+            {
+                continue; // a Release engine has no test hooks
+            }
+
+            if (!r.Ok || r.Value is null)
+            {
+                Write($"INFO decoders-off-cost: {card.Instance} has no test hook here ({r.Status})");
+                continue;
+            }
+
+            using var doc = System.Text.Json.JsonDocument.Parse(r.Value);
+            long blocks = doc.RootElement.TryGetProperty("runningBlocks", out var b) && b.TryGetInt64(out long nb) ? nb : -1;
+            long threads = doc.RootElement.TryGetProperty("threads", out var th) && th.TryGetInt64(out long nt) ? nt : -1;
+            if (blocks != 0 || threads != 0)
+            {
+                return $"{card.Instance} is off but runs {blocks} blocks and {threads} threads";
+            }
+
+            checkedCount++;
+        }
+
+        Write($"INFO decoders-off-cost: {checkedCount} decoder(s) checked");
+        return null;
     }
 
     /// <summary>The pager decoder left on into the close path (the exit code proves the shutdown copes). Skipped without the fixture.</summary>
