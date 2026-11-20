@@ -26,6 +26,7 @@
             <KeyboardAccelerator Modifiers="Control" Key="K" Invoked="OnPaletteAccelerator" />
             <KeyboardAccelerator Modifiers="Control" Key="L" Invoked="OnFocusFrequencyAccelerator" />
             <KeyboardAccelerator Key="F5" Invoked="OnStartStopAccelerator" />
+            <KeyboardAccelerator Modifiers="Control" Key="R" Invoked="OnRecordAccelerator" />
             <KeyboardAccelerator Modifiers="Control" Key="B" Invoked="OnSidePanelAccelerator" />
             <KeyboardAccelerator Modifiers="Control,Shift" Key="S" Invoked="OnSnapshotAccelerator" />
         </Grid.KeyboardAccelerators>
@@ -39,6 +40,7 @@
         -->
         <Grid x:Name="TitleBar" Grid.Row="0" Padding="4,0,0,0">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -118,10 +120,22 @@
                       AutomationProperties.Name="Mode" />
 
             <!--
+              Record (P8, Ctrl+R): a red dot that turns into a filled square while recording. Its tooltip, enabled state
+              and visibility come from code (MainWindow.UpdateRecordButton, RecorderViewModel); the most compact toolbar
+              step moves it into the "More" menu.
+            -->
+            <Button x:Name="RecordButton" Grid.Column="7" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
+                    Background="Transparent" BorderThickness="0" Click="OnRecordClick" Visibility="Collapsed"
+                    AutomationProperties.AutomationId="RecordButton"
+                    AutomationProperties.Name="Record">
+                <FontIcon x:Name="RecordGlyph" Glyph="&#xE7C8;" FontSize="16" Foreground="#E5484D" />
+            </Button>
+
+            <!--
               "What are you listening to?" (plan P6): a preset sets the radio up for a kind of station. Items, tooltip and
               F1 come from code (MainWindow.AttachPresets); the most compact toolbar step moves it into the "More" menu.
             -->
-            <ComboBox x:Name="PresetPicker" Grid.Column="7" MinWidth="168" VerticalAlignment="Center" Margin="0,0,8,0"
+            <ComboBox x:Name="PresetPicker" Grid.Column="8" MinWidth="168" VerticalAlignment="Center" Margin="0,0,8,0"
                       DisplayMemberPath="Label"
                       IsEnabled="False"
                       SelectionChanged="OnPresetSelectionChanged"
@@ -129,7 +143,7 @@
                       AutomationProperties.AutomationId="PresetPicker"
                       AutomationProperties.Name="What are you listening to?" />
 
-            <RadioButtons x:Name="TierToggle" Grid.Column="8" MaxColumns="2" VerticalAlignment="Center" Margin="0,0,8,0"
+            <RadioButtons x:Name="TierToggle" Grid.Column="9" MaxColumns="2" VerticalAlignment="Center" Margin="0,0,8,0"
                           SelectionChanged="OnTierSelectionChanged"
                           AutomationProperties.AutomationId="TierToggle"
                           AutomationProperties.Name="Settings shown">
@@ -137,7 +151,7 @@
                 <x:String>Advanced</x:String>
             </RadioButtons>
 
-            <Button x:Name="PaletteButton" Grid.Column="9" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
+            <Button x:Name="PaletteButton" Grid.Column="10" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
                     Background="Transparent" BorderThickness="0" Click="OnPaletteButton"
                     AutomationProperties.AutomationId="PaletteButton"
                     AutomationProperties.Name="Search">
@@ -145,7 +159,7 @@
             </Button>
 
             <!-- Shown only in a narrow window: what the toolbar had no room for. -->
-            <Button x:Name="ToolbarOverflow" Grid.Column="10" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
+            <Button x:Name="ToolbarOverflow" Grid.Column="11" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
                     Background="Transparent" BorderThickness="0" Visibility="Collapsed"
                     ToolTipService.ToolTip="More"
                     AutomationProperties.AutomationId="ToolbarOverflow"
@@ -167,6 +181,13 @@
                                 <FontIcon Glyph="&#xE721;" />
                             </MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
+                        <MenuFlyoutItem x:Name="OverflowRecord" Text="Record" KeyboardAcceleratorTextOverride="Ctrl+R"
+                                        Visibility="Collapsed" Click="OnRecordClick"
+                                        AutomationProperties.AutomationId="OverflowRecord">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE7C8;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
                         <MenuFlyoutSeparator x:Name="OverflowPresetsSeparator" Visibility="Collapsed" />
                         <MenuFlyoutSubItem x:Name="OverflowPresets" Text="What are you listening to?" Visibility="Collapsed"
                                            AutomationProperties.AutomationId="OverflowPresets" />
@@ -174,7 +195,7 @@
                 </Button.Flyout>
             </Button>
 
-            <Border x:Name="DragRegion" Grid.Column="11" Background="Transparent" />
+            <Border x:Name="DragRegion" Grid.Column="12" Background="Transparent" />
         </Grid>
 
         <!-- Row 1: the side panel, its resize thumb, and the waterfall area. -->

@@ -131,6 +131,12 @@ public static class HelpKeys
     public const string RecordingsOneDriveTitle = "recordings.oneDriveTitle";
     public const string RecordingsOpenFailed = "recordings.openFailed";
     public const string RecordingsOpenFolder = "recordings.openFolder";
+    public const string RecordingsTitle = "recordings.title";
+    public const string RecordingsFolder = "recordings.folder";
+    public const string RecordingsPlay = "recordings.play";
+    public const string RecordingsPlayInZeeSdr = "recordings.playInZeeSdr";
+    public const string RecordingsKindAudio = "recordings.kindAudio";
+    public const string RecordingsKindBaseband = "recordings.kindBaseband";
 }
 
 /// <summary>

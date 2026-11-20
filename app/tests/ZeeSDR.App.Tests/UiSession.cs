@@ -315,13 +315,16 @@ internal sealed class UiSession : IDisposable
     public const double TestWidthDip = 1024;
 
     /// <summary>Narrows the window to <see cref="TestWidthDip"/> (never widens it), in this monitor's pixels.</summary>
-    private void NarrowToTestWidth()
+    private void NarrowToTestWidth() => NarrowTo(TestWidthDip);
+
+    /// <summary>Narrows the window to <paramref name="widthDip"/> outer DIP (never widens it), in this monitor's pixels.</summary>
+    public void NarrowTo(double widthDip)
     {
         nint hwnd = Process.MainWindowHandle;
         nint previous = SetThreadDpiAwarenessContext(PerMonitorAwareV2); // physical pixels, as ZeeSDR sees them
         try
         {
-            int width = (int)Math.Round(TestWidthDip * GetDpiForWindow(hwnd) / 96.0);
+            int width = (int)Math.Round(widthDip * GetDpiForWindow(hwnd) / 96.0);
             if (!GetWindowRect(hwnd, out Rect r) || r.Right - r.Left <= width)
             {
                 return;

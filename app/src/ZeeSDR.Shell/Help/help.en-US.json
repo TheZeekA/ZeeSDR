@@ -171,6 +171,12 @@
     "recordings.oneDriveTitle": "Recording into OneDrive",
     "recordings.openFailed": "ZeeSDR couldn't open {file}.",
     "recordings.openFolder": "Open folder",
+    "recordings.title": "Recordings",
+    "recordings.folder": "Saved in {folder}",
+    "recordings.play": "Play",
+    "recordings.playInZeeSdr": "Play in ZeeSDR (sets the File source to this recording; press Start to listen)",
+    "recordings.kindAudio": "Sound",
+    "recordings.kindBaseband": "Radio signal (IQ)",
     "finder.saved": "Saved {n} stations to ‘FM stations’.",
     "bookmarks.paletteFindStations": "Find FM stations…"
   },

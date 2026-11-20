@@ -91,6 +91,10 @@
                                 </StackPanel>
                             </Expander.Header>
                             <StackPanel>
+                                <!-- The Recordings list (Task 12), above the Recorder section's settings. -->
+                                <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
+                                                Visibility="{x:Bind views:SidePanel.WhenRecorder(Id)}"
+                                                Loaded="OnRecorderHostLoaded" />
                                 <ItemsControl ItemsSource="{x:Bind Groups}" IsTabStop="False">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:SettingGroupViewModel">

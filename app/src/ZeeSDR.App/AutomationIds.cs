@@ -105,6 +105,15 @@ public static class AutomationIds
     public const string FindStationsSave = "FindStationsSave";
     public const string FindStationsReplace = "FindStationsReplace";
 
+    // The recorder (Task 12).
+    public const string RecordButton = "RecordButton";
+    public const string OverflowRecord = "OverflowRecord";
+    public const string StatusRecording = "StatusRecording";
+    public const string RecordingsList = "RecordingsList";
+    public const string RecordingsOpenFolder = "RecordingsOpenFolder";
+    public const string RecordingPlay = "RecordingPlay";
+    public const string RecordingPlayInZeeSdr = "RecordingPlayInZeeSdr";
+
     // About.
     public const string AboutDialog = "AboutDialog";
 

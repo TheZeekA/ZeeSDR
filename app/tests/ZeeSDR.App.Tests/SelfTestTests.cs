@@ -23,7 +23,8 @@ public sealed class SelfTestTests
     public void PassesWithFileSource()
     {
         // The deadline is far above a normal run (a few seconds locally), so a slow step fails with its own message.
-        (int code, string[] lines, string diag) = Run($"--self-test 160 --self-test-import \"{CopyFixture()}\"");
+        string root = TestPaths.NewTempDir("selftest");
+        (int code, string[] lines, string diag) = Run($"--self-test 160 --self-test-import \"{CopyFixture()}\"", root);
 
         Assert.AreEqual(0, code, diag);
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
@@ -31,12 +32,23 @@ public sealed class SelfTestTests
         {
             "startup", "waterfall-attached", "sources", "settings-untouched", "preset-picker", "start", "tune", "mode-picker", "palette", "palette-search", "tier", "waterfall-frames",
             "waterfall-resize", "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "help-flyout", "tooltip-text", "settings-reorder",
-            "frequency-box", "bookmark", "toolbar-narrow", "title-bar-regions", "preset-apply", "bookmarks-import", "station-label", "find-stations-cancel", "import", "palette-persist",
-            "tips", "tip-fallback", "coach", "dialog-gate", "wizard", "driver-dialog", "rtl-tcp", "rtl-tcp-refused", "shutdown",
-            "close-with-pending-tip",
+            "frequency-box", "bookmark", "toolbar-narrow", "title-bar-regions", "preset-apply", "bookmarks-import", "station-label", "find-stations-cancel", "record-audio", "import",
+            "palette-persist", "tips", "tip-fallback", "coach", "dialog-gate", "wizard", "driver-dialog", "rtl-tcp", "rtl-tcp-refused", "record-close",
+            "shutdown", "close-with-pending-tip",
         })
         {
             CollectionAssert.Contains(lines, "PASS " + step, diag);
+        }
+
+        // record-close left a recording running into the close: the shutdown finalised its WAV header.
+        string[] wavs = Directory.GetFiles(Path.Combine(root, "recordings-close"), "*.wav");
+        Assert.IsNotEmpty(wavs, "record-close made no file\n" + diag);
+        foreach (string wav in wavs)
+        {
+            byte[] b = File.ReadAllBytes(wav);
+            Assert.IsGreaterThan(44, b.Length, wav);
+            Assert.AreEqual("RIFF", Encoding.ASCII.GetString(b, 0, 4), wav);
+            Assert.AreEqual((uint)(b.Length - 8), BitConverter.ToUInt32(b, 4), $"{wav}: the RIFF size is the file's (the header was finalised)");
         }
     }
 

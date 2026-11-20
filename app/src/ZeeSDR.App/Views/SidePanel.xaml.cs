@@ -24,6 +24,8 @@ public sealed partial class SidePanel : UserControl
     private ContentControl? bookmarksHost;
     private UIElement? bookmarksContent;
     private TextBlock? bookmarksPlaceholder;
+    private ContentControl? recorderHost;
+    private UIElement? recorderContent;
     private int dragFrom = -1;
     private SectionViewModel? menuSection;
     private SettingViewModel? advancedOffer; // the advanced setting the InfoBar is about
@@ -76,6 +78,22 @@ public sealed partial class SidePanel : UserControl
     public static Visibility WhenText(string? text) => string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
 
     public static Visibility WhenBookmarks(string? sectionId) => sectionId == SectionIds.Bookmarks ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility WhenRecorder(string? sectionId) => sectionId == SectionIds.Recorder ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>What the Recorder section shows above its settings (Task 12's Recordings list); nothing until it is set.</summary>
+    public UIElement? RecorderContent
+    {
+        get => recorderContent;
+        set
+        {
+            recorderContent = value;
+            if (recorderHost is not null)
+            {
+                recorderHost.Content = value;
+            }
+        }
+    }
 
     /// <summary>The setting rows the panel has realised now (a recycled row has no setting).</summary>
     public IReadOnlyList<SettingRow> RealisedRows()
@@ -152,6 +170,20 @@ public sealed partial class SidePanel : UserControl
 
             bookmarksHost = host;
             UpdateBookmarksHost();
+        }
+    }
+
+    private void OnRecorderHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (recorderHost is not null && !ReferenceEquals(recorderHost, host))
+            {
+                recorderHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            recorderHost = host;
+            host.Content = recorderContent;
         }
     }
 

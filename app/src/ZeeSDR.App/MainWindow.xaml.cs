@@ -93,6 +93,7 @@ public sealed partial class MainWindow : Window
         var bookmarks = new BookmarksSection { ViewModel = Main.Bookmarks, Log = s => Composition.Log.Warn(s) };
         bookmarks.Removed += OnBookmarkRemoved;
         SidePanel.BookmarksContent = bookmarks;
+        WireRecorder();
         Palette.ViewModel = Composition.Palette;
         Palette.Log = s => Composition.Log.Warn(s);
         Composition.ShowImport = () => ShowImportAsync(null);
@@ -744,7 +745,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>The most compact toolbar step (see <see cref="ApplyToolbarStep"/>).</summary>
-    private const int MostCompactToolbar = 5;
+    private const int MostCompactToolbar = 6;
 
     /// <summary>The drag area the title bar always keeps (its column's MinWidth).</summary>
     private const double MinDragWidth = 32;
@@ -815,7 +816,7 @@ public sealed partial class MainWindow : Window
     /// 0 everything; 1 without the "ZeeSDR" name; 2 the Simple|Advanced toggle moves into the "More" menu; 3 the search
     /// button moves there too and the source and mode pickers narrow; 4 Start shows only its icon (its name and tooltip
     /// still say Start or Stop) and the frequency box narrows to what its longest text needs; 5 the preset picker moves
-    /// into the "More" menu as a submenu. The preset picker narrows from step 3. An 800 DIP window needs 5.
+    /// into the "More" menu as a submenu; 6 Record moves there too. The preset picker narrows from step 3. An 800 DIP window needs 6.
     /// </summary>
     private void ApplyToolbarStep(int step)
     {
@@ -834,6 +835,9 @@ public sealed partial class MainWindow : Window
         PresetPicker.Visibility = step >= 5 ? Visibility.Collapsed : Visibility.Visible;
         OverflowPresets.Visibility = step >= 5 ? Visibility.Visible : Visibility.Collapsed;
         OverflowPresetsSeparator.Visibility = OverflowPresets.Visibility;
+        bool recorder = Main.Recorder.IsAvailable;
+        RecordButton.Visibility = recorder && step < 6 ? Visibility.Visible : Visibility.Collapsed;
+        OverflowRecord.Visibility = recorder && step >= 6 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>The toolbar controls, left to right (the self-test checks their bounds).</summary>
@@ -841,7 +845,7 @@ public sealed partial class MainWindow : Window
     [
         (SidePanelToggle, "the settings-panel button"), (Brand, "the ZeeSDR name"), (StartButton, "the Start button"),
         (SourcePicker, "the source picker"), (FrequencyBox, "the frequency box"), (StationLabel, "the station name"),
-        (ModePicker, "the mode picker"), (PresetPicker, "the preset picker"), (TierToggle, "the Simple|Advanced toggle"), (PaletteButton, "the search button"),
+        (ModePicker, "the mode picker"), (RecordButton, "the Record button"), (PresetPicker, "the preset picker"), (TierToggle, "the Simple|Advanced toggle"), (PaletteButton, "the search button"),
         (ToolbarOverflow, "the More button"),
     ];
 
@@ -1719,6 +1723,15 @@ public sealed partial class MainWindow : Window
         if (radioReady && wizard is null && Main.StartStopCommand.CanExecute(null))
         {
             Main.StartStopCommand.Execute(null);
+        }
+    }
+
+    private void OnRecordAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (wizard is null)
+        {
+            ToggleRecording();
         }
     }
 

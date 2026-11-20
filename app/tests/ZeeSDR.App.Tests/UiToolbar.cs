@@ -231,7 +231,7 @@ internal static class UiToolbar
     };
 
     /// <summary>Opens the "More" menu (if it isn't open) and returns its item <paramref name="id"/>.</summary>
-    private static AutomationElement OpenMenuItem(UiSession s, string id)
+    internal static AutomationElement OpenMenuItem(UiSession s, string id)
     {
         if (FindMenuItem(s, id) is { } open)
         {

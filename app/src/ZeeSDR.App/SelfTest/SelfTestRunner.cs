@@ -102,6 +102,7 @@ public sealed class SelfTestRunner
             await Step("bookmarks-import", TimeSpan.FromSeconds(15), BookmarksImportAsync).ConfigureAwait(true);
             await Step("station-label", TimeSpan.FromSeconds(10), StationLabelAsync).ConfigureAwait(true);
             await Step("find-stations-cancel", TimeSpan.FromSeconds(20), FindStationsCancelAsync).ConfigureAwait(true);
+            await Step("record-audio", TimeSpan.FromSeconds(30), RecordAudioAsync).ConfigureAwait(true);
             if (cl.SelfTestImport is { } folder)
             {
                 await Step("import", TimeSpan.FromSeconds(60), () => ImportAsync(folder)).ConfigureAwait(true);
@@ -116,6 +117,9 @@ public sealed class SelfTestRunner
             await Step("driver-dialog", TimeSpan.FromSeconds(60), DriverDialogAsync).ConfigureAwait(true);
             await Step("rtl-tcp", TimeSpan.FromSeconds(120), RtlTcpAsync).ConfigureAwait(true);
             await Step("rtl-tcp-refused", TimeSpan.FromSeconds(120), RtlTcpRefusedAsync).ConfigureAwait(true);
+
+            // Last: a recording left running into the close path (the shutdown finalises it; SelfTestTests reads the file).
+            await Step("record-close", TimeSpan.FromSeconds(30), RecordCloseAsync).ConfigureAwait(true);
 
             if (cl.Screenshot is { } shot)
             {
@@ -1150,6 +1154,139 @@ public sealed class SelfTestRunner
     }
 
     /// <summary>Bookmarks the tuned frequency with a name, checks the toolbar names the station from it, then removes it.</summary>
+    /// <summary>The folder the recorder self-test steps record into (under the config root).</summary>
+    internal const string RecordAudioFolder = "recordings-selftest";
+
+    /// <summary>The folder <c>record-close</c> records into (under the config root; SelfTestTests reads it).</summary>
+    internal const string RecordCloseFolder = "recordings-close";
+
+    /// <summary>
+    /// Sets the recorder folder under the config root, presses Record (the toolbar's path), waits for the recording and
+    /// some bytes, stops, and checks the file is in the Recordings list with a readable header; puts the folder back.
+    /// </summary>
+    private async Task<string?> RecordAudioAsync()
+    {
+        RecorderViewModel r = Main.Recorder;
+        if (!r.IsAvailable)
+        {
+            return "the engine has no recorder";
+        }
+
+        if (c.Window is not MainWindow w)
+        {
+            return "no main window";
+        }
+
+        if ((Main.RunState != RunState.Running || Main.SelectedSource != "File") && (await StartRadioAsync().ConfigureAwait(true)) is { } notStarted)
+        {
+            return notStarted;
+        }
+
+        var folderId = new SettingId(RecorderViewModel.Owner, "folder");
+        string folderBefore = c.Catalog.ValueOf(folderId).GetRawText();
+        string dir = Path.Combine(c.Paths.Root, RecordAudioFolder);
+        EngineResult set = await c.Engine.SetValueAsync(RecorderViewModel.Owner, "folder", MainViewModel.JsonString(dir)).ConfigureAwait(true);
+        if (!set.Ok)
+        {
+            return "the recorder refused the folder: " + set.Message;
+        }
+
+        try
+        {
+            if (!await WaitFor(() => r.Folder == dir && r.CanToggle, TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+            {
+                return $"the recorder shows the folder {r.Folder} (can toggle {r.CanToggle})";
+            }
+
+            w.ToggleRecording();
+            if (!await WaitFor(() => r.IsRecording && r.StatusText.Contains("Recording", StringComparison.Ordinal)
+                && c.Catalog.TelemetryOf(new SettingId(RecorderViewModel.Owner, "fileBytes")) is { ValueKind: System.Text.Json.JsonValueKind.Number } b && b.GetDouble() > 0,
+                TimeSpan.FromSeconds(8)).ConfigureAwait(true))
+            {
+                return $"the recording didn't start or grow (recording {r.IsRecording}, status \"{r.StatusText}\", status bar \"{Main.Status.Message}\")";
+            }
+
+            await Task.Delay(1000).ConfigureAwait(true);
+            w.ToggleRecording();
+            if (!await WaitFor(() => !r.IsRecording, TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+            {
+                return "the recording didn't stop";
+            }
+
+            await r.RefreshRecentAsync().ConfigureAwait(true);
+            Shell.Recording.RecordingFile? f = r.Recent.FirstOrDefault();
+            Write($"INFO record-audio {f?.Name} {f?.Bytes} bytes, {f?.Length}, readable {f?.Readable}");
+            return f is { Kind: Shell.Recording.RecordingKind.Audio, Readable: true, Bytes: > 44 }
+                ? null
+                : $"the Recordings list has {(f is null ? "nothing" : f.Name + " (" + f.Kind + ", readable " + f.Readable + ")")} in {dir}";
+        }
+        finally
+        {
+            if (r.IsRecording)
+            {
+                await c.Engine.InvokeActionAsync(RecorderViewModel.Owner, "stop").ConfigureAwait(true);
+            }
+
+            await c.Engine.SetValueAsync(RecorderViewModel.Owner, "folder", folderBefore).ConfigureAwait(true);
+            await r.RefreshRecentAsync().ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Starts a recording under the config root and leaves it running: the close path must finalise it.</summary>
+    private async Task<string?> RecordCloseAsync()
+    {
+        RecorderViewModel r = Main.Recorder;
+        if (!r.IsAvailable)
+        {
+            return "the engine has no recorder";
+        }
+
+        if ((Main.RunState != RunState.Running || Main.SelectedSource != "File") && (await StartRadioAsync().ConfigureAwait(true)) is { } notStarted)
+        {
+            return notStarted;
+        }
+
+        string dir = Path.Combine(c.Paths.Root, RecordCloseFolder);
+        EngineResult set = await c.Engine.SetValueAsync(RecorderViewModel.Owner, "folder", MainViewModel.JsonString(dir)).ConfigureAwait(true);
+        if (!set.Ok)
+        {
+            return "the recorder refused the folder: " + set.Message;
+        }
+
+        if (!await WaitFor(() => r.Folder == dir && r.CanToggle, TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+        {
+            return $"the recorder shows the folder {r.Folder}";
+        }
+
+        await r.ToggleCommand.ExecuteAsync(null).ConfigureAwait(true);
+        bool growing = await WaitFor(() => r.IsRecording
+            && c.Catalog.TelemetryOf(new SettingId(RecorderViewModel.Owner, "fileBytes")) is { ValueKind: System.Text.Json.JsonValueKind.Number } b && b.GetDouble() > 0,
+            TimeSpan.FromSeconds(8)).ConfigureAwait(true);
+        Write($"INFO record-close recording into {dir}: {growing}");
+        return growing ? null : $"the recording didn't start (status bar \"{Main.Status.Message}\")";
+    }
+
+    private async Task<string?> StartRadioAsync()
+    {
+        if (Main.SelectedSource != "File")
+        {
+            if (Main.RunState == RunState.Running && Main.StartStopCommand.CanExecute(null))
+            {
+                Main.StartStopCommand.Execute(null);
+                await WaitFor(() => Main.RunState != RunState.Running, TimeSpan.FromSeconds(5)).ConfigureAwait(true);
+            }
+
+            await Main.SelectSourceAsync("File").ConfigureAwait(true); // the --iq-file recording (the rtl-tcp steps leave another source)
+        }
+
+        if (Main.StartStopCommand.CanExecute(null))
+        {
+            Main.StartStopCommand.Execute(null);
+        }
+
+        return await WaitFor(() => Main.RunState == RunState.Running, TimeSpan.FromSeconds(10)).ConfigureAwait(true) ? null : "the radio didn't start";
+    }
+
     private async Task<string?> StationLabelAsync()
     {
         const string name = "Self-test station";
