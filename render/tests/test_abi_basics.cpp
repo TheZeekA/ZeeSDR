@@ -24,3 +24,8 @@ TEST(Abi, WheelModeValidated) {
     EXPECT_EQ(static_cast<int>(ZSR_REQ_TUNE_STEP), 9);
     EXPECT_EQ(zsr_set_wheel_mode(nullptr, ZSR_WHEEL_TUNE), ZSR_ERR_INVALID_ARG);
 }
+
+// Owner bug (beta.5, wheel lag): the wheel step option (additive in ABI v3)
+TEST(Abi, WheelStepValidated) {
+    EXPECT_EQ(zsr_set_wheel_step(nullptr, 12500), ZSR_ERR_INVALID_ARG);
+}

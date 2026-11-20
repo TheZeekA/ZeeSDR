@@ -1110,3 +1110,48 @@ TEST(Interaction, WheelTuneWithoutSelectedVfo) {
     ASSERT_EQ(steps.size(), 1u);
     EXPECT_EQ(steps[0].vfo, "");
 }
+
+// Owner bug (beta.5, "when you scroll the wheel it doesn't move in real time"): with a wheel step the renderer draws
+// the VFO at the target at once, before the engine's VFO list comes back; TUNE_STEP goes out as always.
+TEST(Interaction, WheelStepMovesTheVfoAtOnce) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    it.setWheelStep(12500);
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.setHostVfos(f.vfos);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.01, 240.0f), c, out);  // two more before the host answers
+    const auto steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_EQ(steps[0].vfo, "Radio");
+    EXPECT_EQ(steps[0].a, 1.0);
+    EXPECT_EQ(steps[1].a, 2.0);
+    EXPECT_EQ(countKind(out, ZSR_REQ_TUNE), 0u);
+    EXPECT_DOUBLE_EQ(it.displayedVfoOffset("Radio"), 3 * 12500.0) << "drawn there at once";
+    EXPECT_DOUBLE_EQ(it.displayedVfos(f.vfos)[0].geom.offsetHz, 3 * 12500.0);
+    // The host's late echo of the first notch does not pull it back; the final value releases the preview in place
+    std::vector<VfoInfo> echo = f.vfos;
+    echo[0].geom.offsetHz = 12500;
+    it.setHostVfos(echo);
+    EXPECT_DOUBLE_EQ(it.displayedVfoOffset("Radio"), 3 * 12500.0);
+    echo[0].geom.offsetHz = 3 * 12500;
+    it.setHostVfos(echo);
+    it.tick(0.05, c, out);
+    EXPECT_NEAR(it.displayedVfoOffset("Radio"), 3 * 12500.0, 1.0) << "no jump when the host agrees";
+}
+
+// Off the view (the engine would move the band or the view), nothing is drawn ahead of the host
+TEST(Interaction, WheelStepOutsideTheViewWaitsForTheHost) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    it.setWheelStep(2e6);
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.setHostVfos(f.vfos);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    EXPECT_EQ(countKind(out, ZSR_REQ_TUNE_STEP), 1u);
+    EXPECT_DOUBLE_EQ(it.displayedVfoOffset("Radio"), 0.0);
+}

@@ -348,6 +348,12 @@ ZSR_API zsr_status zsr_pointer(zsr_renderer* r, const zsr_pointer_event* e);
 #define ZSR_WHEEL_TUNE 0
 #define ZSR_WHEEL_ZOOM 1
 ZSR_API zsr_status zsr_set_wheel_mode(zsr_renderer* r, int32_t mode);
+/* Since ABI v3 (additive, beta.6): the host's wheel step in Hz for the selected VFO, 0 = off (the default). TUNE_STEP
+ * is sent as always; with a step the renderer also draws the VFO at once at (round(current / step) + notches) x step
+ * (as after a drag: until the host's VFO list shows that offset, at most 1 s) while that stays inside the view, so the
+ * wheel answers without waiting for the engine. The host should tune to exactly that frequency for a notch (the same
+ * rounding; quick notches build on the last target). step_hz must be finite, 0..1e9, otherwise ZSR_ERR_INVALID_ARG. */
+ZSR_API zsr_status zsr_set_wheel_step(zsr_renderer* r, double step_hz);
 /* A pinch / two-finger pan delta since the previous call (precision touchpad, touch manipulation): zoom by `scale`
  * (> 1 spreads the fingers = zoom in) around (center_x_px, center_y_px), and move the content by translate_x_px.
  * All finite and scale > 0, otherwise ZSR_ERR_INVALID_ARG. */

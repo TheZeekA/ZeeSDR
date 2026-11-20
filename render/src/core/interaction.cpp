@@ -237,6 +237,32 @@ void Interaction::tuneSteps(double notches, const InputContext& c, std::vector<R
     wheelAcc_ -= whole;
     const VfoInfo* sel = selectedVfo(c);
     if (sel && sel->nameTruncated) return;  // R27: never a request for a truncated name
+    if (wheelStepHz_ > 0 && sel && std::isfinite(c.centerHz) && press_.kind == Press::None) {
+        // Owner bug (beta.5): no wait for the engine's round trip. TUNE_STEP goes out as before (the host steps on its own
+        // grid and keeps one tune in flight), and the VFO is shown at once on the same grid while that stays inside the view (no centre retune or view move is expected then: the
+        // engine's normal tuning only moves the VFO). Quick notches build on the preview, not on the late host value.
+        const double shown = displayedVfoOffset(sel->name);
+        const double current = c.centerHz + (std::isfinite(shown) ? shown : sel->geom.offsetHz);
+        const double target = (std::round(current / wheelStepHz_) + whole) * wheelStepHz_;
+        out.push_back({ZSR_REQ_TUNE_STEP, sel->name, whole, 0});
+        const double off = target - c.centerHz, half = sel->geom.bandwidthHz / 2;
+        const View v = currentView();
+        if (off - half >= v.offsetHz - v.spanHz / 2 && off + half <= v.offsetHz + v.spanHz / 2) {
+            previewOn_ = true;
+            previewHeld_ = true;
+            heldSince_ = now_;
+            previewVfo_ = sel->name;
+            previewEdge_ = false;
+            previewOffset_ = off;
+            previewBw_ = sel->geom.bandwidthHz;
+            vfoSentValid_ = true;
+            vfoSentA_ = off;
+            vfoSentB_ = 0;
+            if (auto it = vfoAnims_.find(sel->name); it != vfoAnims_.end()) it->second.spring.reset(off);
+        }
+        else releasePreview();  // the engine moves the band or the view: show what it reports
+        return;
+    }
     out.push_back({ZSR_REQ_TUNE_STEP, sel ? sel->name : std::string(), whole, 0});
 }
 
