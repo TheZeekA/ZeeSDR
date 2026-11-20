@@ -148,12 +148,15 @@ public sealed class ConnectionToolViewModel : ObservableObject
         {
             case "status":
                 Status = Str(v);
+                RereadIfConnected();
                 break;
             case "notice":
                 Notice = Str(v);
+                RereadIfConnected();
                 break;
             case "address":
                 Address = Str(v);
+                RereadIfConnected();
                 break;
             case "clients":
                 int n = v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int c) ? Math.Max(0, c) : 0;
@@ -164,6 +167,18 @@ public sealed class ConnectionToolViewModel : ObservableObject
                 }
 
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Any other readout of the tool changing (a program replaced by another keeps the count, but the server's status
+    /// or notice moves) reads the list again while programs are connected, so the rows never go stale.
+    /// </summary>
+    private void RereadIfConnected()
+    {
+        if (clients > 0)
+        {
+            _ = ReadConnectionsAsync();
         }
     }
 

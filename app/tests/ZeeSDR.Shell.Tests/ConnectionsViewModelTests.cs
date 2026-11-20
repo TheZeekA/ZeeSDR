@@ -101,10 +101,17 @@ public class ConnectionsViewModelTests
         Assert.AreEqual("127.0.0.1:50123, connected 2 min", tool.Describe(tool.Connections[0]));
         Assert.AreEqual("", tool.NoPrograms);
 
+        // One program left as another came: the count stays 2, but the notice moved, so the list is read again.
+        Telemetry(rig, "notice", "\"A program stopped reading, so ZeeSDR disconnected it.\"");
+        rig.Ui.RunAll();
+        Assert.AreEqual(2, calls, "any readout change re-reads while programs are connected");
+
         Telemetry(rig, "clients", "0");
         rig.Ui.RunAll();
-        Assert.AreEqual(1, calls, "no read for none");
+        Assert.AreEqual(2, calls, "no read for none");
         Assert.IsEmpty(tool.Connections);
+        Telemetry(rig, "status", "\"Off.\"");
+        Assert.AreEqual(2, calls, "nothing to read with none connected");
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
