@@ -16,6 +16,9 @@ public sealed class UiAboutTests
 
     private static void OpenAbout(UiSession s)
     {
+        // A real click on the status line (it does nothing) gives the window the keyboard: a run started from a
+        // non-interactive shell may not get the foreground for its first key presses (Ctrl+K went nowhere).
+        s.Find(AutomationIds.StatusMessage, FindTimeout).Click();
         UiPaletteTests.Open(s);
         Keyboard.Type("about");
         UiPaletteTests.WaitFirstResult(s, "About ZeeSDR");
