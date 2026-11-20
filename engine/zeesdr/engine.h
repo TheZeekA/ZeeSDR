@@ -35,6 +35,9 @@ public:
     // Highest absolute frequency accepted by tune()/tuneVfo() and read from the config (1 THz, far above any
     // receiver): larger values are rejected (ERR_INVALID_ARG) and never applied or saved.
     static constexpr double kMaxFrequencyHz = 1e12;
+    // Phase 3c (3a P11): at most 4 radio instances (receivers): CPU, and the waterfall's VFO colours stay distinct.
+    // zse_create_instance refuses a fifth with a plain sentence; the radio module's maxInstances says the same.
+    static constexpr int kMaxReceivers = 4;
 
     // configDir: holds config.json (created if missing). modulesDir: the entries of the "modules" config list are
     // bare file names inside it (others are refused, see moduleFileNameProblem); missing module files are skipped

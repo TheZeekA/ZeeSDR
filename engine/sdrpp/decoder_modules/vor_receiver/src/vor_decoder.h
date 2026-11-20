@@ -4,12 +4,12 @@
 #include <utils/new_event.h>
 
 namespace vor {
-    // Note: hard coded to 22KHz samplerate
+    // Note: hard coded to 25 kHz samplerate (VOR_IN_SR; ZeeSDR: upstream's comment said 22 kHz)
     class Decoder {
     public:
         /**
          * Create an instance of a VOR decoder.
-         * @param in Input IQ stream at 22 KHz sampling rate.
+         * @param in Input IQ stream at 25 kHz sampling rate (VOR_IN_SR).
          * @param integrationTime Integration time of the bearing data in seconds.
         */
         Decoder(dsp::stream<dsp::complex_t>* in, double integrationTime);
@@ -19,7 +19,7 @@ namespace vor {
 
         /**
          * Set the input stream.
-         * @param in Input IQ stream at 22 KHz sampling rate.
+         * @param in Input IQ stream at 25 kHz sampling rate (VOR_IN_SR).
         */
         void setInput(dsp::stream<dsp::complex_t>* in);
 

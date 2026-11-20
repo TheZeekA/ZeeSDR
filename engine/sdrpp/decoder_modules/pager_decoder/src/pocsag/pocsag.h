@@ -3,17 +3,19 @@
 // correction, alphanumeric messages only, and its message type and desync handling were TODOs. This version:
 //  - corrects up to 2 bit errors per codeword with the BCH(31,21) syndrome, plus the even-parity bit (the extended
 //    code then detects 3 errors), and drops a codeword it cannot correct;
-//  - ends a message on two corrupt codewords in a row (after one, the raw bits are kept so the 7-bit character
-//    alignment survives), and flushes it when sync is lost;
+//  - ends a message on two corrupt codewords in a row, or on one that looks like an address (flag bit 0); after a
+//    single corrupt message codeword its raw bits are kept so the 7-bit character alignment survives, and its
+//    characters are shown as '?'; flushes a message when sync is lost;
 //  - takes the message kind from the function bits: 0 = numbers, 3 = text, 1 and 2 = text unless the payload looks
-//    numeric: every 4-bit character is a valid numeric character (0-9, space, -, U, *, brackets), at least one is a
-//    digit, and the same bits read as 7-bit text contain a control character (real text does not). This is a
-//    heuristic: networks use the function bits differently, and numeric pagers are usually sent on function 0;
+//    numeric: every 4-bit character is a digit, a space or '-', at least one is a digit, and the same bits read as
+//    7-bit text are not clean text (an ETX/EOT reached with only printable characters, TAB, CR, LF or NUL before
+//    it). This is a heuristic: networks use the function bits differently, and numeric pagers usually use function 0;
 //  - reports tone-only pages: an address followed by the idle codeword or by another address, with no message;
 //  - guards against noise (review I1): searching, it locks only on an exact sync codeword, or on one with up to 2
-//    differing bits right after a preamble (32 bits of 1010...). Messages from a lock that is not yet confirmed by
-//    the next batch's sync are held back; if the lock ends without that confirmation and one of its codewords could
-//    not be corrected, they are dropped;
+//    differing bits right after a preamble (32 bits of 1010...). A lock after a preamble is confirmed at once. An
+//    exact sync without a preamble (joining mid-transmission, or noise) is confirmed only by the next batch's sync:
+//    its messages are held until then, and dropped if the lock ends first after an uncorrectable codeword inside a
+//    message;
 //  - is pure (no DSP, no logging): bits in, messages out through onMessage.
 #include <cstdint>
 #include <functional>
@@ -48,9 +50,11 @@ uint32_t bchSyndrome(uint32_t codeword);
 bool correctCodeword(uint32_t in, uint32_t& out, int* bitsCorrected = nullptr);
 
 // Text of message codeword payloads (20 bits each; the first transmitted bit is bit 19)
-std::string decodeAlphanumeric(const std::vector<uint32_t>& payloads);  // 7-bit characters, LSB first; ends at ETX/EOT
-std::string decodeNumeric(const std::vector<uint32_t>& payloads);       // 4-bit BCD characters, LSB first; padding trimmed
-bool payloadIsBcd(const std::vector<uint32_t>& payloads);               // the numeric heuristic above
+// raw: per payload, true when it is the raw bits of an uncorrected codeword; its characters come out as '?', it never
+// ends a text (ETX/EOT) and never decides the numeric test (second review I-3)
+std::string decodeAlphanumeric(const std::vector<uint32_t>& payloads, const std::vector<bool>& raw = {});  // 7-bit, LSB first; ends at ETX/EOT
+std::string decodeNumeric(const std::vector<uint32_t>& payloads, const std::vector<bool>& raw = {});  // 4-bit BCD, LSB first; padding trimmed
+bool payloadIsBcd(const std::vector<uint32_t>& payloads, const std::vector<bool>& raw = {});  // the numeric heuristic above
 
 class Decoder {
 public:
@@ -85,6 +89,7 @@ private:
     bool pending = false;   // an address was received
     Message msg;
     std::vector<uint32_t> payloads;
+    std::vector<bool> rawMask;  // per payload: kept raw (uncorrected) for alignment
 };
 
 }  // namespace pocsag
