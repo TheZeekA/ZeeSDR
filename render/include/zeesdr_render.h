@@ -58,8 +58,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Version 2 (Phase 3a): bookmark "priority" and the chip placement rule (zsr_set_bookmarks_json). Additive only. */
-#define ZSR_ABI_VERSION 2u
+/* Version 2 (Phase 3a): bookmark "priority" and the chip placement rule (zsr_set_bookmarks_json). Additive only.
+ * Version 3 (Phase 3c): the bookmark "hint" is drawn in a hover card over its chip (with "Tune here"), and
+ * ZSR_REQ_SELECT_VFO. Additive only: a v2 host ignores the new request kind and sends no hints. */
+#define ZSR_ABI_VERSION 3u
 
 /* ZSR_API: empty when ZSR_STATIC, dllexport when ZEESDR_BUILDING_RENDER, else dllimport. */
 #if defined(ZSR_STATIC)
@@ -110,7 +112,11 @@ typedef enum {
     ZSR_REQ_VFO_BANDWIDTH = 4,
     ZSR_REQ_SPLIT = 5,
     ZSR_REQ_CURSOR = 6,
-    ZSR_REQ_DEVICE_LOST = 7
+    ZSR_REQ_DEVICE_LOST = 7,
+    /* Since ABI v3: the user clicked a VFO that is not the selected one (its chip or its passband: press and release
+     * within the drag threshold). vfo = its name; the host calls zse_select_vfo(vfo). A drag moves the VFO instead
+     * (VFO_OFFSET) and never sends this; a click on the selected VFO sends nothing. */
+    ZSR_REQ_SELECT_VFO = 8
 } zsr_request_kind;
 
 typedef enum {
@@ -129,7 +135,7 @@ typedef struct zsr_request {
                      VFO_OFFSET a=reference-point offsetHz (zse_vfo_set_offset) | VFO_BANDWIDTH a=bandwidthHz,
                      b=offsetHz (also call zse_vfo_set_offset when b differs from the VFO's offsetHz) |
                      SPLIT a=spectrum fraction | CURSOR a=zsr_cursor | DEVICE_LOST (none) */
-    char vfo[128]; /* UTF-8 VFO name for TUNE/VFO_*; "" in TUNE = retune the centre. Names are at most 127 bytes;
+    char vfo[128]; /* UTF-8 VFO name for TUNE, VFO_* and SELECT_VFO; "" in TUNE = retune the centre. Names are at most 127 bytes;
                       a VFO whose name had to be truncated is drawn but never sends requests */
 } zsr_request;     /* valid only during the callback: copy it */
 
@@ -208,7 +214,9 @@ ZSR_API zsr_status zsr_apply_vfo_event_json(zsr_renderer* r, const char* json);
 ZSR_API zsr_status zsr_set_vfo_label(zsr_renderer* r, const char* vfo, const char* label);
 /* Replaces the bookmarks: [{"name", "frequency" (absolute Hz), "color"? ("#RRGGBB" or "#RRGGBBAA", default Signal
  * cyan), "priority"? (since ABI v2: a number 0..9, default 0; an out-of-range number is clamped and a fraction
- * rounded, a non-number is ZSR_ERR_PARSE)}]. Other keys are ignored (e.g. a "hint", which ABI v2 does not draw).
+ * rounded, a non-number is ZSR_ERR_PARSE), "hint"? (since ABI v3: a string of at most 512 bytes, cut at a UTF-8
+ * boundary; a non-string is ZSR_ERR_PARSE)}]. Other keys are ignored. Since ABI v3, resting the pointer on a chip for
+ * 400 ms shows a card with the name, the hint and a "Tune here" button (ZSR_REQ_TUNE with the bookmark's frequency).
  * Drawn while ZSR_FEAT_BOOKMARKS is on: a frequency line in the spectrum, and a chip with the name (outlined in its
  * colour) in up to 2 rows at the top of the waterfall. Since ABI v2 the in-view chips are placed by priority (highest
  * first), then by frequency; each takes the first row where it overlaps no chip placed before it, the rest hide. Send

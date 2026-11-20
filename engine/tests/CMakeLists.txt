@@ -80,11 +80,15 @@ foreach(m IN LISTS ZEESDR_MODULE_TARGETS)
     add_dependencies(zeesdr_module_tests ${m})
 endforeach()
 target_sources(zeesdr_module_tests PRIVATE support/no_crash_dialogs.cpp)
+# Tests never make a sound on the speakers: every engine test executable sets ZEESDR_TEST_NO_AUDIO=1 before main
+foreach(t zeesdr_tests zeesdr_abi_tests zeesdr_abi_lifecycle_tests zeesdr_module_tests)
+    target_sources(${t} PRIVATE support/no_audio.cpp)
+endforeach()
 gtest_discover_tests(zeesdr_module_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:zeesdr_module_tests> DISCOVERY_MODE PRE_TEST
     DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 120)
 
 # zeesdr-cli (tools/zeesdr-cli) run as a child process.
-add_executable(zeesdr_cli_tests test_cli.cpp)
+add_executable(zeesdr_cli_tests test_cli.cpp support/no_audio.cpp)  # zeesdr-cli inherits ZEESDR_TEST_NO_AUDIO
 target_link_libraries(zeesdr_cli_tests PRIVATE zeesdr_core zeesdr_test_support GTest::gtest GTest::gtest_main)
 target_compile_definitions(zeesdr_cli_tests PRIVATE ZEESDR_CLI_EXE="$<TARGET_FILE:zeesdr-cli>"
                            ZEESDR_TEST_MODULES_DIR="${ZEESDR_MODULES_DIR}")

@@ -77,19 +77,28 @@ public:
     void setHostSplit(float hostSplit);
 
     struct Hover {
-        int region = 0;  // 0 none, 1 a band of the band strip (its hover card is shown)
+        // 0 none, 1 a band of the band strip (its hover card is shown), 2 a bookmark chip (ABI v3: its card shows after
+        // the pointer rested on the chip for kChipHoverSec of tick time)
+        int region = 0;
         float x = 0, y = 0;  // where the card is anchored (the cursor's last position over the band)
         int bandIndex = -1;  // into InputContext::bands
         // The hovered band as it was when hovered (final review item 12): the host may replace the list meanwhile, so the
         // index alone can point at another band.
         double bandStartHz = 0, bandEndHz = 0;
         std::string bandName;
+        // Region 2: the chip (index into InputContext::bookmarks and placed.bookmarkChips), its rect, and the bookmark as
+        // it was when hovered
+        int chipIndex = -1;
+        Rect chipRect{};
+        double chipHz = 0;
+        std::string chipName;
         bool overTuneButton = false;
     };
     Hover hover() const { return hover_; }
+    static constexpr double kChipHoverSec = 0.4;
 
 private:
-    enum class Press { None, Pan, VfoBody, VfoEdge, Splitter, Button, Chip, Inert };
+    enum class Press { None, Pan, VfoBody, VfoEdge, Splitter, Button, Chip, VfoChip, Inert };
     struct PressState {
         Press kind = Press::None;
         uint32_t pointerId = 0;
@@ -104,6 +113,9 @@ private:
         // Captured at DOWN (final review item 12): UP acts on these, not on an index into a list the host may have replaced.
         double chipHz = 0;
         double bandStartHz = 0, bandEndHz = 0;
+        bool buttonIsChip = false;  // Button: the card is a bookmark chip's (tune to chipHz), not a band's
+        bool vfoSelected = true;    // VfoBody / VfoChip: the VFO was the selected one at DOWN (ABI v3 SELECT_VFO)
+        Rect vfoChipRect{};         // VfoChip: the chip pressed
     };
     struct VfoAnim {
         Spring spring;
@@ -175,6 +187,9 @@ private:
     double splitSince_ = 0;  // tick time of the splitter UP
 
     Hover hover_;
+    // ABI v3 chip card: the chip under the pointer and since when (tick time), until its card shows
+    int chipPending_ = -1;
+    double chipPendingSince_ = 0;
     bool cursorIn_ = false;
     float cursorX_ = 0, cursorY_ = 0;
     int lastCursor_ = -1;  // the last CURSOR sent; -1 = none (re-sent after LEAVE)

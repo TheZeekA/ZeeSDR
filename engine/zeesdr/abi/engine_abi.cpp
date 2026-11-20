@@ -684,6 +684,8 @@ zse_status zse_select_vfo(const char* vfo) {
         switch (Engine::selectVfo(vfo)) {
             case Engine::OK: return ok();
             case Engine::ERR_UNKNOWN_VFO: return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(vfo));
+            case Engine::ERR_NOT_SELECTABLE:
+                return fail(ZSE_ERR_REJECTED, quoted(vfo) + " belongs to a decoder, not a receiver, so it can't be selected.");
             case Engine::ERR_NOT_RUNNING: return fail(ZSE_ERR_NOT_INITIALIZED, "zse_select_vfo: the engine is not running");
         }
         return fail(ZSE_ERR_INTERNAL, "zse_select_vfo: unexpected result");

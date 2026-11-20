@@ -91,7 +91,7 @@ public:
         ERR_SOURCE_FAILED = -8,
         ERR_CENTER_LOCKED = -9,
     };
-    enum : int { ERR_UNKNOWN_VFO = -10, ERR_UNKNOWN_INSTANCE = -11 };
+    enum : int { ERR_UNKNOWN_VFO = -10, ERR_UNKNOWN_INSTANCE = -11, ERR_NOT_SELECTABLE = -12 };
 
     // ---- Tuning and view (engine_vfo.cpp; replaces SDR++'s tuner and waterfall view state) ----
     // Every change of the centre frequency (onRetune, also when a module retunes, and Engine::tune with no source
@@ -133,7 +133,8 @@ public:
     // ABI v3 (zse_select_vfo): makes `vfo` the selected VFO. VfoRegistry::select emits onChanged for the old and the
     // new one (ZSE_EVT_VFO_CHANGED for each); conf["selectedVfo"] is saved and Engine::init selects it again when that
     // VFO exists (config::selectedVfoToRestore). Selecting the selected VFO is OK and changes nothing.
-    // ERR_UNKNOWN_VFO, ERR_NOT_RUNNING. Callers hold apiMutex() (the C ABI does).
+    // ERR_UNKNOWN_VFO, ERR_NOT_RUNNING; ERR_NOT_SELECTABLE for a decoder's VFO (Phase 3c review: only receivers are
+    // ever selected). Callers hold apiMutex() (the C ABI does).
     static int selectVfo(const std::string& vfo);
 
     // Process-wide call lock (recursive). The C ABI holds it for the whole body of every serialised zse_* call; the

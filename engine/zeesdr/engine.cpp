@@ -815,6 +815,12 @@ void loadModules(const std::filesystem::path& modulesDir) {
             flog::warn("Module instance '{0}' from the config was not created: module '{1}' is not loaded", name, mod);
             continue;
         }
+        // Phase 3c review: the receiver limit, in a plain sentence (the radio module's maxInstances would refuse it too,
+        // with an upstream message)
+        if (mod == "radio" && core::moduleManager.countModuleInstances(mod) >= Engine::kMaxReceivers) {
+            flog::warn("Up to {0} receivers at once: \xE2\x80\x9C{1}\xE2\x80\x9D in config.json was not loaded.", Engine::kMaxReceivers, name);
+            continue;
+        }
         flog::info("Initializing {0} ({1})", name, mod);
         if (core::moduleManager.createInstance(name, mod) == 0 && !enabled) {
             core::moduleManager.disableInstance(name);
@@ -1327,7 +1333,9 @@ void cancelEngineTasks(const std::string& owner) { tasks().cancel(owner); }
 
 int Engine::selectVfo(const std::string& vfo) {
     if (!engineRunning()) { return ERR_NOT_RUNNING; }
-    if (!vfos().get(vfo)) { return ERR_UNKNOWN_VFO; }
+    const auto st = vfos().get(vfo);
+    if (!st) { return ERR_UNKNOWN_VFO; }
+    if (!st->selectable) { return ERR_NOT_SELECTABLE; }  // a decoder's VFO (Phase 3c review)
     if (vfos().selected() == vfo) { return OK; }
     vfos().select(vfo);  // VFO_CHANGED for the old selection, then the new
     ConfigLock cfg;

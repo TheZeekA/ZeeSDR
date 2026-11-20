@@ -376,6 +376,9 @@ private:
 
     void refreshStreams() {
         if (!ownerRegistered) return;
+        // One lock across reading the names and pushing the options (Phase 3c review); only radios register audio
+        // streams, so no decoder ever appears here
+        std::lock_guard<std::mutex> ol(streamsOptMtx);
         std::vector<std::string> now = sigpath::sinkManager.getStreamNames();
         std::string chosen;
         {
@@ -741,6 +744,7 @@ private:
     // Settings (recMtx)
     std::recursive_mutex recMtx;  // settings and the recording's state; held by the API thread and the tick task
     bool baseband = false;
+    std::mutex streamsOptMtx;  // refreshStreams: reading the stream names and pushing the options (Phase 3c review)
     std::string folder, audioStream, nameTemplate = rec::kDefaultTemplate, label;
     std::atomic<bool> stereo{ true }, skipSilence{ false };
     bool float32 = false, utc = false;

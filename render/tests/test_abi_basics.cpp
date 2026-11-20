@@ -8,9 +8,10 @@
 
 extern "C" uint32_t zsr_test_c_abi_version(void);  // abi_c_compile.c
 
-TEST(Abi, VersionIs2) {
-    EXPECT_TRUE(zsr_abi_version() == 2u && ZSR_ABI_VERSION == 2u);  // ABI v2 (Phase 3a)
-    EXPECT_EQ(zsr_test_c_abi_version(), 2u);
+TEST(Abi, VersionIs3) {
+    EXPECT_TRUE(zsr_abi_version() == 3u && ZSR_ABI_VERSION == 3u);  // ABI v3 (Phase 3c): chip card, SELECT_VFO
+    EXPECT_EQ(static_cast<int>(ZSR_REQ_SELECT_VFO), 8);
+    EXPECT_EQ(zsr_test_c_abi_version(), 3u);
 }
 
 TEST(Abi, LastErrorEmptyInitially) {

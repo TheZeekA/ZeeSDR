@@ -74,6 +74,7 @@ struct TextFrame {
     bool hoverCard = false;
     std::string cardTitle, cardHint;
     float cardX = std::numeric_limits<float>::quiet_NaN();  // the x the card is anchored to (Task 12); NaN = cx
+    Rect cardChip{};  // ABI v3: a bookmark chip's card is placed below (or above) this chip; empty = the band strip
     // Back to a default frame keeping every vector's capacity (and the strings' buffers), so a frame built into a
     // reused TextFrame allocates nothing in steady state.
     void reset();

@@ -16,7 +16,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -141,6 +143,8 @@ public:
         quality = 0;
         lastBearingMs = 0;
         settled = 0;
+        goodRun = 0;
+        lastTunedHz = std::numeric_limits<double>::quiet_NaN();
         beaconShown = false;
         clearReadouts();  // second review M-5
         decoder = std::make_unique<vor::Decoder>(vfo->output, 1);
@@ -192,6 +196,7 @@ private:
         if (settled.fetch_add(1) < 2) return;
         const double deg = vor::bearingDegrees(radians);
         const double pct = std::clamp(q * 100.0, 0.0, 100.0);
+        goodRun = pct >= 50.0 ? goodRun.load() + 1 : 0;  // readings in a row at 50 % or more (Phase 3c review)
         quality = pct;
         bearing = deg;
         lastBearingMs = steadyMs();
@@ -209,9 +214,20 @@ private:
             bool streaming = false;
             zeesdr::publishIfStreaming([&] { streaming = true; });
             const bool inBand = zeesdr::telemetry().snapshot(name).contains("signalDbfs");
+            // Phase 3c review: when this VFO is retuned (or the centre moves), the readings start over, settling included
+            if (auto st = zeesdr::vfos().get(name)) {
+                const double hz = zeesdr::vfos().viewCenterHz.load() + st->offsetHz;
+                if (std::isfinite(lastTunedHz) && std::fabs(hz - lastTunedHz) >= 1.0) {
+                    settled = 0;
+                    goodRun = 0;
+                    quality = 0;
+                    lastBearingMs = 0;
+                }
+                lastTunedHz = hz;
+            }
             const bool fresh = lastBearingMs.load() && steadyMs() - lastBearingMs.load() < 3000;
-            // Hysteresis (second review M-1): found at 50 %, lost below 40 %
-            const bool receiving = streaming && inBand && fresh && vor::beaconHeard(beaconShown, quality.load());
+            // Hysteresis: found after 2 readings in a row at 50 % or more, lost below 40 %
+            const bool receiving = streaming && inBand && fresh && vor::beaconHeard(beaconShown, quality.load(), goodRun.load());
             if (receiving != beaconShown) {  // once per change
                 output.log(receiving ? "Beacon found." : "Beacon lost.");
                 beaconShown = receiving;
@@ -233,8 +249,10 @@ private:
 
     std::atomic<double> bearing{ 0 }, quality{ 0 };
     std::atomic<int64_t> lastBearingMs{ 0 };
-    std::atomic<int> settled{ 0 };  // readings since enable(); the first two are skipped
+    std::atomic<int> settled{ 0 };  // readings since enable() or a retune; the first two are skipped
+    std::atomic<int> goodRun{ 0 };  // readings in a row at 50 % or more
     bool beaconShown = false;  // tick thread (and enable, before it starts)
+    double lastTunedHz = std::numeric_limits<double>::quiet_NaN();  // tick thread: centre + offset at the last tick
 
     std::mutex tickMtx;
     std::condition_variable tickCv;

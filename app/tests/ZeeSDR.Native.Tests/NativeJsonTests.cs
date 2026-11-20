@@ -65,7 +65,7 @@ public unsafe class NativeJsonTests
         Assert.AreEqual(ZsrStatus.InvalidArg, st);
         string first = NativeJson.LastZsrError();
         Assert.IsFalse(string.IsNullOrEmpty(first));
-        Assert.AreEqual(2u, ZsrApi.zsr_abi_version());
+        Assert.AreEqual(3u, ZsrApi.zsr_abi_version());
         Assert.AreEqual(first, NativeJson.LastZsrError());
     }
 }

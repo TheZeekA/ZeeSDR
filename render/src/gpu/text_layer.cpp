@@ -159,6 +159,7 @@ void TextFrame::reset() {
     cardTitle.clear();
     cardHint.clear();
     cardX = std::numeric_limits<float>::quiet_NaN();
+    cardChip = Rect{};
     // vfoTexts keeps its strings: the renderer assigns into them.
 }
 
@@ -238,6 +239,7 @@ void TextLayer::card(const Rect& r, float radius, uint32_t fill, float fillAlpha
 HRESULT TextLayer::draw(const TextFrame& f) {
     placed_ = PlacedRects{};
     placed_.bookmarkChips.assign(f.bookmarkChips.size(), Rect{});
+    placed_.vfoChips.assign(f.vfoChips.size(), Rect{});  // ABI v3: index-aligned with the VFO list
     if (!ready()) return S_OK;
     const float s = f.dpiScale > 0 && finite(f.dpiScale) ? f.dpiScale : 1.0f;
     if (FAILED(ensureFormats(s))) return S_OK;  // nothing drawn this frame; not a device problem
@@ -355,6 +357,7 @@ void TextLayer::drawVfoChips(const TextFrame& f) {
         card(r, 6.0f * s, light ? kCardLight : kDeep, kCardAlpha, c.accent, 1.0f * s);
         text(l, r.x + 8.0f * s, r.y + 3.0f * s, light ? kTextLight : kTextDark);
         if (static_cast<int>(i) == f.primaryVfoChip) placed_.vfoChip = r;
+        placed_.vfoChips[i] = r;
     }
 }
 
@@ -466,6 +469,12 @@ void TextLayer::drawHoverCard(const TextFrame& f) {
     float x = ax + 12.0f * s, y = strip.bottom() + 4.0f * s;
     if (x + w > targetW_) x = ax - 12.0f * s - w;
     if (y + h > targetH_) y = strip.y - 4.0f * s - h;
+    if (f.cardChip.w > 0 && f.cardChip.h > 0) {
+        // ABI v3: a bookmark chip's card sits below the chip, left-aligned with it; above it when there is no room
+        x = f.cardChip.x;
+        y = f.cardChip.bottom() + 4.0f * s;
+        if (y + h > targetH_) y = f.cardChip.y - 4.0f * s - h;
+    }
     x = std::clamp(x, 0.0f, std::max(0.0f, targetW_ - w));
     y = std::clamp(y, 0.0f, std::max(0.0f, targetH_ - h));
     const bool light = f.theme == 1;

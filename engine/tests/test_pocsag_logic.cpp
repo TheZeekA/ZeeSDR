@@ -286,6 +286,86 @@ TEST(PocsagLogic, NumericHeuristicDigitsAndCrLf) {
     }
 }
 
+// ---- Phase 3c review ----
+
+namespace {
+uint32_t lcg(uint32_t& s) {
+    s = s * 1664525u + 1013904223u;
+    const uint32_t hi = s & 0xFFFF0000u;
+    s = s * 1664525u + 1013904223u;
+    return hi | (s >> 16);
+}
+}  // namespace
+
+// A fade inside a confirmed lock: a real page, then random codewords for the rest of the batch. No junk comes out.
+TEST(PocsagLogic, FadeAfterRealPageMakesNoJunk) {
+    int junk = 0;
+    for (uint32_t seed = 1; seed <= 300; seed++) {
+        auto cws = pocsagCodewords(1234560, 3, "REAL", false);  // frame 0: address, 2 message codewords, idles
+        uint32_t s = seed;
+        const size_t from = firstMessageCodeword(cws) + 2;  // after the message
+        for (size_t i = from; i < 18 + 17; i++) cws[i] = lcg(s);
+        for (const Message& m : decode(cws))
+            if (m.text != "REAL") junk++;
+    }
+    EXPECT_EQ(junk, 0);
+}
+
+TEST(PocsagLogic, ToneOnlyThenDamagedIdle) {
+    auto cws = pocsagCodewords(1234560, 1, "", false);  // frame 0: the address, then idles
+    const size_t addr = 18 + 1;
+    ASSERT_EQ(cws[addr] >> 31, 0u);
+    ASSERT_EQ(cws[addr + 1], kIdleCodeword);
+    cws[addr + 1] ^= (1u << 2) | (1u << 12) | (1u << 22);  // the idle after the address, uncorrectable
+    auto m = decode(cws);
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_EQ(m[0].kind, Kind::ToneOnly);
+    EXPECT_EQ(m[0].address, 1234560u);
+}
+
+TEST(PocsagLogic, AllRawPayloadDropped) {
+    auto cws = pocsagCodewords(1234560, 3, "AB", false);  // frame 0: address, 1 message codeword, idles
+    cws[firstMessageCodeword(cws)] ^= (1u << 2) | (1u << 12) | (1u << 22);
+    const auto m = decode(cws);
+    EXPECT_TRUE(m.empty()) << "a message made only of an uncorrected codeword is neither text nor a tone-only page: "
+                           << (m.empty() ? "" : m[0].text);
+}
+
+// An uncorrectable codeword that looks like an address ends the message, marked as possibly cut
+TEST(PocsagLogic, AddressLikeDamageCutsMessage) {
+    const std::string text = "ONE TWO THREE FOUR FIVE";
+    auto cws = pocsagCodewords(1234560, 3, text, false);
+    const size_t third = firstMessageCodeword(cws) + 2;
+    cws[third] = pocsag::encodeCodeword(((4000u >> 3) << 2) | 3u) ^ ((1u << 3) | (1u << 13) | (1u << 23));  // an address, damaged
+    auto m = decode(cws);
+    ASSERT_EQ(m.size(), 1u);
+    const std::string cut = "\xE2\x80\xA6";
+    ASSERT_GE(m[0].text.size(), cut.size());
+    EXPECT_EQ(m[0].text.substr(m[0].text.size() - cut.size()), cut);
+    EXPECT_EQ(m[0].text.substr(0, 5), text.substr(0, 5));
+}
+
+// Known limit (documented in pocsag.h): on function 1 or 2 a short text WITHOUT ETX/EOT whose bits, read as 4-bit
+// characters, are all digits, spaces or '-' shows as Numbers. "HI" and "CALL" are such texts; with the ETX that real
+// alphanumeric pages end with, they are clean text and show as Text.
+TEST(PocsagLogic, EtxLessShortTextOnFunction2) {
+    for (const char* t : {"HI", "CALL"}) {
+        auto m = decode(pocsagCodewords(1000, 2, t, false));
+        ASSERT_EQ(m.size(), 1u) << t;
+        EXPECT_EQ(m[0].kind, Kind::Numeric) << t << ": the known limit (if this changes, update pocsag.h)";
+        m = decode(pocsagCodewords(1000, 2, std::string(t) + "\x03", false));
+        ASSERT_EQ(m.size(), 1u) << t;
+        EXPECT_EQ(m[0].kind, Kind::Alphanumeric) << t << " with ETX";
+        EXPECT_EQ(m[0].text, t);
+    }
+    for (const char* t : {"OK", "YES"}) {
+        auto m = decode(pocsagCodewords(1000, 2, t, false));
+        ASSERT_EQ(m.size(), 1u) << t;
+        EXPECT_EQ(m[0].kind, Kind::Alphanumeric) << t;
+        EXPECT_EQ(m[0].text, t);
+    }
+}
+
 TEST(PocsagLogic, DedupeAcrossChains) {
     Dedupe dd;
     const auto t0 = Dedupe::Clock::now();

@@ -103,7 +103,9 @@ std::string khz(double hz) {
 
 std::vector<std::string> vfoNames() {
     std::vector<std::string> names;
-    for (const auto& v : zeesdr::vfos().list()) names.push_back(v.name);
+    // Receivers only: a decoder's VFO (not selectable, Phase 4a ruling I3) is never offered (Phase 3c review)
+    for (const auto& v : zeesdr::vfos().list())
+        if (v.selectable) names.push_back(v.name);
     return names;
 }
 
@@ -468,13 +470,13 @@ private:
     // The "vfo" options follow the VFOs (radio instances). Only a change of the name set touches the schema.
     void refreshVfoOptions() {
         if (!ownerRegistered) return;
+        // One lock across reading the names and pushing the options (Phase 3c review): two refreshes on different
+        // threads can never push an older name list after a newer one
+        std::lock_guard<std::mutex> ol(optMtx);
         std::vector<std::string> names = vfoNames();
-        {
-            std::lock_guard<std::mutex> lk(optMtx);
-            if (names == knownVfos && optionsPushed) return;
-            knownVfos = names;
-            optionsPushed = true;
-        }
+        if (names == knownVfos && optionsPushed) return;
+        knownVfos = names;
+        optionsPushed = true;
         std::string chosen;
         {
             std::lock_guard<std::mutex> lk(mtx);
@@ -597,6 +599,12 @@ private:
         else if (!zeesdr::vfos().get(p.vfo)) {
             zeesdr::SettingsRegistry::rejectReason("The receiver \xE2\x80\x9C" + p.vfo +
                                                    "\xE2\x80\x9D no longer exists. Pick another in the Scanner settings.");
+            return false;
+        }
+        // A decoder's VFO is not a receiver (Phase 3c review): the scanner never moves it
+        if (auto st = zeesdr::vfos().get(p.vfo); st && !st->selectable) {
+            zeesdr::SettingsRegistry::rejectReason("\xE2\x80\x9C" + p.vfo +
+                                                   "\xE2\x80\x9D is a decoder, not a receiver. Pick a receiver in the Scanner settings.");
             return false;
         }
         {

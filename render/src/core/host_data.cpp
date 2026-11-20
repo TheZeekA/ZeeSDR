@@ -234,6 +234,9 @@ bool parseBookmarks(std::string_view text, std::vector<Bookmark>& out, std::stri
             const double p = it->get<double>();  // finite: the parser refuses anything else
             b.priority = static_cast<int>(std::lround(std::clamp(p, 0.0, 9.0)));
         }
+        // ABI v3: the hint shown in the chip's hover card (a non-string is an error)
+        if (!stringField(e, "hint", b.hint, err, false)) return false;
+        truncateName(b.hint, kMaxHint);
         tmp.push_back(std::move(b));
     }
     out = std::move(tmp);

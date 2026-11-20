@@ -10,13 +10,13 @@ public class AbiVersionTests
     public void EngineIs3() => Assert.AreEqual(3u, ZseApi.zse_abi_version());
 
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]
-    public void RendererIs2() => Assert.AreEqual(2u, ZsrApi.zsr_abi_version());
+    public void RendererIs3() => Assert.AreEqual(3u, ZsrApi.zsr_abi_version());
 
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]
     public void PublicAccessorsReportTheLoadedVersions()
     {
         Assert.AreEqual(3u, NativeVersions.EngineAbi());
-        Assert.AreEqual(2u, NativeVersions.RendererAbi());
+        Assert.AreEqual(3u, NativeVersions.RendererAbi());
     }
 
     /// <summary>The ABI v3 imports bind to the DLL (an EntryPointNotFoundException would fail the test). Whether or not
