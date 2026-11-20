@@ -36,7 +36,9 @@ public static class WavHeader
             n += got;
         }
 
-        long fileLength = s.CanSeek ? s.Length : n;
+        // A stream that can't seek has a known length only when it ended inside the part read; otherwise the size is
+        // taken as written (a 0 then means what was read).
+        long fileLength = s.CanSeek ? s.Length : n < head.Length ? n : long.MaxValue;
         ReadOnlySpan<byte> b = head.AsSpan(0, n);
         if (b.Length < 12 || !b[..4].SequenceEqual("RIFF"u8) || !b.Slice(8, 4).SequenceEqual("WAVE"u8))
         {
@@ -74,8 +76,8 @@ public static class WavHeader
                     return null;
                 }
 
-                long toEnd = Math.Max(0, fileLength - body);
-                long data = size == 0 || size > toEnd ? toEnd : size; // ruling I1
+                long toEnd = Math.Max(0, fileLength == long.MaxValue ? n - body : fileLength - body);
+                long data = size == 0 || (fileLength != long.MaxValue && size > toEnd) ? toEnd : size; // ruling I1
                 return new WavInfo(f.Rate, f.Channels, f.Bits, data, f.Format == FormatFloat);
             }
 

@@ -1153,7 +1153,6 @@ public sealed class SelfTestRunner
         }
     }
 
-    /// <summary>Bookmarks the tuned frequency with a name, checks the toolbar names the station from it, then removes it.</summary>
     /// <summary>The folder the recorder self-test steps record into (under the config root).</summary>
     internal const string RecordAudioFolder = "recordings-selftest";
 
@@ -1166,6 +1165,13 @@ public sealed class SelfTestRunner
     /// </summary>
     private async Task<string?> RecordAudioAsync()
     {
+        if (string.IsNullOrEmpty(cl.ConfigRoot))
+        {
+            // Only ever in an isolated --config-root: these steps set the recorder folder and write files.
+            Write("INFO RecordAudioAsync: skipped (no --config-root)");
+            return null;
+        }
+
         RecorderViewModel r = Main.Recorder;
         if (!r.IsAvailable)
         {
@@ -1235,6 +1241,13 @@ public sealed class SelfTestRunner
     /// <summary>Starts a recording under the config root and leaves it running: the close path must finalise it.</summary>
     private async Task<string?> RecordCloseAsync()
     {
+        if (string.IsNullOrEmpty(cl.ConfigRoot))
+        {
+            // Only ever in an isolated --config-root: these steps set the recorder folder and write files.
+            Write("INFO RecordCloseAsync: skipped (no --config-root)");
+            return null;
+        }
+
         RecorderViewModel r = Main.Recorder;
         if (!r.IsAvailable)
         {
@@ -1266,6 +1279,7 @@ public sealed class SelfTestRunner
         return growing ? null : $"the recording didn't start (status bar \"{Main.Status.Message}\")";
     }
 
+    /// <summary>Starts the radio on the File source (the --iq-file recording), stopping it first to switch source.</summary>
     private async Task<string?> StartRadioAsync()
     {
         if (Main.SelectedSource != "File")
@@ -1287,6 +1301,7 @@ public sealed class SelfTestRunner
         return await WaitFor(() => Main.RunState == RunState.Running, TimeSpan.FromSeconds(10)).ConfigureAwait(true) ? null : "the radio didn't start";
     }
 
+    /// <summary>Bookmarks the tuned frequency with a name, checks the toolbar names the station from it, then removes it.</summary>
     private async Task<string?> StationLabelAsync()
     {
         const string name = "Self-test station";

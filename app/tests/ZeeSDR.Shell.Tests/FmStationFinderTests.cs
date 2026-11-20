@@ -423,6 +423,54 @@ public class FmStationFinderTests
             string.Join(" | ", rig.Main.Engine.Calls));
     }
 
+    /// <summary>F2: two stations sending the same PI are told apart by the RDS reset of the retune between them.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void SamePiOnTwoStationsAfterResets()
+    {
+        using var rig = new FinderRig(TestContext);
+        Task<FinderResult> run = rig.Finder().RunAsync(null, Ct);
+        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
+        foreach ((double hz, string name) in new[] { (90_000_000d, "ONE"), (95_000_000d, "TWO") })
+        {
+            rig.Telemetry("Radio", "rdsPI", "null"); // the retune's reset
+            rig.Telemetry("Radio", "rdsPS", "null");
+            rig.AddHit(hz, -30);
+            rig.Telemetry("Radio", "rdsPI", "\"C201\""); // a network: the same PI on both
+            rig.Telemetry("Radio", "rdsPS", "\"" + name + "\"");
+            int skips = rig.Skips;
+            rig.Pump(() => rig.Skips == skips + 1, "the station " + name);
+        }
+
+        rig.Telemetry("Scanner", "passes", "1");
+        rig.WaitFor(() => run.IsCompleted, "the finder to end");
+        CollectionAssert.AreEqual((string[])["ONE", "TWO"], run.GetAwaiter().GetResult().Stations.Select(s => s.Name).ToArray());
+    }
+
+    /// <summary>F1: a value that can't be read (so couldn't be put back) means nothing is changed and no scan starts.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void UnreadableValueChangesNothing()
+    {
+        using var rig = new FinderRig(TestContext);
+        rig.Main.Engine.FailNext("GetValueJsonAsync", EngineStatus.Internal, "busy"); // lingerMs: a default is fine
+        rig.Main.Engine.FailNext("GetValueJsonAsync", EngineStatus.Internal, "busy"); // the radio's mode: refuse
+        FinderResult r = rig.Main.Complete(rig.Finder().RunAsync(null, Ct));
+        Assert.IsNotNull(r.Problem);
+        Assert.AreEqual(0, rig.Main.Engine.Calls.Count(c => c.StartsWith("SetValueAsync", StringComparison.Ordinal) || c.StartsWith("InvokeActionAsync", StringComparison.Ordinal)),
+            string.Join(" | ", rig.Main.Engine.Calls));
+    }
+
+    /// <summary>F3: a sweep cancelled before it starts sends no start and changes nothing.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void CancelledBeforeStartSendsNothing()
+    {
+        using var rig = new FinderRig(TestContext);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        FinderResult r = rig.Main.Complete(rig.Finder().RunAsync(null, cts.Token));
+        Assert.IsTrue(r.Cancelled);
+        Assert.AreEqual(0, rig.Main.Engine.Calls.Count(c => c.StartsWith("SetValueAsync", StringComparison.Ordinal) || c.StartsWith("InvokeActionAsync", StringComparison.Ordinal)));
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void MergesNearDuplicates()
     {

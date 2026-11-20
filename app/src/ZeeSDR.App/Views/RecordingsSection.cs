@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-using System.Collections.Specialized;
+
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -53,7 +53,7 @@ public sealed class RecordingsSection : UserControl
         };
 
         vm.PropertyChanged += OnChanged;
-        vm.Recent.CollectionChanged += OnRecent;
+        vm.RecentRefreshed += OnRecent; // once per refresh (not once per row)
         Loaded += (_, _) =>
         {
             ShowFolder();
@@ -84,9 +84,13 @@ public sealed class RecordingsSection : UserControl
         {
             ShowFolder();
         }
+        else if (e.PropertyName is nameof(RecorderViewModel.IsRecording))
+        {
+            ShowList(); // Play in ZeeSDR waits until the recording has stopped
+        }
     }
 
-    private void OnRecent(object? sender, NotifyCollectionChangedEventArgs e)
+    private void OnRecent()
     {
         if (!UiLifetime.IsClosed)
         {
@@ -145,7 +149,7 @@ public sealed class RecordingsSection : UserControl
         if (f.Kind == RecordingKind.Baseband && f.Header is not null)
         {
             buttons.Children.Add(IconButton("", help.Text(HelpKeys.RecordingsPlayInZeeSdr) + " " + f.Name, AutomationIds.RecordingPlayInZeeSdr,
-                () => _ = vm.PlayInZeeSdrCommand.ExecuteAsync(f), true));
+                () => _ = vm.PlayInZeeSdrCommand.ExecuteAsync(f), vm.PlayInZeeSdrCommand.CanExecute(f)));
         }
 
         var row = new Grid { ColumnSpacing = 8 };

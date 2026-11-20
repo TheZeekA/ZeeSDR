@@ -1720,7 +1720,7 @@ public sealed partial class MainWindow : Window
     private void OnStartStopAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        if (radioReady && wizard is null && Main.StartStopCommand.CanExecute(null))
+        if (radioReady && wizard is null && !DialogGate.IsOpen && Main.StartStopCommand.CanExecute(null))
         {
             Main.StartStopCommand.Execute(null);
         }
@@ -1729,7 +1729,7 @@ public sealed partial class MainWindow : Window
     private void OnRecordAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        if (wizard is null)
+        if (wizard is null && !DialogGate.IsOpen) // a dialog keeps the keyboard
         {
             ToggleRecording();
         }

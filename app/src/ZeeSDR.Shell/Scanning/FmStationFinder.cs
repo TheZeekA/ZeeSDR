@@ -145,10 +145,19 @@ public sealed class FmStationFinder
             ];
             foreach ((string owner, string key, _) in plan)
             {
-                if (await GetAsync(owner, key).ConfigureAwait(true) is { } v)
+                if (await GetAsync(owner, key).ConfigureAwait(true) is not { } v)
                 {
-                    saved[(owner, key)] = v;
+                    // F1: a value that couldn't be read couldn't be put back, so nothing is changed at all.
+                    Log?.Invoke($"find stations: {owner}/{key} couldn't be read; nothing was changed");
+                    return new FinderResult([], help.Text(HelpKeys.FinderCouldNotStart));
                 }
+
+                saved[(owner, key)] = v;
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                return new FinderResult([], null, true); // F3: cancelled before anything changed
             }
 
             string? refused = await SetAllAsync(plan, applied).ConfigureAwait(true);
@@ -158,6 +167,11 @@ public sealed class FmStationFinder
             }
 
             long lastSeq = await LastSeqAsync().ConfigureAwait(true); // before start: every hit of this sweep is new (I2)
+            if (ct.IsCancellationRequested)
+            {
+                return new FinderResult([], null, true); // F3: no scan is started for a sweep already cancelled
+            }
+
             EngineResult go = await engine.InvokeActionAsync(Scanner, "start").ConfigureAwait(true);
             if (!go.Ok)
             {
@@ -170,10 +184,13 @@ public sealed class FmStationFinder
         }
         finally
         {
+            // F4: every step of the clean-up runs even when one fails (each is guarded on its own). When the app closes
+            // mid-sweep, the window gives this clean-up a short window (MainWindow.CloseAsync: 10 s) before the engine
+            // shuts down; whatever hasn't been put back by then stays as the sweep left it, and is logged.
             main.TelemetryUpdated -= OnTelemetry;
             if (started)
             {
-                await engine.InvokeActionAsync(Scanner, "stop").ConfigureAwait(true);
+                await GuardAsync("stopping the scan", () => engine.InvokeActionAsync(Scanner, "stop")).ConfigureAwait(true);
             }
 
             // I4: the reverse of the apply order (RDS before the mode: the radio refuses RDS settings outside WFM).
@@ -195,11 +212,7 @@ public sealed class FmStationFinder
             if (applied.Count > 0)
             {
                 // M1: the same receiver the scan moved, back to where it was.
-                EngineResult back = await engine.TuneVfoAsync(vfo, tunedBefore).ConfigureAwait(true);
-                if (!back.Ok)
-                {
-                    Log?.Invoke("find stations: could not tune back: " + back.Message);
-                }
+                await GuardAsync("tuning back", () => engine.TuneVfoAsync(vfo, tunedBefore)).ConfigureAwait(true);
             }
         }
 
@@ -261,6 +274,25 @@ public sealed class FmStationFinder
         }
     }
 
+    /// <summary>Runs one clean-up call; a refusal or an exception is logged and the clean-up goes on (F4).</summary>
+    private async Task GuardAsync(string what, Func<Task<EngineResult>> call)
+    {
+        try
+        {
+            EngineResult r = await call().ConfigureAwait(true);
+            if (!r.Ok)
+            {
+                Log?.Invoke($"find stations: {what} was refused: {r.Message}");
+            }
+        }
+#pragma warning disable CA1031 // The clean-up must reach its end; a failure is logged.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Log?.Invoke($"find stations: {what} failed: {e.Message}");
+        }
+    }
+
     private async Task<string?> GetAsync(string owner, string key)
     {
         EngineResult<string> v = await engine.GetValueJsonAsync(owner, key).ConfigureAwait(true);
@@ -277,7 +309,7 @@ public sealed class FmStationFinder
         var refused = new List<(string Owner, string Key, string Json)>();
         foreach (var s in sets)
         {
-            if ((await engine.SetValueAsync(s.Owner, s.Key, s.Json).ConfigureAwait(true)).Ok)
+            if ((await SetGuardedAsync(s).ConfigureAwait(true)).Ok)
             {
                 applied?.Add(s);
             }
@@ -290,7 +322,7 @@ public sealed class FmStationFinder
         string? problem = null;
         foreach (var s in refused)
         {
-            EngineResult r = await engine.SetValueAsync(s.Owner, s.Key, s.Json).ConfigureAwait(true);
+            EngineResult r = await SetGuardedAsync(s).ConfigureAwait(true);
             if (r.Ok)
             {
                 applied?.Add(s);
@@ -303,6 +335,21 @@ public sealed class FmStationFinder
         }
 
         return problem;
+    }
+
+    /// <summary>One set; an exception becomes a refusal (F4: a restore goes on past a failing call).</summary>
+    private async Task<EngineResult> SetGuardedAsync((string Owner, string Key, string Json) s)
+    {
+        try
+        {
+            return await engine.SetValueAsync(s.Owner, s.Key, s.Json).ConfigureAwait(true);
+        }
+#pragma warning disable CA1031 // A failed call is a refusal here; it is logged by the caller.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            return new EngineResult(EngineStatus.Internal, e.Message);
+        }
     }
 
     private async Task<long> LastSeqAsync()
@@ -359,8 +406,8 @@ public sealed class FmStationFinder
         private string? pi;
         private DateTimeOffset psSince;
         private DateTimeOffset piSince;
-        private string? basePi; // the PI and PS when the last station ended (or the sweep began): a name must be newer
-        private string? basePs;
+        private DateTimeOffset resetAt = DateTimeOffset.MinValue; // when RDS last went empty (the engine clears it on every retune)
+        private DateTimeOffset lastRecordAt = DateTimeOffset.MinValue; // when the last station was recorded
         private string? state;
         private bool sawScanning;
         private bool ended;
@@ -404,7 +451,7 @@ public sealed class FmStationFinder
             }
 
             DateTimeOffset wake = n.Deadline;
-            if (NewPi())
+            if (Fresh())
             {
                 DateTimeOffset stableAt = psSince + f.StableFor;
                 if (stableAt < wake)
@@ -427,6 +474,11 @@ public sealed class FmStationFinder
             };
             if (e.Owner == vfo)
             {
+                if (string.IsNullOrEmpty(text))
+                {
+                    resetAt = now; // a retune: the engine publishes empty RDS, then the new station's (if it sends any)
+                }
+
                 if (e.Key == "rdsPS" && !string.Equals(text, ps, StringComparison.Ordinal))
                 {
                     ps = text;
@@ -468,9 +520,10 @@ public sealed class FmStationFinder
         {
             Naming n = naming!;
             DateTimeOffset now = f.time.GetUtcNow();
-            // I3: the station's own name: a PI other than the last station's, then a PS that changed after it (or differs
-            // from the last station's) and has stayed the same for StableFor.
-            if (NewPi() && (psSince >= piSince || !string.Equals(ps, basePs, StringComparison.Ordinal)) && now - psSince >= f.StableFor)
+            // I3, F2: the station's own name: a PI and a PS that both arrived after the last RDS reset (a retune) and after
+            // the last station was recorded, the PS unchanged for StableFor. Two stations with the same PI are told
+            // apart by the reset between them; a name left over from the last station is older than its record.
+            if (Fresh() && now - psSince >= f.StableFor)
             {
                 Record(n, ps);
                 await SkipAsync(ct).ConfigureAwait(true);
@@ -490,15 +543,17 @@ public sealed class FmStationFinder
             }
         }
 
-        /// <summary>True when a PI other than the last station's has come, with a PS.</summary>
-        private bool NewPi() =>
-            !string.IsNullOrEmpty(pi) && !string.Equals(pi, basePi, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(ps);
+        /// <summary>True when a PI and a PS have come since the last reset and the last station (see <see cref="CheckNamingAsync"/>).</summary>
+        private bool Fresh()
+        {
+            DateTimeOffset since = resetAt > lastRecordAt ? resetAt : lastRecordAt;
+            return !string.IsNullOrEmpty(pi) && !string.IsNullOrWhiteSpace(ps) && piSince >= since && psSince >= since;
+        }
 
         private void Record(Naming n, string? name)
         {
             naming = null;
-            basePi = pi;
-            basePs = ps;
+            lastRecordAt = f.time.GetUtcNow();
             found.Add(new FoundStation(n.Hz, name ?? f.FallbackName(n.Hz), name is not null, n.Dbfs));
             Report(n.Hz);
         }

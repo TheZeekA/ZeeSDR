@@ -72,6 +72,61 @@ public class RecorderViewModelTests
         Assert.AreEqual("InvokeActionAsync(Recorder, stop)", rig.CallsOf("InvokeActionAsync")[^1]);
     }
 
+    /// <summary>A stop pressed while the start is still on its way (the status bar's stop) stops once the start went through.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StopDuringStartInFlightStopsAfterIt()
+    {
+        using MainRig rig = Started(TestContext, out _);
+        RecorderViewModel r = rig.Main.Recorder;
+        var gate = new TaskCompletionSource();
+        rig.Engine.CallGate = gate.Task;
+        Task start = r.ToggleCommand.ExecuteAsync(null);
+        Assert.IsTrue(r.ToggleCommand.CanExecute(null), "a second press is taken while the start is on its way");
+        Task stop = r.ToggleCommand.ExecuteAsync(null);
+        rig.Complete(stop);
+        Assert.IsEmpty(rig.CallsOf("InvokeActionAsync"), "nothing sent yet");
+        gate.SetResult();
+        rig.Complete(start);
+        CollectionAssert.AreEqual((string[])["InvokeActionAsync(Recorder, start)", "InvokeActionAsync(Recorder, stop)"], rig.CallsOf("InvokeActionAsync"));
+    }
+
+    /// <summary>Review I2: the Recorder owner going away clears the recording; coming back reads it again.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void OwnerRemovedAndReplacedResync()
+    {
+        using MainRig rig = Started(TestContext, out _);
+        RecorderViewModel r = rig.Main.Recorder;
+        Telemetry(rig, "recording", "true");
+        Telemetry(rig, "elapsedSec", "65");
+        Assert.IsTrue(r.IsRecording);
+        string schema = rig.Complete(rig.Engine.GetSchemaJsonAsync("Recorder")).Value!;
+
+        rig.Catalog.RemoveOwner("Recorder");
+        Assert.IsFalse(r.IsRecording);
+        Assert.IsFalse(r.IsAvailable);
+        Assert.AreEqual("", r.StatusText);
+        Assert.IsFalse(r.CanToggle);
+
+        rig.Catalog.ReplaceOwner(Settings.SchemaParser.Parse(schema));
+        Assert.IsTrue(r.IsAvailable);
+        Assert.IsTrue(r.CanToggle);
+        Telemetry(rig, "recording", "true");
+        Assert.IsTrue(r.IsRecording);
+        Assert.AreEqual("● Recording 0:00 · 0 KB", r.StatusText, "the old elapsed time was cleared");
+    }
+
+    /// <summary>Review M7: Play in ZeeSDR waits until the recording has stopped.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void PlayInZeeSdrDisabledWhileRecording()
+    {
+        using MainRig rig = Started(TestContext, out _);
+        RecorderViewModel r = rig.Main.Recorder;
+        var f = new RecordingFile(@"C:\x\baseband_1Hz.wav", "baseband_1Hz.wav", RecordingKind.Baseband, 1, DateTimeOffset.UnixEpoch, 100, null, true);
+        Assert.IsTrue(r.PlayInZeeSdrCommand.CanExecute(f));
+        Telemetry(rig, "recording", "true");
+        Assert.IsFalse(r.PlayInZeeSdrCommand.CanExecute(f));
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void RefusalShowsEngineSentence()
     {

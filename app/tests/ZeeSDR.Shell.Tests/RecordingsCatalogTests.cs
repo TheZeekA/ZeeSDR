@@ -116,6 +116,115 @@ public class RecordingsCatalogTests
         Assert.IsEmpty(RecordingsCatalog.List(Path.Combine(dir, "missing"), 20, _ => { }), "a missing folder is empty");
     }
 
+    /// <summary>Review I1: more than 500 files, the newest named last alphabetically, still come first.</summary>
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void NewestFoundInALargeFolder()
+    {
+        string dir = TestPaths.NewTempDir("rec");
+        DateTime t0 = new(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc);
+        byte[] wav = Wav(8_000, 1, 16, 16);
+        for (int i = 0; i < 600; i++)
+        {
+            string p = Path.Combine(dir, $"a{i:000}.wav");
+            File.WriteAllBytes(p, wav);
+            File.SetLastWriteTimeUtc(p, t0.AddMinutes(i % 300));
+        }
+
+        string newest = Path.Combine(dir, "zzz_newest.wav");
+        File.WriteAllBytes(newest, wav);
+        File.SetLastWriteTimeUtc(newest, t0.AddDays(5));
+        string second = Path.Combine(dir, "zzy_second.wav");
+        File.WriteAllBytes(second, wav);
+        File.SetLastWriteTimeUtc(second, t0.AddDays(4));
+
+        IReadOnlyList<RecordingFile> list = RecordingsCatalog.List(dir, 20, _ => { });
+        Assert.HasCount(20, list);
+        CollectionAssert.AreEqual((string[])["zzz_newest.wav", "zzy_second.wav"], list.Take(2).Select(f => f.Name).ToArray());
+        CollectionAssert.AreEqual(list.OrderByDescending(f => f.When).Select(f => f.Name).ToArray(), list.Select(f => f.Name).ToArray(), "newest first");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OddChunksExtensibleFormatAndUnseekableStreams()
+    {
+        // A 3-byte chunk is padded to 4 before the next one.
+        byte[] plain = Wav(8_000, 1, 16, 160);
+        byte[] odd = [.. plain[..36], .. "junk"u8.ToArray(), 3, 0, 0, 0, 1, 2, 3, 0, .. plain[36..]];
+        Assert.AreEqual(160L, Read(odd)!.DataBytes, "the pad byte is skipped");
+
+        // WAVE_FORMAT_EXTENSIBLE with an IEEE float sub-format.
+        using var ms = new MemoryStream();
+        using (var w = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true))
+        {
+            w.Write("RIFF"u8);
+            w.Write(4 + 8 + 40 + 8 + 64);
+            w.Write("WAVE"u8);
+            w.Write("fmt "u8);
+            w.Write(40);
+            w.Write((ushort)0xFFFE);
+            w.Write((short)2);
+            w.Write(48_000);
+            w.Write(48_000 * 8);
+            w.Write((short)8);
+            w.Write((short)32);
+            w.Write((short)22);
+            w.Write((short)32);
+            w.Write(3); // channel mask
+            w.Write((ushort)3); // the sub-format GUID starts with the format code (3 = IEEE float)
+            w.Write(new byte[14]);
+            w.Write("data"u8);
+            w.Write(64);
+            w.Write(new byte[64]);
+        }
+
+        WavInfo ext = Read(ms.ToArray())!;
+        Assert.IsTrue(ext.IsFloat);
+        Assert.AreEqual((48_000, 2, 32, 64L), (ext.Rate, ext.Channels, ext.Bits, ext.DataBytes));
+
+        // A stream that can't seek: an honest size past the 64 KiB read is kept; a small file's sizes still clamp.
+        using (var s = new Unseekable(Wav(48_000, 2, 16, 200_000)))
+        {
+            Assert.AreEqual(200_000L, WavHeader.Read(s)!.DataBytes);
+        }
+
+        using (var s = new Unseekable(Wav(48_000, 2, 16, 1000, claimedData: 0xFFFFFFF0)))
+        {
+            Assert.AreEqual(1000L, WavHeader.Read(s)!.DataBytes);
+        }
+    }
+
+    private sealed class Unseekable(byte[] bytes) : Stream
+    {
+        private readonly MemoryStream inner = new(bytes);
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, Math.Min(count, 4096));
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            inner.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void SkipsReparsePoints()
     {

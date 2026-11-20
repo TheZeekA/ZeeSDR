@@ -64,6 +64,9 @@ internal sealed class FakeEngine : IEngineClient
 
     public TimeSpan StartDelay { get; set; }
 
+    /// <summary>When set, <see cref="CallAsync"/> runs its method only after this task completes.</summary>
+    public Task? CallGate { get; set; }
+
     /// <summary>When set, <see cref="SetValueAsync"/> applies its value (and echoes it) only after this task completes.</summary>
     public Task? SetValueGate { get; set; }
 
@@ -492,9 +495,10 @@ internal sealed class FakeEngine : IEngineClient
             return Task.FromResult(new EngineResult<string>(f.Status, f.Message, null));
         }
 
-        return Task.FromResult(Methods.TryGetValue((owner, method), out Func<string?, EngineResult<string>>? m)
+        EngineResult<string> Run() => Methods.TryGetValue((owner, method), out Func<string?, EngineResult<string>>? m)
             ? m(paramsJson)
-            : new EngineResult<string>(EngineStatus.NotFound, $"no method {owner}.{method}", null));
+            : new EngineResult<string>(EngineStatus.NotFound, $"no method {owner}.{method}", null);
+        return CallGate is { } g ? g.ContinueWith(_ => Run(), TaskScheduler.Default) : Task.FromResult(Run());
     }
 
     /// <summary>Logs the call and returns an injected failure if one is queued for it.</summary>

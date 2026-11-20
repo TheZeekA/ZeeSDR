@@ -25,43 +25,78 @@ public sealed record RecordingFile(string Path, string Name, RecordingKind Kind,
 
 /// <summary>
 /// The newest recordings of a folder (P8): its top-level <c>*.wav</c> files, newest first by last-write time. The folder
-/// is untrusted: links (reparse points) are skipped, at most 500 files are looked at, each header is read through
-/// <see cref="WavHeader"/> (64 KiB at most). Never throws; problems are logged. Thread pool, never the UI thread.
+/// is untrusted: links (reparse points) are skipped; one enumeration reads each entry's name, time, size and attributes
+/// together (no second stat); the newest <c>max</c> are kept in a bounded heap, so the newest are found whatever the
+/// folder's size or name order; the scan stops after <see cref="MaxScanned"/> entries or <see cref="ScanBudget"/>.
+/// Each kept header is read through <see cref="WavHeader"/> (64 KiB at most). Never throws; problems are logged.
+/// Thread pool, never the UI thread.
 /// </summary>
 public static partial class RecordingsCatalog
 {
-    private const int MaxStats = 500;
+    /// <summary>The most directory entries looked at in one listing.</summary>
+    public const int MaxScanned = 50_000;
 
-    public static IReadOnlyList<RecordingFile> List(string folder, int max, Action<string> log) =>
-        List(folder, max, log, File.GetAttributes);
+    /// <summary>The longest one listing scans the folder (a slow network or USB drive).</summary>
+    public static readonly TimeSpan ScanBudget = TimeSpan.FromSeconds(2);
+
+    public static IReadOnlyList<RecordingFile> List(string folder, int max, Action<string> log) => List(folder, max, log, null);
 
     /// <summary>As <see cref="List(string, int, Action{string})"/>, with the attribute reader replaceable (tests stand in a link).</summary>
-    internal static IReadOnlyList<RecordingFile> List(string folder, int max, Action<string> log, Func<string, FileAttributes> attributes)
+    internal static IReadOnlyList<RecordingFile> List(string folder, int max, Action<string> log, Func<string, FileAttributes>? attributes)
     {
         ArgumentNullException.ThrowIfNull(log);
-        var stats = new List<(string Path, DateTime When, long Bytes)>();
+        max = Math.Max(0, max);
+        var newest = new PriorityQueue<(string Path, DateTime When, long Bytes), DateTime>(); // the oldest kept is on top
         try
         {
-            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+            if (max == 0 || string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
             {
                 return [];
             }
 
-            foreach (string path in Directory.EnumerateFiles(folder, "*.wav", SearchOption.TopDirectoryOnly).Take(MaxStats))
+            var options = new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = true, AttributesToSkip = 0, ReturnSpecialDirectories = false };
+            var entries = new System.IO.Enumeration.FileSystemEnumerable<(string Path, DateTime When, long Bytes, FileAttributes Attributes)>(
+                folder,
+                (ref System.IO.Enumeration.FileSystemEntry e) => (e.ToFullPath(), e.LastWriteTimeUtc.UtcDateTime, e.Length, e.Attributes),
+                options)
             {
+                ShouldIncludePredicate = (ref System.IO.Enumeration.FileSystemEntry e) =>
+                    !e.IsDirectory && e.FileName.EndsWith(".wav", StringComparison.OrdinalIgnoreCase),
+            };
+
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            int scanned = 0;
+            foreach ((string path, DateTime when, long bytes, FileAttributes attrs) in entries)
+            {
+                if (++scanned > MaxScanned || clock.Elapsed > ScanBudget)
+                {
+                    log($"recordings: stopped after {scanned - 1} files ({clock.ElapsedMilliseconds} ms); the list may miss some");
+                    break;
+                }
+
+                FileAttributes a;
                 try
                 {
-                    if ((attributes(path) & FileAttributes.ReparsePoint) != 0)
-                    {
-                        continue;
-                    }
-
-                    var info = new FileInfo(path);
-                    stats.Add((path, info.LastWriteTimeUtc, info.Length));
+                    a = attributes?.Invoke(path) ?? attrs;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     log($"recordings: skipped {System.IO.Path.GetFileName(path)} ({e.GetType().Name})");
+                    continue;
+                }
+
+                if ((a & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                if (newest.Count < max)
+                {
+                    newest.Enqueue((path, when, bytes), when);
+                }
+                else if (newest.TryPeek(out _, out DateTime oldest) && when > oldest)
+                {
+                    newest.EnqueueDequeue((path, when, bytes), when);
                 }
             }
         }
@@ -71,8 +106,15 @@ public static partial class RecordingsCatalog
             return [];
         }
 
+        var stats = new List<(string Path, DateTime When, long Bytes)>(newest.Count);
+        while (newest.TryDequeue(out var s, out _))
+        {
+            stats.Add(s);
+        }
+
+        stats.Reverse(); // newest first
         var list = new List<RecordingFile>();
-        foreach ((string path, DateTime when, long bytes) in stats.OrderByDescending(s => s.When).Take(Math.Max(0, max)))
+        foreach ((string path, DateTime when, long bytes) in stats)
         {
             string name = System.IO.Path.GetFileName(path);
             WavInfo? header = ReadHeader(path, log);
@@ -87,7 +129,6 @@ public static partial class RecordingsCatalog
 
         return list;
     }
-
     private static WavInfo? ReadHeader(string path, Action<string> log)
     {
         try

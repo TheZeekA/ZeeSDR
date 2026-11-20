@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using ZeeSDR.Shell.Settings;
+
+namespace ZeeSDR.Shell.Recording;
+
+/// <summary>
+/// What the Recordings list may hand to Windows (P8): a folder for Explorer and a <c>.wav</c> for its app. The app's
+/// launcher checks these right before it starts anything; a refusal is a reason in words, for the log.
+/// </summary>
+public static class LaunchRules
+{
+    /// <summary>
+    /// Why <paramref name="folder"/> can't be opened in Explorer, or null: a drive folder the engine would take
+    /// (<see cref="FolderPath"/>), with no comma (Explorer splits its argument at commas), that exists and is not a link.
+    /// </summary>
+    public static string? FolderProblem(string? folder, Func<string, bool> exists, Func<string, FileAttributes> attributes)
+    {
+        ArgumentNullException.ThrowIfNull(exists);
+        ArgumentNullException.ThrowIfNull(attributes);
+        if (string.IsNullOrEmpty(folder))
+        {
+            return "no folder";
+        }
+
+        if (FolderPath.Problem(folder) is { } p)
+        {
+            return p;
+        }
+
+        if (folder.Contains(',', StringComparison.Ordinal))
+        {
+            return "it contains a comma";
+        }
+
+        if (!exists(folder))
+        {
+            return "it doesn't exist";
+        }
+
+        return (attributes(folder) & FileAttributes.ReparsePoint) != 0 ? "it is a link" : null;
+    }
+
+    /// <summary>
+    /// Why <paramref name="file"/> can't be opened with its Windows app, or null: a fully qualified local <c>.wav</c>
+    /// path (no device or UNC path) that exists and is not a link (checked again here, at the moment it is opened).
+    /// </summary>
+    public static string? FileProblem(string? file, Func<string, bool> exists, Func<string, FileAttributes> attributes)
+    {
+        ArgumentNullException.ThrowIfNull(exists);
+        ArgumentNullException.ThrowIfNull(attributes);
+        if (string.IsNullOrEmpty(file) || !Path.IsPathFullyQualified(file) || file.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            return "not a full local path";
+        }
+
+        if (!file.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+        {
+            return "not a .wav file";
+        }
+
+        if (!exists(file))
+        {
+            return "it doesn't exist";
+        }
+
+        return (attributes(file) & FileAttributes.ReparsePoint) != 0 ? "it is a link" : null;
+    }
+}

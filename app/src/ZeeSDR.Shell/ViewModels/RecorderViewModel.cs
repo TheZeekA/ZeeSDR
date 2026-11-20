@@ -52,6 +52,9 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
     private string? estimateText;
     private bool oneDriveWarned;
     private bool disposed;
+    private int recentGeneration;
+    private bool starting; // a start is on its way to the engine
+    private bool stopAfterStart; // a stop was pressed meanwhile
 
     public RecorderViewModel(IEngineClient engine, SettingsCatalog catalog, MainViewModel main, IUiDispatcher ui)
     {
@@ -59,10 +62,10 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
         this.catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         this.main = main ?? throw new ArgumentNullException(nameof(main));
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
-        toggle = new AsyncRelayCommand(ToggleAsync, () => CanToggle);
+        toggle = new AsyncRelayCommand(ToggleAsync, () => CanToggle, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         OpenFolderCommand = new RelayCommand(() => OpenFolder(Folder));
         PlayCommand = new RelayCommand<RecordingFile>(Play);
-        PlayInZeeSdrCommand = new AsyncRelayCommand<RecordingFile>(PlayInZeeSdrAsync);
+        PlayInZeeSdrCommand = new AsyncRelayCommand<RecordingFile>(PlayInZeeSdrAsync, _ => !isRecording);
         main.TelemetryUpdated += OnTelemetry;
         main.PropertyChanged += OnMainChanged;
         catalog.Changed += OnCatalogChanged;
@@ -153,12 +156,19 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
         return n + " " + unit;
     }
 
-    /// <summary>Lists <see cref="Folder"/> on the thread pool into <see cref="Recent"/>.</summary>
+    /// <summary>Raised once each time <see cref="Recent"/> has been refilled (the view rebuilds its rows once).</summary>
+    public event Action? RecentRefreshed;
+
+    /// <summary>
+    /// Lists <see cref="Folder"/> on the thread pool into <see cref="Recent"/>. Only the newest refresh lands, and only
+    /// while its folder is still the current one (review M3).
+    /// </summary>
     public async Task RefreshRecentAsync()
     {
+        int generation = ++recentGeneration;
         string folder = Folder;
         IReadOnlyList<RecordingFile> list = await Task.Run(() => RecordingsCatalog.List(folder, RecentCount, s => main.Log?.Invoke(s))).ConfigureAwait(true);
-        if (disposed)
+        if (disposed || generation != recentGeneration || !string.Equals(folder, Folder, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -168,6 +178,8 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
         {
             Recent.Add(f);
         }
+
+        RecentRefreshed?.Invoke();
     }
 
     /// <summary>Asks the recorder how much a recording takes at the current mode and rate.</summary>
@@ -184,10 +196,18 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
             return;
         }
 
-        using JsonDocument doc = JsonDocument.Parse(r.Value!);
-        if (doc.RootElement.TryGetProperty("bytesPerSecond", out JsonElement b) && b.TryGetDouble(out double bps) && bps > 0)
+        try
         {
-            EstimateText = Help.Text(HelpKeys.RecorderEstimate).Replace("{size}", Size(bps * 3600), StringComparison.Ordinal);
+            using JsonDocument doc = JsonDocument.Parse(r.Value ?? "");
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("bytesPerSecond", out JsonElement b)
+                && b.ValueKind == JsonValueKind.Number && b.TryGetDouble(out double bps) && bps > 0)
+            {
+                EstimateText = Help.Text(HelpKeys.RecorderEstimate).Replace("{size}", Size(bps * 3600), StringComparison.Ordinal);
+            }
+        }
+        catch (JsonException e)
+        {
+            main.Log?.Invoke("recorder: the estimate was not readable: " + e.Message); // review M4
         }
     }
 
@@ -206,13 +226,44 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
 
     private static string? Str(JsonElement v) => v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
+    /// <summary>
+    /// Start, or stop. A press while a start is still on its way (the status bar's stop, a second Ctrl+R) stops the
+    /// recording as soon as the start has gone through, instead of being lost or starting a second time.
+    /// </summary>
     private async Task ToggleAsync()
     {
+        if (starting)
+        {
+            stopAfterStart = true;
+            return;
+        }
+
         if (isRecording)
         {
             Report(await engine.InvokeActionAsync(Owner, "stop").ConfigureAwait(true));
             return;
         }
+
+        starting = true;
+        stopAfterStart = false;
+        try
+        {
+            await StartAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            starting = false;
+        }
+
+        if (stopAfterStart && !disposed)
+        {
+            stopAfterStart = false;
+            Report(await engine.InvokeActionAsync(Owner, "stop").ConfigureAwait(true));
+        }
+    }
+
+    private async Task StartAsync()
+    {
 
         if (Mode == "baseband" && !oneDriveWarned && OneDrive.Contains(Folder, Environment))
         {
@@ -261,7 +312,7 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
 
     private async Task PlayInZeeSdrAsync(RecordingFile? f)
     {
-        if (f is null || f.Kind != RecordingKind.Baseband || f.Header is not { } h
+        if (isRecording || f is null || f.Kind != RecordingKind.Baseband || f.Header is not { } h
             || !Recent.Any(x => string.Equals(x.Path, f.Path, StringComparison.OrdinalIgnoreCase)))
         {
             return;
@@ -348,6 +399,25 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (change.Kind == SettingsChangeKind.OwnerRemoved)
+        {
+            // Review I2: the recorder went away (the engine restarted or the module unloaded): nothing records now.
+            elapsed = 0;
+            bytes = 0;
+            filePath = null;
+            IsRecording = false;
+        }
+        else if (change.Kind == SettingsChangeKind.OwnerReplaced)
+        {
+            bool was = isRecording;
+            ReadAll();
+            if (was != isRecording)
+            {
+                isRecording = was;
+                IsRecording = !was;
+            }
+        }
+
         if (change.Kind != SettingsChangeKind.Telemetry)
         {
             OnPropertyChanged(nameof(Mode));
@@ -363,5 +433,6 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ToggleTooltip));
         OnPropertyChanged(nameof(StatusText));
         toggle.NotifyCanExecuteChanged();
+        PlayInZeeSdrCommand.NotifyCanExecuteChanged();
     }
 }
