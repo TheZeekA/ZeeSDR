@@ -159,6 +159,33 @@ public class FmStationFinderTests
         Assert.AreEqual(200_000d, new FmStationFinder(rig.Main.Engine, rig.Main.Main, p, "US", rig.Main.Time).Band().StepHz, "200 kHz in the US (ruling I8)");
     }
 
+    /// <summary>Owner bug (0.2.0-beta.4): the progress line says what the scanner is doing (its <c>activity</c>), not only where it is tuned.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ProgressCarriesTheScannersActivity()
+    {
+        using var rig = new FinderRig(TestContext);
+        var finder = new FmStationFinder(rig.Main.Engine, rig.Main.Main, Presets(), "NZ", rig.Main.Time);
+        var progress = new List<FinderProgress>();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        Task<FinderResult> run = finder.RunAsync(new SyncProgress<FinderProgress>(progress.Add), cts.Token);
+        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
+        rig.Telemetry("Scanner", "state", "\"scanning\"");
+        rig.Telemetry("Scanner", "currentHz", "88000000");
+        rig.Telemetry("Scanner", "activity", "\"Checking 87.500–89.500 MHz for signals…\"");
+        rig.Pump(() => progress.Any(p => p.Activity is not null), "the activity in the progress");
+        FinderProgress last = progress[^1];
+        Assert.AreEqual("Checking 87.500–89.500 MHz for signals…", last.Activity);
+        Assert.AreEqual(88_000_000d, last.Hz, "the frequency still drives the bar");
+
+        StringAssert.StartsWith(FmStationFinder.ProgressLine(rig.Main.Main.Help, last), "Checking 87.500–89.500 MHz for signals… · ");
+        StringAssert.StartsWith(FmStationFinder.ProgressLine(rig.Main.Main.Help, last with { Activity = null }), "Checking 88 MHz", "the frequency when the scanner says nothing");
+
+        rig.Telemetry("Scanner", "activity", "\"\"");
+        rig.Pump(() => progress[^1].Activity is null, "an empty activity clears it");
+        cts.Cancel();
+        rig.WaitFor(() => run.IsCompleted, "the finder to stop");
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void CollectsRdsNamesAndFallsBack()
     {

@@ -166,6 +166,41 @@ public class StatusBarViewModelTests
         Assert.AreEqual(Tip, s.Message, "cleared: back to the tip");
     }
 
+    /// <summary>
+    /// Owner bug (0.2.0-beta.4): the scan looked stuck because "Now checking" only showed the tuned frequency. While a scan
+    /// runs the status bar shows the scanner's own sentence (its <c>activity</c> readout).
+    /// </summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ScannerActivityShowsWhileScanning()
+    {
+        var ui = new QueueDispatcher();
+        FakeTimeProvider time = NewTime();
+        using var s = new StatusBarViewModel(ui, time);
+
+        s.OnTelemetry("Scanner", "activity", J("\"Checking 74.000–76.000 MHz for signals…\""));
+        Assert.AreEqual("Checking 74.000–76.000 MHz for signals…", s.Message);
+        s.OnTelemetry("Scanner", "activity", J("\"Listening to 74.300 MHz.\""));
+        Assert.AreEqual("Listening to 74.300 MHz.", s.Message);
+
+        s.PostMessage("Set up for Airband.", StatusPriority.Info, TimeSpan.FromSeconds(6));
+        time.Advance(TimeSpan.FromSeconds(6));
+        ui.RunAll();
+        Assert.AreEqual("Listening to 74.300 MHz.", s.Message, "the scan's sentence comes back after another message");
+
+        s.SetSticky("unplugged", StatusPriority.Warning);
+        s.OnTelemetry("Scanner", "activity", J("\"Checking the signal on 74.300 MHz…\""));
+        Assert.AreEqual("unplugged", s.Message, "a warning stays in front");
+        s.SetSticky(null, StatusPriority.Warning);
+        Assert.AreEqual("Checking the signal on 74.300 MHz…", s.Message);
+
+        s.OnTelemetry("Scanner", "activity", J("\"\""));
+        Assert.AreEqual(Tip, s.Message, "idle: back to the tip");
+        s.OnTelemetry("Scanner", "activity", J("null"));
+        Assert.AreEqual(Tip, s.Message);
+        s.OnTelemetry("Recorder", "activity", J("\"not the scanner\""));
+        Assert.AreEqual(Tip, s.Message);
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void CpuIsSampledOnTheUiThread()
     {

@@ -17,7 +17,7 @@ namespace ZeeSDR.Shell.Scanning;
 public sealed record FoundStation(double Hz, string Name, bool FromRds, double PeakDbfs);
 
 /// <summary>How far the sweep is: the frequency being checked, the share of the band done (0–1), and how many stations so far.</summary>
-public sealed record FinderProgress(double Hz, double Fraction, int Found);
+public sealed record FinderProgress(double Hz, double Fraction, int Found, string? Activity = null);
 
 /// <summary>
 /// How a sweep ended: the stations found so far (merged, by frequency), a plain sentence when it couldn't run, and whether
@@ -96,6 +96,21 @@ public sealed class FmStationFinder
         HzRange r = fm?.Ranges.For(region) is { Count: > 0 } ranges ? ranges[0] : new HzRange(87_500_000, 108_000_000);
         double step = fm?.StepHz?.For(region) is int s && s > 0 ? s : 100_000;
         return (r.Low, r.High, step);
+    }
+
+    /// <summary>
+    /// The dialog's progress line: the scanner's own sentence ("Checking 87.500–89.500 MHz for signals…") when it has one,
+    /// else "Checking 88.0 MHz"; then "· N found". Owner bug (0.2.0-beta.4): the tuned frequency alone made a working scan
+    /// look stuck.
+    /// </summary>
+    public static string ProgressLine(HelpPack help, FinderProgress p)
+    {
+        ArgumentNullException.ThrowIfNull(help);
+        ArgumentNullException.ThrowIfNull(p);
+        string doing = p.Activity is { Length: > 0 } a
+            ? a
+            : help.Text(HelpKeys.FinderChecking).Replace("{freq}", FrequencyText.Short(p.Hz), StringComparison.Ordinal);
+        return doing + " · " + help.Text(HelpKeys.FinderFound).Replace("{n}", p.Found.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -413,6 +428,8 @@ public sealed class FmStationFinder
         private bool ended;
         private bool doorbell;
         private Naming? naming;
+        private string? activity; // the scanner's own sentence ("Checking 87.500–89.500 MHz for signals…"), or null
+        private double lastHz = double.NaN; // the last frequency reported (NaN: none yet, the band start is used)
 
         public async Task RunAsync(CancellationToken ct)
         {
@@ -497,6 +514,10 @@ public sealed class FmStationFinder
             {
                 case "currentHz" when e.Value.ValueKind == JsonValueKind.Number:
                     Report(e.Value.GetDouble());
+                    break;
+                case "activity":
+                    activity = string.IsNullOrEmpty(text) ? null : text; // owner bug (0.2.0-beta.4): what it is doing, not only where
+                    Report(double.IsNaN(lastHz) ? start : lastHz);
                     break;
                 case "passes" when e.Value.ValueKind == JsonValueKind.Number && e.Value.GetDouble() >= 1:
                     ended = true; // one pass over the band
@@ -606,8 +627,11 @@ public sealed class FmStationFinder
             state = "listening"; // a hit means the scanner listens there until it says otherwise (its state may come just after)
         }
 
-        private void Report(double hz) =>
-            progress?.Report(new FinderProgress(hz, Math.Clamp((hz - start) / Math.Max(1, stop - start), 0, 1), Merge(found).Count));
+        private void Report(double hz)
+        {
+            lastHz = hz;
+            progress?.Report(new FinderProgress(hz, Math.Clamp((hz - start) / Math.Max(1, stop - start), 0, 1), Merge(found).Count, activity));
+        }
 
         /// <summary>The next event, or null at <paramref name="deadline"/> (none: wait until one comes or cancel).</summary>
         private async Task<(string, string, JsonElement)?> NextAsync(DateTimeOffset? deadline, CancellationToken ct)

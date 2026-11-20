@@ -140,8 +140,7 @@ public sealed class FindStationsDialog : ContentDialog
             }
 
             progress.Value = p.Fraction;
-            status.Text = help.Text(HelpKeys.FinderChecking).Replace("{freq}", FrequencyText.Short(p.Hz), StringComparison.Ordinal) + " · "
-                + help.Text(HelpKeys.FinderFound).Replace("{n}", p.Found.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            status.Text = FmStationFinder.ProgressLine(help, p);
         });
         FinderResult r;
         try

@@ -120,6 +120,18 @@ public class SectionMapperTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ScannerShowsWhatItIsDoingNotTheBareFrequency()
+    {
+        // Owner bug (0.2.0-beta.4): the bare "Now checking" row made a working scan look stuck; "Doing" (activity) stays.
+        SettingDescriptor current = TierFilterTests.Get("Scanner", "currentHz");
+        Assert.IsNull(SectionMapper.Map(current, Ctx("File")));
+        SettingDescriptor state = TierFilterTests.Get("Scanner", "state");
+        SettingDescriptor activity = state with { Id = new SettingId("Scanner", "activity") };
+        Assert.IsNotNull(SectionMapper.Map(activity, Ctx("File")));
+        Assert.AreEqual(SectionMapper.Map(state, Ctx("File")), SectionMapper.Map(activity, Ctx("File")), "beside the status");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void OnlySelectedRadioInRadioSection()
     {
         // 3c receivers: with several radios, only the selected one's settings are in the Radio section.

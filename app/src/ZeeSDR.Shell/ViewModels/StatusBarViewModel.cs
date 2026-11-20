@@ -28,6 +28,8 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
     private const string SnrKey = "snrDb";
     private const double OverloadThreshold = 0.01;
     private const char Minus = '\u2212';
+    private const string ScannerOwner = "Scanner";
+    private const string ActivityKey = "activity";
 
     private readonly IUiDispatcher ui;
     private readonly TimeProvider time;
@@ -52,6 +54,7 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
     private bool running;
     private string? sticky;
     private StatusPriority stickyPriority;
+    private string? scanActivity; // the scanner's "activity" readout while a scan runs
 
     public StatusBarViewModel(IUiDispatcher ui, TimeProvider time)
     {
@@ -184,6 +187,10 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
             overloaded[owner[SourcePrefix.Length..]] = number > OverloadThreshold;
             UpdateOverload();
         }
+        else if (owner == ScannerOwner && key == ActivityKey)
+        {
+            OnScanActivity(value.ValueKind == JsonValueKind.String ? value.GetString() : null);
+        }
         else if (key is SignalKey or SnrKey)
         {
             if (number is { } n)
@@ -249,6 +256,25 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         return s + " dB";
     }
 
+    /// <summary>
+    /// The scanner's own sentence while a scan runs ("Checking 74.000–76.000 MHz for signals…", "Listening to 74.300
+    /// MHz."): shown at Info, and it comes back after other messages until the scan ends (empty), like a sticky note
+    /// below a warning. Owner bug (0.2.0-beta.4): "Now checking" alone made a working scan look stuck.
+    /// </summary>
+    private void OnScanActivity(string? text)
+    {
+        string? old = scanActivity;
+        scanActivity = string.IsNullOrWhiteSpace(text) ? null : text;
+        if (scanActivity is { } now)
+        {
+            PostMessage(now, StatusPriority.Info, null);
+        }
+        else if (old is not null && string.Equals(Message, old, StringComparison.Ordinal))
+        {
+            ShowTip();
+        }
+    }
+
     /// <summary>UI thread (posted by the expiry timer).</summary>
     private void Expire(int generation)
     {
@@ -263,8 +289,8 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         ++messageGeneration;
         expiryTimer?.Dispose();
         expiryTimer = null;
-        Message = sticky ?? DefaultTip;
-        MessagePriority = sticky is null ? StatusPriority.Tip : stickyPriority;
+        Message = sticky ?? scanActivity ?? DefaultTip;
+        MessagePriority = sticky is not null ? stickyPriority : scanActivity is not null ? StatusPriority.Info : StatusPriority.Tip;
     }
 
     /// <summary>UI thread (posted by the CPU timer).</summary>

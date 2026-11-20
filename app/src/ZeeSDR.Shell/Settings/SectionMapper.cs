@@ -112,6 +112,13 @@ public static class SectionMapper
             return SectionIds.Connections;
         }
 
+        // Owner bug (0.2.0-beta.4): "Now checking" (the tuned frequency alone) made a working scan look stuck. The scanner's
+        // own sentence ("Doing", its activity readout) says what it is doing; the toolbar already shows the frequency.
+        if (owner == "Scanner" && key == "currentHz")
+        {
+            return null;
+        }
+
         // The recorder's settings sit under its Recordings list (P8).
         return owner == "Recorder" ? SectionIds.Recorder : SectionIds.OwnerPrefix + owner;
     }
