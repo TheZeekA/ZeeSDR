@@ -1578,6 +1578,7 @@ bool Renderer::runInteraction(int64_t nowNs) {
                 } else if (e.p.kind == ZSR_PTR_LEAVE) {
                     cursorIn_ = false;
                 }
+                interaction_.setWheelMode(wheelMode_.load());  // ABI v3 (zsr_set_wheel_mode)
                 interaction_.pointer(e.p, c, requests_);
                 break;
             case InputEvent::Kind::Manipulation:

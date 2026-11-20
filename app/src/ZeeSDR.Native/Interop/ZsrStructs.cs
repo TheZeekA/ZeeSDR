@@ -120,6 +120,11 @@ public static class ZsrConst
     public const int ReqCursor = 6;
     public const int ReqDeviceLost = 7;
     public const int ReqSelectVfo = 8;  // renderer ABI v3: a click on a VFO that is not the selected one (zse_select_vfo)
+    public const int ReqTuneStep = 9;   // renderer ABI v3: the wheel, A = signed notches (the shell applies its tuning step)
+
+    // zsr_set_wheel_mode (renderer ABI v3)
+    public const int WheelTune = 0;
+    public const int WheelZoom = 1;
 
     // zsr_cursor
     public const int CursorArrow = 0;

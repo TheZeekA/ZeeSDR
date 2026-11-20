@@ -18,3 +18,9 @@ TEST(Abi, LastErrorEmptyInitially) {
     ASSERT_NE(zsr_last_error(), nullptr);
     EXPECT_EQ(std::string(zsr_last_error()), "");
 }
+
+// Renderer ABI v3: the wheel mode option
+TEST(Abi, WheelModeValidated) {
+    EXPECT_EQ(static_cast<int>(ZSR_REQ_TUNE_STEP), 9);
+    EXPECT_EQ(zsr_set_wheel_mode(nullptr, ZSR_WHEEL_TUNE), ZSR_ERR_INVALID_ARG);
+}

@@ -226,6 +226,20 @@ void Interaction::tune(double absHz, const InputContext& c, std::vector<Request>
     out.push_back({ZSR_REQ_TUNE, sel ? sel->name : std::string(), absHz, 0});
 }
 
+// ABI v3: whole notches go out as TUNE_STEP; fractions (precision touchpads) add up, and a change of direction drops
+// the leftover so a reversal answers at once.
+void Interaction::tuneSteps(double notches, const InputContext& c, std::vector<Request>& out) {
+    if (!std::isfinite(notches) || notches == 0) return;
+    if ((notches > 0) != (wheelAcc_ > 0) && wheelAcc_ != 0) wheelAcc_ = 0;
+    wheelAcc_ += notches;
+    const double whole = std::trunc(wheelAcc_);
+    if (whole == 0) return;
+    wheelAcc_ -= whole;
+    const VfoInfo* sel = selectedVfo(c);
+    if (sel && sel->nameTruncated) return;  // R27: never a request for a truncated name
+    out.push_back({ZSR_REQ_TUNE_STEP, sel ? sel->name : std::string(), whole, 0});
+}
+
 void Interaction::emitVfoPreview(Press kind, std::vector<Request>& out) {
     if (!previewOn_) return;
     const bool edge = kind == Press::VfoEdge;
@@ -564,6 +578,8 @@ void Interaction::pointer(const zsr_pointer_event& e, const InputContext& c, std
                 panBySteps(notches);  // tilt right: the content moves left (towards higher frequencies)
             } else if (e.modifiers & ZSR_MOD_SHIFT) {
                 panBySteps(-notches);  // Shift + wheel away from the user: towards lower frequencies
+            } else if ((wheelMode_ == ZSR_WHEEL_TUNE) != ((e.modifiers & ZSR_MOD_CTRL) != 0)) {
+                tuneSteps(notches, c, out);  // ABI v3: the wheel tunes (Ctrl+wheel in the zoom mode)
             } else {
                 zoomBy(wheelZoomFactor(e.wheel_delta), x - layout_.freqAxis.x);
             }
