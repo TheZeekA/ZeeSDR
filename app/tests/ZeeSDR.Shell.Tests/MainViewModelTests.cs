@@ -671,6 +671,55 @@ public class MainViewModelTests
         Assert.IsEmpty(rig.CallsOf("TuneVfoAsync"));
     }
 
+    /// <summary>
+    /// Owner bug (0.2.0-beta.5, "it doesn't move in real time"): every notch shows at once in the toolbar, before the
+    /// engine answers, and notches that come while a tune is in flight are coalesced: the latest target is sent next.
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void WheelShowsAtOnceAndCoalescesWhileTheEngineIsBusy()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        double centre = rig.Main.CentreHz;
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio", Vfo("Radio", 0, 10_000, true)));
+        rig.Ui.RunAll();
+        rig.Engine.ClearCalls();
+        var busy = new TaskCompletionSource();
+        rig.Engine.TuneGate = busy.Task;
+
+        var sw = Stopwatch.StartNew();
+        var tunes = new List<Task<EngineResult>>();
+        for (int i = 1; i <= 5; i++)
+        {
+            tunes.Add(rig.Main.TuneByStepsAsync(null, 1));
+            Assert.AreEqual(centre + (i * 10_000), rig.Main.TunedHz, $"notch {i} shows at once, before the engine answers");
+        }
+
+        sw.Stop();
+        Assert.IsLessThan(50L, sw.ElapsedMilliseconds, "no notch waits for the engine");
+        Assert.IsTrue(tunes.Skip(1).All(t => t.IsCompleted), "the later notches only moved the target");
+
+        busy.SetResult(); // the engine answers the first tune: the latest target goes next
+        rig.Complete(tunes[0]);
+        CollectionAssert.AreEqual(new[] { $"TuneVfoAsync(Radio, {centre + 10_000})", $"TuneVfoAsync(Radio, {centre + 50_000})" }, rig.CallsOf("TuneVfoAsync"),
+            "two tunes for five notches: the first and the latest");
+        rig.Ui.RunAll();
+        Assert.AreEqual(centre + 50_000, rig.Main.TunedHz, "where the engine put it");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void RefusedWheelTuneShowsWhereTheRadioIs()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        double centre = rig.Main.CentreHz;
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio", Vfo("Radio", 0, 10_000, true)));
+        rig.Ui.RunAll();
+        rig.Engine.FailNext("TuneVfoAsync", EngineStatus.Rejected, "the centre is fixed");
+        Assert.IsFalse(rig.Complete(rig.Main.TuneByStepsAsync(null, 1)).Ok);
+        Assert.AreEqual(centre, rig.Main.TunedHz, "the display goes back");
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void QuickNotchesAddUpWhileATuneIsOnItsWay()
     {

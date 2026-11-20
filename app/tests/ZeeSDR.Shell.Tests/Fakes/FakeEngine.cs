@@ -452,7 +452,15 @@ internal sealed class FakeEngine : IEngineClient
         return Task.FromResult(new EngineResult<string>(EngineStatus.Ok, "", ListVfosJson));
     }
 
-    public Task<EngineResult> TuneVfoAsync(string? vfo, double hz)
+    /// <summary>When set, <see cref="TuneVfoAsync"/> answers only once it completes (a busy engine); complete it from the test thread.</summary>
+    public Task? TuneGate { get; set; }
+
+    public Task<EngineResult> TuneVfoAsync(string? vfo, double hz) =>
+        TuneGate is { } g
+            ? g.ContinueWith(_ => TuneVfoNow(vfo, hz), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).Unwrap()
+            : TuneVfoNow(vfo, hz);
+
+    private Task<EngineResult> TuneVfoNow(string? vfo, double hz)
     {
         if (Begin("TuneVfoAsync", vfo ?? "(selected)", hz.ToString("R", CultureInfo.InvariantCulture)) is { } f)
         {

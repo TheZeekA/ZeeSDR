@@ -99,6 +99,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private static readonly TimeSpan WheelPendingFor = TimeSpan.FromMilliseconds(600);
 
     private (string Vfo, double Hz, DateTimeOffset At)? wheelPending;
+    private (string Vfo, double Hz, double Step, DateTimeOffset Until)? optimistic; // the wheel's target, shown before the engine confirms it
+    private readonly Dictionary<string, double> wheelTargets = new(StringComparer.Ordinal);
+    private readonly HashSet<string> wheelBusy = new(StringComparer.Ordinal);
     private bool disposed;
     private bool onBattery;
     private bool lightTheme;
@@ -538,15 +541,48 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         double from = wheelPending is { } p && p.Vfo == v.Name && now - p.At < WheelPendingFor ? p.Hz : CentreHz + v.OffsetHz;
         double hz = (Math.Round(from / step) * step) + (notches * step);
         wheelPending = (v.Name, hz, now);
-        return TuneWheelAsync(v.Name, hz);
+        if (v.Name == vfos.Selected?.Name)
+        {
+            // Owner bug (0.2.0-beta.5, "there is a delay"): the toolbar shows the new frequency at once; the engine catches up.
+            optimistic = (v.Name, hz, step, now + WheelPendingFor);
+            UpdateTuned();
+        }
+
+        wheelTargets[v.Name] = hz;
+        return wheelBusy.Contains(v.Name) ? Task.FromResult(EngineResult.Success) : TuneWheelAsync(v.Name);
     }
 
-    private async Task<EngineResult> TuneWheelAsync(string vfo, double hz)
+    /// <summary>
+    /// One tune in flight per receiver: notches that come meanwhile only move its target, and when the tune answers the
+    /// latest target is sent (the latest wins; no per-notch round trip). A refusal resets the target and the display.
+    /// </summary>
+    private async Task<EngineResult> TuneWheelAsync(string vfo)
     {
-        EngineResult r = await engine.TuneVfoAsync(vfo, hz).ConfigureAwait(true);
-        if (!r.Ok && wheelPending is { } p && p.Vfo == vfo && p.Hz == hz)
+        wheelBusy.Add(vfo);
+        EngineResult r;
+        try
+        {
+            double sent;
+            do
+            {
+                sent = wheelTargets[vfo];
+                r = await engine.TuneVfoAsync(vfo, sent).ConfigureAwait(true);
+            }
+            while (r.Ok && !disposed && wheelTargets[vfo] != sent);
+        }
+        finally
+        {
+            wheelBusy.Remove(vfo);
+        }
+
+        if (!r.Ok)
         {
             wheelPending = null; // refused: the next notch counts from where the receiver really is
+            if (optimistic is { } o && o.Vfo == vfo)
+            {
+                optimistic = null;
+                UpdateTuned();
+            }
         }
 
         return r;
@@ -1103,6 +1139,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void UpdateTuned()
     {
         double hz = centreHz + (vfos.Selected?.OffsetHz ?? 0);
+        if (optimistic is { } o)
+        {
+            // The wheel's target until the engine reports it (or a moment passes, or another receiver is selected).
+            if (o.Vfo != vfos.Selected?.Name || time.GetUtcNow() > o.Until || Math.Abs(hz - o.Hz) < o.Step / 2)
+            {
+                optimistic = null;
+            }
+            else
+            {
+                hz = o.Hz;
+            }
+        }
+
         if (hz != tunedHz)
         {
             HoldStation(); // a new frequency: the previous station's name must not linger
