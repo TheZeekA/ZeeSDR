@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 
 namespace ZeeSDR.App.Controls;
@@ -45,7 +46,7 @@ public sealed partial class HelpCard : UserControl
         ArgumentNullException.ThrowIfNull(links);
 
         TitleText.Text = title;
-        AutomationProperties.SetName(this, title + " help");
+        AutomationProperties.SetName(this, Localization.S.Fill(HelpKeys.HelpCardName, ("title", title)));
         text.Clear().Append(title);
 
         if (help.Short.Length > 0 && help.Detail.Length == 0)

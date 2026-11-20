@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App.Views;
@@ -27,27 +28,27 @@ public sealed class BookmarkEditDialog : ContentDialog
     public BookmarkEditDialog(BookmarkEditorViewModel editor)
     {
         this.editor = editor ?? throw new ArgumentNullException(nameof(editor));
-        Title = editor.Existing is null ? "Add a bookmark" : "Edit bookmark";
-        PrimaryButtonText = "Save";
-        CloseButtonText = "Cancel";
+        Title = Localization.S.Text(editor.Existing is null ? HelpKeys.BookmarkEditTitleAdd : HelpKeys.BookmarkEditTitleEdit);
+        PrimaryButtonText = Localization.S.Text(HelpKeys.CommonSave);
+        CloseButtonText = Localization.S.Text(HelpKeys.CommonCancel);
         DefaultButton = ContentDialogButton.Primary;
         AutomationProperties.SetAutomationId(this, AutomationIds.BookmarkEditDialog);
 
-        name = Box("Name", editor.Name, AutomationIds.BookmarkEditName, t => editor.Name = t);
-        frequency = Box("Frequency", editor.FrequencyText, AutomationIds.BookmarkEditFrequency, t => editor.FrequencyText = t);
-        ToolTipService.SetToolTip(frequency, "For example 100.3M, 7074k or 156.8");
-        var mode = new ComboBox { Header = "Mode", HorizontalAlignment = HorizontalAlignment.Stretch };
+        name = Box(Localization.S.Text(HelpKeys.BookmarkEditName), editor.Name, AutomationIds.BookmarkEditName, t => editor.Name = t);
+        frequency = Box(Localization.S.Text(HelpKeys.BookmarkEditFrequency), editor.FrequencyText, AutomationIds.BookmarkEditFrequency, t => editor.FrequencyText = t);
+        ToolTipService.SetToolTip(frequency, Localization.S.Text(HelpKeys.BookmarkEditFrequencyHint));
+        var mode = new ComboBox { Header = Localization.S.Text(HelpKeys.BookmarkEditMode), HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (string m in editor.ModeChoices)
         {
-            mode.Items.Add(m.Length == 0 ? "Keep the radio's mode" : m);
+            mode.Items.Add(m.Length == 0 ? Localization.S.Text(HelpKeys.BookmarkEditKeepMode) : m);
         }
 
         mode.SelectedIndex = Math.Max(0, editor.ModeChoices.ToList().IndexOf(editor.Mode));
         mode.SelectionChanged += (_, _) => editor.Mode = mode.SelectedIndex > 0 ? editor.ModeChoices[mode.SelectedIndex] : "";
-        AutomationProperties.SetName(mode, "Mode");
-        bandwidth = Box("Bandwidth (optional)", editor.BandwidthText, null, t => editor.BandwidthText = t);
-        ToolTipService.SetToolTip(bandwidth, "For example 12.5k. Leave it empty to keep the mode's bandwidth.");
-        list = new ComboBox { Header = "List", IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, Text = editor.List };
+        AutomationProperties.SetName(mode, Localization.S.Text(HelpKeys.BookmarkEditMode));
+        bandwidth = Box(Localization.S.Text(HelpKeys.BookmarkEditBandwidth), editor.BandwidthText, null, t => editor.BandwidthText = t);
+        ToolTipService.SetToolTip(bandwidth, Localization.S.Text(HelpKeys.BookmarkEditBandwidthHint));
+        list = new ComboBox { Header = Localization.S.Text(HelpKeys.BookmarkEditList), IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, Text = editor.List };
         foreach (string l in editor.ListNames)
         {
             list.Items.Add(l);
@@ -61,9 +62,9 @@ public sealed class BookmarkEditDialog : ContentDialog
             }
         };
         list.TextSubmitted += (_, a) => editor.List = a.Text;
-        AutomationProperties.SetName(list, "List");
-        ToolTipService.SetToolTip(list, "Pick a list, or type a new name to make one");
-        notes = Box("Notes (optional)", editor.Notes, null, t => editor.Notes = t);
+        AutomationProperties.SetName(list, Localization.S.Text(HelpKeys.BookmarkEditList));
+        ToolTipService.SetToolTip(list, Localization.S.Text(HelpKeys.BookmarkEditListHint));
+        notes = Box(Localization.S.Text(HelpKeys.BookmarkEditNotes), editor.Notes, null, t => editor.Notes = t);
         notes.AcceptsReturn = true;
         notes.TextWrapping = TextWrapping.Wrap;
         notes.MaxLength = 500;

@@ -8,6 +8,7 @@
 <UserControl x:Class="ZeeSDR.App.Controls.WaterfallView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
              xmlns:controls="using:ZeeSDR.App.Controls"
              IsTabStop="True"
              UseSystemFocusVisuals="True"
@@ -16,7 +17,7 @@
              FocusVisualSecondaryThickness="0"
              FocusVisualMargin="2"
              AutomationProperties.AutomationId="WaterfallView"
-             AutomationProperties.Name="Waterfall">
+             AutomationProperties.Name="{loc:S Key=waterfall.waterfall}">
     <Grid>
         <controls:WaterfallPanel x:Name="SwapPanel" ManipulationMode="Scale,TranslateX" />
         <TextBlock x:Name="StatsText" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -27,7 +28,7 @@
         <!-- The corner switch for the signal finder (Phase 5a P16): small, top right, over the waterfall. -->
         <ToggleButton x:Name="SignalsToggle" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0"
                       Width="36" Height="32" Padding="0" Checked="OnSignalsToggleChanged" Unchecked="OnSignalsToggleChanged" Visibility="Collapsed"
-                      AutomationProperties.AutomationId="SignalsToggle" AutomationProperties.Name="Find signals"
+                      AutomationProperties.AutomationId="SignalsToggle" AutomationProperties.Name="{loc:S Key=signals.turnOn}"
                       AutomationProperties.AcceleratorKey="Ctrl+Shift+F">
             <FontIcon Glyph="&#xE774;" FontSize="14" />
         </ToggleButton>

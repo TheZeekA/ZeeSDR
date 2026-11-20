@@ -8,14 +8,15 @@
 <ContentDialog x:Class="ZeeSDR.App.Views.DriverDialog"
                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
                xmlns:views="using:ZeeSDR.App.Views"
-               Title="Set up your RTL-SDR's driver"
-               CloseButtonText="Close"
-               SecondaryButtonText="Look again"
+               Title="{loc:S Key=driver.setUpYourRTLSDR}"
+               CloseButtonText="{loc:S Key=about.close}"
+               SecondaryButtonText="{loc:S Key=driver.lookAgain}"
                SecondaryButtonClick="OnLookAgain"
                DefaultButton="Close"
                AutomationProperties.AutomationId="DriverDialog"
-               AutomationProperties.Name="Set up your RTL-SDR's driver">
+               AutomationProperties.Name="{loc:S Key=driver.setUpYourRTLSDR}">
     <ScrollViewer MaxWidth="480" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="12" Width="460">
             <TextBlock x:Name="Finding" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" />

@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using ZeeSDR.App.Controls;
 using ZeeSDR.App.Services;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App.Views;
@@ -37,13 +38,13 @@ public sealed class DecoderOutputPane : UserControl
     {
         this.vm = vm ?? throw new ArgumentNullException(nameof(vm));
         AutomationProperties.SetAutomationId(this, AutomationIds.DecoderPane);
-        AutomationProperties.SetName(this, "Decoder output");
+        AutomationProperties.SetName(this, Localization.S.Text(HelpKeys.DecodersOutputName));
         grip = new Border
         {
             Height = 6,
             Background = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
         };
-        AutomationProperties.SetName(grip, "Resize the decoder output");
+        AutomationProperties.SetName(grip, Localization.S.Text(HelpKeys.DecodersResizeOutput));
         grip.PointerPressed += OnGripPressed;
         grip.PointerMoved += OnGripMoved;
         grip.PointerReleased += OnGripReleased;

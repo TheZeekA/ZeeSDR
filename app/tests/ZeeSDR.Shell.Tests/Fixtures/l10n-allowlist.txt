@@ -1,0 +1,9 @@
+# Reviewed exceptions to the localisation lint: file:attribute:value (see LocalisationLintTests).
+MainWindow.xaml.cs:Title:ZeeSDR
+Controls/WaterfallView.xaml:Text:frames=0 ingested=0
+Controls/WaterfallView.xaml:AutomationProperties.Name:frames=0 ingested=0
+MainWindow.xaml:Text:ZeeSDR
+MainWindow.xaml:AutomationProperties.Name:ZeeSDR
+MainWindow.xaml:Title:ZeeSDR
+Views/AboutDialog.xaml:Text:Zee
+Views/AboutDialog.xaml:Text:SDR

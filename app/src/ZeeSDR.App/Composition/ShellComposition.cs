@@ -156,6 +156,7 @@ public sealed class ShellComposition
         // 4. Help: the bundled pack, and the flyout the rows' ⓘ and F1 open (the window sets its mode-picker focus).
         // The pack follows --ui-language (a test switch) or the Windows display language, English where there is no pack (5a P5, P9).
         Shell.Help.HelpPack.Log = s => Log.Info(s);
+        Localization.S.Log = s => Log.Warn(s);
         HelpPack = cl.UiLanguage is { } uiTag
             ? Shell.Help.HelpPack.ForTag(uiTag)
             : Shell.Help.HelpPack.ForCulture(System.Globalization.CultureInfo.CurrentUICulture);

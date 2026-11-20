@@ -10,6 +10,7 @@
 <ContentDialog x:Class="ZeeSDR.App.Views.AboutDialog"
                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
                DefaultButton="Close"
                AutomationProperties.AutomationId="AboutDialog">
     <StackPanel Width="440" Spacing="14">
@@ -34,7 +35,7 @@
                             </TextBlock.Foreground>
                         </TextBlock>
                     </StackPanel>
-                    <TextBlock x:Name="Tagline" Text="SEE EVERY SIGNAL" FontSize="11" CharacterSpacing="150" />
+                    <TextBlock x:Name="Tagline" Text="{loc:S Key=about.sEEEVERYSIGNAL}" FontSize="11" CharacterSpacing="150" />
                 </StackPanel>
             </StackPanel>
         </Border>

@@ -136,7 +136,7 @@ public sealed class RecordingsSection : UserControl
         ToolTipService.SetToolTip(name, f.Path);
         var detail = new TextBlock
         {
-            Text = kind + " · " + string.Join(" · ", parts),
+            Text = Localization.S.Fill(HelpKeys.RecordingsDetail, ("kind", kind), ("parts", parts.Skip(1).Aggregate(parts[0], (a, b) => Localization.S.Fill(HelpKeys.RecordingsPartsJoin, ("a", a), ("b", b))))),
             FontSize = 12,
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         };

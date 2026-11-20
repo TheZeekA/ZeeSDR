@@ -10,6 +10,7 @@
 <UserControl x:Class="ZeeSDR.App.Views.SidePanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
              xmlns:views="using:ZeeSDR.App.Views"
              xmlns:controls="using:ZeeSDR.App.Controls"
              xmlns:vm="using:ZeeSDR.Shell.ViewModels"
@@ -27,11 +28,11 @@
                  AutomationProperties.AutomationId="AdvancedRevealBar">
             <InfoBar.Content>
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
-                    <Button x:Name="PinToSimpleButton" Content="Pin to Simple" Click="OnPinToSimpleClick"
+                    <Button x:Name="PinToSimpleButton" Content="{loc:S Key=settings.pinToSimple}" Click="OnPinToSimpleClick"
                             Style="{StaticResource AccentButtonStyle}"
-                            ToolTipService.ToolTip="Keep this setting in Simple from now on" />
-                    <Button x:Name="ShowAdvancedButton" Content="Show Advanced" Click="OnShowAdvancedClick"
-                            ToolTipService.ToolTip="Show all settings" />
+                            ToolTipService.ToolTip="{loc:S Key=settings.keepThisSettingInSimple}" />
+                    <Button x:Name="ShowAdvancedButton" Content="{loc:S Key=settings.showAdvanced}" Click="OnShowAdvancedClick"
+                            ToolTipService.ToolTip="{loc:S Key=settings.showAllSettings}" />
                 </StackPanel>
             </InfoBar.Content>
         </InfoBar>
@@ -50,7 +51,7 @@
                       Padding="0,4,0,12"
                       DragItemsStarting="OnDragItemsStarting"
                       DragItemsCompleted="OnDragItemsCompleted"
-                      AutomationProperties.Name="Settings sections">
+                      AutomationProperties.Name="{loc:S Key=settings.settingsSections}">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -74,12 +75,12 @@
                             <!-- Reordering without a mouse: the section's context menu (Shift+F10 or the Menu key on its header). -->
                             <Expander.ContextFlyout>
                                 <MenuFlyout Opening="OnSectionMenuOpening">
-                                    <MenuFlyoutItem Text="Move up" Tag="up" Click="OnMoveSectionClick">
+                                    <MenuFlyoutItem Text="{loc:S Key=settings.moveUp}" Tag="up" Click="OnMoveSectionClick">
                                         <MenuFlyoutItem.Icon>
                                             <FontIcon Glyph="&#xE70E;" />
                                         </MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
-                                    <MenuFlyoutItem Text="Move down" Tag="down" Click="OnMoveSectionClick">
+                                    <MenuFlyoutItem Text="{loc:S Key=settings.moveDown}" Tag="down" Click="OnMoveSectionClick">
                                         <MenuFlyoutItem.Icon>
                                             <FontIcon Glyph="&#xE70D;" />
                                         </MenuFlyoutItem.Icon>
@@ -146,11 +147,11 @@
 
         <!-- Always here, below the sections (General is hidden in Simple, so the import can't live there). -->
         <HyperlinkButton x:Name="ImportLink" Grid.Row="2" Margin="8,4,8,8" Click="OnImportLinkClick"
-                         ToolTipService.ToolTip="Copy your settings, bookmarks, colour schemes and band plans from SDR++"
+                         ToolTipService.ToolTip="{loc:S Key=settings.copyYourSettingsBookmarksColour}"
                          AutomationProperties.AutomationId="ImportLink">
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <FontIcon Glyph="&#xE8B5;" FontSize="14" />
-                <TextBlock Text="Import from SDR++…" />
+                <TextBlock Text="{loc:S Key=settings.importFromSDR}" />
             </StackPanel>
         </HyperlinkButton>
     </Grid>

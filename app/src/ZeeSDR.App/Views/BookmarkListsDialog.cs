@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App.Views;
@@ -21,15 +22,15 @@ public sealed class BookmarkListsDialog : ContentDialog
 {
     private readonly BookmarkListsViewModel vm;
     private readonly StackPanel rows = new() { Spacing = 8 };
-    private readonly TextBlock empty = new() { Text = "You have no lists yet." };
+    private readonly TextBlock empty = new() { Text = Localization.S.Text(HelpKeys.ListsNone) };
     private readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap };
     private readonly List<Row> shown = [];
 
     public BookmarkListsDialog(BookmarkListsViewModel vm)
     {
         this.vm = vm ?? throw new ArgumentNullException(nameof(vm));
-        Title = "Manage lists";
-        CloseButtonText = "Done";
+        Title = Localization.S.Text(HelpKeys.ListsTitle);
+        CloseButtonText = Localization.S.Text(HelpKeys.CommonDone);
         AutomationProperties.SetAutomationId(this, AutomationIds.BookmarkListsDialog);
         error.Foreground = (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
         empty.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
@@ -101,7 +102,7 @@ public sealed class BookmarkListsDialog : ContentDialog
             name.KeyDown += OnNameKey;
 
             colour.Content = colourDot;
-            ToolTipService.SetToolTip(colour, "The colour of this list's labels on the waterfall");
+            ToolTipService.SetToolTip(colour, Localization.S.Text(HelpKeys.ListsColourTip));
             var swatches = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             var colourFlyout = new Flyout { Content = swatches };
             foreach (string c in BookmarkListsViewModel.Colors)
@@ -124,7 +125,7 @@ public sealed class BookmarkListsDialog : ContentDialog
             shownToggle.Click += (_, _) => owner.vm.SetShown(this.item.Name, shownToggle.IsChecked == true);
             Grid.SetColumn(shownToggle, 2);
 
-            var confirm = new Button { Content = "Delete" };
+            var confirm = new Button { Content = Localization.S.Text(HelpKeys.CommonDelete) };
             var flyout = new Flyout { Content = new StackPanel { Spacing = 8, MaxWidth = 280, Children = { confirmText, confirm } } };
             flyout.Opening += (_, _) => confirmText.Text = owner.vm.DeleteConfirmation(this.item.Name);
             confirm.Click += (_, _) =>
@@ -157,14 +158,14 @@ public sealed class BookmarkListsDialog : ContentDialog
                 name.Text = now.Name; // never under the user's typing
             }
 
-            AutomationProperties.SetName(name, $"Name of the list {now.Name} ({now.Count} bookmarks)");
+            AutomationProperties.SetName(name, Localization.S.Fill(HelpKeys.ListsNameOf, ("name", now.Name), ("n", now.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))));
             colourDot.Fill = BookmarksSection.Brush(now.Color);
-            AutomationProperties.SetName(colour, $"Colour of {now.Name}");
+            AutomationProperties.SetName(colour, Localization.S.Fill(HelpKeys.ListsColourOf, ("name", now.Name)));
             shownToggle.IsChecked = now.Shown;
             shownGlyph.Glyph = now.Shown ? "" : "";
-            AutomationProperties.SetName(shownToggle, $"Show {now.Name} on the waterfall");
-            ToolTipService.SetToolTip(shownToggle, now.Shown ? "Shown on the waterfall. Click to hide it." : "Hidden on the waterfall. Click to show it.");
-            AutomationProperties.SetName(delete, $"Delete {now.Name}");
+            AutomationProperties.SetName(shownToggle, Localization.S.Fill(HelpKeys.ListsShowOn, ("name", now.Name)));
+            ToolTipService.SetToolTip(shownToggle, Localization.S.Text(now.Shown ? HelpKeys.ListsShownTip : HelpKeys.ListsHiddenTip));
+            AutomationProperties.SetName(delete, Localization.S.Fill(HelpKeys.ListsDeleteName, ("name", now.Name)));
         }
 
         private void OnNameKey(object sender, KeyRoutedEventArgs e)

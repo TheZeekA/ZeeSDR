@@ -7,6 +7,7 @@
 <Window x:Class="ZeeSDR.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
         xmlns:local="using:ZeeSDR.App"
         xmlns:views="using:ZeeSDR.App.Views"
         xmlns:controls="using:ZeeSDR.App.Controls"
@@ -59,9 +60,9 @@
 
             <Button x:Name="SidePanelToggle" Grid.Column="0" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
                     Background="Transparent" BorderThickness="0" Click="OnSidePanelToggle"
-                    ToolTipService.ToolTip="Show or hide the settings (Ctrl+B)"
+                    ToolTipService.ToolTip="{loc:S Key=toolbar.showOrHideTheSettings}"
                     AutomationProperties.AutomationId="SidePanelToggle"
-                    AutomationProperties.Name="Settings panel">
+                    AutomationProperties.Name="{loc:S Key=toolbar.settingsPanel}">
                 <FontIcon Glyph="&#xE700;" FontSize="16" />
             </Button>
 
@@ -81,16 +82,16 @@
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon x:Name="StartGlyph" Glyph="&#xE768;" FontSize="14" />
                     <ProgressRing x:Name="StartRing" Width="14" Height="14" IsActive="False" Visibility="Collapsed" />
-                    <TextBlock x:Name="StartText" Text="Start" />
+                    <TextBlock x:Name="StartText" Text="{loc:S Key=toolbar.start}" />
                 </StackPanel>
             </Button>
 
             <ComboBox x:Name="SourcePicker" Grid.Column="3" MinWidth="120" VerticalAlignment="Center" Margin="0,0,8,0"
-                      PlaceholderText="Source"
+                      PlaceholderText="{loc:S Key=toolbar.source}"
                       ItemsSource="{x:Bind Main.Sources}"
                       SelectionChanged="OnSourceSelectionChanged"
                       AutomationProperties.AutomationId="SourcePicker"
-                      AutomationProperties.Name="Source" />
+                      AutomationProperties.Name="{loc:S Key=toolbar.source}" />
 
             <controls:FrequencyBox x:Name="FrequencyBox" Grid.Column="4" Width="240" VerticalAlignment="Center" Margin="0,0,8,0"
                                    IsToolbar="True"
@@ -109,16 +110,16 @@
                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="Collapsed"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                        AutomationProperties.AutomationId="StationName"
-                       AutomationProperties.Name="Station name"><Run x:Name="StationGlyph" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Text="&#xEC05;" /><Run Text=" " /><Run Text="{x:Bind Main.StationLabel, Mode=OneWay}" /></TextBlock>
+                       AutomationProperties.Name="{loc:S Key=toolbar.stationName}"><Run x:Name="StationGlyph" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Text="&#xEC05;" /><Run Text=" " /><Run Text="{x:Bind Main.StationLabel, Mode=OneWay}" /></TextBlock>
 
             <ComboBox x:Name="ModePicker" Grid.Column="6" MinWidth="96" VerticalAlignment="Center" Margin="0,0,8,0"
-                      PlaceholderText="Mode"
+                      PlaceholderText="{loc:S Key=toolbar.mode}"
                       ItemsSource="{x:Bind Main.Mode.Options, Mode=OneWay}"
                       SelectedItem="{x:Bind Main.Mode.SelectedOption, Mode=OneWay}"
                       SelectionChanged="OnModeSelectionChanged"
                       DisplayMemberPath="Label"
                       AutomationProperties.AutomationId="ModePicker"
-                      AutomationProperties.Name="Mode" />
+                      AutomationProperties.Name="{loc:S Key=toolbar.mode}" />
 
             <!--
               Record (P8, Ctrl+R): a red dot that turns into a filled square while recording. Its tooltip, enabled state
@@ -128,7 +129,7 @@
             <Button x:Name="RecordButton" Grid.Column="7" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
                     Background="Transparent" BorderThickness="0" Click="OnRecordClick" Visibility="Collapsed"
                     AutomationProperties.AutomationId="RecordButton"
-                    AutomationProperties.Name="Record">
+                    AutomationProperties.Name="{loc:S Key=toolbar.record}">
                 <FontIcon x:Name="RecordGlyph" Glyph="&#xE7C8;" FontSize="16" Foreground="#E5484D" />
             </Button>
 
@@ -142,12 +143,12 @@
                       SelectionChanged="OnPresetSelectionChanged"
                       DropDownOpened="OnPresetDropDownOpened"
                       AutomationProperties.AutomationId="PresetPicker"
-                      AutomationProperties.Name="What are you listening to?" />
+                      AutomationProperties.Name="{loc:S Key=preset.placeholder}" />
 
             <RadioButtons x:Name="TierToggle" Grid.Column="9" MaxColumns="2" VerticalAlignment="Center" Margin="0,0,8,0"
                           SelectionChanged="OnTierSelectionChanged"
                           AutomationProperties.AutomationId="TierToggle"
-                          AutomationProperties.Name="Settings shown">
+                          AutomationProperties.Name="{loc:S Key=toolbar.settingsShown}">
                 <x:String>Simple</x:String>
                 <x:String>Advanced</x:String>
             </RadioButtons>
@@ -155,34 +156,34 @@
             <Button x:Name="PaletteButton" Grid.Column="10" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
                     Background="Transparent" BorderThickness="0" Click="OnPaletteButton"
                     AutomationProperties.AutomationId="PaletteButton"
-                    AutomationProperties.Name="Search">
+                    AutomationProperties.Name="{loc:S Key=toolbar.search}">
                 <FontIcon Glyph="&#xE721;" FontSize="16" />
             </Button>
 
             <!-- Shown only in a narrow window: what the toolbar had no room for. -->
             <Button x:Name="ToolbarOverflow" Grid.Column="11" Width="40" Height="36" Padding="0" Margin="0,0,8,0"
                     Background="Transparent" BorderThickness="0" Visibility="Collapsed"
-                    ToolTipService.ToolTip="More"
+                    ToolTipService.ToolTip="{loc:S Key=toolbar.more}"
                     AutomationProperties.AutomationId="ToolbarOverflow"
-                    AutomationProperties.Name="More">
+                    AutomationProperties.Name="{loc:S Key=toolbar.more}">
                 <FontIcon Glyph="&#xE712;" FontSize="16" />
                 <Button.Flyout>
                     <MenuFlyout x:Name="OverflowMenu" Placement="BottomEdgeAlignedRight" Opening="OnOverflowOpening">
-                        <RadioMenuFlyoutItem x:Name="OverflowSimple" Text="Simple settings" GroupName="Tier"
+                        <RadioMenuFlyoutItem x:Name="OverflowSimple" Text="{loc:S Key=toolbar.simpleSettings}" GroupName="Tier"
                                              Click="OnOverflowTier"
                                              AutomationProperties.AutomationId="OverflowSimple" />
-                        <RadioMenuFlyoutItem x:Name="OverflowAdvanced" Text="Advanced settings" GroupName="Tier"
+                        <RadioMenuFlyoutItem x:Name="OverflowAdvanced" Text="{loc:S Key=toolbar.advancedSettings}" GroupName="Tier"
                                              Click="OnOverflowTier"
                                              AutomationProperties.AutomationId="OverflowAdvanced" />
                         <MenuFlyoutSeparator x:Name="OverflowSeparator" />
-                        <MenuFlyoutItem x:Name="OverflowSearch" Text="Search" KeyboardAcceleratorTextOverride="Ctrl+K"
+                        <MenuFlyoutItem x:Name="OverflowSearch" Text="{loc:S Key=toolbar.search}" KeyboardAcceleratorTextOverride="Ctrl+K"
                                         Click="OnPaletteButton"
                                         AutomationProperties.AutomationId="OverflowSearch">
                             <MenuFlyoutItem.Icon>
                                 <FontIcon Glyph="&#xE721;" />
                             </MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
-                        <MenuFlyoutItem x:Name="OverflowRecord" Text="Record" KeyboardAcceleratorTextOverride="Ctrl+R"
+                        <MenuFlyoutItem x:Name="OverflowRecord" Text="{loc:S Key=toolbar.record}" KeyboardAcceleratorTextOverride="Ctrl+R"
                                         Visibility="Collapsed" Click="OnRecordClick"
                                         AutomationProperties.AutomationId="OverflowRecord">
                             <MenuFlyoutItem.Icon>
@@ -190,7 +191,7 @@
                             </MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator x:Name="OverflowPresetsSeparator" Visibility="Collapsed" />
-                        <MenuFlyoutSubItem x:Name="OverflowPresets" Text="What are you listening to?" Visibility="Collapsed"
+                        <MenuFlyoutSubItem x:Name="OverflowPresets" Text="{loc:S Key=preset.placeholder}" Visibility="Collapsed"
                                            AutomationProperties.AutomationId="OverflowPresets" />
                     </MenuFlyout>
                 </Button.Flyout>
@@ -213,10 +214,10 @@
 
             <views:SidePanel x:Name="SidePanel" Grid.Column="0" Grid.RowSpan="2" Background="{ThemeResource LayerFillColorDefaultBrush}"
                              AutomationProperties.AutomationId="SidePanel"
-                             AutomationProperties.Name="Settings" />
+                             AutomationProperties.Name="{loc:S Key=toolbar.settings}" />
 
             <local:ResizeThumb x:Name="SidePanelThumb" Grid.Column="1" Grid.RowSpan="2" Background="Transparent"
-                               AutomationProperties.Name="Resize the settings panel" />
+                               AutomationProperties.Name="{loc:S Key=toolbar.resizeTheSettingsPanel}" />
 
             <Border x:Name="WaterfallArea" Grid.Column="2" Background="{StaticResource ZsNightBrush}">
                 <Grid>
@@ -224,7 +225,7 @@
                     <ItemsControl x:Name="NotificationArea" VerticalAlignment="Top" HorizontalAlignment="Center"
                                   MaxWidth="640" Margin="12"
                                   AutomationProperties.AutomationId="NotificationArea"
-                                  AutomationProperties.Name="Notifications">
+                                  AutomationProperties.Name="{loc:S Key=toolbar.notifications}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <StackPanel Spacing="8" />

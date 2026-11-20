@@ -4,9 +4,10 @@
 <UserControl x:Class="ZeeSDR.App.Views.StatusBar"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
              Height="28"
              AutomationProperties.AutomationId="StatusBar"
-             AutomationProperties.Name="Status bar">
+             AutomationProperties.Name="{loc:S Key=statusBar.statusBar}">
     <Grid Padding="12,0" ColumnSpacing="16">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
@@ -23,7 +24,7 @@
         <Border Grid.Column="1" VerticalAlignment="Center" Padding="8,1" CornerRadius="9"
                 Background="{StaticResource ZsMagentaBrush}"
                 Visibility="{x:Bind ViewModel.OverloadVisible, Mode=OneWay}">
-            <TextBlock Text="Overload" FontSize="12" Foreground="{StaticResource ZsNightBrush}" />
+            <TextBlock Text="{loc:S Key=statusBar.overload}" FontSize="12" Foreground="{StaticResource ZsNightBrush}" />
         </Border>
         <TextBlock Grid.Column="2" VerticalAlignment="Center" FontSize="12"
                    Text="{x:Bind ViewModel.SourceText, Mode=OneWay}" />
@@ -32,7 +33,7 @@
                    Text="{x:Bind ViewModel.CpuText, Mode=OneWay}" />
         <HyperlinkButton x:Name="RecordingIndicator" Grid.Column="4" VerticalAlignment="Center" Padding="4,0" MinHeight="0"
                          Visibility="Collapsed" Click="OnRecordingClick"
-                         ToolTipService.ToolTip="Stop recording"
+                         ToolTipService.ToolTip="{loc:S Key=statusBar.stopRecording}"
                          AutomationProperties.AutomationId="StatusRecording">
             <TextBlock x:Name="RecordingText" FontSize="12" FontFamily="{StaticResource ZsMonoFont}" Foreground="#E5484D" />
         </HyperlinkButton>
@@ -42,8 +43,8 @@
                    AutomationProperties.AutomationId="StatusMessage"
                    AutomationProperties.LiveSetting="Polite" />
         <!-- Always in reach: opens the About box (also in the command palette). -->
-        <HyperlinkButton x:Name="AboutButton" Grid.Column="6" VerticalAlignment="Center" Padding="6,0" MinHeight="0" Content="About"
-                         Click="OnAboutClick" ToolTipService.ToolTip="About ZeeSDR: version, author, licences"
-                         AutomationProperties.AutomationId="AboutButton" AutomationProperties.Name="About ZeeSDR" />
+        <HyperlinkButton x:Name="AboutButton" Grid.Column="6" VerticalAlignment="Center" Padding="6,0" MinHeight="0" Content="{loc:S Key=statusBar.about}"
+                         Click="OnAboutClick" ToolTipService.ToolTip="{loc:S Key=statusBar.aboutZeeSDRVersionAuthorLicences}"
+                         AutomationProperties.AutomationId="AboutButton" AutomationProperties.Name="{loc:S Key=about.title}" />
     </Grid>
 </UserControl>

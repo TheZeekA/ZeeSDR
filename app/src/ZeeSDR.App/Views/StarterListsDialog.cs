@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using ZeeSDR.Shell.Bookmarks;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App.Views;
@@ -17,31 +18,31 @@ public sealed class StarterListsDialog : ContentDialog
     public StarterListsDialog(BookmarksViewModel vm)
     {
         ArgumentNullException.ThrowIfNull(vm);
-        Title = "Add a starter list";
-        CloseButtonText = "Close";
+        Title = Localization.S.Text(HelpKeys.StarterListsTitle);
+        CloseButtonText = Localization.S.Text(HelpKeys.CommonClose);
         AutomationProperties.SetAutomationId(this, AutomationIds.StarterListsDialog);
         var rows = new StackPanel { Spacing = 10, MinWidth = 360 };
         rows.Children.Add(new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
-            Text = "Ready-made channel lists from published channel plans. Each one becomes an ordinary list you can edit, rename or delete.",
+            Text = Localization.S.Text(HelpKeys.StarterListsIntro),
         });
         IReadOnlyList<StarterList> choices = vm.StarterChoices;
         if (choices.Count == 0)
         {
-            rows.Children.Add(new TextBlock { Text = "No starter lists were found next to ZeeSDR." });
+            rows.Children.Add(new TextBlock { Text = Localization.S.Text(HelpKeys.StarterListsNone) });
         }
 
         foreach (StarterList s in choices)
         {
             bool have = vm.Lists.Any(l => string.Equals(l.Name, s.List.Name, StringComparison.OrdinalIgnoreCase));
-            var add = new Button { Content = have ? "Added" : "Add", IsEnabled = !have, VerticalAlignment = VerticalAlignment.Center };
-            AutomationProperties.SetName(add, "Add " + s.Title);
+            var add = new Button { Content = Localization.S.Text(have ? HelpKeys.CommonAdded : HelpKeys.CommonAdd), IsEnabled = !have, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(add, Localization.S.Fill(HelpKeys.StarterListsAddName, ("title", s.Title)));
             StarterList chosen = s;
             add.Click += (_, _) =>
             {
                 vm.AddStarterCommand.Execute(chosen);
-                add.Content = "Added";
+                add.Content = Localization.S.Text(HelpKeys.CommonAdded);
                 add.IsEnabled = false;
             };
             var text = new StackPanel
@@ -51,7 +52,7 @@ public sealed class StarterListsDialog : ContentDialog
                     new TextBlock { Text = s.Title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
                     new TextBlock
                     {
-                        Text = $"{s.Description} ({s.List.Bookmarks.Count} channels)",
+                        Text = Localization.S.Fill(HelpKeys.StarterListsChannels, ("description", s.Description), ("n", s.List.Bookmarks.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))),
                         TextWrapping = TextWrapping.Wrap,
                         Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
                     },

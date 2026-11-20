@@ -7,9 +7,10 @@
 <ContentDialog x:Class="ZeeSDR.App.Views.ImportDialog"
                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-               Title="Import from SDR++"
-               PrimaryButtonText="Import"
-               CloseButtonText="Cancel"
+             xmlns:loc="using:ZeeSDR.App.Localization"
+               Title="{loc:S Key=import.importFromSDR}"
+               PrimaryButtonText="{loc:S Key=import.import}"
+               CloseButtonText="{loc:S Key=pager.notice.cancel}"
                DefaultButton="Primary"
                PrimaryButtonClick="OnImportClick"
                Closing="OnClosing"
@@ -19,26 +20,26 @@
             <!-- Page 1: the folder. -->
             <StackPanel x:Name="FolderPage" Spacing="8">
                 <TextBlock TextWrapping="Wrap"
-                           Text="ZeeSDR can copy your settings, bookmarks, colour schemes and band plans from SDR++. Choose the folder SDR++ runs from: the one with config.json in it." />
+                           Text="{loc:S Key=import.zeeSDRCanCopyYourSettings}" />
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="FolderBox"
-                             PlaceholderText="For example C:\Users\you\Downloads\sdrpp_windows_x64"
+                             PlaceholderText="{loc:S Key=import.forExampleCUsersYou}"
                              TextChanged="OnFolderTextChanged"
                              KeyDown="OnFolderKeyDown"
                              AutomationProperties.AutomationId="ImportFolderBox"
-                             AutomationProperties.Name="SDR++ folder" />
-                    <Button x:Name="BrowseButton" Grid.Column="1" Content="Browse…" Click="OnBrowseClick"
-                            ToolTipService.ToolTip="Choose the SDR++ folder"
+                             AutomationProperties.Name="{loc:S Key=import.sDRFolder}" />
+                    <Button x:Name="BrowseButton" Grid.Column="1" Content="{loc:S Key=settings.browse}" Click="OnBrowseClick"
+                            ToolTipService.ToolTip="{loc:S Key=import.chooseTheSDRFolder}"
                             AutomationProperties.AutomationId="ImportBrowseButton" />
                 </Grid>
                 <StackPanel Orientation="Horizontal" Spacing="12">
-                    <Button x:Name="PreviewButton" Content="Preview" Click="OnPreviewClick"
+                    <Button x:Name="PreviewButton" Content="{loc:S Key=import.preview}" Click="OnPreviewClick"
                             Style="{StaticResource AccentButtonStyle}"
-                            ToolTipService.ToolTip="Look at what the folder holds. Nothing changes yet."
+                            ToolTipService.ToolTip="{loc:S Key=import.lookAtWhatTheFolder}"
                             AutomationProperties.AutomationId="ImportPreviewButton" />
                     <ProgressRing x:Name="Busy" Width="20" Height="20" IsActive="False" Visibility="Collapsed" />
                 </StackPanel>
@@ -50,24 +51,24 @@
 
             <!-- Page 2: what to import. -->
             <StackPanel x:Name="ChoicePage" Spacing="4" Visibility="Collapsed">
-                <TextBlock TextWrapping="Wrap" Text="Here's what ZeeSDR found. Untick anything you don't want, then choose Import." />
-                <CheckBox x:Name="RadioBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="Radio">
-                    <StackPanel><TextBlock Text="Radio" /><TextBlock x:Name="RadioSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
+                <TextBlock TextWrapping="Wrap" Text="{loc:S Key=import.hereSWhatZeeSDRFound}" />
+                <CheckBox x:Name="RadioBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="{loc:S Key=import.radio}">
+                    <StackPanel><TextBlock Text="{loc:S Key=import.radio}" /><TextBlock x:Name="RadioSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
                 </CheckBox>
-                <CheckBox x:Name="SourceBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="Source">
-                    <StackPanel><TextBlock Text="Source" /><TextBlock x:Name="SourceSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
+                <CheckBox x:Name="SourceBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="{loc:S Key=toolbar.source}">
+                    <StackPanel><TextBlock Text="{loc:S Key=toolbar.source}" /><TextBlock x:Name="SourceSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
                 </CheckBox>
-                <CheckBox x:Name="AudioBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="Audio">
-                    <StackPanel><TextBlock Text="Audio" /><TextBlock x:Name="AudioSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
+                <CheckBox x:Name="AudioBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="{loc:S Key=import.audio}">
+                    <StackPanel><TextBlock Text="{loc:S Key=import.audio}" /><TextBlock x:Name="AudioSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
                 </CheckBox>
-                <CheckBox x:Name="DisplayBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="Display and colour schemes">
-                    <StackPanel><TextBlock Text="Display and colour schemes" /><TextBlock x:Name="DisplaySummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
+                <CheckBox x:Name="DisplayBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="{loc:S Key=import.displayAndColourSchemes}">
+                    <StackPanel><TextBlock Text="{loc:S Key=import.displayAndColourSchemes}" /><TextBlock x:Name="DisplaySummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
                 </CheckBox>
-                <CheckBox x:Name="BookmarksBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="Bookmarks">
-                    <StackPanel><TextBlock Text="Bookmarks" /><TextBlock x:Name="BookmarksSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
+                <CheckBox x:Name="BookmarksBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="{loc:S Key=bookmarks.bookmarks}">
+                    <StackPanel><TextBlock Text="{loc:S Key=bookmarks.bookmarks}" /><TextBlock x:Name="BookmarksSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
                 </CheckBox>
-                <CheckBox x:Name="BandPlansBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="Band plans">
-                    <StackPanel><TextBlock Text="Band plans" /><TextBlock x:Name="BandPlansSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
+                <CheckBox x:Name="BandPlansBox" Checked="OnChoiceChanged" Unchecked="OnChoiceChanged" AutomationProperties.Name="{loc:S Key=import.bandPlans}">
+                    <StackPanel><TextBlock Text="{loc:S Key=import.bandPlans}" /><TextBlock x:Name="BandPlansSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></StackPanel>
                 </CheckBox>
                 <Expander x:Name="WarningsExpander" Margin="0,8,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                           AutomationProperties.AutomationId="ImportWarnings">
@@ -81,8 +82,8 @@
                 </Expander>
                 <TextBlock x:Name="DetachedNote" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,4,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           Text="The waterfall isn't showing yet, so ZeeSDR will check the new colour schemes when it appears. If one can't be used, it's set aside and you'll be told." />
-                <HyperlinkButton Content="Choose another folder" Click="OnBackClick" Padding="0" Margin="0,4,0,0" />
+                           Text="{loc:S Key=import.theWaterfallIsnTShowing}" />
+                <HyperlinkButton Content="{loc:S Key=import.chooseAnotherFolder}" Click="OnBackClick" Padding="0" Margin="0,4,0,0" />
             </StackPanel>
 
             <!-- Page 3: the report. -->

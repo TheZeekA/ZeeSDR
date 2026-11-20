@@ -113,7 +113,7 @@ public sealed class HelpPresenter : IHelpPresenter
             {
                 if (FocusModePicker is { } focus)
                 {
-                    string label = catalog.TryGet(id, out SettingDescriptor mode) ? mode.Label : "Mode";
+                    string label = catalog.TryGet(id, out SettingDescriptor mode) ? mode.Label : Localization.S.Text(HelpKeys.ToolbarMode);
                     links.Add(new HelpLink(key, label, focus));
                 }
 

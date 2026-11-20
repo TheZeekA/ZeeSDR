@@ -24,8 +24,8 @@ public sealed class FindStationsDialog : ContentDialog
     private readonly BookmarksViewModel bookmarks;
     private readonly HelpPack help;
     private readonly Action<string> log;
-    private readonly Button start = new() { Content = "Start" };
-    private readonly Button stop = new() { Content = "Stop and keep these", Visibility = Visibility.Collapsed };
+    private readonly Button start = new() { Content = Localization.S.Text(HelpKeys.FinderStart) };
+    private readonly Button stop = new() { Content = Localization.S.Text(HelpKeys.FinderStopKeep), Visibility = Visibility.Collapsed };
     private readonly TextBlock stopHint = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly ProgressBar progress = new() { Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
@@ -41,14 +41,14 @@ public sealed class FindStationsDialog : ContentDialog
         this.bookmarks = bookmarks ?? throw new ArgumentNullException(nameof(bookmarks));
         this.help = help ?? throw new ArgumentNullException(nameof(help));
         this.log = log ?? throw new ArgumentNullException(nameof(log));
-        Title = "Find FM stations";
-        CloseButtonText = "Close";
+        Title = Localization.S.Text(HelpKeys.FinderTitle);
+        CloseButtonText = Localization.S.Text(HelpKeys.CommonClose);
         AutomationProperties.SetAutomationId(this, AutomationIds.FindStationsDialog);
         AutomationProperties.SetAutomationId(start, AutomationIds.FindStationsStart);
         AutomationProperties.SetAutomationId(progress, AutomationIds.FindStationsProgress);
-        AutomationProperties.SetName(progress, "How far the search has gone");
+        AutomationProperties.SetName(progress, Localization.S.Text(HelpKeys.FinderProgressName));
         AutomationProperties.SetAutomationId(results, AutomationIds.FindStationsResults);
-        AutomationProperties.SetName(results, "Stations found");
+        AutomationProperties.SetName(results, Localization.S.Text(HelpKeys.FinderResultsName));
         AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         start.Click += (_, _) => _ = RunAsync();
         AutomationProperties.SetAutomationId(stop, AutomationIds.FindStationsStop);
@@ -56,15 +56,15 @@ public sealed class FindStationsDialog : ContentDialog
         stopHint.Text = help.Text(HelpKeys.FinderStopHint);
         stopHint.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
 
-        var save = new Button { Content = "Save as ‘FM stations’", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var save = new Button { Content = Localization.S.Text(HelpKeys.FinderSaveAs), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         AutomationProperties.SetAutomationId(save, AutomationIds.FindStationsSave);
         save.Click += (_, _) => Save(replace: false);
         saveButtons.Children.Add(save);
         if (bookmarks.HasFoundStationsList)
         {
-            var replace = new Button { Content = "Replace the list" };
+            var replace = new Button { Content = Localization.S.Text(HelpKeys.FinderReplace) };
             AutomationProperties.SetAutomationId(replace, AutomationIds.FindStationsReplace);
-            ToolTipService.SetToolTip(replace, "Your list ‘FM stations’ already exists: replace its stations with these");
+            ToolTipService.SetToolTip(replace, Localization.S.Text(HelpKeys.FinderReplaceTip));
             replace.Click += (_, _) => Save(replace: true);
             saveButtons.Children.Add(replace);
         }
@@ -164,7 +164,7 @@ public sealed class FindStationsDialog : ContentDialog
         stop.Visibility = Visibility.Collapsed;
         stopHint.Visibility = Visibility.Collapsed;
         start.IsEnabled = true;
-        start.Content = "Search again";
+        start.Content = Localization.S.Text(HelpKeys.FinderSearchAgain);
         progress.Visibility = Visibility.Collapsed;
         if (r.Problem is { } problem)
         {
@@ -179,17 +179,16 @@ public sealed class FindStationsDialog : ContentDialog
         }
 
         int named = r.Stations.Count(s => s.FromRds);
-        status.Text = help.Text(HelpKeys.FinderSummary).Replace("{n}", r.Stations.Count.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("{named}", named.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        status.Text = TextTemplate.Fill(help.Text(HelpKeys.FinderSummary), ("n", r.Stations.Count.ToString(CultureInfo.InvariantCulture)), ("named", named.ToString(CultureInfo.InvariantCulture)));
         foreach (FoundStation s in r.Stations)
         {
             var include = new CheckBox { IsChecked = true, MinWidth = 0 };
             var name = new TextBox { Text = s.Name, MinWidth = 200 };
-            AutomationProperties.SetName(include, "Keep " + s.Name);
-            AutomationProperties.SetName(name, "Name for " + FrequencyText.Short(s.Hz));
+            AutomationProperties.SetName(include, Localization.S.Fill(HelpKeys.FinderKeepName, ("name", s.Name)));
+            AutomationProperties.SetName(name, Localization.S.Fill(HelpKeys.FinderNameFor, ("freq", FrequencyText.Short(s.Hz))));
             var detail = new TextBlock
             {
-                Text = FrequencyText.Short(s.Hz) + (s.FromRds ? " · from RDS" : ""),
+                Text = s.FromRds ? Localization.S.Fill(HelpKeys.FinderDetailRds, ("freq", FrequencyText.Short(s.Hz))) : FrequencyText.Short(s.Hz),
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
             };

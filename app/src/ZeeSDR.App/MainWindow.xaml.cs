@@ -938,19 +938,19 @@ public sealed partial class MainWindow : Window
     {
         HelpPack pack = Composition.HelpPack;
         string Short(string id) => pack.Toolbar(id).Short;
-        ToolTipService.SetToolTip(StartButton, Short(ToolbarHelpIds.Start) + " (F5)");
+        ToolTipService.SetToolTip(StartButton, Localization.S.Fill(HelpKeys.ToolbarStartTip, ("tip", Short(ToolbarHelpIds.Start))));
         ToolTipService.SetToolTip(SourcePicker, Short(ToolbarHelpIds.Source));
-        ToolTipService.SetToolTip(FrequencyBox, Short(ToolbarHelpIds.Frequency) + "\nType one like 100.3 or 7074k and press Enter (Ctrl+L).");
+        ToolTipService.SetToolTip(FrequencyBox, Localization.S.Fill(HelpKeys.ToolbarFrequencyTip, ("tip", Short(ToolbarHelpIds.Frequency))));
         ToolTipService.SetToolTip(TierToggle, Short(ToolbarHelpIds.Tier));
         ToolTipService.SetToolTip(OverflowSimple, Short(ToolbarHelpIds.Tier));
         ToolTipService.SetToolTip(OverflowAdvanced, Short(ToolbarHelpIds.Tier));
-        ToolTipService.SetToolTip(PaletteButton, Short(ToolbarHelpIds.Search) + " (Ctrl+K)");
+        ToolTipService.SetToolTip(PaletteButton, Localization.S.Fill(HelpKeys.ToolbarSearchTip, ("tip", Short(ToolbarHelpIds.Search))));
         ToolTipService.SetToolTip(OverflowSearch, Short(ToolbarHelpIds.Search));
         ToolTipService.SetToolTip(PresetPicker, Short(ToolbarHelpIds.Preset)); // R22: the picker exists from Task 14
         ToolTipService.SetToolTip(OverflowPresets, Short(ToolbarHelpIds.Preset));
         PresetPicker.PlaceholderText = pack.Text(HelpKeys.PresetPlaceholder);
 
-        var modeTip = new ToolTip { Content = "Mode" };
+        var modeTip = new ToolTip { Content = Localization.S.Text(HelpKeys.ToolbarMode) };
         modeTip.Opened += (_, _) =>
         {
             if (!UiLifetime.IsClosed && Main.Mode is { } mode)
@@ -1453,10 +1453,10 @@ public sealed partial class MainWindow : Window
         string title = ImportDialog.ResultTitle(r);
         Composition.Log.Info($"import: {title}; skipped {r.Skipped}");
         string message = r.Skipped > 0
-            ? $"{ImportDialog.Plural(r.Skipped, "item")} couldn't be imported. Choose Show details to see why."
-            : "Everything you chose is ready to use.";
+            ? Localization.S.Fill(HelpKeys.ImportSkippedNotice, ("skipped", ImportDialog.Plural(r.Skipped, "item")))
+            : Localization.S.Text(HelpKeys.ImportAllReady);
         Main.Notifications.Show(new ShellNotification(ImportResultId, r.Skipped > 0 ? NotificationSeverity.Warning : NotificationSeverity.Success,
-            title, message, [new NotificationAction("Show details", () => ShowImportAsync(r))]));
+            title, message, [new NotificationAction(Localization.S.Text(HelpKeys.ImportShowDetails), () => ShowImportAsync(r))]));
     }
 
     private const string ImportResultId = "import-result";
@@ -1675,11 +1675,11 @@ public sealed partial class MainWindow : Window
         var ask = new ContentDialog
         {
             Content = new TextBlock { Text = Composition.HelpPack.Text(HelpKeys.WizardSkipConfirm), TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = "Yes",
-            CloseButtonText = "No",
+            PrimaryButtonText = Localization.S.Text(HelpKeys.CommonYes),
+            CloseButtonText = Localization.S.Text(HelpKeys.CommonNo),
             DefaultButton = ContentDialogButton.Close,
         };
-        AutomationProperties.SetName(ask, "Skip the setup?");
+        AutomationProperties.SetName(ask, Localization.S.Text(HelpKeys.WizardSkipTitle));
         return await ShowDialogAsync(ask).ConfigureAwait(true) == ContentDialogResult.Primary;
     }
 

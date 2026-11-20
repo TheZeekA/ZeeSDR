@@ -6,6 +6,7 @@ using Windows.System;
 using Windows.UI.Core;
 using ZeeSDR.App.Services;
 using ZeeSDR.App.Views;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App;
@@ -60,7 +61,18 @@ public sealed partial class MainWindow
         args.Handled = true;
         if (SignalKeysAvailable)
         {
-            _ = Main.Signals.ToggleCommand.ExecuteAsync(null);
+            _ = ToggleSignalsByShortcutAsync();
+        }
+    }
+
+    /// <summary>Ctrl+Shift+F: turns the finder on or off, then says so (the shortcut has no focus change to hear).</summary>
+    private async Task ToggleSignalsByShortcutAsync()
+    {
+        bool was = Main.Signals.IsOn;
+        await Main.Signals.ToggleCommand.ExecuteAsync(null).ConfigureAwait(true);
+        if (!UiLifetime.IsClosed && Main.Signals.IsOn != was)
+        {
+            Announcer.Announce(Localization.S.Text(Main.Signals.IsOn ? HelpKeys.SignalsShortcutOn : HelpKeys.SignalsShortcutOff));
         }
     }
 }

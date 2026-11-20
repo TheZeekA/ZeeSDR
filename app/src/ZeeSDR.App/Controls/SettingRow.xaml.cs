@@ -348,9 +348,9 @@ public sealed partial class SettingRow : UserControl
         AutomationProperties.SetHelpText(this, shortHelp);
         UpdateHelpButton(vm, shortHelp);
         rowTip.Content = vm.Label; // replaced by the full text when it opens
-        string pinName = vm.IsPinned ? $"Unpin {vm.Label} from Simple" : $"Pin {vm.Label} to Simple";
+        string pinName = Localization.S.Fill(vm.IsPinned ? HelpKeys.SettingsUnpinName : HelpKeys.SettingsPinName, ("label", vm.Label));
         AutomationProperties.SetName(PinButton, pinName);
-        ToolTipService.SetToolTip(PinButton, vm.IsPinned ? "Unpin from Simple" : "Pin to Simple: show it in Simple too");
+        ToolTipService.SetToolTip(PinButton, Localization.S.Text(vm.IsPinned ? HelpKeys.SettingsUnpinTip : HelpKeys.SettingsPinTip));
     }
 
     /// <summary>The ⓘ button in <c>HelpSlot</c>: shown when the setting has short help (plan P3).</summary>
@@ -380,8 +380,8 @@ public sealed partial class SettingRow : UserControl
             helpButton.Click += OnHelpClick;
         }
 
-        AutomationProperties.SetName(helpButton, "Help for " + vm.Label);
-        ToolTipService.SetToolTip(helpButton, "Help for " + vm.Label + " (F1)");
+        AutomationProperties.SetName(helpButton, Localization.S.Fill(HelpKeys.SettingsHelpFor, ("label", vm.Label)));
+        ToolTipService.SetToolTip(helpButton, Localization.S.Fill(HelpKeys.SettingsHelpForTip, ("label", vm.Label)));
         HelpSlot.Content = helpButton;
     }
 

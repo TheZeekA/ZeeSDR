@@ -13,6 +13,7 @@ using ZeeSDR.App.Composition;
 using ZeeSDR.App.Services;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.ViewModels;
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
@@ -196,7 +197,7 @@ public sealed partial class WaterfallView : UserControl
         SignalsToggle.IsChecked = signals.IsOn;
         syncingSignals = false;
         AutomationProperties.SetName(SignalsToggle, signals.ToggleText);
-        ToolTipService.SetToolTip(SignalsToggle, signals.ToggleText + " (Ctrl+Shift+F)");
+        ToolTipService.SetToolTip(SignalsToggle, Localization.S.Fill(HelpKeys.WaterfallSignalsTip, ("tip", signals.ToggleText)));
     }
 
     private bool syncingSignals;

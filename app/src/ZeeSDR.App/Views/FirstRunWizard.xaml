@@ -9,11 +9,12 @@
 <UserControl x:Class="ZeeSDR.App.Views.FirstRunWizard"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
              xmlns:views="using:ZeeSDR.App.Views"
              xmlns:presets="using:ZeeSDR.Shell.Presets">
     <Grid x:Name="Smoke"
           AutomationProperties.AutomationId="WizardOverlay"
-          AutomationProperties.Name="Set up ZeeSDR">
+          AutomationProperties.Name="{loc:S Key=wizard.setUpZeeSDR}">
         <Grid.Background>
             <SolidColorBrush Color="{StaticResource ZsNight}" Opacity="0.6" />
         </Grid.Background>
@@ -57,7 +58,7 @@
                                   SelectionChanged="OnChoiceChanged"
                                   ContainerContentChanging="OnChoiceContainer"
                                   AutomationProperties.AutomationId="WizardChoices"
-                                  AutomationProperties.Name="What are you listening to?">
+                                  AutomationProperties.Name="{loc:S Key=preset.placeholder}">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="presets:PresetItem">
                                     <StackPanel Padding="0,6" AutomationProperties.Name="{x:Bind Label}">
@@ -84,9 +85,9 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Button x:Name="SkipButton" Grid.Column="0" Content="Skip setup" Click="OnSkip"
+                    <Button x:Name="SkipButton" Grid.Column="0" Content="{loc:S Key=wizard.skipSetup}" Click="OnSkip"
                             AutomationProperties.AutomationId="WizardSkip" />
-                    <Button x:Name="BackButton" Grid.Column="2" Content="Back"
+                    <Button x:Name="BackButton" Grid.Column="2" Content="{loc:S Key=wizard.back}"
                             AutomationProperties.AutomationId="WizardBack" />
                     <Button x:Name="NextButton" Grid.Column="3" Style="{StaticResource AccentButtonStyle}"
                             AutomationProperties.AutomationId="WizardNext" />

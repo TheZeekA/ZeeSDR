@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using ZeeSDR.App.Controls;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.ViewModels;
 
@@ -358,7 +359,7 @@ public sealed partial class SidePanel : UserControl
             Margin = new Thickness(12, 4, 12, 8),
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
-            Text = "Your bookmarks will appear here.",
+            Text = Localization.S.Text(HelpKeys.SidePanelBookmarksPlaceholder),
         };
         bookmarksHost.Content = bookmarksContent ?? bookmarksPlaceholder;
     }
@@ -470,10 +471,10 @@ public sealed partial class SidePanel : UserControl
     private void OnAdvancedRevealRequested(SettingViewModel vm)
     {
         advancedOffer = vm;
-        AdvancedBar.Title = $"{vm.Label} is an advanced setting.";
+        AdvancedBar.Title = Localization.S.Fill(HelpKeys.SettingsAdvancedIs, ("label", vm.Label));
         AdvancedBar.Message = vm.CanPin
-            ? "Pin it to keep it in Simple, or show all the settings."
-            : "Show all the settings to see it.";
+            ? Localization.S.Text(HelpKeys.SettingsPinOrShow)
+            : Localization.S.Text(HelpKeys.SettingsShowAllToSee);
         PinToSimpleButton.Visibility = vm.CanPin ? Visibility.Visible : Visibility.Collapsed;
         AdvancedBar.IsOpen = true;
         AdvancedBar.StartBringIntoView();
@@ -566,11 +567,11 @@ public sealed partial class SidePanel : UserControl
         string? section = panel.Sections.FirstOrDefault(s => s.Groups.Any(g => g.Settings.Contains(vm)))?.Title;
         if (!vm.IsShown)
         {
-            return $"\"{vm.Label}\" isn't shown right now. Switch to Advanced, or check the settings it depends on.";
+            return Localization.S.Fill(HelpKeys.SettingsNotShownNow, ("label", vm.Label));
         }
 
         return section is null
-            ? $"ZeeSDR couldn't show \"{vm.Label}\". Open the settings panel to find it."
-            : $"ZeeSDR couldn't show \"{vm.Label}\". Open the settings panel and look under {section}.";
+            ? Localization.S.Fill(HelpKeys.SettingsCouldNotShow, ("label", vm.Label))
+            : Localization.S.Fill(HelpKeys.SettingsCouldNotShowIn, ("label", vm.Label), ("section", section));
     }
 }

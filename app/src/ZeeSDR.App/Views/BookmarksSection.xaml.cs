@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.System;
 using ZeeSDR.Shell.Bookmarks;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.ViewModels;
 using ZeeSDR.Shell.Waterfall;
@@ -80,12 +81,12 @@ public sealed partial class BookmarksSection : UserControl
         string s = FrequencyText.Short(frequencyHz);
         if (!string.IsNullOrEmpty(mode))
         {
-            s += " · " + mode;
+            s = Localization.S.Fill(HelpKeys.BookmarksDetailMode, ("detail", s), ("mode", mode));
         }
 
         if (!string.IsNullOrEmpty(list) && !string.Equals(list, "General", StringComparison.Ordinal))
         {
-            s += " · " + list;
+            s = Localization.S.Fill(HelpKeys.BookmarksDetailList, ("detail", s), ("list", list));
         }
 
         return s;
@@ -184,7 +185,7 @@ public sealed partial class BookmarksSection : UserControl
         {
             var b = new Button { Content = s.Title, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
             ToolTipService.SetToolTip(b, s.Description);
-            AutomationProperties.SetName(b, "Add " + s.Title);
+            AutomationProperties.SetName(b, Localization.S.Fill(HelpKeys.StarterListsAddName, ("title", s.Title)));
             StarterList chosen = s;
             b.Click += (_, _) => vm?.AddStarterCommand.Execute(chosen);
             StarterButtons.Children.Add(b);

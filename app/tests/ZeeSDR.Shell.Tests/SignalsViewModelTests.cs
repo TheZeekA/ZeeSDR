@@ -409,9 +409,9 @@ public class SignalsViewModelTests
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void FillSubstitutesOnceAndKeepsUnknownTokens()
     {
-        Assert.AreEqual("a {x} b {y}", SignalsViewModel.Fill("{p} {x} {q} {y}", ("p", "a"), ("q", "b"), ("y", "{y}")));
-        Assert.AreEqual("{name}", SignalsViewModel.Fill("{a}", ("a", "{name}"), ("name", "NO")));
-        Assert.AreEqual("open { only", SignalsViewModel.Fill("open { only"));
+        Assert.AreEqual("a {x} b {y}", TextTemplate.Fill("{p} {x} {q} {y}", ("p", "a"), ("q", "b"), ("y", "{y}")));
+        Assert.AreEqual("{name}", TextTemplate.Fill("{a}", ("a", "{name}"), ("name", "NO")));
+        Assert.AreEqual("open { only", TextTemplate.Fill("open { only"));
     }
 
     private static readonly Regex CountsOnly = new(@"^signal finder: \d+ signals(, \d+ dropped)?$", RegexOptions.CultureInvariant);

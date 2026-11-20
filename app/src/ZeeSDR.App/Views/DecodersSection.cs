@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using ZeeSDR.App.Services;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App.Views;
@@ -24,7 +25,7 @@ public sealed class DecodersSection : UserControl
     {
         this.vm = vm ?? throw new ArgumentNullException(nameof(vm));
         AutomationProperties.SetAutomationId(this, AutomationIds.DecodersSection);
-        AutomationProperties.SetName(this, "Decoders");
+        AutomationProperties.SetName(this, Localization.S.Text(HelpKeys.DecodersSectionName));
         Content = new StackPanel { Margin = new Thickness(12, 4, 12, 8), Children = { cards } };
         vm.Cards.CollectionChanged += OnCards;
         Build();
@@ -47,7 +48,7 @@ public sealed class DecodersSection : UserControl
         cards.Children.Clear();
         if (vm.Cards.Count == 0)
         {
-            cards.Children.Add(new TextBlock { Text = "No decoders are installed.", Foreground = Secondary, TextWrapping = TextWrapping.Wrap });
+            cards.Children.Add(new TextBlock { Text = Localization.S.Text(HelpKeys.DecodersNoneInstalled), Foreground = Secondary, TextWrapping = TextWrapping.Wrap });
         }
 
         foreach (DecoderCardViewModel c in vm.Cards)

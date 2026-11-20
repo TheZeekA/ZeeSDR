@@ -11,22 +11,23 @@
 <UserControl x:Class="ZeeSDR.App.Views.BookmarksSection"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
              xmlns:views="using:ZeeSDR.App.Views"
              xmlns:wf="using:ZeeSDR.Shell.Waterfall"
              IsTabStop="False">
     <UserControl.Resources>
         <MenuFlyout x:Key="RowMenu">
-            <MenuFlyoutItem Text="Edit…" Click="OnEditClick">
+            <MenuFlyoutItem Text="{loc:S Key=bookmarks.edit}" Click="OnEditClick">
                 <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="&#xE70F;" />
                 </MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
-            <MenuFlyoutItem Text="Remove" Click="OnRemoveClick" KeyboardAcceleratorTextOverride="Delete">
+            <MenuFlyoutItem Text="{loc:S Key=receivers.remove}" Click="OnRemoveClick" KeyboardAcceleratorTextOverride="Delete">
                 <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="&#xE74D;" />
                 </MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
-            <MenuFlyoutItem Text="Show only this list" Click="OnShowListClick">
+            <MenuFlyoutItem Text="{loc:S Key=bookmarks.showOnlyThisList}" Click="OnShowListClick">
                 <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="&#xE71C;" />
                 </MenuFlyoutItem.Icon>
@@ -41,39 +42,39 @@
             </Grid.ColumnDefinitions>
             <ComboBox x:Name="ListPicker" HorizontalAlignment="Stretch"
                       SelectionChanged="OnListPicked"
-                      ToolTipService.ToolTip="Show the bookmarks of one list, or of all lists"
+                      ToolTipService.ToolTip="{loc:S Key=bookmarks.showTheBookmarksOfOne}"
                       AutomationProperties.AutomationId="BookmarkListPicker"
-                      AutomationProperties.Name="Bookmark list" />
+                      AutomationProperties.Name="{loc:S Key=bookmarks.bookmarkList}" />
             <ToggleButton x:Name="ShownToggle" Grid.Column="1" Padding="8,4"
                           Click="OnShownClick"
                           AutomationProperties.AutomationId="BookmarkListShown"
-                          AutomationProperties.Name="Show this list on the waterfall">
+                          AutomationProperties.Name="{loc:S Key=bookmarks.showThisListOnThe}">
                 <FontIcon x:Name="ShownGlyph" Glyph="&#xE7B3;" FontSize="14" />
             </ToggleButton>
         </Grid>
-        <TextBox x:Name="Search" Margin="4,0,4,0" PlaceholderText="Search by name or frequency"
+        <TextBox x:Name="Search" Margin="4,0,4,0" PlaceholderText="{loc:S Key=bookmarks.searchByNameOrFrequency}"
                  TextChanged="OnSearchChanged"
                  AutomationProperties.AutomationId="BookmarkSearch"
-                 AutomationProperties.Name="Search bookmarks" />
+                 AutomationProperties.Name="{loc:S Key=bookmarks.searchBookmarks}" />
         <StackPanel x:Name="StarterOffer" Spacing="4" Margin="4,0,4,0" Padding="8" CornerRadius="4" Visibility="Collapsed"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     AutomationProperties.AutomationId="BookmarkStarterOffer"
-                    AutomationProperties.Name="Add a ready-made channel list">
-            <TextBlock Text="Add a ready-made channel list" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    AutomationProperties.Name="{loc:S Key=bookmarks.addAReadyMadeChannel}">
+            <TextBlock Text="{loc:S Key=bookmarks.addAReadyMadeChannel}" Style="{StaticResource BodyStrongTextBlockStyle}" />
             <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                       Text="Published channel plans, named for you. Each becomes an ordinary list you can edit." />
+                       Text="{loc:S Key=bookmarks.publishedChannelPlansNamedFor}" />
             <StackPanel x:Name="StarterButtons" Spacing="4" />
             <StackPanel Orientation="Horizontal" Spacing="8">
-                <HyperlinkButton Content="More…" Click="OnStarterMoreClick" />
-                <HyperlinkButton Content="Not now" Click="OnStarterDismissClick" />
+                <HyperlinkButton Content="{loc:S Key=bookmarks.more}" Click="OnStarterMoreClick" />
+                <HyperlinkButton Content="{loc:S Key=bookmarks.notNow}" Click="OnStarterDismissClick" />
             </StackPanel>
         </StackPanel>
         <TextBlock x:Name="EmptyText" Margin="8,4,8,4" TextWrapping="Wrap"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                   Text="No bookmarks yet. Add one here, or import them from SDR++." />
+                   Text="{loc:S Key=bookmarks.noBookmarksYetAddOne}" />
         <TextBlock x:Name="NoMatchText" Margin="8,4,8,4" TextWrapping="Wrap" Visibility="Collapsed"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                   Text="No bookmarks match." />
+                   Text="{loc:S Key=bookmarks.noBookmarksMatch}" />
         <ListView x:Name="Rows"
                   MaxHeight="360"
                   SelectionMode="None"
@@ -83,7 +84,7 @@
                   ContextRequested="OnRowsContextRequested"
                   ContainerContentChanging="OnContainerContentChanging"
                   AutomationProperties.AutomationId="BookmarkList"
-                  AutomationProperties.Name="Bookmarks">
+                  AutomationProperties.Name="{loc:S Key=bookmarks.bookmarks}">
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -94,7 +95,7 @@
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="wf:Bookmark">
                     <Grid ColumnSpacing="8" Background="Transparent"
-                          ToolTipService.ToolTip="Click to tune here. Right-click to edit or remove.">
+                          ToolTipService.ToolTip="{loc:S Key=bookmarks.clickToTuneHereRight}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -114,12 +115,12 @@
         </ListView>
         <Button x:Name="AddButton" Margin="4,4,4,0" HorizontalAlignment="Stretch"
                 Click="OnAddClick"
-                ToolTipService.ToolTip="Save the frequency you're tuned to, with its mode"
+                ToolTipService.ToolTip="{loc:S Key=bookmarks.saveTheFrequencyYouRe}"
                 AutomationProperties.AutomationId="BookmarkAdd"
-                AutomationProperties.Name="Add this frequency">
+                AutomationProperties.Name="{loc:S Key=bookmarks.addThisFrequency}">
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <FontIcon Glyph="&#xE734;" FontSize="14" />
-                <TextBlock Text="Add this frequency" />
+                <TextBlock Text="{loc:S Key=bookmarks.addThisFrequency}" />
             </StackPanel>
         </Button>
         <Grid ColumnSpacing="4" Margin="4,0,4,0">
@@ -128,33 +129,33 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button HorizontalAlignment="Stretch" Content="Import…" Click="OnImportClick"
-                    ToolTipService.ToolTip="Add bookmarks from a ZeeSDR list, an SDR++ frequency manager file or a CSV file"
+            <Button HorizontalAlignment="Stretch" Content="{loc:S Key=bookmarks.import}" Click="OnImportClick"
+                    ToolTipService.ToolTip="{loc:S Key=bookmarks.addBookmarksFromAZeeSDR}"
                     AutomationProperties.AutomationId="BookmarkImport"
-                    AutomationProperties.Name="Import a bookmark list" />
-            <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="Export…"
-                    ToolTipService.ToolTip="Save the picked list (or every list) as a file"
+                    AutomationProperties.Name="{loc:S Key=bookmarks.importABookmarkList}" />
+            <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="{loc:S Key=bookmarks.export}"
+                    ToolTipService.ToolTip="{loc:S Key=bookmarks.saveThePickedListOr}"
                     AutomationProperties.AutomationId="BookmarkExport"
-                    AutomationProperties.Name="Export bookmarks">
+                    AutomationProperties.Name="{loc:S Key=bookmarks.exportBookmarks}">
                 <Button.Flyout>
                     <MenuFlyout>
-                        <MenuFlyoutItem Text="As a CSV file (Excel)…" Tag="csv" Click="OnExportClick" />
-                        <MenuFlyoutItem Text="For SDR++…" Tag="sdrpp" Click="OnExportClick" />
-                        <MenuFlyoutItem Text="As a ZeeSDR list…" Tag="zeesdr" Click="OnExportClick" />
+                        <MenuFlyoutItem Text="{loc:S Key=bookmarks.asACSVFileExcel}" Tag="csv" Click="OnExportClick" />
+                        <MenuFlyoutItem Text="{loc:S Key=bookmarks.forSDR}" Tag="sdrpp" Click="OnExportClick" />
+                        <MenuFlyoutItem Text="{loc:S Key=bookmarks.asAZeeSDRList}" Tag="zeesdr" Click="OnExportClick" />
                     </MenuFlyout>
                 </Button.Flyout>
             </Button>
             <Button Grid.Column="2" Padding="8,4"
-                    ToolTipService.ToolTip="More bookmark commands"
+                    ToolTipService.ToolTip="{loc:S Key=bookmarks.moreBookmarkCommands}"
                     AutomationProperties.AutomationId="BookmarkMore"
-                    AutomationProperties.Name="More bookmark commands">
+                    AutomationProperties.Name="{loc:S Key=bookmarks.moreBookmarkCommands}">
                 <FontIcon Glyph="&#xE712;" FontSize="14" />
                 <Button.Flyout>
                     <MenuFlyout>
-                        <MenuFlyoutItem Text="Manage lists…" Click="OnManageClick"
+                        <MenuFlyoutItem Text="{loc:S Key=bookmarks.manageLists}" Click="OnManageClick"
                                         AutomationProperties.AutomationId="BookmarkManageLists" />
-                        <MenuFlyoutItem Text="Add a starter list…" Click="OnStarterMoreClick" />
-                        <MenuFlyoutItem Text="Find FM stations…" Click="OnFindStationsClick"
+                        <MenuFlyoutItem Text="{loc:S Key=bookmarks.paletteStarter}" Click="OnStarterMoreClick" />
+                        <MenuFlyoutItem Text="{loc:S Key=bookmarks.paletteFindStations}" Click="OnFindStationsClick"
                                         AutomationProperties.AutomationId="BookmarkFindStations" />
                     </MenuFlyout>
                 </Button.Flyout>

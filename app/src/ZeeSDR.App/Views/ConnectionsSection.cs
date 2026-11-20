@@ -86,7 +86,7 @@ public sealed class ConnectionsSection : UserControl
             AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
             AutomationProperties.SetAutomationId(list, AutomationIds.ConnectionList(owner));
             AutomationProperties.SetAutomationId(address, AutomationIds.ConnectionAddress(owner));
-            AutomationProperties.SetName(list, t.Title + ": connected programs");
+            AutomationProperties.SetName(list, Localization.S.Fill(HelpKeys.ConnectionsProgramsOf, ("title", t.Title)));
             notice.Foreground = Secondary;
             none.Foreground = Secondary;
 
@@ -117,7 +117,7 @@ public sealed class ConnectionsSection : UserControl
                     int n = 1;
                     foreach (string s in h.Steps)
                     {
-                        block.Children.Add(new TextBlock { Text = $"{n++}. {s}", TextWrapping = TextWrapping.Wrap });
+                        block.Children.Add(new TextBlock { Text = Localization.S.Fill(HelpKeys.ConnectionsStep, ("n", (n++).ToString(System.Globalization.CultureInfo.InvariantCulture)), ("step", s)), TextWrapping = TextWrapping.Wrap });
                     }
 
                     steps.Children.Add(block);

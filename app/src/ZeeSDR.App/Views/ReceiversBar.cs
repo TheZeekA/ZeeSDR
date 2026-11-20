@@ -156,7 +156,9 @@ public sealed class ReceiversBar : UserControl
             },
         };
         AutomationProperties.SetAutomationId(select, AutomationIds.Receiver(name));
-        AutomationProperties.SetName(select, $"{name}, {Describe(item)}{(item.Selected ? ", " + help.Text(HelpKeys.ReceiversSelected) : "")}");
+        AutomationProperties.SetName(select, item.Selected
+            ? TextTemplate.Fill(help.Text(HelpKeys.ReceiversItemNameSelected), ("name", name), ("description", Describe(item)), ("selected", help.Text(HelpKeys.ReceiversSelected)))
+            : TextTemplate.Fill(help.Text(HelpKeys.ReceiversItemName), ("name", name), ("description", Describe(item))));
         ToolTipService.SetToolTip(select, help.Text(HelpKeys.ReceiversSelect).Replace("{name}", name, StringComparison.Ordinal));
         select.Click += (_, _) => Run(() => item.Selected ? Task.CompletedTask : vm.SelectAsync(name));
 

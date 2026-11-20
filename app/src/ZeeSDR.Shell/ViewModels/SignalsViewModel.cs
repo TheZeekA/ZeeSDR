@@ -206,8 +206,8 @@ public sealed partial class SignalsViewModel : ObservableObject, IDisposable
             string width = SignalText.Width(s.BandwidthHz);
             string? guess = GuessOf(s);
             string hint = guess is null
-                ? Fill(Help.Text(HelpKeys.SignalsChipHintPlain), ("width", width))
-                : Fill(Help.Text(HelpKeys.SignalsChipHint), ("guess", guess), ("width", width));
+                ? TextTemplate.Fill(Help.Text(HelpKeys.SignalsChipHintPlain), ("width", width))
+                : TextTemplate.Fill(Help.Text(HelpKeys.SignalsChipHint), ("guess", guess), ("width", width));
             chips.Add(new WaterfallBookmark(FrequencyText.Short(s.Hz), s.Hz, s.Active ? ActiveChipColor : InactiveChipColor, s.Active ? 2 : 1, hint));
         }
 
@@ -404,10 +404,10 @@ public sealed partial class SignalsViewModel : ObservableObject, IDisposable
         string width = SignalText.Width(s.BandwidthHz);
         string? guess = GuessOf(s);
         string? name = main.MatchStation(s.Hz)?.Bookmark.Name is { Length: > 0 } b ? b : BandNameAt(s.Hz);
-        string text = Tidy(Fill(Help.Text(HelpKeys.SignalsRow), ("freq", freq), ("strength", strength), ("width", width), ("guess", guess ?? "")));
+        string text = Tidy(TextTemplate.Fill(Help.Text(HelpKeys.SignalsRow), ("freq", freq), ("strength", strength), ("width", width), ("guess", guess ?? "")));
         string announcement = Tidy(name is null
-            ? Fill(Help.Text(HelpKeys.SignalsAnnounce), ("freq", freq), ("strength", strength), ("width", width), ("guess", guess ?? ""))
-            : Fill(Help.Text(HelpKeys.SignalsAnnounceNamed), ("freq", freq), ("strength", strength), ("width", width), ("guess", guess ?? ""), ("name", name)));
+            ? TextTemplate.Fill(Help.Text(HelpKeys.SignalsAnnounce), ("freq", freq), ("strength", strength), ("width", width), ("guess", guess ?? ""))
+            : TextTemplate.Fill(Help.Text(HelpKeys.SignalsAnnounceNamed), ("freq", freq), ("strength", strength), ("width", width), ("guess", guess ?? ""), ("name", name)));
         return new SignalItemViewModel(s, freq, strength, width, guess, name, text, announcement);
     }
 
@@ -459,7 +459,7 @@ public sealed partial class SignalsViewModel : ObservableObject, IDisposable
         shownCount = current.Count;
         countAt = time.GetUtcNow();
         CountText = shownCount == 0 ? "" : shownCount == 1 ? Help.Text(HelpKeys.SignalsCountOne)
-            : Fill(Help.Text(HelpKeys.SignalsCount), ("n", shownCount.ToString(CultureInfo.InvariantCulture)));
+            : TextTemplate.Fill(Help.Text(HelpKeys.SignalsCount), ("n", shownCount.ToString(CultureInfo.InvariantCulture)));
     }
 
     /// <summary>Builds the render thread's snapshot: one immutable object, swapped in one write.</summary>
@@ -540,40 +540,6 @@ public sealed partial class SignalsViewModel : ObservableObject, IDisposable
         }
 
         return lo < sorted.Length && sorted[lo] <= hz + ChipClickHz;
-    }
-
-    /// <summary>Substitutes <c>{name}</c> tokens in one pass (a value that holds a token is not substituted again); an unknown token stays.</summary>
-    internal static string Fill(string template, params (string Name, string Value)[] args)
-    {
-        var sb = new StringBuilder(template.Length + 32);
-        int i = 0;
-        while (i < template.Length)
-        {
-            int open = template.IndexOf('{', i);
-            int close = open < 0 ? -1 : template.IndexOf('}', open + 1);
-            if (open < 0 || close < 0)
-            {
-                sb.Append(template, i, template.Length - i);
-                break;
-            }
-
-            sb.Append(template, i, open - i);
-            string token = template.Substring(open + 1, close - open - 1);
-            string? value = null;
-            foreach ((string n, string v) in args)
-            {
-                if (n == token)
-                {
-                    value = v;
-                    break;
-                }
-            }
-
-            sb.Append(value ?? template.Substring(open, close - open + 1));
-            i = close + 1;
-        }
-
-        return sb.ToString();
     }
 
     /// <summary>Drops the separator an empty guess leaves at the end ("100.2 MHz · strong · about 175 kHz wide · ").</summary>
