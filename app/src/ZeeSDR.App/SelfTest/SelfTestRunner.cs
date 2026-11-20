@@ -147,6 +147,16 @@ public sealed class SelfTestRunner
         }
 
         await Step("shutdown", ShutdownStepTimeout, ShutdownAsync).ConfigureAwait(true);
+        // Owner crash (0.2.0-beta.5, 0xC0000409 at exit): anything WinRT that a collection would release on the finalizer
+        // thread (the single-instance key's AppInstance, whose mutex only its own thread may release) goes now, while the
+        // self-test still watches; a fail-fast here ends the process with a non-zero code.
+        await Step("finalizers", TimeSpan.FromSeconds(30), () =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            return Task.FromResult<string?>(null);
+        }).ConfigureAwait(true);
         QueueUiWorkForClose();
         if (r.Ok)
         {

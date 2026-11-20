@@ -34,7 +34,7 @@ public sealed class SelfTestTests
             "waterfall-resize", "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "help-flyout", "tooltip-text", "settings-reorder",
             "frequency-box", "bookmark", "toolbar-narrow", "title-bar-regions", "preset-apply", "bookmarks-import", "station-label", "find-stations-cancel", "record-audio", "rigctl-loopback", "pager-decode", "decoders-off-cost", "receivers", "import",
             "palette-persist", "tips", "tip-fallback", "coach", "dialog-gate", "wizard", "driver-dialog", "rtl-tcp", "rtl-tcp-refused", "record-close", "decoders-close",
-            "shutdown", "close-with-pending-tip",
+            "shutdown", "finalizers", "close-with-pending-tip",
         })
         {
             CollectionAssert.Contains(lines, "PASS " + step, diag);

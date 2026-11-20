@@ -506,6 +506,11 @@ public sealed partial class SidePanel : UserControl
     {
         for (int i = 0; i < RevealAttempts; i++)
         {
+            if (Services.UiLifetime.IsClosed)
+            {
+                return; // the window is closing: nothing to show, nothing to report
+            }
+
             if (RowOf(vm) is { ActualHeight: > 0 } row)
             {
                 row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.3 });
@@ -517,7 +522,10 @@ public sealed partial class SidePanel : UserControl
             await Task.Delay(RevealPoll).ConfigureAwait(true);
         }
 
-        RevealFailed?.Invoke(RevealFailedText(vm));
+        if (!Services.UiLifetime.IsClosed)
+        {
+            RevealFailed?.Invoke(RevealFailedText(vm));
+        }
     }
 
     /// <summary>The plain message when <paramref name="vm"/> could not be shown.</summary>

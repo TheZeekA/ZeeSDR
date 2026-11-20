@@ -147,48 +147,59 @@ public static class Program
     }
 
     /// <summary>
+    /// The key registration of this process, kept for the life of the process. Owner crash (0.2.0-beta.5, exit
+    /// 0xC0000409 in Microsoft.WindowsAppRuntime.dll): the AppInstance owns a Win32 mutex for its key; when it was made on
+    /// a thread-pool thread and not kept, its native object was later released on another thread (the finalizer, or the
+    /// main thread at exit), ReleaseMutex failed with ERROR_NOT_OWNER and WIL fail-fast the process. It is now made on the
+    /// main thread and never collected.
+    /// </summary>
+    private static AppInstance? registered;
+
+    /// <summary>
     /// Registers this process for its config root's key, or redirects the activation to the process that already has
-    /// it. If that process is shutting down, waits for it to exit and tries again. The WinRT calls run on a thread-pool
-    /// (MTA) thread, so this STA thread never has to pump for them; every wait is bounded, and when anything goes wrong
-    /// this process simply runs.
+    /// it. If that process is shutting down, waits for it to exit and tries again. The key is registered on this, the
+    /// main STA thread (the thread that owns the key's mutex never changes; see <see cref="registered"/>); only the
+    /// blocking waits (the redirect, a dying instance's exit) run on the thread pool, while this thread pumps. Every
+    /// wait is bounded, and when anything goes wrong this process simply runs.
     /// </summary>
     private static bool IsFirstInstance(CommandLine cl)
     {
         string key = CommandLine.InstanceKey(KeyRoot(cl));
-        Task<bool> decide = Task.Run(() =>
+        try
         {
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 AppInstance instance = AppInstance.FindOrRegisterForKey(key);
                 if (instance.IsCurrent)
                 {
+                    registered = instance;
                     closingEvent = new EventWaitHandle(false, EventResetMode.ManualReset, ClosingEventName(key));
                     instance.Activated += OnActivated;
                     return true;
                 }
 
+                uint pid = instance.ProcessId;
                 if (IsClosing(key))
                 {
-                    WaitForExit(instance.ProcessId);
+                    _ = Task.Run(() => WaitForExit(pid)).Wait(DyingInstanceTimeout + RedirectTimeout);
                     continue;
                 }
 
+                // The redirect's own arguments come from this thread's current instance (it owns no key, so it holds no
+                // mutex); only the wait for the redirect runs on the pool.
                 AppActivationArguments activation = AppInstance.GetCurrent().GetActivatedEventArgs();
-                AllowSetForegroundWindow(instance.ProcessId); // so the first instance may come to the front
-                instance.RedirectActivationToAsync(activation).AsTask().Wait(RedirectTimeout);
+                AllowSetForegroundWindow(pid); // so the first instance may come to the front
+                _ = Task.Run(() => instance.RedirectActivationToAsync(activation).AsTask().Wait(RedirectTimeout)).Wait(RedirectTimeout + RedirectTimeout);
                 return false;
             }
 
             return true; // the old instance never let go of the key: run anyway
-        });
-
-        try
-        {
-            return !decide.Wait((DyingInstanceTimeout * 3) + RedirectTimeout) || decide.Result;
         }
-        catch (AggregateException e)
+#pragma warning disable CA1031 // Any failure of the check: this process simply runs (it was the old behaviour too).
+        catch (Exception e)
+#pragma warning restore CA1031
         {
-            Trace.WriteLine("ZeeSDR: single-instance check failed: " + e.InnerException?.Message);
+            Trace.WriteLine("ZeeSDR: single-instance check failed: " + e.Message);
             return true;
         }
     }

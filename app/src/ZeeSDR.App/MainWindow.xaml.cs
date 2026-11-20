@@ -84,6 +84,11 @@ public sealed partial class MainWindow : Window
         Composition.Panel.RevealRequested += _ => OpenSidePanel(); // a revealed setting needs the panel open
         SidePanel.RevealFailed += text =>
         {
+            if (UiLifetime.IsClosed)
+            {
+                return; // after MarkClosed the view-models are going away
+            }
+
             Composition.Log.Info("reveal failed: " + text);
             Main.Status.PostMessage(text, StatusPriority.Info, TimeSpan.FromSeconds(8));
         };
