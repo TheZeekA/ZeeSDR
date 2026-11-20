@@ -211,6 +211,20 @@ inline bool validRadioMode(std::string_view m) {
     return m == "WFM" || m == "NFM" || m == "AM" || m == "DSB" || m == "USB" || m == "LSB" || m == "CW" || m == "RAW";
 }
 
+// A radio mode's VFO reference point (zeesdr::VfoRef: 0 lower edge, 1 centre, 2 upper edge) and default bandwidth, as
+// the radio's demodulators declare them (getVFOReference / getDefaultBandwidth); for reachability of a list channel
+// before its mode is applied (review M2).
+inline int modeReference(std::string_view m) { return m == "USB" ? 0 : m == "LSB" ? 2 : 1; }
+inline double modeDefaultBandwidth(std::string_view m) {
+    if (m == "WFM") return 150000;
+    if (m == "NFM") return 12500;
+    if (m == "AM") return 10000;
+    if (m == "DSB") return 4600;
+    if (m == "USB" || m == "LSB") return 2800;
+    if (m == "CW") return 200;
+    return 48000;  // RAW: the audio sample rate
+}
+
 // Walks a channel list in order, wrapping. Locked-out and unreachable channels are passed over and counted; a pass ends
 // when the cursor wraps past the last channel, and its summary is then available once through passCompleted().
 class ChannelCursor {

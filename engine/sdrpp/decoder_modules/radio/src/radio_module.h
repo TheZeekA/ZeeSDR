@@ -25,6 +25,9 @@
 #include <mutex>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/telemetry/telemetry.h>  // ZeeSDR
+#ifdef ZEESDR_TESTING
+#include <zeesdr/methods/method_registry.h>  // ZeeSDR: the Debug-build "_test" hook
+#endif
 #include <zeesdr/view/vfo_registry.h>
 
 ConfigManager config;
@@ -148,6 +151,7 @@ public:
             [this](const std::string& key, nlohmann::json& value) { return onSettingChanged(key, value); });
         publishValues();
         subscribeCallbacks();
+        registerTestHook();  // ZeeSDR: Debug builds, only with ZEESDR_RADIO_TEST_HOOKS=1
 
         // Register the module interface
         core::modComManager.registerInterface("radio", name, moduleInterfaceHandler, this);
@@ -157,6 +161,9 @@ public:
         core::modComManager.unregisterInterface(name);
         // ZeeSDR: settings owner and callbacks go first, before the state they use (replaces gui::menu.removeEntry)
         if (ownerRegistered) { zeesdr::settings().unregisterOwner(name); } // never another owner's registration
+#ifdef ZEESDR_TESTING
+        if (testHookRegistered) { zeesdr::methods().unregisterOwner(name); }
+#endif
         unsubscribeCallbacks();
         stream.stop();
         if (enabled) {
@@ -898,7 +905,31 @@ private:
         RadioModule* self = NULL;
     };
 
+    // Debug builds, ZEESDR_RADIO_TEST_HOOKS=1 before zse_init: "_test" {"rdsInject":{"pi":n,"ps":s}} makes the WFM
+    // decoder hold a valid station name, so a test can watch a retune clear it without an RDS recording (review I1).
+    void registerTestHook() {
+#ifdef ZEESDR_TESTING
+        char flag[4] = {};
+        if (GetEnvironmentVariableA("ZEESDR_RADIO_TEST_HOOKS", flag, sizeof flag) != 1 || flag[0] != '1') { return; }
+        testHookRegistered = zeesdr::methods().registerMethod(name, "_test", [this](const nlohmann::json& p, nlohmann::json&) {
+            if (!p.is_object() || !p.contains("rdsInject") || !p["rdsInject"].is_object()) { return ZSE_ERR_TYPE_MISMATCH; }
+            const nlohmann::json& r = p["rdsInject"];
+            if (!r.contains("pi") || !r["pi"].is_number_integer() || !r.contains("ps") || !r["ps"].is_string()) {
+                return ZSE_ERR_TYPE_MISMATCH;
+            }
+            std::lock_guard<std::recursive_mutex> lck(radioMtx);
+            auto* wfm = dynamic_cast<demod::WFM*>(selectedDemod);
+            if (!wfm) { return ZSE_ERR_REJECTED; }
+            wfm->injectRdsForTest((uint16_t)r["pi"].get<int>(), r["ps"].get<std::string>());
+            return ZSE_OK;
+        });
+#endif
+    }
+
     void subscribeCallbacks() {
+        // The telemetry tick's retune check needs the offset from the start: a VFO whose offset never changes (centre
+        // tuning) would otherwise leave it unknown, and the first retune of a session would be missed (review I1)
+        if (std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(name)) { tickOffsetHz.store(st->offsetHz); }
         cbGuard = std::make_shared<CallbackGuard>();
         cbGuard->self = this;
         std::shared_ptr<CallbackGuard> g = cbGuard;
@@ -1578,5 +1609,6 @@ private:
     std::atomic<dsp::noise_reduction::CTCSSTone> tickRequiredTone{ dsp::noise_reduction::CTCSS_TONE_ANY };  // = ctcss.rtone
     std::atomic<double> tickOffsetHz{ NAN };  // the VFO's offset, cached by onVfoChanged for the retune check
     rds::RetuneWatch retuneWatch;             // used by publishTelemetry only (telemetryMtx)
+    bool testHookRegistered = false;          // the Debug-build "_test" method (registerTestHook)
     std::chrono::steady_clock::time_point lastTick{};               // probe thread only
 };

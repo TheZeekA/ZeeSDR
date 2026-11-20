@@ -186,11 +186,18 @@ std::string folderPathProblem(const std::string& path) {
         std::string base = seg.substr(0, seg.find('.'));
         // Windows trims spaces before the extension, so "NUL .txt" is NUL too (shell review)
         while (!base.empty() && base.back() == ' ') base.pop_back();
-        for (char& ch : base) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-        const bool numbered = base.size() == 4 && (base.compare(0, 3, "COM") == 0 || base.compare(0, 3, "LPT") == 0) &&
-                              base[3] >= '1' && base[3] <= '9';
-        if (base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || base == "CONIN$" || base == "CONOUT$" || numbered)
-            return "it contains the reserved Windows name " + seg.substr(0, seg.find('.'));
+        // Case folded for ASCII letters only, as the shell does (review M6)
+        std::string upper = base;
+        for (char& ch : upper)
+            if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+        // COM1-9 / LPT1-9, and with the superscript digits Windows also reserves: U+00B9, U+00B2, U+00B3 (review M6)
+        const bool comLpt = upper.compare(0, 3, "COM") == 0 || upper.compare(0, 3, "LPT") == 0;
+        const std::string digit = upper.size() > 3 ? upper.substr(3) : std::string();
+        const bool numbered = comLpt && ((digit.size() == 1 && digit[0] >= '1' && digit[0] <= '9') || digit == "\xC2\xB9" ||
+                                         digit == "\xC2\xB2" || digit == "\xC2\xB3");
+        if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || upper == "CONIN$" || upper == "CONOUT$" ||
+            numbered)
+            return "it contains the reserved Windows name " + base;  // the trimmed name, as typed (review M6)
     }
     return "";
 }

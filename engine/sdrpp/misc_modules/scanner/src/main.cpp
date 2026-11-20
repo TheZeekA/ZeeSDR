@@ -95,6 +95,12 @@ std::string mhz(double hz) {
     return b;
 }
 
+std::string khz(double hz) {
+    char b[48];
+    std::snprintf(b, sizeof b, "%g kHz", hz / 1e3);
+    return b;
+}
+
 std::vector<std::string> vfoNames() {
     std::vector<std::string> names;
     for (const auto& v : zeesdr::vfos().list()) names.push_back(v.name);
@@ -268,7 +274,9 @@ std::vector<SettingDescriptor> makeDescriptors(const std::vector<std::string>& v
     act("skip", "Skip", { "Moves on from the frequency the scan stopped on.", "The scan continues with the next frequency.",
                           "The receiver jumps on at once.", "When the scan stopped on something you do not want to hear." });
     act("lockout", "Lock out", { "Skips this frequency until the scan stops.",
-                                 "Useful for a frequency that is always busy, such as a data signal or interference.",
+                                 "Useful for a frequency that is always busy, such as a data signal or interference. "
+                                 "The frequency itself is locked out: a list channel on the same frequency with another "
+                                 "mode is skipped too.",
                                  "The scan moves on and never stops here again during this scan.",
                                  "When the same unwanted frequency keeps stopping the scan." });
 
@@ -295,6 +303,9 @@ struct Params {
 };
 
 constexpr size_t kMaxChannels = 4096;
+constexpr size_t kMaxLockouts = 4096;  // review M7
+constexpr const char* kLockoutsFull =
+    "Too many frequencies are locked out (4096). This one was skipped instead; clear the lock-outs to lock out more.";
 
 }  // namespace
 
@@ -384,6 +395,7 @@ private:
         int result = 0;
         double offsetHz = 0, centerHz = 0;
         int64_t ns = 0;
+        std::string warning;  // a list channel's mode or bandwidth the radio refused (review M1)
     };
 
     // ---- config ----
@@ -652,6 +664,12 @@ private:
             }
             list.push_back(std::move(ch));
         }
+        // Refused while scanning, like the other things that decide what is scanned (review M4). `running` is set and
+        // cleared under the API lock by start/stop; a scan that ends by itself only clears it, which allows the call.
+        if (running) {
+            zeesdr::MethodRegistry::rejectReason(kStopFirst);
+            return ZSE_ERR_REJECTED;
+        }
         const auto accepted = (int64_t)list.size();
         {
             std::lock_guard<std::mutex> lk(mtx);
@@ -699,16 +717,30 @@ private:
     }
 
     // Runs Engine::tuneVfoExact as an engine task and waits for its result, or for a stop (then nullopt).
-    // A list channel's mode and bandwidth are set on the radio in the same task, before the retune (3b Task 3).
+    // A list channel's mode and bandwidth are set on the radio in the same task, before the retune (3b Task 3). Review
+    // M1: a refused mode or bandwidth is reported (TuneResult::warning; the radio keeps its own), and when the tune
+    // fails the radio's previous mode and bandwidth are put back, so a channel that is not tuned changes nothing.
     std::optional<TuneResult> tune(const std::string& vfo, double hz, std::optional<std::string> mode = std::nullopt,
                                    std::optional<double> bandwidthHz = std::nullopt) {
         const uint64_t ticket = ++tuneTicket;
         zeesdr::postEngineTask(name, [this, vfo, hz, ticket, mode, bandwidthHz] {
             TuneResult r;
             r.ticket = ticket;
-            if (mode) zeesdr::settings().set(vfo, "mode", *mode);
-            if (bandwidthHz) zeesdr::settings().set(vfo, "bandwidth", *bandwidthHz);
+            const std::optional<json> oldMode = mode ? zeesdr::settings().get(vfo, "mode") : std::nullopt;
+            const std::optional<json> oldBw = (mode || bandwidthHz) ? zeesdr::settings().get(vfo, "bandwidth") : std::nullopt;
+            if (mode && zeesdr::settings().set(vfo, "mode", *mode) != zeesdr::SetResult::Ok)
+                r.warning = "The radio can't use the mode " + *mode + " for " + mhz(hz) + "; it keeps its own.";
+            if (bandwidthHz && zeesdr::settings().set(vfo, "bandwidth", *bandwidthHz) != zeesdr::SetResult::Ok) {
+                auto m = zeesdr::settings().get(vfo, "mode");
+                r.warning = "The radio can't use a bandwidth of " + khz(*bandwidthHz) + " in " +
+                            (m && m->is_string() ? m->get<std::string>() : std::string("this mode")) + " for " + mhz(hz) +
+                            "; it keeps its own.";
+            }
             r.result = zeesdr::Engine::tuneVfoExact(vfo, hz);
+            if (r.result != zeesdr::Engine::OK) {
+                if (oldMode) zeesdr::settings().set(vfo, "mode", *oldMode);
+                if (oldBw) zeesdr::settings().set(vfo, "bandwidth", *oldBw);
+            }
             auto st = zeesdr::vfos().get(vfo);
             r.offsetHz = st ? st->offsetHz : NAN;
             r.centerHz = zeesdr::vfos().viewCenterHz.load();
@@ -901,10 +933,21 @@ private:
                             }
                             const bool fixed = zeesdr::vfos().centerFrequencyLocked.load();
                             const double c = zeesdr::vfos().viewCenterHz.load();
+                            const auto curMode = zeesdr::settings().get(vfo, "mode");
+                            // Review M2: the engine's own fixed-centre plan, on the channel's geometry (its mode's
+                            // reference point and bandwidth): reachable when the VFO would land exactly on it
                             auto reachable = [&](const scan::Channel& ch) {
                                 if (!fixed) return true;  // the engine retunes the centre
-                                const double bw = ch.bandwidthHz.value_or(st->bandwidthHz);
-                                return ch.hz - bw / 2 >= c - band / 2 && ch.hz + bw / 2 <= c + band / 2;
+                                zeesdr::VfoState v = *st;
+                                if (ch.mode && !(curMode && curMode->is_string() && curMode->get<std::string>() == *ch.mode)) {
+                                    v.reference = scan::modeReference(*ch.mode);
+                                    v.bandwidthHz = scan::modeDefaultBandwidth(*ch.mode);  // the radio's saved one is not known here
+                                }
+                                if (ch.bandwidthHz) v.bandwidthHz = *ch.bandwidthHz;
+                                v.offsetHz = ch.hz - c;
+                                const zeesdr::tuning::Geometry g{ c, band, 0, 0, v.offsetHz, zeesdr::tuning::centerOffsetOf(v), v.bandwidthHz };
+                                const auto plan = zeesdr::tuning::planLocked(g, ch.hz);
+                                return plan.has_value() && std::fabs(c + plan->vfoGeneralOffsetHz - ch.hz) <= 1.0;
                             };
                             auto locked = [&](double hz) {
                                 return std::any_of(locks.begin(), locks.end(), [&](double l) { return std::fabs(l - hz) <= 1.0; });
@@ -924,13 +967,14 @@ private:
                         const scan::Channel& ch = cursor.at(chIdx);
                         auto r = tune(vfo, ch.hz, ch.mode, ch.bandwidthHz);
                         if (!r) return;
-                        if (r->result == zeesdr::Engine::ERR_CENTER_LOCKED) {
+                        if (r->result != zeesdr::Engine::OK) {
+                            // Review M3: one channel the radio can't tune is skipped and counted; the scan stops only
+                            // when a whole pass reaches none (wrap: tunedThisPass == 0)
                             cursor.markUnreachable();
                             pickNext = true;
                             continue;
                         }
-                        if (r->result != zeesdr::Engine::OK)
-                            return finish("Scan stopped: the radio couldn't tune to " + mhz(ch.hz) + ".");
+                        if (!r->warning.empty() && r->warning != lastNotice) notice(r->warning);
                         tunedThisPass++;
                         haveTune = true;
                         expOffset = r->offsetHz;
@@ -1038,10 +1082,15 @@ private:
                 }
                 case Phase::Listen: {
                     if (lockoutReq.exchange(false)) {
+                        // Lock-outs are matched by frequency only (within 1 Hz), whatever the mode or list they came
+                        // from, and are capped (review M7): past the cap the request acts as a skip, with a notice
+                        bool full;
                         {
                             std::lock_guard<std::mutex> lk(mtx);
-                            lockouts.push_back(pos);
+                            full = lockouts.size() >= kMaxLockouts;
+                            if (!full) lockouts.push_back(pos);
                         }
+                        if (full) notice(kLockoutsFull);
                         advance();
                         toScanning();
                         break;

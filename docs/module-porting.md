@@ -247,8 +247,10 @@ shell mirrors the same list. A value is accepted when:
    refused in 3a (ruling I3), and `:` appears nowhere after the drive letter (no alternate data streams);
 5. no segment (between `\` or `/` separators; empty segments are ignored) is `..`, or ends with a space or a dot;
 6. no segment is a reserved Windows device name, compared without case and also with an extension: `CON`, `PRN`,
-   `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1` to `COM9`, `LPT1` to `LPT9` (`nul.txt` is refused too). Spaces before
-   the extension are ignored first, as Windows trims them (`NUL .txt` is `NUL`).
+   `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1` to `COM9`, `LPT1` to `LPT9`, and `COM`/`LPT` with the superscript
+   digits `¹`, `²`, `³` (`nul.txt` is refused too). Case is folded for the ASCII letters only, as the shell does.
+   Spaces before the extension are ignored first, as Windows trims them (`NUL .txt` is `NUL`), and the message names
+   that trimmed base name.
 
 The registry refuses any other string with `ZSE_ERR_OUT_OF_RANGE` (a non-string with `ZSE_ERR_TYPE_MISMATCH`), and lint
 checks a folder setting's default with the same rules. A folder setting is never `readOnly` and has no

@@ -40,6 +40,7 @@ struct RadioEnv {
 };
 
 const bool g_preInit = moduletest::onPreInit([](const fs::path& configDir) {
+    SetEnvironmentVariableA("ZEESDR_RADIO_TEST_HOOKS", "1");  // the radio's Debug-build "_test" method
     nlohmann::json cfg;
     cfg["Radio"]["selectedDemodId"] = 0;  // upstream id 0 = NFM
     cfg["Radio"]["FM"] = {{"bandwidth", 10000.0},  {"snapInterval", 2500.0},  {"squelchMode", "power"},
@@ -687,6 +688,49 @@ TEST(Radio, RdsKeysAbsentWithoutRds) {
     EXPECT_EQ(snap.value("squelchOpen", nlohmann::json()), true) << snap.dump();
     for (const char* key : {"rdsPI", "rdsPS", "rdsRT", "rdsProgramType", "rdsCoverage", "rdsCallsign", "ctcssDetected"})
         EXPECT_FALSE(snap.contains(key)) << snap.dump();
+}
+
+// Review I1: a retune clears the station name, also the first retune of a freshly created radio whose VFO has not
+// changed before (the tick's offset is seeded at creation), through the tick -> RetuneWatch -> onRetune wiring. The
+// name is injected with the Debug-build hook (there is no RDS recording); a Release build skips.
+TEST(Radio, RetuneClearsRdsName) {
+    REQUIRE_ENGINE();
+    constexpr const char* kProbe = "RdsProbe";
+    StopOnExit stop;
+    struct DeleteProbe {
+        ~DeleteProbe() { zse_delete_instance("RdsProbe"); }
+    } del;
+    ASSERT_EQ(zse_create_instance("radio", kProbe), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(moduletest::value(kProbe, "mode"), "\"WFM\"") << "a new radio starts in WFM (no VFO change before the retune)";
+    ASSERT_EQ(zse_set_value(kProbe, "rds", "true"), ZSE_OK) << zse_last_error();
+    startPlayback("tm_rds", zeesdr::test::makeFmTone(kIqRate, 1000, 75000, 1.0, kCarrierOffset));
+    char out[64];
+    size_t n = 0;
+    const zse_status hs = zse_call(kProbe, "_test", R"({"rdsInject":{"pi":49665,"ps":"TESTNAME"}})", out, sizeof out, &n);
+    if (hs == ZSE_ERR_NOT_FOUND) GTEST_SKIP() << "no radio test hook in this build";
+    ASSERT_EQ(hs, ZSE_OK) << zse_last_error();
+    auto probeTel = [&] { return fetchJson([&](char* b, size_t c, size_t* nn) { return zse_get_telemetry(kProbe, b, c, nn); }); };
+    auto ps = [&] {
+        auto t = probeTel();
+        return t.contains("rdsPS") && t["rdsPS"].is_string() ? t["rdsPS"].get<std::string>() : std::string();
+    };
+    auto waitFor = [&](const std::function<bool()>& pred, std::chrono::milliseconds timeout) {
+        const auto end = std::chrono::steady_clock::now() + timeout;
+        while (std::chrono::steady_clock::now() < end) {
+            if (pred()) return true;
+            std::this_thread::sleep_for(20ms);
+        }
+        return pred();
+    };
+    ASSERT_TRUE(waitFor([&] { return ps() == "TESTNAME"; }, 3s)) << "telemetry " << probeTel().dump();
+    std::this_thread::sleep_for(400ms);
+    ASSERT_EQ(ps(), "TESTNAME") << "the name was cleared without a retune";
+    const auto t0 = std::chrono::steady_clock::now();
+    ASSERT_EQ(zse_tune_vfo(kProbe, 100e6 + 60000), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(waitFor([&] { return !probeTel().contains("rdsPS") || probeTel()["rdsPS"].is_null(); }, 2s))
+        << "the old station name outlived the retune: " << probeTel().dump();
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 1s) << "two telemetry ticks (about 200 ms) should be enough";
+    EXPECT_FALSE(probeTel().contains("rdsPI")) << probeTel().dump();
 }
 
 TEST(Radio, TelemetryDescriptorsLintClean) {

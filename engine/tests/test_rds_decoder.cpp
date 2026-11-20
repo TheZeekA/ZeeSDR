@@ -2,8 +2,10 @@
 // The WFM RDS decoder (engine/sdrpp/decoder_modules/radio/src/rds.cpp) fed synthetic RDS groups: the reset on a retune.
 #include <gtest/gtest.h>
 #include <rds.h>
+#include <chrono>
 #include <cmath>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -64,11 +66,15 @@ TEST(RdsDecoder, ResetClearsReadoutsAtOnce) {
     EXPECT_FALSE(d.radioTextValid());
 }
 
+// Waits out the decoder's settle window after a reset request
+void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(rds::Decoder::kResetSettleMs + 50)); }
+
 TEST(RdsDecoder, NewNameAfterResetIsNotMixedWithTheOld) {
     rds::Decoder d;
     feed(d, psBits(0xC201, "STATIONA", 3));
     ASSERT_EQ(d.getPSName(true), "STATIONA");
     d.requestReset();
+    settle();
     // The new station's first segment only: the rest of the name is blank, not the old station's characters
     feed(d, psBits(0xD302, "NEWSTATN", 2, {0}));
     ASSERT_TRUE(d.PSNameValid());
@@ -84,17 +90,51 @@ TEST(RdsDecoder, ResetsRequestedTogetherAreAllConsumed) {
     rds::Decoder d;
     d.requestReset();
     d.requestReset();
+    settle();
     feed(d, psBits(0xC201, "STATIONA", 2));
     EXPECT_TRUE(d.PSNameValid()) << "one process() call consumes every pending request";
     EXPECT_EQ(d.getPSName(true), "STATIONA");
 }
 
-TEST(RdsDecoder, RetuneWatchSeesFrequencyChanges) {
+// Review I2: the old station's samples still in the DSP chain right after the retune are discarded, not decoded
+TEST(RdsDecoder, InFlightSamplesAfterResetAreDiscarded) {
+    rds::Decoder d;
+    feed(d, psBits(0xC201, "STATIONA", 3));
+    ASSERT_TRUE(d.PSNameValid());
+    d.requestReset();
+    feed(d, psBits(0xC201, "STATIONA", 3));  // in flight: the old station again
+    EXPECT_FALSE(d.PSNameValid()) << "the settle window must not let the old name back in";
+    EXPECT_FALSE(d.piCodeValid());
+    settle();
+    EXPECT_FALSE(d.PSNameValid()) << "nothing was decoded during the window";
+    feed(d, psBits(0xD302, "NEWSTATN", 2, {1}));
+    ASSERT_TRUE(d.PSNameValid());
+    EXPECT_EQ(d.getPSName(true), "  WS    ") << "only the new station's characters";
+    EXPECT_EQ(d.getPICode(), 0xD302);
+}
+
+TEST(RdsDecoder, InjectForTestMakesANameValid) {
+    rds::Decoder d;
+    d.injectForTest(0xC201, "TESTNAME");
+    ASSERT_TRUE(d.PSNameValid());
+    EXPECT_EQ(d.getPSName(true), "TESTNAME");
+    EXPECT_EQ(d.getPICode(), 0xC201);
+}
+
+TEST(RdsDecoder, RetuneWatchNeedsTwoAgreeingSamples) {
     rds::RetuneWatch w;
     EXPECT_FALSE(w.changed(100e6)) << "the first frequency is not a retune";
     EXPECT_FALSE(w.changed(100e6 + 0.5)) << "under 1 Hz is jitter";
-    EXPECT_TRUE(w.changed(100.1e6));
+    EXPECT_FALSE(w.changed(100.1e6)) << "one sample is not enough";
+    EXPECT_TRUE(w.changed(100.1e6)) << "the second agreeing sample is the retune";
     EXPECT_FALSE(w.changed(100.1e6));
     EXPECT_FALSE(w.changed(NAN)) << "an unknown frequency is ignored";
-    EXPECT_TRUE(w.changed(99.9e6));
+    // Review M5: a centre move whose compensating offset lands one sample later keeps the frequency: no retune
+    EXPECT_FALSE(w.changed(100.6e6));
+    EXPECT_FALSE(w.changed(100.1e6));
+    EXPECT_FALSE(w.changed(100.1e6));
+    // Two different new frequencies in a row: only the one that holds counts
+    EXPECT_FALSE(w.changed(99.9e6));
+    EXPECT_FALSE(w.changed(99.8e6));
+    EXPECT_TRUE(w.changed(99.8e6));
 }
