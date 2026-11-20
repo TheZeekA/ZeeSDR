@@ -74,7 +74,7 @@ internal sealed class UiSession : IDisposable
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
-            Environment = { [TestPaths.NoAudioVariable] = "1" },
+            Environment = { [TestPaths.NoAudioVariable] = "1", [TestPaths.NoRtlSdrVariable] = "1" },
             WorkingDirectory = Path.GetDirectoryName(TestPaths.AppExe)!,
             Arguments = $"--config-root \"{root}\" --adapter warp --mute --iq-file \"{WavPath}\"{skip} {extraArgs}",
         };

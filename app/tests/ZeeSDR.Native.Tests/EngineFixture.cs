@@ -111,6 +111,7 @@ public static class EngineFixture
         ArgumentNullException.ThrowIfNull(context);
         CancellationToken ct = context.CancellationToken;
         Environment.SetEnvironmentVariable(TestPaths.NoAudioVariable, "1"); // in-process engine: never a sound device
+        Environment.SetEnvironmentVariable(TestPaths.NoRtlSdrVariable, "1"); // nor the owner's RTL-SDR
         RootDir = TestPaths.NewTempDir("zeesdr-tëst-ζ");
         ConfigDir = Path.Combine(RootDir, "engine");
         string wav = Path.Combine(RootDir, WavName);

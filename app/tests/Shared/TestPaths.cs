@@ -25,6 +25,9 @@ internal static class TestPaths
     /// </summary>
     public const string NoAudioVariable = "ZEESDR_TEST_NO_AUDIO";
 
+    /// <summary>Set to 1 for every app and engine a test starts: the engine never opens a real RTL-SDR (the owner's may be in use).</summary>
+    public const string NoRtlSdrVariable = "ZEESDR_TEST_NO_RTLSDR";
+
     /// <summary>The built <c>ZeeSDR.exe</c> for this configuration, or <c>ZEESDR_APP_EXE</c> when set.</summary>
     public static string AppExe
     {
