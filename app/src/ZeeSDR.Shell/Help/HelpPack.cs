@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ZeeSDR.Shell.Settings;
@@ -41,10 +43,15 @@ public sealed class HelpPack
     /// <summary>The deepest JSON nesting the pack may use.</summary>
     public const int MaxDepth = 16;
 
-    private const string ResourceName = "ZeeSDR.Help.en-US.json";
+    private const string EnglishTag = "en-US";
+    private const string ResourcePrefix = "ZeeSDR.Help.";
+    private const string ResourceName = ResourcePrefix + EnglishTag + ".json";
     private const string SourceWildcard = "source.*";
 
     private static readonly Lazy<HelpPack> EmbeddedLazy = new(LoadEmbedded);
+    private static readonly ConcurrentDictionary<string, HelpPack> ByTag = new(StringComparer.OrdinalIgnoreCase);
+    private static HelpPack? current;
+    private HelpPack? pseudo;
 
     private readonly Dictionary<string, SettingHelp> toolbar;
     private readonly Dictionary<string, TipText> tips;
@@ -67,6 +74,176 @@ public sealed class HelpPack
 
     /// <summary>The bundled English pack, parsed once.</summary>
     public static HelpPack Embedded => EmbeddedLazy.Value;
+
+    /// <summary>The pack the app shows, set once at startup (<see cref="SetCurrent"/>); English until then.</summary>
+    public static HelpPack Current => Volatile.Read(ref current) ?? Embedded;
+
+    /// <summary>Where the one "no pack for this language" line goes (the app's log). Null drops it.</summary>
+    public static Action<string>? Log { get; set; }
+
+    /// <summary>True for the <c>qps-ploc</c> transform of a pack.</summary>
+    public bool IsPseudo { get; private init; }
+
+    /// <summary>Makes <paramref name="pack"/> the app's pack (<see cref="Current"/>).</summary>
+    public static void SetCurrent(HelpPack pack) => Volatile.Write(ref current, pack ?? throw new ArgumentNullException(nameof(pack)));
+
+    /// <summary>
+    /// The pack for a UI culture: the exact tag, then its neutral parent, then <c>en-US</c>, merged key by key over English
+    /// (a localised pack may be partial). <c>qps-ploc</c> gives the pseudo transform of English.
+    /// </summary>
+    public static HelpPack ForCulture(CultureInfo ui)
+    {
+        ArgumentNullException.ThrowIfNull(ui);
+        return ForTag(ui.Name, ui.Parent.Name);
+    }
+
+    /// <summary>As <see cref="ForCulture"/>, from a tag such as <c>de-AT</c>. An unknown tag gives English and one log line.</summary>
+    public static HelpPack ForTag(string tag)
+    {
+        ArgumentNullException.ThrowIfNull(tag);
+        int dash = tag.IndexOf('-', StringComparison.Ordinal);
+        return ForTag(tag, dash > 0 ? tag[..dash] : "");
+    }
+
+    private static HelpPack ForTag(string tag, string parent)
+    {
+        if (string.IsNullOrWhiteSpace(tag) || tag.Equals(EnglishTag, StringComparison.OrdinalIgnoreCase))
+        {
+            return Embedded;
+        }
+
+        if (tag.Equals(PseudoLocale.Tag, StringComparison.OrdinalIgnoreCase))
+        {
+            return Embedded.Pseudo();
+        }
+
+        return ByTag.GetOrAdd(tag, _ =>
+        {
+            foreach (string t in new[] { tag, parent })
+            {
+                if (t.Length > 0 && !t.Equals(EnglishTag, StringComparison.OrdinalIgnoreCase) && ReadResource(t) is { } json)
+                {
+                    return ParseLocalised(json, Embedded);
+                }
+            }
+
+            // English-language regions (en-GB, en) are English, not a missing translation.
+            if (!tag.Equals("en", StringComparison.OrdinalIgnoreCase) && !tag.StartsWith("en-", StringComparison.OrdinalIgnoreCase))
+            {
+                Log?.Invoke($"No help pack for '{tag}'; showing English.");
+            }
+
+            return Embedded;
+        });
+    }
+
+    private static string? ReadResource(string tag)
+    {
+        using Stream? stream = typeof(HelpPack).Assembly.GetManifestResourceStream(ResourcePrefix + tag + ".json");
+        if (stream is null)
+        {
+            return null;
+        }
+
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>
+    /// Parses a localised pack and merges it over <paramref name="english"/>, per key: a key the pack lacks keeps its English
+    /// text. Refused (naming the key) when a key is unknown to English or a template's <c>{tokens}</c> differ from English.
+    /// </summary>
+    public static HelpPack ParseLocalised(string json, HelpPack english)
+    {
+        ArgumentNullException.ThrowIfNull(english);
+        HelpPack over = Parse(json);
+        CheckKeys("toolbar", over.toolbar, english.toolbar, h => [h.Short, h.Detail, h.Effect, h.WhenToChange]);
+        CheckKeys("tips", over.tips, english.tips, t => [t.Title, t.Text]);
+        CheckKeys("text", over.text, english.text, t => [t]);
+        CheckKeys("lines", over.lines, english.lines, l => l);
+        CheckKeys("valueHints", over.valueHints, english.valueHints, l => l.Select(h => h.Text));
+        foreach ((string key, IReadOnlyList<string> ls) in over.lines)
+        {
+            if (ls.Count != english.lines[key].Count)
+            {
+                throw new HelpPackException($"lines.{key} has {ls.Count} steps; English has {english.lines[key].Count}.");
+            }
+        }
+
+        return new HelpPack(Overlay(english.toolbar, over.toolbar), Overlay(english.tips, over.tips), Overlay(english.text, over.text),
+            Overlay(english.lines, over.lines), Overlay(english.valueHints, over.valueHints), Overlay(english.settings, over.settings));
+    }
+
+    private static Dictionary<string, T> Overlay<T>(Dictionary<string, T> baseline, Dictionary<string, T> over)
+    {
+        var merged = new Dictionary<string, T>(baseline, StringComparer.Ordinal);
+        foreach (KeyValuePair<string, T> kv in over)
+        {
+            merged[kv.Key] = kv.Value;
+        }
+
+        return merged;
+    }
+
+    private static void CheckKeys<T>(string section, Dictionary<string, T> over, Dictionary<string, T> english, Func<T, IEnumerable<string>> strings)
+    {
+        foreach ((string key, T value) in over)
+        {
+            if (!english.TryGetValue(key, out T? en))
+            {
+                throw new HelpPackException($"{section}.{key} is not a key of the English pack.");
+            }
+
+            var have = new SortedSet<string>(StringComparer.Ordinal);
+            var want = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (string s in strings(value))
+            {
+                have.UnionWith(TextTemplate.Tokens(s));
+            }
+
+            foreach (string s in strings(en))
+            {
+                want.UnionWith(TextTemplate.Tokens(s));
+            }
+
+            if (!have.SetEquals(want))
+            {
+                throw new HelpPackException($"{section}.{key}: placeholders {{{string.Join("}, {", have)}}} differ from English {{{string.Join("}, {", want)}}}.");
+            }
+        }
+    }
+
+    /// <summary>The <c>qps-ploc</c> transform of this pack: every string is one pseudo segment (empty strings stay empty).</summary>
+    public HelpPack Pseudo()
+    {
+        if (IsPseudo)
+        {
+            return this;
+        }
+
+        return pseudo ??= new HelpPack(
+            toolbar.ToDictionary(kv => kv.Key, kv => PseudoHelp(kv.Value), StringComparer.Ordinal),
+            tips.ToDictionary(kv => kv.Key, kv => new TipText(PseudoLocale.Transform(kv.Value.Title), PseudoLocale.Transform(kv.Value.Text)), StringComparer.Ordinal),
+            text.ToDictionary(kv => kv.Key, kv => PseudoLocale.Transform(kv.Value), StringComparer.Ordinal),
+            lines.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value.Select(PseudoLocale.Transform).ToArray(), StringComparer.Ordinal),
+            valueHints.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<ValueHint>)kv.Value.Select(h => h with { Text = PseudoLocale.Transform(h.Text) }).ToArray(), StringComparer.Ordinal),
+            settings.ToDictionary(kv => kv.Key, kv => PseudoHelp(kv.Value), StringComparer.Ordinal)) { IsPseudo = true };
+    }
+
+    internal bool HasText(string key) => text.ContainsKey(key);
+
+    /// <summary>Every string of the pack, for the pseudo-coverage test.</summary>
+    internal IEnumerable<string> AllStrings() =>
+        toolbar.Values.SelectMany(h => new[] { h.Short, h.Detail, h.Effect, h.WhenToChange })
+            .Concat(tips.Values.SelectMany(t => new[] { t.Title, t.Text }))
+            .Concat(text.Values)
+            .Concat(lines.Values.SelectMany(l => l))
+            .Concat(valueHints.Values.SelectMany(l => l.Select(h => h.Text)))
+            .Concat(settings.Values.SelectMany(h => new[] { h.Short, h.Detail, h.Effect, h.WhenToChange }));
+
+    /// <summary>The pseudo transform of a descriptor's or an override's help (used by <see cref="HelpResolver"/>).</summary>
+    internal static SettingHelp PseudoHelp(SettingHelp h) => new(
+        PseudoLocale.Transform(h.Short), PseudoLocale.Transform(h.Detail), PseudoLocale.Transform(h.Effect), PseudoLocale.Transform(h.WhenToChange));
 
     /// <summary>Parses a pack. Throws <see cref="HelpPackException"/> on any schema error.</summary>
     public static HelpPack Parse(string json)

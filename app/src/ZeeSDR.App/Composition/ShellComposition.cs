@@ -154,7 +154,15 @@ public sealed class ShellComposition
         Palette = new PaletteViewModel(PaletteProvider);
 
         // 4. Help: the bundled pack, and the flyout the rows' ⓘ and F1 open (the window sets its mode-picker focus).
-        HelpPack = HelpPack.Embedded;
+        // The pack follows --ui-language (a test switch) or the Windows display language, English where there is no pack (5a P5, P9).
+        Shell.Help.HelpPack.Log = s => Log.Info(s);
+        HelpPack = cl.UiLanguage is { } uiTag
+            ? Shell.Help.HelpPack.ForTag(uiTag)
+            : Shell.Help.HelpPack.ForCulture(System.Globalization.CultureInfo.CurrentUICulture);
+        Shell.Help.HelpPack.SetCurrent(HelpPack);
+#if DEBUG
+        TextTemplate.Strict = cl.SelfTestSeconds > 0; // a missing or unused token fails a self-test run instead of showing "{n}"
+#endif
         ShellServices.HelpPack = HelpPack;
         HelpPresenter = new HelpPresenter(HelpPack, Panel, Catalog) { Log = s => Log.Warn(s) };
         ShellServices.HelpPresenter = HelpPresenter;

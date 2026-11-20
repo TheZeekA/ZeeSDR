@@ -16,6 +16,8 @@
   <ItemGroup>
     <!-- WithCulture="false": the "en-US" in the name would otherwise move it into a satellite assembly. -->
     <EmbeddedResource Include="Help\help.en-US.json" LogicalName="ZeeSDR.Help.en-US.json" WithCulture="false" />
+    <!-- Localised packs help.&lt;tag&gt;.json (none ship in 5a) embed as ZeeSDR.Help.&lt;tag&gt;.json, which HelpPack.ForCulture reads. -->
+    <EmbeddedResource Include="Help\help.*.json" Exclude="Help\help.en-US.json" LogicalName="ZeeSDR.Help.$([System.String]::Copy('%(Filename)').Substring(5)).json" WithCulture="false" />
     <EmbeddedResource Include="Waterfall\band-hints.en-US.json" LogicalName="ZeeSDR.Waterfall.band-hints.en-US.json" WithCulture="false" />
   </ItemGroup>
 </Project>
