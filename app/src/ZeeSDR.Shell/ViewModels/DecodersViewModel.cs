@@ -145,6 +145,7 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, DecoderOutputClient> clients = new(StringComparer.Ordinal);
     private bool disposed;
     private bool noticeForSession; // the self-test's acceptance: never saved (ruling I5)
+    private bool scanning; // the scanner's last state was scanning or listening
 
     public DecodersViewModel(IEngineClient engine, MainViewModel main, SettingsCatalog catalog, AppSettingsStore store, IWaterfall waterfall,
         IUiDispatcher ui, TimeProvider time)
@@ -359,6 +360,46 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// A preset was applied (owner bug, 0.2.0-beta.5): every decoder that is on and isn't the preset's own
+    /// (<paramref name="keepModule"/>) is turned off, and the status bar says so. Returns how many went off.
+    /// </summary>
+    public async Task<int> TurnOffAllExceptAsync(string? keepModule)
+    {
+        int n = 0;
+        foreach (DecoderCardViewModel card in Cards.Where(c => c.IsOn && c.Info.Module != keepModule).ToList())
+        {
+            await TurnOffAsync(card).ConfigureAwait(true);
+            if (!card.IsOn)
+            {
+                n++;
+                main.Status.PostMessage(help.Text(HelpKeys.DecodersOffForPreset).Replace("{title}", card.Title.ToLowerInvariant(), StringComparison.Ordinal),
+                    StatusPriority.Info, TimeSpan.FromSeconds(6));
+            }
+        }
+
+        return n;
+    }
+
+    /// <summary>
+    /// A scan started (owner bug, 0.2.0-beta.5: "Start Scanner after VOR"): a decoder follows the radio, and the scan moves
+    /// it all the time, so every decoder that is on is turned off (its pane goes with it) and the status bar says so.
+    /// </summary>
+    private async Task TurnOffForScanAsync()
+    {
+        bool any = false;
+        foreach (DecoderCardViewModel card in Cards.Where(c => c.IsOn).ToList())
+        {
+            await TurnOffAsync(card).ConfigureAwait(true);
+            any |= !card.IsOn;
+        }
+
+        if (any && !disposed)
+        {
+            main.Status.PostMessage(help.Text(HelpKeys.DecodersOffForScan), StatusPriority.Info, TimeSpan.FromSeconds(8));
+        }
+    }
+
+    /// <summary>
     /// The self-test only (ruling I5): the pager notice counts as accepted until the app closes. Nothing is saved, so
     /// the user still sees the notice the first time they turn the decoder on.
     /// </summary>
@@ -437,6 +478,18 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
 
     private void OnTelemetry(SettingId id, JsonElement v)
     {
+        if (id.Owner == "Scanner" && id.Key == "state")
+        {
+            bool now = v.ValueKind == JsonValueKind.String && v.GetString() is "scanning" or "listening";
+            if (now && !scanning && !disposed)
+            {
+                _ = TurnOffForScanAsync();
+            }
+
+            scanning = now;
+            return;
+        }
+
         if (disposed || Card(id.Owner) is not { } card)
         {
             return;

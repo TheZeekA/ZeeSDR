@@ -567,7 +567,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         try
         {
             EngineResult r = await backend.InvokeAsync(descriptor.Id).ConfigureAwait(true);
-            Error = r.Ok ? null : r.Message;
+            Error = r.Ok ? null : string.IsNullOrWhiteSpace(r.Message) ? ActionFailed : r.Message; // a refusal always says something
         }
 #pragma warning disable CA1031 // A failing backend must not crash the app from a command: report it on the row.
         catch (Exception)

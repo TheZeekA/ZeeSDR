@@ -160,6 +160,7 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
                 store.Update(a => a.LastPreset = preset.Id);
                 notTuned = result.Outcome == PresetOutcome.AppliedNotTuned ? (preset.Id, main.TunedHz) : null;
                 main.Decoders.Offer(result.OfferDecoder); // a decoder is offered, never turned on (P10)
+                await main.Decoders.TurnOffAllExceptAsync(preset.Decoder).ConfigureAwait(true); // a decoder of another band goes off (owner bug, beta.5)
             }
         }
         finally

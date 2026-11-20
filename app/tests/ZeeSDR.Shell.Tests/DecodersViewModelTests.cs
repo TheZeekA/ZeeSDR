@@ -345,6 +345,47 @@ public class DecodersViewModelTests
         Assert.AreEqual("Turn off the pager decoder", d.PaletteActions().Single().Title);
     }
 
+    /// <summary>
+    /// Owner bug (0.2.0-beta.5): "Start Scanner after VOR: the compass stays and the scanner doesn't work". A decoder follows
+    /// the radio, and a scan moves it all the time: when a scan starts the decoders are turned off (their pane goes), and
+    /// the status bar says so.
+    /// </summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ScanStartTurnsDecodersOff()
+    {
+        using MainRig rig = Rig(TestContext);
+        DecodersViewModel d = rig.Main.Decoders;
+        d.Dialogs = new FakeDialogs(true);
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(d.Cards[0])));
+        rig.Engine.ClearCalls();
+
+        rig.Engine.Emit(new EngineEvent(EngineEventType.Telemetry, "Scanner", "{\"key\":\"state\",\"value\":\"scanning\"}"));
+        Pump(rig, () => !d.Cards[0].IsOn, "the decoder off", TestContext.CancellationToken);
+        CollectionAssert.Contains(rig.Engine.Calls.ToList(), "EnableInstanceAsync(Pager Decoder, 0)");
+        Assert.AreEqual("The decoders were turned off so the scan can move the radio.", rig.Main.Status.Message);
+        Assert.IsFalse(d.Pane.IsVisible, "the pane goes with it");
+
+        rig.Engine.ClearCalls();
+        rig.Engine.Emit(new EngineEvent(EngineEventType.Telemetry, "Scanner", "{\"key\":\"state\",\"value\":\"listening\"}"));
+        rig.Ui.RunAll();
+        Assert.AreEqual(0, rig.Engine.CountCalls("EnableInstanceAsync"), "nothing more to turn off");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AnotherPresetTurnsTheDecoderOff()
+    {
+        using MainRig rig = Rig(TestContext);
+        DecodersViewModel d = rig.Main.Decoders;
+        d.Dialogs = new FakeDialogs(true);
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(d.Cards[0])));
+
+        Assert.AreEqual(0, rig.Complete(d.TurnOffAllExceptAsync("pager_decoder")), "the preset's own decoder stays on");
+        Assert.IsTrue(d.Cards[0].IsOn);
+        Assert.AreEqual(1, rig.Complete(d.TurnOffAllExceptAsync(null)));
+        Assert.IsFalse(d.Cards[0].IsOn);
+        Assert.AreEqual("The pager decoder was turned off: it isn't part of this preset.", rig.Main.Status.Message);
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void PresetOfferIsANotificationWithATurnOnButton()
     {

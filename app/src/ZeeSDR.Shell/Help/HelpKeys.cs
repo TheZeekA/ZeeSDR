@@ -200,6 +200,10 @@ public static class HelpKeys
     public const string ReceiversSelect = "receivers.select";
     public const string ReceiversAddLabel = "receivers.addLabel";
     public const string ReceiversSelected = "receivers.selected";
+    public const string ScannerCouldNotStart = "scanner.couldNotStart";
+    public const string ScannerDecoderReceiver = "scanner.decoderReceiver";
+    public const string DecodersOffForScan = "decoders.offForScan";
+    public const string DecodersOffForPreset = "decoders.offForPreset";
     public const string ConnectionsRigctlHowToWsjtxSteps = "connections.rigctlHowToWsjtxSteps";
     public const string ConnectionsRigctlHowToGpredictSteps = "connections.rigctlHowToGpredictSteps";
     public const string ConnectionsRigctlHowToFldigiSteps = "connections.rigctlHowToFldigiSteps";

@@ -60,7 +60,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         ArgumentNullException.ThrowIfNull(e);
         Lan = new LanGuardBackend(engineBackend ?? throw new ArgumentNullException(nameof(engineBackend)), c);
-        this.engineBackend = Lan; // ruling I2: every row's change passes the LAN guard
+        this.engineBackend = new Scanning.ScannerStartGuard(Lan, c); // ruling I2: every row's change passes the LAN guard; a scan never uses a decoder's VFO
         this.appBackend = appBackend ?? throw new ArgumentNullException(nameof(appBackend));
         this.picker = picker ?? throw new ArgumentNullException(nameof(picker));
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
@@ -390,6 +390,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
 
     private void AddRow(SettingDescriptor d, string sectionId, string groupTitle, bool hasRefresh)
     {
+        d = Scanning.ScannerStartGuard.Offered(d); // never a decoder's receiver in the Scanner's list
         ISettingBackend backend = d.Id.Owner.StartsWith(AppOwnerPrefix, StringComparison.Ordinal) ? appBackend : engineBackend;
         var vm = new SettingViewModel(d, catalog.ValueOf(d.Id), backend, picker, ui, time)
         {

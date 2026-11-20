@@ -240,7 +240,11 @@
     "receivers.unmute": "Unmute {name}",
     "receivers.select": "Show {name}'s settings and tune it",
     "receivers.addLabel": "Add a receiver",
-    "receivers.selected": "selected"
+    "receivers.selected": "selected",
+    "scanner.couldNotStart": "The scan couldn't start. Press Start first if the radio is stopped.",
+    "scanner.decoderReceiver": "A decoder's receiver can't scan: pick one of your receivers.",
+    "decoders.offForScan": "The decoders were turned off so the scan can move the radio.",
+    "decoders.offForPreset": "The {title} was turned off: it isn't part of this preset."
   },
   "lines": {
     "coach.checklistSteps": [
