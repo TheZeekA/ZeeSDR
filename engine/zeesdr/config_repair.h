@@ -10,8 +10,24 @@
 // loaded config before reading anything from it. Exported for unit tests.
 namespace zeesdr::config {
 
-// SDR++'s default config, limited to the Phase 0 modules.
+// A module ZeeSDR bundles: its file, module name, default instance and whether that instance starts enabled
+// (Phase 4a ruling M1: decoders are bundled with enabledByDefault = false).
+struct BundledModule {
+    std::string file, module, instance;
+    bool enabledByDefault = true;
+};
+ZEESDR_API std::vector<BundledModule> bundledModules();
+
+// SDR++'s default config, with one instance per bundled module (bundledModules()).
 ZEESDR_API nlohmann::json defaultConfig();
+// defaultConfig / ensureBundledModules for another bundled list (a test seam: a fake decoder row).
+ZEESDR_API nlohmann::json defaultConfigWith(const std::vector<BundledModule>& bundled);
+ZEESDR_API bool ensureBundledModulesWith(nlohmann::json& conf, const std::vector<BundledModule>& bundled);
+
+// Phase 4a ruling B2: every instance of a decoder module (pager_decoder, meteor_demodulator, vor_receiver) gets
+// "enabled": false, so a decoder never starts by itself at launch. Engine::init runs it after ensureBundledModules.
+// Pure; returns true if anything changed.
+ZEESDR_API bool decodersStartOff(nlohmann::json& conf);
 
 // Makes `conf` safe to read with the types of `defConfig`, so a hand-edited or corrupt config can never stop the
 // engine from starting:
@@ -44,8 +60,8 @@ ZEESDR_API IqConfig loadIqConfig(const nlohmann::json& conf);
 // an object of {"module", "enabled"} objects) and changes nothing else.
 //  - Every bundled module file missing from "modules" is appended.
 //  - A module appended this way that has no instance gets its default instance ("RTL-TCP Source" for
-//    rtl_tcp_source), enabled, unless an instance of that name already exists (of any module: it is left alone and
-//    no second instance is added). A module the config already listed is never given an instance, so an instance
+//    rtl_tcp_source), enabled as its BundledModule::enabledByDefault says (decoders: off), unless an instance of that
+//    name already exists (of any module: it is left alone and no second instance is added). A module the config already listed is never given an instance, so an instance
 //    the user deleted stays deleted, and an existing instance keeps its "enabled" (a disabled one stays disabled).
 // Idempotent. Returns true if anything changed.
 ZEESDR_API bool ensureBundledModules(nlohmann::json& conf);

@@ -314,3 +314,40 @@ for failures (`zeesdr::net::portInUseText`, `bindFailedText`).
   a test: `engine/tests/support/free_port.h`.
 - Logging: commands are not logged at info; invalid input at most once a second per connection, escaped (`\xNN`) and
   cut at 80 bytes (ruling I4).
+
+## Decoders (Phase 4): protocol 1
+
+A decoder module (pager, VOR, later Meteor) shows what it decodes through `zeesdr::decoders::DecoderOutput`
+(`engine/zeesdr/decoders/decoder_output.h`), never through its own methods or the log. The JSON shapes (methods
+`describe`, `rows`, `image`, `clear`; telemetry `state`, `status`, `outSeq`) are decoder protocol 1, frozen like an
+ABI: fields may be added, never renamed or removed. The Phase 4a plan's "Shared contracts" hold the exact shapes.
+
+CPU rules (a decoder that is off costs nothing):
+1. The constructor registers settings, methods, the `DecoderOutput` and config only. It creates no VFO, starts no
+   DSP block and runs no thread.
+2. `enable()` creates the VFO (with `createVFO(..., selectable = false)`: a decoder VFO is never the selection
+   fallback) and builds and starts the chain; `disable()` joins every thread, cancels its engine tasks, deletes the
+   VFO, `clear()`s the output and sets state `off`. Both are idempotent (ruling B2).
+3. Bundled decoder instances are disabled by default (`BundledModule::enabledByDefault = false`), and `Engine::init`
+   turns every decoder instance off at launch (`config::decodersStartOff`): a decoder never starts by itself.
+4. Applying a preset never enables a decoder.
+
+Threading: DSP and worker threads never take `Engine::apiMutex()`. They call `addRow`, `log`, `appendImageRows` and
+`newPicture`, which take only the output's own mutex (held to copy). Destructors and `disable()` follow the hard rule
+of "Engine tasks". The doorbell `outSeq` goes through the throttled `telemetry().publish`, so its last value always
+arrives (ruling B3); row `seq` numbers never restart, also across `clear` (ruling M3).
+
+Untrusted input: everything decoded is untrusted. Text cells, log lines and statuses go through
+`decoders::cleanText` (done by `DecoderOutput`); check every length before indexing; keep every ring and picture
+bounded (the view limits are enforced by the `DecoderOutput` constructor).
+
+Privacy: a view with personal content (pager messages) is declared `sensitive`. **Never pass decoded content to
+`flog`** (or any log, event or telemetry key): log "Message received (1200 baud)", never the text or the address.
+`clear()` drops sensitive rows (freed, not zeroised).
+
+Tests: each decoder module registers a `_test` method only under `ZEESDR_TESTING` (Debug) that returns
+`{"runningBlocks": n, "threads": n}`; its test asserts zeros while the decoder is off.
+
+State vocabulary (telemetry `state`, with one plain sentence in `status` per state and decoder): `off` (disabled),
+`waiting` (on, nothing decoded in the last 10 s), `receiving` (something decoded in the last 10 s), `outOfBand` (the
+decoder VFO's `signalDbfs` is null while the source runs; judged from telemetry only).

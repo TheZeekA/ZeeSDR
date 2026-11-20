@@ -14,6 +14,8 @@ add_library(zeesdr_support OBJECT
     events/log_forwarder.cpp
     tuning/tuner.cpp
     telemetry/telemetry.cpp
+    decoders/decoder_output.cpp
+    decoders/clean_text.cpp
 )
 target_include_directories(zeesdr_support PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..

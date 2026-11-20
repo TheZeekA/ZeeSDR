@@ -179,7 +179,8 @@ bool argBad(const char* s) { return s == nullptr || !validUtf8(s); }
 json vfoJson(const zeesdr::VfoState& v, bool selected) {
     return {{"name", v.name},       {"offsetHz", v.offsetHz},         {"bandwidthHz", v.bandwidthHz},
             {"minBw", v.minBw},     {"maxBw", v.maxBw},               {"snapInterval", v.snapInterval},
-            {"reference", v.reference}, {"bandwidthLocked", v.bandwidthLocked}, {"selected", selected}};
+            {"reference", v.reference}, {"bandwidthLocked", v.bandwidthLocked}, {"selected", selected},
+            {"selectable", v.selectable}};  // Phase 4a ruling I3 (additive field; false for decoder VFOs)
 }
 
 // ---- Engine signals -> EventBus (handlers run on whatever thread emits; emit only queues) ----

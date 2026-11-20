@@ -1,173 +1,190 @@
+// ZeeSDR: POCSAG decode logic, rewritten for Phase 4a (ruling B1; see pocsag.h). Never logs: decoded content is private.
 #include "pocsag.h"
-#include <string.h>
-#include <utils/flog.h>
-
-#define POCSAG_FRAME_SYNC_CODEWORD  ((uint32_t)(0b01111100110100100001010111011000))
-#define POCSAG_IDLE_CODEWORD_DATA   ((uint32_t)(0b011110101100100111000))
-#define POCSAG_BATCH_BIT_COUNT      (POCSAG_BATCH_CODEWORD_COUNT*32)
-#define POCSAG_DATA_BITS_PER_CW     20
-
-#define POCSAG_GEN_POLY             ((uint32_t)(0b11101101001))
+#include <array>
+#include <bit>
 
 namespace pocsag {
-    const char NUMERIC_CHARSET[] = {
-        '0',
-        '1',
-        '2',
-        '3',
-        '4',
-        '5',
-        '6',
-        '7',
-        '8',
-        '9',
-        '*',
-        'U',
-        ' ',
-        '-',
-        ']',
-        '['
-    };
 
-    Decoder::Decoder() {
-        // Zero out batch
-        memset(batch, 0, sizeof(batch));
-    }
+namespace {
 
-    void Decoder::process(uint8_t* symbols, int count) {
-        for (int i = 0; i < count; i++) {
-            // Get symbol
-            uint32_t s = symbols[i];
+constexpr uint32_t kGenerator = 0x769;  // x^10 + x^9 + x^8 + x^6 + x^5 + x^3 + 1
 
-            // If not sync, try to acquire sync (TODO: sync confidence)
-            if (!synced) {
-                // Append new symbol to sync shift register
-                syncSR = (syncSR << 1) | s;
+// Remainder of a 31-bit word modulo the generator.
+uint32_t remainder31(uint32_t v) {
+    for (int bit = 30; bit >= 10; bit--)
+        if (v & (1u << bit)) v ^= kGenerator << (bit - 10);
+    return v & 0x3FF;
+}
 
-                // Test for sync
-                synced = (distance(syncSR, POCSAG_FRAME_SYNC_CODEWORD) <= POCSAG_SYNC_DIST);
-
-                // Go to next symbol
-                continue;
+// syndrome -> error mask over the 31-bit word (bits 30..0 = codeword bits 31..1), for 1 and 2 bit errors
+const std::array<uint32_t, 1024>& errorTable() {
+    static const std::array<uint32_t, 1024> table = [] {
+        std::array<uint32_t, 1024> t{};
+        for (int i = 0; i < 31; i++) t[remainder31(1u << i)] = 1u << i;
+        for (int i = 0; i < 31; i++)
+            for (int j = i + 1; j < 31; j++) {
+                const uint32_t s = remainder31((1u << i) | (1u << j));
+                if (!t[s]) t[s] = (1u << i) | (1u << j);
             }
+        return t;
+    }();
+    return table;
+}
 
-            // TODO: Flush message on desync
+const char kNumericCharset[16] = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', 'U', ' ', '-', ']', '['};
 
-            // Append bit to batch
-            batch[batchOffset >> 5] |= (s << (31 - (batchOffset & 0b11111)));
-            batchOffset++;
+uint32_t reverse4(uint32_t v) { return ((v & 1) << 3) | ((v & 2) << 1) | ((v & 4) >> 1) | ((v & 8) >> 3); }
 
-            // On end of batch, decode and reset
-            if (batchOffset >= POCSAG_BATCH_BIT_COUNT) {
-                decodeBatch();
-                batchOffset = 0;
-                synced = false;
-                memset(batch, 0, sizeof(batch));
+}  // namespace
+
+uint32_t encodeCodeword(uint32_t data21) {
+    const uint32_t v = (data21 & 0x1FFFFF) << 10;
+    const uint32_t cw31 = v | remainder31(v);
+    return (cw31 << 1) | (std::popcount(cw31) & 1u);
+}
+
+uint32_t bchSyndrome(uint32_t codeword) { return remainder31(codeword >> 1); }
+
+bool correctCodeword(uint32_t in, uint32_t& out, int* bitsCorrected) {
+    uint32_t word = in >> 1;
+    int fixed = 0;
+    if (const uint32_t s = remainder31(word)) {
+        const uint32_t mask = errorTable()[s];
+        if (!mask) return false;
+        word ^= mask;
+        fixed = std::popcount(mask);
+    }
+    const bool parityOk = ((std::popcount(word) + (in & 1u)) & 1u) == 0;
+    if (!parityOk) {
+        if (fixed >= 2) return false;  // three or more errors
+        fixed++;                       // the parity bit itself
+    }
+    out = (word << 1) | (std::popcount(word) & 1u);
+    if (bitsCorrected) *bitsCorrected = fixed;
+    return true;
+}
+
+std::string decodeAlphanumeric(const std::vector<uint32_t>& payloads) {
+    std::string text;
+    uint32_t ch = 0;
+    int n = 0;
+    for (uint32_t p : payloads) {
+        for (int i = 19; i >= 0; i--) {
+            ch |= ((p >> i) & 1u) << n++;
+            if (n == 7) {
+                if (ch == 0x03 || ch == 0x04) return text;  // ETX / EOT end the message
+                if (ch != 0) text += static_cast<char>(ch);  // NUL padding
+                ch = 0;
+                n = 0;
             }
         }
     }
+    return text;
+}
 
-    int Decoder::distance(uint32_t a, uint32_t b) {
-        uint32_t diff = a ^ b;
-        int dist = 0;
-        for (int i = 0; i < 32; i++) {
-            dist += (diff >> i ) & 1;
+std::string decodeNumeric(const std::vector<uint32_t>& payloads) {
+    std::string text;
+    for (uint32_t p : payloads)
+        for (int shift = 16; shift >= 0; shift -= 4) text += kNumericCharset[reverse4((p >> shift) & 0xF)];
+    while (!text.empty() && text.back() == ' ') text.pop_back();  // 0xC padding
+    return text;
+}
+
+bool payloadIsBcd(const std::vector<uint32_t>& payloads) {
+    bool digit = false;
+    for (uint32_t p : payloads)
+        for (int shift = 16; shift >= 0; shift -= 4) {
+            const uint32_t d = reverse4((p >> shift) & 0xF);
+            if (d <= 9) digit = true;
+            else if (d != 0xC) return false;
         }
-        return dist;
+    return digit;
+}
+
+void Decoder::endMessage(bool toneOnlyAllowed) {
+    if (!pending) return;
+    pending = false;
+    if (payloads.empty()) {
+        if (!toneOnlyAllowed) return;
+        msg.kind = Kind::ToneOnly;
+        msg.text.clear();
     }
-
-    bool Decoder::correctCodeword(Codeword in, Codeword& out) {
-
-
-        return true; // TODO
+    else {
+        const bool numeric = msg.function == 0 || (msg.function != 3 && payloadIsBcd(payloads));
+        msg.kind = numeric ? Kind::Numeric : Kind::Alphanumeric;
+        msg.text = numeric ? decodeNumeric(payloads) : decodeAlphanumeric(payloads);
     }
+    payloads.clear();
+    if (onMessage) onMessage(msg);
+}
 
-    void Decoder::flushMessage() {
-        if (!msg.empty()) {
-            // Send out message
-            onMessage(addr, msgType, msg);
-
-            // Reset state
-            msg.clear();
-            currChar = 0;
-            currOffset = 0;
-        }
+void Decoder::codeword(uint32_t raw, int index) {
+    uint32_t cw;
+    int fixed = 0;
+    if (!correctCodeword(raw, cw, &fixed)) {
+        codewordsFailed++;
+        if (++corruptRun >= 2) endMessage(false);  // two corrupt codewords in a row end the message
+        return;
     }
-
-    void printbin(uint32_t cw) {
-        for (int i = 31; i >= 0; i--) {
-            printf("%c", ((cw >> i) & 1) ? '1':'0');
-        }
+    corruptRun = 0;
+    if (fixed) codewordsCorrected++;
+    if (cw == kIdleCodeword) {
+        endMessage(true);
+        return;
     }
-
-    void bitswapChar(char in, char& out) {
-        out = 0;
-        for (int i = 0; i < 7; i++) {
-            out |= ((in >> (6-i)) & 1) << i;
-        }
+    if ((cw >> 31) == 0) {  // address codeword
+        endMessage(true);
+        pending = true;
+        msg = Message{};
+        msg.address = (((cw >> 13) & 0x3FFFF) << 3) | static_cast<uint32_t>(index >> 1);
+        msg.function = static_cast<int>((cw >> 11) & 3);
+        return;
     }
+    // message codeword
+    if (pending && payloads.size() < static_cast<size_t>(kMaxPayloadCodewords)) payloads.push_back((cw >> 11) & 0xFFFFF);
+}
 
-    void Decoder::decodeBatch() {
-        for (int i = 0; i < POCSAG_BATCH_CODEWORD_COUNT; i++) {
-            // Get codeword
-            Codeword cw = batch[i];
-
-            // Correct errors. If corrupted, skip
-            if (!correctCodeword(cw, cw)) { continue; }
-            // TODO: End message if two consecutive are corrupt
-
-            // Get codeword type
-            CodewordType type = (CodewordType)((cw >> 31) & 1);
-            if (type == CODEWORD_TYPE_ADDRESS && (cw >> 11) == POCSAG_IDLE_CODEWORD_DATA) {
-                type = CODEWORD_TYPE_IDLE;
-            }
-
-            // Decode codeword
-            if (type == CODEWORD_TYPE_IDLE) {
-                // If a non-empty message is available, send it out and clear
-                flushMessage();
-            }
-            else if (type == CODEWORD_TYPE_ADDRESS) {
-                // If a non-empty message is available, send it out and clear
-                flushMessage();
-
-                // Decode message type
-                msgType = MESSAGE_TYPE_ALPHANUMERIC;
-                // msgType = (MessageType)((cw >> 11) & 0b11);
-
-                // Decode address and append lower 8 bits from position
-                addr = ((cw >> 13) & 0b111111111111111111) << 3;
-                addr |= (i >> 1);
-            }
-            else if (type == CODEWORD_TYPE_MESSAGE) {
-                // Extract the 20 data bits
-                uint32_t data = (cw >> 11) & 0b11111111111111111111;
-
-                // Decode data depending on message type
-                if (msgType == MESSAGE_TYPE_NUMERIC) {
-                    // Numeric messages pack 5 characters per message codeword
-                    msg += NUMERIC_CHARSET[(data >> 16) & 0b1111];
-                    msg += NUMERIC_CHARSET[(data >> 12) & 0b1111];
-                    msg += NUMERIC_CHARSET[(data >> 8) & 0b1111];
-                    msg += NUMERIC_CHARSET[(data >> 4) & 0b1111];
-                    msg += NUMERIC_CHARSET[data & 0b1111];
+void Decoder::process(const uint8_t* bits, int count) {
+    for (int i = 0; i < count; i++) {
+        const uint32_t b = bits[i] & 1u;
+        switch (mode) {
+            case Mode::Search:
+                shift = (shift << 1) | b;
+                if (std::popcount(shift ^ kSyncCodeword) <= kSearchSyncDistance) {
+                    mode = Mode::Batch;
+                    bitCount = 0;
+                    cwBits = 0;
+                    cwIndex = 0;
                 }
-                else if (msgType == MESSAGE_TYPE_ALPHANUMERIC) {
-                    // Unpack ascii bits 7 at a time (TODO: could be more efficient)
-                    for (int i = 19; i >= 0; i--) {
-                        // Append bit to char
-                        currChar |= ((data >> i) & 1) << (currOffset++);
-
-                        // When the char is full, append to message
-                        if (currOffset >= 7) {
-                            // TODO: maybe replace with std::isprint
-                            if (currChar) { msg += currChar; }
-                            currChar = 0;
-                            currOffset = 0;
-                        }
+                break;
+            case Mode::Batch:
+                cwBits = (cwBits << 1) | b;
+                if (++bitCount == 32) {
+                    codeword(cwBits, cwIndex);
+                    bitCount = 0;
+                    cwBits = 0;
+                    if (++cwIndex == kBatchCodewords) mode = Mode::ExpectSync;
+                }
+                break;
+            case Mode::ExpectSync:
+                cwBits = (cwBits << 1) | b;
+                if (++bitCount == 32) {
+                    if (std::popcount(cwBits ^ kSyncCodeword) <= kContinueSyncDistance) {
+                        mode = Mode::Batch;
+                        cwIndex = 0;
                     }
+                    else {
+                        endMessage(false);  // sync lost: flush what was received
+                        corruptRun = 0;
+                        mode = Mode::Search;
+                        shift = cwBits;
+                    }
+                    bitCount = 0;
+                    cwBits = 0;
                 }
-            }
+                break;
         }
     }
 }
+
+}  // namespace pocsag

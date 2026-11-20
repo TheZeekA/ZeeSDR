@@ -10,7 +10,7 @@ namespace {
 bool sameState(const VfoState& a, const VfoState& b) {
     return a.name == b.name && a.offsetHz == b.offsetHz && a.bandwidthHz == b.bandwidthHz && a.minBw == b.minBw &&
            a.maxBw == b.maxBw && a.snapInterval == b.snapInterval && a.reference == b.reference &&
-           a.bandwidthLocked == b.bandwidthLocked;
+           a.bandwidthLocked == b.bandwidthLocked && a.selectable == b.selectable;
 }
 }  // namespace
 
@@ -28,7 +28,7 @@ void VfoRegistry::add(const VfoState& state) {
             *it = state;
             changed = true;
         }
-        if (!selected_) selected_ = state.name;
+        if (!selected_ && state.selectable) selected_ = state.name;
     }
     if (changed) onChanged.emit(state.name);
 }
@@ -40,8 +40,10 @@ void VfoRegistry::remove(const std::string& name) {
         if (it == vfos_.end()) return;
         vfos_.erase(it);
         if (selected_ == name) {
-            if (vfos_.empty()) selected_.reset();
-            else selected_ = vfos_.front().name;
+            // The first remaining selectable VFO, or none: a decoder VFO is never the fallback (ruling I3)
+            auto next = std::find_if(vfos_.begin(), vfos_.end(), [](const VfoState& v) { return v.selectable; });
+            if (next == vfos_.end()) selected_.reset();
+            else selected_ = next->name;
         }
     }
     onChanged.emit(name);

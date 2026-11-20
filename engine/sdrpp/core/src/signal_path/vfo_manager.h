@@ -12,7 +12,8 @@ public:
 
     class VFO {
     public:
-        VFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked);
+        // ZeeSDR: selectable = false for a decoder's VFO (zeesdr::VfoState::selectable, Phase 4a ruling I3)
+        VFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked, bool selectable = true);
         ~VFO();
 
         void setOffset(double offset);
@@ -52,10 +53,12 @@ public:
         int reference = 1;
         bool bandwidthLocked = false;
         bool bandwidthChanged = false;
+        bool selectable = true;  // ZeeSDR
         uint32_t color = 0;
     };
 
-    VFOManager::VFO* createVFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked);
+    // ZeeSDR: selectable = false for a decoder's VFO (never picked by the selection fallbacks)
+    VFOManager::VFO* createVFO(std::string name, int reference, double offset, double bandwidth, double sampleRate, double minBandwidth, double maxBandwidth, bool bandwidthLocked, bool selectable = true);
     void deleteVFO(VFOManager::VFO* vfo);
 
     void setOffset(std::string name, double offset);

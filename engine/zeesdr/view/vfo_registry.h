@@ -22,13 +22,17 @@ struct VfoState {
     double snapInterval = 0;
     int reference = VfoRef::Center;  // VfoRef: 0=lower, 1=center, 2=upper
     bool bandwidthLocked = false;
+    // Phase 4a ruling I3: false for decoder VFOs. The selection fallbacks (first VFO added, the selected VFO removed,
+    // selectedVfo restored at start) never pick a non-selectable VFO; only an explicit select() does.
+    bool selectable = true;
 };
 
 // Headless replacement for the VFO bookkeeping SDR++ kept in gui::waterfall.
 // Thread-safe. onChanged is emitted after the internal lock is released (handlers may call back in).
 //  - add(): inserts, or replaces the state of an existing VFO with the same name (keeps its list position).
-//    Emits onChanged(name) if anything changed. The first VFO added while none is selected becomes selected.
-//  - remove(): emits onChanged(name). If it was selected, the first remaining VFO (or none) becomes selected.
+//    A VFO with selectable == false (a decoder's) is never selected by the fallbacks below (Phase 4a ruling I3).
+//    Emits onChanged(name) if anything changed. The first selectable VFO added while none is selected becomes selected.
+//  - remove(): emits onChanged(name). If it was selected, the first remaining selectable VFO (or none) becomes selected.
 //  - setOffset()/setBandwidth(): the UI entry points. Unknown names are ignored. setBandwidth is ignored for a
 //    bandwidthLocked VFO and clamped to [minBw, maxBw] when maxBw > 0. Emit onChanged(name) only on change.
 //  - select(): unknown names are ignored (selection unchanged). When the selection changes, emits onChanged for the
