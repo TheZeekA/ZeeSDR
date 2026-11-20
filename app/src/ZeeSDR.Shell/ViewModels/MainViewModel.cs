@@ -141,6 +141,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Recorder = new RecorderViewModel(engine, catalog, this, ui);
         Connections = new ConnectionsViewModel(engine, catalog, this, time);
         Decoders = new DecodersViewModel(engine, this, catalog, store, waterfall, ui, time);
+        Receivers = new ReceiversViewModel(engine, this, catalog);
         // Enabled exactly when RunState says Start or Stop (CanStartStop), not also by whether a previous click is still
         // executing: SOURCE_STARTED can make the button read "Stop" before zse_start has returned, and a disabled "Stop"
         // would contradict its label. Such a click waits on the source gate, so it is queued behind the start, not lost;
@@ -386,6 +387,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The Decoders section and the decoder output pane (Phase 4a P7, P8).</summary>
     public DecodersViewModel Decoders { get; }
+
+    /// <summary>The receivers (3c): at most four radios; the Radio section follows the selected one.</summary>
+    public ReceiversViewModel Receivers { get; }
 
     /// <summary>Starts the stopped source or stops the running one. Ignored while starting, stopping or switching.</summary>
     public IAsyncRelayCommand StartStopCommand => startStop;
@@ -663,6 +667,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Recorder.Dispose();
         Connections.Dispose();
         Decoders.Dispose();
+        Receivers.Dispose();
         Status.Dispose();
     }
 
@@ -1091,6 +1096,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         UpdateTuned();
         Status.SelectedVfo = vfos.Selected?.Name;
+        Panel.SelectedRadio = vfos.Selected?.Name; // 3c: the Radio section shows the selected receiver's settings
         OnPropertyChanged(nameof(SelectedVfo));
         RefreshMode();
         RefreshStation();

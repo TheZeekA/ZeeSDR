@@ -120,6 +120,22 @@ public class SectionMapperTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OnlySelectedRadioInRadioSection()
+    {
+        // 3c receivers: with several radios, only the selected one's settings are in the Radio section.
+        SettingDescriptor bw = TierFilterTests.Get("Radio", "bandwidth");
+        SettingDescriptor bw2 = bw with { Id = new SettingId("Radio 2", "bandwidth") };
+        var radios = new HashSet<string> { "Radio", "Radio 2" };
+        Assert.AreEqual(SectionIds.Radio, SectionMapper.Map(bw2, new SectionContext("File", radios, "Radio 2")));
+        Assert.IsNull(SectionMapper.Map(bw, new SectionContext("File", radios, "Radio 2")));
+        Assert.AreEqual(SectionIds.Radio, SectionMapper.Map(bw, new SectionContext("File", radios, "Radio")));
+        Assert.IsNull(SectionMapper.Map(bw2, new SectionContext("File", radios, "Radio")));
+        // Not known yet, or a selection that isn't a radio (a decoder's VFO): every radio, as before.
+        Assert.AreEqual(SectionIds.Radio, SectionMapper.Map(bw2, new SectionContext("File", radios)));
+        Assert.AreEqual(SectionIds.Radio, SectionMapper.Map(bw2, new SectionContext("File", radios, "Pager Decoder")));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void NonRadioStreamVolumeIsAudioAndOverloadFollowsSelection()
     {
         SettingDescriptor v = TierFilterTests.Get("core", "stream.Radio.volume") with { Id = new SettingId("core", "stream.Other.volume") };

@@ -56,6 +56,15 @@ public interface IEngineClient
     /// </summary>
     Task<EngineResult> SetVfoOffsetAsync(string vfo, double offsetHz);
 
+    /// <summary>Creates an instance of <paramref name="moduleName"/> named <paramref name="instance"/> (<c>zse_create_instance</c>; a receiver is module <c>radio</c>).</summary>
+    Task<EngineResult> CreateInstanceAsync(string moduleName, string instance);
+
+    /// <summary>Deletes a module instance (<c>zse_delete_instance</c>).</summary>
+    Task<EngineResult> DeleteInstanceAsync(string instance);
+
+    /// <summary>Selects a VFO (<c>zse_select_vfo</c>, ABI 3): the engine flags it <c>selected</c> in VFO_CHANGED.</summary>
+    Task<EngineResult> SelectVfoAsync(string vfo);
+
     /// <summary>Turns a module instance on or off (<c>zse_enable_instance</c>).</summary>
     Task<EngineResult> EnableInstanceAsync(string instance, bool enabled);
 

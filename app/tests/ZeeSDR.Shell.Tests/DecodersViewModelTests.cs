@@ -25,6 +25,8 @@ public class DecodersViewModelTests
 
         public bool? Answer { get; set; } = answer;
 
+        public Task<bool> ConfirmRemoveReceiverAsync(string name, string usedBy) => Task.FromResult(Answer == true);
+
         public Task<bool?> ShowPagerNoticeAsync()
         {
             Shown++;

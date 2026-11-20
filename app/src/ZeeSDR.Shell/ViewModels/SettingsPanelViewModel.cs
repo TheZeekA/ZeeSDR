@@ -44,6 +44,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, SectionViewModel> sections = new(StringComparer.Ordinal);
     private readonly Dictionary<SettingId, Row> rows = [];
     private HashSet<string> radioInstances;
+    private string? selectedRadio;
     private Tier tier;
     private string? selectedSource;
     private bool disposed;
@@ -105,6 +106,24 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref tier, value))
             {
+                RecomputeShown();
+            }
+        }
+    }
+
+    /// <summary>The selected receiver (3c): only its settings are in the Radio section. Changing it sends nothing.</summary>
+    public string? SelectedRadio
+    {
+        get => selectedRadio;
+        set
+        {
+            if (SetProperty(ref selectedRadio, value))
+            {
+                foreach (string owner in catalog.Owners.Where(o => radioInstances.Contains(o)))
+                {
+                    RebuildOwner(owner);
+                }
+
                 RecomputeShown();
             }
         }
@@ -223,7 +242,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         return order;
     }
 
-    private SectionContext Context() => new(selectedSource, radioInstances);
+    private SectionContext Context() => new(selectedSource, radioInstances, selectedRadio);
 
     private void OnResynced()
     {

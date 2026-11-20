@@ -25,7 +25,11 @@ public static class SectionIds
 }
 
 /// <summary>What the mapper needs to know about the running session.</summary>
-public sealed record SectionContext(string? SelectedSource, IReadOnlySet<string> RadioInstances);
+/// <remarks>
+/// <paramref name="SelectedRadio"/> (3c receivers): only that radio's settings go to the Radio section; the other radios'
+/// map to no section. Null (one receiver, or not known yet) puts every radio in the Radio section, as before.
+/// </remarks>
+public sealed record SectionContext(string? SelectedSource, IReadOnlySet<string> RadioInstances, string? SelectedRadio = null);
 
 /// <summary>Maps a descriptor to the section it appears in (or none). The first matching rule wins.</summary>
 public static class SectionMapper
@@ -94,6 +98,11 @@ public static class SectionMapper
 
         if (ctx.RadioInstances.Contains(owner))
         {
+            if (ctx.SelectedRadio is { } selected && ctx.RadioInstances.Contains(selected) && owner != selected)
+            {
+                return null; // another receiver: its settings show when it is selected
+            }
+
             return RadioHidden.Contains(key) ? null : SectionIds.Radio;
         }
 

@@ -280,6 +280,28 @@ public sealed unsafe class EngineHost : IEngineClient
     }
 
     /// <inheritdoc/>
+    public Task<EngineResult> CreateInstanceAsync(string moduleName, string instance)
+    {
+        ArgumentNullException.ThrowIfNull(moduleName);
+        ArgumentNullException.ThrowIfNull(instance);
+        return Run(() => ZseApi.zse_create_instance(moduleName, instance));
+    }
+
+    /// <inheritdoc/>
+    public Task<EngineResult> DeleteInstanceAsync(string instance)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        return Run(() => ZseApi.zse_delete_instance(instance));
+    }
+
+    /// <inheritdoc/>
+    public Task<EngineResult> SelectVfoAsync(string vfo)
+    {
+        ArgumentNullException.ThrowIfNull(vfo);
+        return Run(() => ZseApi.zse_select_vfo(vfo));
+    }
+
+    /// <inheritdoc/>
     public Task<EngineResult> EnableInstanceAsync(string instance, bool enabled)
     {
         ArgumentNullException.ThrowIfNull(instance);

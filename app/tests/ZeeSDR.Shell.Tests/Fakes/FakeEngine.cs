@@ -542,6 +542,137 @@ internal sealed class FakeEngine : IEngineClient
         return Task.FromResult(EngineResult.Success);
     }
 
+    /// <summary>
+    /// As the engine (3c receivers): a <c>radio</c> instance gets a settings owner cloned from "Radio" (its values copied),
+    /// a VFO at the centre (not selected) and an enabled instanceInfo entry; MODULES_CHANGED and VFO_CHANGED follow.
+    /// </summary>
+    public Task<EngineResult> CreateInstanceAsync(string moduleName, string instance)
+    {
+        if (Begin("CreateInstanceAsync", moduleName, instance) is { } f)
+        {
+            return Task.FromResult(f);
+        }
+
+        var batch = new List<EngineEvent>();
+        lock (gate)
+        {
+            if (moduleName != "radio")
+            {
+                return Task.FromResult(new EngineResult(EngineStatus.NotFound, "no such module"));
+            }
+
+            if (RadioInstanceStates.ContainsKey(instance) || owners.Contains(instance))
+            {
+                return Task.FromResult(new EngineResult(EngineStatus.Rejected, "an instance with that name exists"));
+            }
+
+            JsonNode schema = JsonNode.Parse(schemaCache["Radio"].GetRawText())!;
+            schema["owner"] = instance;
+            schemaCache[instance] = Json(schema.ToJsonString());
+            descriptors[instance] = descriptors["Radio"].ToDictionary(kv => kv.Key, kv => (JsonObject)kv.Value.DeepClone());
+            foreach (KeyValuePair<(string Owner, string Key), JsonElement> kv in values.Where(kv => kv.Key.Owner == "Radio").ToList())
+            {
+                values[(instance, kv.Key.Key)] = kv.Value;
+            }
+
+            owners.Add(instance);
+            RadioInstanceStates[instance] = true;
+            var o = new JsonObject
+            {
+                ["name"] = instance, ["offsetHz"] = 0.0, ["bandwidthHz"] = 200000.0, ["minBw"] = 1000.0, ["maxBw"] = 250000.0,
+                ["snapInterval"] = 100000.0, ["reference"] = 1, ["bandwidthLocked"] = false, ["selected"] = false,
+            };
+            vfos.Add(o);
+            batch.Add(new EngineEvent(EngineEventType.ModulesChanged, "", "{}"));
+            batch.Add(new EngineEvent(EngineEventType.VfoChanged, instance, o.ToJsonString()));
+        }
+
+        EventsReceived?.Invoke(batch);
+        return Task.FromResult(EngineResult.Success);
+    }
+
+    /// <summary>As the engine: the owner, VFO and instance go; a removed selected VFO hands the selection to the first selectable VFO left.</summary>
+    public Task<EngineResult> DeleteInstanceAsync(string instance)
+    {
+        if (Begin("DeleteInstanceAsync", instance) is { } f)
+        {
+            return Task.FromResult(f);
+        }
+
+        var batch = new List<EngineEvent>();
+        lock (gate)
+        {
+            if (!RadioInstanceStates.Remove(instance) && !Instances.Remove(instance))
+            {
+                return Task.FromResult(new EngineResult(EngineStatus.NotFound, "no such instance"));
+            }
+
+            owners.Remove(instance);
+            schemaCache.Remove(instance);
+            descriptors.Remove(instance);
+            foreach ((string Owner, string Key) k in values.Keys.Where(k => k.Owner == instance).ToList())
+            {
+                values.Remove(k);
+            }
+
+            JsonObject? vfo = vfos.OfType<JsonObject>().FirstOrDefault(o => o["name"]!.GetValue<string>() == instance);
+            bool wasSelected = vfo?["selected"]?.GetValue<bool>() == true;
+            if (vfo is not null)
+            {
+                vfos.Remove(vfo);
+                batch.Add(new EngineEvent(EngineEventType.VfoChanged, instance, $"{{\"name\":\"{instance}\",\"removed\":true}}"));
+            }
+
+            if (wasSelected && vfos.OfType<JsonObject>().FirstOrDefault(o => o["selectable"]?.GetValue<bool>() != false) is { } next)
+            {
+                next["selected"] = true;
+                batch.Add(new EngineEvent(EngineEventType.VfoChanged, next["name"]!.GetValue<string>(), next.ToJsonString()));
+            }
+
+            batch.Add(new EngineEvent(EngineEventType.ModulesChanged, "", "{}"));
+        }
+
+        EventsReceived?.Invoke(batch);
+        return Task.FromResult(EngineResult.Success);
+    }
+
+    /// <summary>As <c>zse_select_vfo</c>: the old and the new selected VFO are both sent; a decoder VFO is refused.</summary>
+    public Task<EngineResult> SelectVfoAsync(string vfo)
+    {
+        if (Begin("SelectVfoAsync", vfo) is { } f)
+        {
+            return Task.FromResult(f);
+        }
+
+        var batch = new List<EngineEvent>();
+        lock (gate)
+        {
+            JsonObject? target = vfos.OfType<JsonObject>().FirstOrDefault(o => o["name"]!.GetValue<string>() == vfo);
+            if (target is null)
+            {
+                return Task.FromResult(new EngineResult(EngineStatus.NotFound, "no such VFO"));
+            }
+
+            if (target["selectable"]?.GetValue<bool>() == false)
+            {
+                return Task.FromResult(new EngineResult(EngineStatus.Rejected, "that VFO can't be selected"));
+            }
+
+            foreach (JsonObject o in vfos.OfType<JsonObject>())
+            {
+                bool now = ReferenceEquals(o, target);
+                if (o["selected"]!.GetValue<bool>() != now)
+                {
+                    o["selected"] = now;
+                    batch.Add(new EngineEvent(EngineEventType.VfoChanged, o["name"]!.GetValue<string>(), o.ToJsonString()));
+                }
+            }
+        }
+
+        EventsReceived?.Invoke(batch);
+        return Task.FromResult(EngineResult.Success);
+    }
+
     public Task<EngineResult> EnableInstanceAsync(string instance, bool enabled)
     {
         if (Begin("EnableInstanceAsync", instance, enabled ? "1" : "0") is { } f)

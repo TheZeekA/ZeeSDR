@@ -9,4 +9,10 @@ public interface IDialogs
     /// (or the app closing), null when it couldn't show because another window is open.
     /// </summary>
     Task<bool?> ShowPagerNoticeAsync();
+
+    /// <summary>
+    /// Asks before removing receiver <paramref name="name"/> while <paramref name="usedBy"/> ("the recording", "the scan")
+    /// uses it (3c receivers). True removes it.
+    /// </summary>
+    Task<bool> ConfirmRemoveReceiverAsync(string name, string usedBy);
 }

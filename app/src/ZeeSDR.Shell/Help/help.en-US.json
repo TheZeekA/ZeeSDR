@@ -220,7 +220,22 @@
     "vor.summary": "Tells you which direction you are from an airport's navigation beacon.",
     "vor.radial": "Radial {deg}°: the direction from the beacon to you",
     "vor.quality": "Signal quality {pct} %",
-    "vor.noBearing": "No direction yet: tune a VOR beacon (108–117.95 MHz) near you."
+    "vor.noBearing": "No direction yet: tune a VOR beacon (108–117.95 MHz) near you.",
+    "receivers.title": "Receivers",
+    "receivers.add": "Add a receiver: listen to a second station in the same band at once",
+    "receivers.atMost": "Up to 4 receivers at once. Remove one first.",
+    "receivers.couldNotAdd": "The receiver couldn't be added. Try again after pressing Stop.",
+    "receivers.lastOne": "The last receiver can't be removed.",
+    "receivers.usedByRecorder": "the recording",
+    "receivers.usedByScanner": "the scan",
+    "receivers.and": "and",
+    "receivers.removeTitle": "Remove {name}?",
+    "receivers.removeBody": "Removing {name} stops {what}. What was recorded is kept.",
+    "receivers.remove": "Remove",
+    "receivers.keep": "Keep it",
+    "receivers.mute": "Mute {name}",
+    "receivers.unmute": "Unmute {name}",
+    "receivers.select": "Show {name}'s settings and tune it"
   },
   "lines": {
     "coach.checklistSteps": [

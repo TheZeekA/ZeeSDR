@@ -154,6 +154,16 @@ public static class AutomationIds
     public static string DecoderLog(string instance, string view) => "DecoderLog:" + instance + ":" + view;
 
     public static string DecoderMeter(string instance, string view) => "DecoderMeter:" + instance + ":" + view;
+    // Receivers (3c).
+    public const string ReceiversBar = "ReceiversBar";
+    public const string ReceiverAdd = "ReceiverAdd";
+    public const string ReceiverRemoveDialog = "ReceiverRemoveDialog";
+
+    public static string Receiver(string name) => "Receiver:" + name;
+
+    public static string ReceiverMute(string name) => "ReceiverMute:" + name;
+
+    public static string ReceiverRemove(string name) => "ReceiverRemove:" + name;
 
     // About.
     public const string AboutDialog = "AboutDialog";

@@ -178,6 +178,23 @@ public static class HelpKeys
     public const string VorRadial = "vor.radial";
     public const string VorQuality = "vor.quality";
     public const string VorNoBearing = "vor.noBearing";
+
+    // Receivers (3c).
+    public const string ReceiversTitle = "receivers.title";
+    public const string ReceiversAdd = "receivers.add";
+    public const string ReceiversAtMost = "receivers.atMost";
+    public const string ReceiversCouldNotAdd = "receivers.couldNotAdd";
+    public const string ReceiversLastOne = "receivers.lastOne";
+    public const string ReceiversUsedByRecorder = "receivers.usedByRecorder";
+    public const string ReceiversUsedByScanner = "receivers.usedByScanner";
+    public const string ReceiversAnd = "receivers.and";
+    public const string ReceiversRemoveTitle = "receivers.removeTitle";
+    public const string ReceiversRemoveBody = "receivers.removeBody";
+    public const string ReceiversRemove = "receivers.remove";
+    public const string ReceiversKeep = "receivers.keep";
+    public const string ReceiversMute = "receivers.mute";
+    public const string ReceiversUnmute = "receivers.unmute";
+    public const string ReceiversSelect = "receivers.select";
     public const string ConnectionsRigctlHowToWsjtxSteps = "connections.rigctlHowToWsjtxSteps";
     public const string ConnectionsRigctlHowToGpredictSteps = "connections.rigctlHowToGpredictSteps";
     public const string ConnectionsRigctlHowToFldigiSteps = "connections.rigctlHowToFldigiSteps";
