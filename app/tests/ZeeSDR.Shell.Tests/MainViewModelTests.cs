@@ -647,7 +647,7 @@ public class MainViewModelTests
 
         // A second radio appears and its VFO becomes the selected one.
         string schema = rig.Complete(rig.Engine.GetSchemaJsonAsync("Radio")).Value!;
-        rig.Engine.SetSchema("Radio 2", schema.Replace("\"owner\": \"Radio\"", "\"owner\": \"Radio 2\"", StringComparison.Ordinal));
+        rig.Engine.SetSchema("Radio 2", schema.Replace("\"owner\":\"Radio\"", "\"owner\":\"Radio 2\"", StringComparison.Ordinal));
         rig.Engine.Emit(new EngineEvent(EngineEventType.SchemaChanged, "Radio 2", "{}"));
         Assert.IsTrue(rig.Catalog.TryGet(new SettingId("Radio 2", "mode"), out _));
         rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio 2",

@@ -667,7 +667,7 @@ public sealed class PaletteProvider
                         continue;
                     }
 
-                    if (!row.Descriptor.Visible || row.Descriptor.ReadOnly)
+                    if (!row.Descriptor.Visible || row.Descriptor.ReadOnly || Connections.LanGuard.IsLanSwitch(row.Descriptor))
                     {
                         return null;
                     }
@@ -733,7 +733,7 @@ public sealed class PaletteProvider
                 foreach (SettingViewModel row in group.Settings)
                 {
                     SettingDescriptor d = row.Descriptor;
-                    if (!d.Visible || d.ReadOnly)
+                    if (!d.Visible || d.ReadOnly || Connections.LanGuard.IsLanSwitch(d)) // "Allow other computers" is never offered here (ruling I2)
                     {
                         continue;
                     }

@@ -202,6 +202,26 @@ public class ImportApplierTests
         Assert.AreEqual(RunState.Stopped, rig.Main.RunState);
     }
 
+    /// <summary>Ruling I2: an import never sets a network owner's keys (turn on, allow other computers, host, port).</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NetworkKeysRefused()
+    {
+        using var rig = new Rig(TestContext);
+        var p = new ImportPlan
+        {
+            Ops =
+            [
+                new ImportOp(new SettingId("Rigctl Server", "enabled"), "true", "rigctl_server_config.json enabled", ImportCategory.General),
+                new ImportOp(new SettingId("Rigctl Server", "allowLan"), "true", "rigctl_server_config.json", ImportCategory.General),
+                new ImportOp(new SettingId("Rigctl Server", "port"), "5000", "rigctl_server_config.json port", ImportCategory.General),
+            ],
+        };
+        rig.Engine.ClearCalls();
+        ImportReport r = rig.Apply(p);
+        Assert.AreEqual(0, rig.Engine.Calls.Count(c => c.Contains("Rigctl Server", StringComparison.Ordinal)), string.Join(" | ", rig.Engine.Calls));
+        Assert.AreEqual(3, r.Skipped, string.Join("\n", r.Lines));
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void FailureOfOneOpContinues()
     {

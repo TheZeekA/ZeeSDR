@@ -344,14 +344,14 @@ public class SettingsPanelViewModelTests
         using var rig = new Rig(TestContext);
         SettingsPanelViewModel p = rig.Panel;
         // The fixed sections in their default order, then one per other engine owner (the ABI 3 dump has Recorder and Scanner).
-        string[] owners = [SectionIds.OwnerPrefix + "Rigctl Server", SectionIds.OwnerPrefix + "Scanner"]; // the Recorder has its own fixed section (in DefaultOrder)
+        string[] owners = [SectionIds.OwnerPrefix + "Scanner"]; // the Recorder has its own fixed section (in DefaultOrder)
         CollectionAssert.AreEqual(SectionIds.DefaultOrder.Concat(owners).ToArray(), p.Sections.Select(s => s.Id).ToArray());
         Assert.AreEqual("\uE704", Section(p, SectionIds.Radio).Glyph);
         Assert.AreEqual("Radio", Section(p, SectionIds.Radio).Title);
 
         p.MoveSection(0, 2); // Radio after Audio
 
-        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.Recorder, SectionIds.General, .. owners];
+        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.Recorder, SectionIds.Connections, SectionIds.General, .. owners];
         CollectionAssert.AreEqual(moved, p.Sections.Select(s => s.Id).ToArray());
         CollectionAssert.AreEqual(moved, rig.Store.Current.SectionOrder.Take(moved.Length).ToArray());
 
@@ -542,5 +542,89 @@ public class SettingsPanelViewModelTests
 
         CollectionAssert.AreEqual(audioGroups, Section(p, SectionIds.Audio).Groups.Select(g => g.Title).ToArray(), "core's group goes back before the sink's");
         CollectionAssert.AreEqual(before, Layout(p));
+    }
+
+    private sealed class FakeConfirm(bool answer) : Connections.IConfirmService
+    {
+        public List<(string Tool, int Port)> Asked { get; } = [];
+
+        public Task<bool> ConfirmLanAsync(string toolTitle, int port)
+        {
+            Asked.Add((toolTitle, port));
+            return Task.FromResult(answer);
+        }
+    }
+
+    private static readonly SettingId AllowLan = new("Rigctl Server", "allowLan");
+
+    private static string V(Rig rig, string owner, string key) => rig.Engine.GetValueJsonAsync(owner, key).GetAwaiter().GetResult().Value!;
+
+    /// <summary>Ruling I2: a "no" to the LAN warning sends nothing and the row goes back to off.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LanCancelSendsNothing()
+    {
+        using var rig = new Rig(TestContext);
+        var confirm = new FakeConfirm(false);
+        rig.Panel.Lan.Confirm = confirm;
+        SettingViewModel row = rig.Panel.Find(AllowLan)!;
+        row.BoolValue = true;
+        rig.Ui.RunAll();
+        CollectionAssert.AreEqual(new[] { ("Rigctl Server", 4532) }, confirm.Asked);
+        Assert.AreEqual(0, rig.Engine.Calls.Count(c => c.Contains("allowLan", StringComparison.Ordinal)), string.Join(" | ", rig.Engine.Calls));
+        Assert.IsFalse(row.BoolValue, "the toggle snaps back");
+        Assert.IsNull(row.Error, "no error text for a choice");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LanConfirmSendsTrue()
+    {
+        using var rig = new Rig(TestContext);
+        rig.Panel.Lan.Confirm = new FakeConfirm(true);
+        SettingViewModel row = rig.Panel.Find(AllowLan)!;
+        row.BoolValue = true;
+        rig.Ui.RunAll();
+        CollectionAssert.Contains(rig.Engine.Calls.ToList(), "SetValueCoalesced(Rigctl Server, allowLan, true)");
+        Assert.AreEqual("true", V(rig, "Rigctl Server", "allowLan"));
+
+        // Turning it off never asks.
+        var never = new FakeConfirm(false);
+        rig.Panel.Lan.Confirm = never;
+        row.BoolValue = false;
+        rig.Ui.RunAll();
+        Assert.IsEmpty(never.Asked);
+        Assert.AreEqual("false", V(rig, "Rigctl Server", "allowLan"));
+    }
+
+    /// <summary>With no confirmation service (tests, a remote), a turn-on is refused.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LanWithoutConfirmRefused()
+    {
+        using var rig = new Rig(TestContext);
+        rig.Panel.Find(AllowLan)!.BoolValue = true;
+        rig.Ui.RunAll();
+        Assert.AreEqual("false", V(rig, "Rigctl Server", "allowLan"));
+    }
+
+    /// <summary>Ruling I2: allowLan can't be pinned, and a pin stored by hand is ignored.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void PinnedAllowLanRefused()
+    {
+        using var rig = new Rig(TestContext);
+        SettingViewModel row = rig.Panel.Find(AllowLan)!;
+        Assert.IsFalse(row.CanPin);
+        rig.Store.SetPinned(AllowLan, true); // as if written into shell.json
+        SettingsPanelViewModel again = rig.Restart();
+        SettingViewModel after = again.Find(AllowLan)!;
+        Assert.IsFalse(after.IsPinned);
+        Assert.IsTrue(again.Find(new SettingId("Rigctl Server", "port"))!.CanPin, "other Connections settings can be pinned");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NetworkOwnersInConnections()
+    {
+        using var rig = new Rig(TestContext);
+        Assert.AreSame(Section(rig.Panel, SectionIds.Connections), rig.Panel.Sections.Single(s => s.Groups.Any(g => g.Settings.Any(r => r.Id == AllowLan))));
+        Assert.AreEqual("Connections", Section(rig.Panel, SectionIds.Connections).Title);
+        Assert.IsFalse(Section(rig.Panel, SectionIds.Connections).IsShown, "Advanced only: hidden in Simple");
     }
 }

@@ -205,7 +205,20 @@ internal sealed class FakeEngine : IEngineClient
                 return Task.FromResult(new EngineResult<string>(EngineStatus.NotFound, "no such owner", null));
             }
 
-            return Task.FromResult(new EngineResult<string>(EngineStatus.Ok, "", s.GetRawText()));
+            // As the engine: each setting's "value" is its current value, not the dump's.
+            JsonNode node = JsonNode.Parse(s.GetRawText())!;
+            if (node["settings"] is JsonArray settings)
+            {
+                foreach (JsonNode? item in settings)
+                {
+                    if (item?["key"]?.GetValue<string>() is { } key && values.TryGetValue((owner, key), out JsonElement v))
+                    {
+                        item["value"] = JsonNode.Parse(v.GetRawText());
+                    }
+                }
+            }
+
+            return Task.FromResult(new EngineResult<string>(EngineStatus.Ok, "", node.ToJsonString()));
         }
     }
 

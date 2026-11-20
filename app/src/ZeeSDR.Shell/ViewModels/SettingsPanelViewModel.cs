@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
+using ZeeSDR.Shell.Connections;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
@@ -47,6 +48,9 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
     private string? selectedSource;
     private bool disposed;
 
+    /// <summary>The LAN guard in front of the engine backend; the app sets its <see cref="LanGuardBackend.Confirm"/>.</summary>
+    public LanGuardBackend Lan { get; }
+
     public SettingsPanelViewModel(SettingsCatalog c, SettingsSync s, AppSettingsStore store, IEngineClient e, ISettingBackend engineBackend,
         ISettingBackend appBackend, IFilePicker picker, IUiDispatcher ui, TimeProvider time)
     {
@@ -54,7 +58,8 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         sync = s ?? throw new ArgumentNullException(nameof(s));
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         ArgumentNullException.ThrowIfNull(e);
-        this.engineBackend = engineBackend ?? throw new ArgumentNullException(nameof(engineBackend));
+        Lan = new LanGuardBackend(engineBackend ?? throw new ArgumentNullException(nameof(engineBackend)), c);
+        this.engineBackend = Lan; // ruling I2: every row's change passes the LAN guard
         this.appBackend = appBackend ?? throw new ArgumentNullException(nameof(appBackend));
         this.picker = picker ?? throw new ArgumentNullException(nameof(picker));
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
@@ -370,7 +375,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         var vm = new SettingViewModel(d, catalog.ValueOf(d.Id), backend, picker, ui, time)
         {
             OwnerHasRefresh = hasRefresh,
-            IsPinned = store.IsPinned(d.Id),
+            IsPinned = store.IsPinned(d.Id) && TierFilter.CanPin(d), // a stored pin of a setting that can't be pinned (allowLan) is ignored
         };
         vm.OnTelemetry(catalog.TelemetryOf(d.Id));
         vm.PinToggled += OnPinToggled;

@@ -131,6 +131,25 @@ public static class HelpKeys
     public const string RecordingsOneDriveTitle = "recordings.oneDriveTitle";
     public const string RecordingsOpenFailed = "recordings.openFailed";
     public const string RecordingsOpenFolder = "recordings.openFolder";
+    // Connections (Phase 3b P13, ruling I2).
+    public const string ConnectionsTitle = "connections.title";
+    public const string ConnectionsIntro = "connections.intro";
+    public const string ConnectionsLanWarningTitle = "connections.lanWarningTitle";
+    public const string ConnectionsLanWarning = "connections.lanWarning";
+    public const string ConnectionsLanWarningTool = "connections.lanWarningTool";
+    public const string ConnectionsLanWarningConfirm = "connections.lanWarningConfirm";
+    public const string ConnectionsLanWarningCancel = "connections.lanWarningCancel";
+    public const string ConnectionsCopyAddress = "connections.copyAddress";
+    public const string ConnectionsCopied = "connections.copied";
+    public const string ConnectionsNoPrograms = "connections.noPrograms";
+    public const string ConnectionsDisconnectAll = "connections.disconnectAll";
+    public const string ConnectionsTurnedOnEarlier = "connections.turnedOnEarlier";
+    public const string ConnectionsConnectedFor = "connections.connectedFor";
+    public const string ConnectionsRigctlHowToTitle = "connections.rigctlHowToTitle";
+    public const string ConnectionsBandwidth = "connections.bandwidth";
+    public const string ConnectionsRigctlHowToWsjtxSteps = "connections.rigctlHowToWsjtxSteps";
+    public const string ConnectionsRigctlHowToGpredictSteps = "connections.rigctlHowToGpredictSteps";
+    public const string ConnectionsRigctlHowToFldigiSteps = "connections.rigctlHowToFldigiSteps";
     public const string RecordingsTitle = "recordings.title";
     public const string RecordingsFolder = "recordings.folder";
     public const string RecordingsPlay = "recordings.play";

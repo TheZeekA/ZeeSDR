@@ -513,7 +513,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
 
         if (!r.Ok)
         {
-            Error = r.Message;
+            Error = string.IsNullOrEmpty(r.Message) ? null : r.Message; // an empty refusal (a "no" to the LAN warning) just snaps back
             editingUntil = DateTimeOffset.MinValue;
             Show(EngineValue);
             return;

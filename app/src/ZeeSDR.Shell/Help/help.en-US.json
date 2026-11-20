@@ -178,7 +178,22 @@
     "recordings.kindAudio": "Sound",
     "recordings.kindBaseband": "Radio signal (IQ)",
     "finder.saved": "Saved {n} stations to ‘FM stations’.",
-    "bookmarks.paletteFindStations": "Find FM stations…"
+    "bookmarks.paletteFindStations": "Find FM stations…",
+    "connections.title": "Connections",
+    "connections.intro": "Let other programs control ZeeSDR, such as WSJT-X, Gpredict or fldigi. Each tool is off until you turn it on, and then only programs on this computer can connect.",
+    "connections.lanWarningTitle": "Allow other computers to connect?",
+    "connections.lanWarning": "Other computers on your network will be able to connect to this program and control your radio. There is no password. Only do this on a network you trust, such as your home network. Windows may ask whether to allow this program through the firewall: choose “Private networks” only.",
+    "connections.lanWarningTool": "{tool} will listen on port {port}.",
+    "connections.lanWarningConfirm": "Allow other computers",
+    "connections.lanWarningCancel": "Keep it on this computer",
+    "connections.copyAddress": "Copy address",
+    "connections.copied": "Copied {address}.",
+    "connections.noPrograms": "No programs connected.",
+    "connections.disconnectAll": "Disconnect all",
+    "connections.turnedOnEarlier": "Other computers can connect (turned on earlier).",
+    "connections.connectedFor": "{peer}, connected {time}",
+    "connections.rigctlHowToTitle": "How to connect WSJT-X, Gpredict or fldigi",
+    "connections.bandwidth": "This needs {text}."
   },
   "lines": {
     "coach.checklistSteps": [
@@ -194,6 +209,24 @@
       "Check that WinUSB is selected to the right of the green arrow.",
       "Click Replace Driver (or Install Driver) and wait until it says it succeeded.",
       "Come back to ZeeSDR and press Start."
+    ],
+    "connections.rigctlHowToWsjtxSteps": [
+      "In ZeeSDR, turn on the Rigctl Server below.",
+      "In WSJT-X: File → Settings → Radio.",
+      "Rig: Hamlib NET rigctl. Network Server: 127.0.0.1:4532 (or the port shown here).",
+      "Click Test CAT: it turns green when WSJT-X can reach ZeeSDR."
+    ],
+    "connections.rigctlHowToGpredictSteps": [
+      "In ZeeSDR, turn on the Rigctl Server below.",
+      "In Gpredict: Edit → Preferences → Interfaces → Radios → Add New.",
+      "Host: 127.0.0.1. Port: 4532 (or the port shown here). Type: RX only.",
+      "Open Radio Control from a module's menu, pick this radio and press Engage."
+    ],
+    "connections.rigctlHowToFldigiSteps": [
+      "In ZeeSDR, turn on the Rigctl Server below.",
+      "In fldigi: Configure → Config Dialog → Rig Control → Hamlib.",
+      "Rig: Hamlib NET rigctl. Device: 127.0.0.1:4532 (or the port shown here).",
+      "Tick Use Hamlib, then click Initialize."
     ]
   },
   "valueHints": {

@@ -12,11 +12,12 @@ public static class SectionIds
     public const string Display = "display";
     public const string Bookmarks = "bookmarks";
     public const string Recorder = "recorder";
+    public const string Connections = "connections";
     public const string General = "general";
     public const string OwnerPrefix = "owner:";
 
     /// <summary>The default section order.</summary>
-    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, Recorder, General];
+    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, Recorder, Connections, General];
 
     /// <summary>Sections that hold more than settings (a list), so they show in Simple mode too.</summary>
     public static bool AlwaysShown(string id) => id is Bookmarks or Recorder;
@@ -90,6 +91,12 @@ public static class SectionMapper
             return RadioHidden.Contains(key) ? null : SectionIds.Radio;
         }
 
+        // The network tools sit in Connections under their status cards (P13); a network sink stays in Audio (above).
+        if (ZeeSDR.Shell.Connections.NetworkOwners.Connections.Contains(owner))
+        {
+            return SectionIds.Connections;
+        }
+
         // The recorder's settings sit under its Recordings list (P8).
         return owner == "Recorder" ? SectionIds.Recorder : SectionIds.OwnerPrefix + owner;
     }
@@ -106,6 +113,7 @@ public static class SectionMapper
             SectionIds.Display => "Display",
             SectionIds.Bookmarks => "Bookmarks",
             SectionIds.Recorder => "Recorder",
+            SectionIds.Connections => "Connections",
             SectionIds.General => "General",
             _ when sectionId.StartsWith(SectionIds.OwnerPrefix, StringComparison.Ordinal) => sectionId[SectionIds.OwnerPrefix.Length..],
             _ => sectionId,

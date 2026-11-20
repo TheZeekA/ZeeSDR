@@ -15,6 +15,6 @@ public static class TierFilter
     public static bool CanPin(SettingDescriptor d)
     {
         ArgumentNullException.ThrowIfNull(d);
-        return d.Tier == Tier.Advanced && !d.ReadOnly;
+        return d.Tier == Tier.Advanced && !d.ReadOnly && !Connections.LanGuard.IsLanSwitch(d); // "Allow other computers" is never pinned (ruling I2)
     }
 }

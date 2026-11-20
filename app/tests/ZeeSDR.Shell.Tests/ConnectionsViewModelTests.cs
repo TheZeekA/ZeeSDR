@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using ZeeSDR.Shell.Connections;
+using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
+using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.ViewModels;
+using static ZeeSDR.Shell.Tests.MainViewModelTests;
+
+namespace ZeeSDR.Shell.Tests;
+
+/// <summary>The Connections section (Phase 3b Task 18-lite) over the fake engine's Rigctl Server.</summary>
+[TestClass]
+public class ConnectionsViewModelTests
+{
+    private const string Rigctl = "Rigctl Server";
+
+    public TestContext TestContext { get; set; } = null!;
+
+    private static void Telemetry(MainRig rig, string key, string json) =>
+        rig.Engine.Emit(new EngineEvent(EngineEventType.Telemetry, Rigctl, "{\"owner\":\"" + Rigctl + "\",\"key\":\"" + key + "\",\"value\":" + json + "}"));
+
+    private sealed class FakeClipboard : IClipboard
+    {
+        public string? Text { get; private set; }
+
+        public void SetText(string text) => Text = text;
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void LanGuardConfirmsOnlyTurningOn()
+    {
+        var lan = new SettingId(Rigctl, "allowLan");
+        Assert.IsTrue(LanGuard.NeedsConfirmation(lan, "true"));
+        Assert.IsFalse(LanGuard.NeedsConfirmation(lan, "false"));
+        Assert.IsFalse(LanGuard.NeedsConfirmation(new SettingId(Rigctl, "enabled"), "true"), "another key");
+        Assert.IsTrue(LanGuard.NeedsConfirmation(new SettingId("IQ Exporter", "allowLan"), "true"), "any network owner");
+        Assert.IsTrue(LanGuard.NeedsConfirmation(new SettingId("sink.Radio.Network", "allowLan"), "true"), "a network sink");
+        Assert.IsFalse(LanGuard.NeedsConfirmation(new SettingId("Radio", "allowLan"), "true"), "not a network owner");
+        Assert.IsFalse(LanGuard.NeedsConfirmation(lan, "{"), "not JSON");
+        Assert.IsTrue(NetworkOwners.IsGuarded(new SettingId(Rigctl, "port")));
+        Assert.IsFalse(NetworkOwners.IsGuarded(new SettingId(Rigctl, "vfo")));
+        Assert.IsFalse(NetworkOwners.IsNetworkSink("sink..Network"));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void HiddenInSimpleAndHowToSteps()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        ConnectionsViewModel c = rig.Main.Connections;
+        ConnectionToolViewModel tool = c.Tool(Rigctl)!;
+        Assert.IsFalse(c.IsVisible, "Simple");
+        rig.Complete(rig.Main.SetTierAsync(Tier.Advanced));
+        Assert.IsTrue(c.IsVisible);
+        CollectionAssert.AreEqual((string[])["WSJT-X", "Gpredict", "fldigi"], tool.HowToSteps.Select(h => h.Program).ToArray());
+        foreach (HowTo h in tool.HowToSteps)
+        {
+            Assert.IsTrue(h.Steps.Any(s => s.Contains("127.0.0.1", StringComparison.Ordinal)), h.Program);
+            Assert.IsFalse(h.Steps.Any(s => s.Contains("localhost", StringComparison.OrdinalIgnoreCase)), h.Program + ": never localhost");
+        }
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LoadingSendsNothing()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        Assert.IsNotNull(rig.Main.Connections.Tool(Rigctl));
+        Assert.AreEqual(0, rig.Engine.Calls.Count(s => s.Contains(Rigctl, StringComparison.Ordinal) && !s.StartsWith("Get", StringComparison.Ordinal)),
+            string.Join(" | ", rig.Engine.Calls));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void StatusNoticeAndRowsFollowTheDoorbell()
+    {
+        using var rig = new MainRig(TestContext);
+        int calls = 0;
+        rig.Engine.Methods[(Rigctl, "connections")] = _ =>
+        {
+            calls++;
+            return new EngineResult<string>(EngineStatus.Ok, "",
+                "{\"connections\":[{\"peer\":\"127.0.0.1:50123\",\"sinceMs\":125000,\"bytesIn\":10,\"bytesOut\":20},{\"peer\":\"127.0.0.1:50124\",\"sinceMs\":4000,\"bytesIn\":1,\"bytesOut\":2}]}");
+        };
+        rig.Init();
+        ConnectionToolViewModel tool = rig.Main.Connections.Tool(Rigctl)!;
+        Assert.AreEqual(rig.Main.Help.Text(HelpKeys.ConnectionsNoPrograms), tool.NoPrograms);
+
+        const string status = "Listening on this computer only (127.0.0.1:4532).";
+        Telemetry(rig, "status", "\"" + status + "\"");
+        Telemetry(rig, "address", "\"127.0.0.1:4532\"");
+        Telemetry(rig, "notice", "\"A program tried to connect, but 4 are already connected.\"");
+        Assert.AreEqual(status, tool.Status, "verbatim");
+        Assert.AreEqual("A program tried to connect, but 4 are already connected.", tool.Notice);
+
+        Telemetry(rig, "clients", "2");
+        rig.Ui.RunAll();
+        Assert.AreEqual(1, calls, "one read per doorbell");
+        Assert.HasCount(2, tool.Connections);
+        Assert.AreEqual("127.0.0.1:50123", tool.Connections[0].Peer);
+        Assert.AreEqual(TimeSpan.FromSeconds(125), tool.Connections[0].Connected);
+        Assert.AreEqual("127.0.0.1:50123, connected 2 min", tool.Describe(tool.Connections[0]));
+        Assert.AreEqual("", tool.NoPrograms);
+
+        Telemetry(rig, "clients", "0");
+        rig.Ui.RunAll();
+        Assert.AreEqual(1, calls, "no read for none");
+        Assert.IsEmpty(tool.Connections);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void CopyAddressCopiesBoundAddress()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        var clip = new FakeClipboard();
+        rig.Main.Connections.Clipboard = clip;
+        ConnectionToolViewModel tool = rig.Main.Connections.Tool(Rigctl)!;
+        Assert.IsFalse(tool.CopyAddressCommand.CanExecute(null), "off: nothing to copy");
+        Telemetry(rig, "address", "\"127.0.0.1:4532\"");
+        tool.CopyAddressCommand.Execute(null);
+        Assert.AreEqual("127.0.0.1:4532", clip.Text);
+    }
+
+    /// <summary>Ruling I2: a tool the engine loaded on and open to other computers is pointed out once.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void TurnedOnEarlierNotice()
+    {
+        using var rig = new MainRig(TestContext, e =>
+        {
+            Assert.IsTrue(e.SetValueAsync(Rigctl, "enabled", "true").GetAwaiter().GetResult().Ok);
+            Assert.IsTrue(e.SetValueAsync(Rigctl, "allowLan", "true").GetAwaiter().GetResult().Ok);
+        });
+        rig.Init();
+        ShellNotification? n = rig.Main.Notifications.Visible.FirstOrDefault(x => x.Id == ConnectionsViewModel.TurnedOnEarlierId);
+        Assert.IsNotNull(n, "the notice shows");
+        Assert.AreEqual("Other computers can connect (turned on earlier).", n.Message);
+        Assert.IsTrue(rig.Main.Connections.Tool(Rigctl)!.OpenToNetwork);
+    }
+}
