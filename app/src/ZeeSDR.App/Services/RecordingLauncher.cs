@@ -6,7 +6,7 @@ using ZeeSDR.Shell.ViewModels;
 namespace ZeeSDR.App.Services;
 
 /// <summary>
-/// Opens what the Recordings list shows (P8): a folder in Explorer, started with an argument list (never a command line
+/// Opens what the Recordings list shows (P8): a folder, opened by Windows itself (ShellExecute, verb <c>open</c>; never a command line
 /// built from the path), and a listed <c>.wav</c> with its Windows app (ShellExecute, verb <c>open</c>). Nothing else is
 /// opened: <see cref="LaunchRules"/> is checked right before each start. Failures are logged and reported as false
 /// (the view-model posts <c>recordings.openFailed</c>).
@@ -35,14 +35,8 @@ internal sealed class RecordingLauncher(Action<string> log) : IRecordingLauncher
 
         try
         {
-            var psi = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
-            {
-                UseShellExecute = false,
-            };
-
-            // A trailing separator, so Explorer takes the whole argument as the folder.
-            psi.ArgumentList.Add(path.EndsWith('\\') ? path : path + "\\");
-            Process.Start(psi)?.Dispose();
+            // Windows opens the folder itself (ShellExecute, verb open): no command line is built from the path.
+            Process.Start(LaunchRules.FolderStartInfo(path))?.Dispose();
             return true;
         }
 #pragma warning disable CA1031 // A failed launch is reported, never a crash.

@@ -13,6 +13,29 @@ public class LaunchRulesTests
 
     private static FileAttributes Plain(string _) => FileAttributes.Directory;
 
+    /// <summary>
+    /// Owner bug (0.2.0-beta.3): "Open folder" opened Documents. The folder went to explorer.exe as an argument with a
+    /// trailing backslash; the space in "ZeeSDR Recordings" got it quoted as <c>"...\ZeeSDR Recordings\\"</c>, which
+    /// Explorer didn't parse. Now Windows opens the folder itself (ShellExecute, verb open): no command line at all.
+    /// </summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void FolderOpensThroughShellExecuteWithThePathItself()
+    {
+        string real = ZeeSDR.Shell.ViewModels.RecorderViewModel.DefaultFolder;
+        StringAssert.EndsWith(real, @"\ZeeSDR Recordings", "the real default name, with its space");
+        foreach (string folder in new[] { real, @"C:\Users\a b\ZeeSDR Recordings", @"C:\Users\a b\ZeeSDR Recordings\" })
+        {
+            System.Diagnostics.ProcessStartInfo psi = LaunchRules.FolderStartInfo(folder);
+            Assert.IsTrue(psi.UseShellExecute, folder);
+            Assert.AreEqual("open", psi.Verb, folder);
+            Assert.AreEqual(Path.TrimEndingDirectorySeparator(folder), psi.FileName, "the folder itself, no trailing backslash");
+            Assert.AreEqual("", psi.Arguments, "no command line");
+            Assert.IsEmpty(psi.ArgumentList);
+        }
+
+        Assert.AreEqual(@"C:\", LaunchRules.FolderStartInfo(@"C:\").FileName, "a drive root keeps its backslash");
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void FolderRefusals()
     {

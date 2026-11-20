@@ -115,9 +115,11 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
     public string Mode => Str(catalog.ValueOf(new SettingId(Owner, "mode"))) ?? "audio";
 
     /// <summary>Where recordings go: the folder setting, or the default <c>%USERPROFILE%\ZeeSDR Recordings</c> when it is unset.</summary>
-    public string Folder => Str(catalog.ValueOf(new SettingId(Owner, "folder"))) is { Length: > 0 } f
-        ? f
-        : Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile), "ZeeSDR Recordings");
+    public string Folder => Str(catalog.ValueOf(new SettingId(Owner, "folder"))) is { Length: > 0 } f ? f : DefaultFolder;
+
+    /// <summary>The default recordings folder: <c>%USERPROFILE%\ZeeSDR Recordings</c> (its name has a space).</summary>
+    public static string DefaultFolder =>
+        Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile), "ZeeSDR Recordings");
 
     /// <summary>"About 35 GB per hour at this sample rate." (from <c>estimate</c>), or null before it is asked.</summary>
     public string? EstimateText

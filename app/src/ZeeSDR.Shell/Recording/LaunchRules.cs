@@ -41,6 +41,21 @@ public static class LaunchRules
     }
 
     /// <summary>
+    /// How a checked folder (<see cref="FolderProblem"/> said null) is opened: Windows opens the folder itself
+    /// (ShellExecute, verb <c>open</c>), so no command line is built from the path. Owner bug (0.2.0-beta.3): explorer.exe
+    /// got the path with a trailing backslash as an argument; a space ("ZeeSDR Recordings") made it quoted as
+    /// <c>"...\ZeeSDR Recordings\\"</c>, which Explorer didn't parse, and it opened Documents instead.
+    /// </summary>
+    public static System.Diagnostics.ProcessStartInfo FolderStartInfo(string folder)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(folder);
+        string path = Path.GetPathRoot(folder) is { } root && string.Equals(root, folder, StringComparison.Ordinal)
+            ? folder // "C:\" keeps its backslash
+            : Path.TrimEndingDirectorySeparator(folder);
+        return new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true, Verb = "open" };
+    }
+
+    /// <summary>
     /// Why <paramref name="file"/> can't be opened with its Windows app, or null: a fully qualified local <c>.wav</c>
     /// path (no device or UNC path, no ':' after the drive: no alternate data stream) directly inside the recordings
     /// <paramref name="folder"/>, that exists and is not a link (checked again here, at the moment it is opened).
