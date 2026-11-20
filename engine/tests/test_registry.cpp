@@ -609,4 +609,14 @@ TEST(Registry, FolderValidation) {
         EXPECT_EQ(reg.set("t", "folder", bad), SetResult::OutOfRange) << bad;
     for (const char* good : {"C:\\NULL .txt", "C:\\CONIN", "C:\\CONIN$x", "C:\\my NUL.txt"})
         EXPECT_EQ(reg.set("t", "folder", good), SetResult::Ok) << good;
+
+    // Review M6: the superscript digits Windows reserves too (COM1/2/3 and LPT1/2/3 written as superscripts), case folded
+    // for ASCII only
+    for (const char* bad : {"C:\\COM\xC2\xB9", "C:\\com\xC2\xB2.txt", "C:\\LPT\xC2\xB3", "C:\\x\\lpt\xC2\xB9 .log"})
+        EXPECT_EQ(reg.set("t", "folder", bad), SetResult::OutOfRange) << bad;
+    for (const char* good : {"C:\\COM\xC2\xB9" "0", "C:\\COM\xC2\xBC", "C:\\LPT\xE2\x81\xB4", "C:\\CON\xC4\xB1N$"})
+        EXPECT_EQ(reg.set("t", "folder", good), SetResult::Ok) << good;
+    // The message names the trimmed base name as typed
+    EXPECT_EQ(zeesdr::folderPathProblem("C:\\x\\nul  .txt"), "it contains the reserved Windows name nul");
+    EXPECT_EQ(zeesdr::folderPathProblem("C:\\COM\xC2\xB2.wav"), "it contains the reserved Windows name COM\xC2\xB2");
 }

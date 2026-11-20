@@ -256,6 +256,8 @@ namespace demod {
         // ZeeSDR: a retune clears the RDS readouts at once (the decoder reports nothing valid until its DSP thread has
         // reset it), so a new station's first segments are not mixed with the old station's name.
         void onRetune() override { rdsDecode.requestReset(); }
+        // ZeeSDR: the radio's Debug-build test hook (see rds::Decoder::injectForTest)
+        void injectRdsForTest(uint16_t pi, const std::string& ps) { rdsDecode.injectForTest(pi, ps); }
 
         nlohmann::json telemetry() {
             nlohmann::json t = nlohmann::json::object();

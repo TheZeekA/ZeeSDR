@@ -13,16 +13,31 @@
 #define RDS_GROUP_10_TIMEOUT_MS 5000.0
 
 namespace rds {
-    // ZeeSDR: tells a retune from the receiver's absolute frequency (centre + offset), lock-free, so the DSP side can
-    // ask for it without the engine's API lock. The first frequency and changes under 1 Hz are not retunes; an unknown
-    // (non-finite) frequency is ignored.
+    // ZeeSDR: tells a retune from the receiver's absolute frequency (centre + offset), sampled once per telemetry tick
+    // by one thread (no lock), so the DSP side can ask without the engine's API lock. A new frequency counts only once
+    // two consecutive samples agree on it (within 1 Hz): a centre move and the offset that compensates it are not
+    // stored together, and the momentary sum in between must not clear the station (review M5). The first frequency
+    // and changes under 1 Hz are not retunes; an unknown (non-finite) frequency is ignored.
     struct RetuneWatch {
         bool changed(double hz) {
             if (!std::isfinite(hz)) { return false; }
-            const double prev = last.exchange(hz);
-            return std::isfinite(prev) && std::fabs(hz - prev) >= 1.0;
+            if (!std::isfinite(settled)) {
+                settled = hz;
+                return false;
+            }
+            if (std::fabs(hz - settled) < 1.0) {
+                candidate = NAN;  // back where it was: a transient
+                return false;
+            }
+            if (std::isfinite(candidate) && std::fabs(hz - candidate) < 1.0) {
+                settled = hz;
+                candidate = NAN;
+                return true;
+            }
+            candidate = hz;
+            return false;
         }
-        std::atomic<double> last{ NAN };
+        double settled = NAN, candidate = NAN;
     };
 
     enum BlockType {
@@ -231,8 +246,18 @@ namespace rds {
 
         // ZeeSDR: forget the station (call on a retune). Any thread, lock-free: every readout is invalid from this
         // call on, and the next process() (DSP thread) clears the decoded state and the block sync before decoding,
-        // so the new station's first segments are never mixed with the old station's name or text.
-        void requestReset() { resetRequests.fetch_add(1); }
+        // so the new station's first segments are never mixed with the old station's name or text. For
+        // kResetSettleMs after the request process() discards its input (samples of the old station still in flight
+        // through the DSP chain, review I2) and the readouts stay invalid.
+        static constexpr int64_t kResetSettleMs = 150;
+        void requestReset() {
+            lastResetNs.store(steadyNs());
+            resetRequests.fetch_add(1);
+        }
+
+        // ZeeSDR, tests only: makes `ps` the valid station name and `pi` the valid PI code, as if just decoded (the
+        // radio's Debug-build test hook; it takes the readout locks, so it may run beside process()).
+        void injectForTest(uint16_t pi, const std::string& ps);
 
         bool piCodeValid() { std::lock_guard<std::mutex> lck(blockAMtx); return blockAValid(); }
         uint16_t getPICode() { std::lock_guard<std::mutex> lck(blockAMtx); return piCode; }
@@ -274,11 +299,17 @@ namespace rds {
         bool group2Valid();
         bool group10Valid();
 
-        // ZeeSDR: requestReset() bookkeeping. A reset is pending while the counters differ; process() clears the state
-        // first and only then marks the requests it saw as done, so no readout is valid in between.
-        bool resetPending() const { return resetRequests.load() != resetsDone.load(); }
+        // ZeeSDR: requestReset() bookkeeping. A reset is pending while the counters differ or the settle window of the
+        // last request runs; process() clears the state first and only then marks the requests it saw as done, so no
+        // readout is valid in between.
+        static int64_t steadyNs() {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+        bool settling() const { return steadyNs() - lastResetNs.load() < kResetSettleMs * 1000000; }
+        bool resetPending() const { return resetRequests.load() != resetsDone.load() || settling(); }
         void resetState();
         std::atomic<uint32_t> resetRequests{ 0 }, resetsDone{ 0 };
+        std::atomic<int64_t> lastResetNs{ INT64_MIN / 2 };
 
         // State machine
         uint32_t shiftReg = 0;

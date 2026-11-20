@@ -137,6 +137,8 @@ namespace rds {
             resetState();
             resetsDone.store(requested);
         }
+        // The old station's samples may still be in flight: discard until the settle window ends (review I2)
+        if (settling()) { return; }
         for (int i = 0; i < count; i++) {
             // Shift in the bit
             shiftReg = ((shiftReg << 1) & 0x3FFFFFF) | (symbols[i] & 1);
@@ -491,6 +493,19 @@ namespace rds {
         else {
             return "Not Assigned";
         }
+    }
+
+    void Decoder::injectForTest(uint16_t pi, const std::string& ps) {
+        const auto now = std::chrono::high_resolution_clock::now();
+        {
+            std::lock_guard<std::mutex> lck(blockAMtx);
+            piCode = pi;
+            blockALastUpdate = now;
+        }
+        std::lock_guard<std::mutex> lck(group0Mtx);
+        programServiceName = (ps + "        ").substr(0, 8);
+        programServiceNameFullUpdate = programServiceName;
+        group0LastUpdate = now;
     }
 
     // ZeeSDR: back to the state of a new decoder (DSP thread, from process()). The readout locks are the decoder's own.

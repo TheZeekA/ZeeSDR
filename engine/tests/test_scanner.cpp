@@ -686,3 +686,75 @@ TEST(Scanner, DeleteWhileListScanningNoCrash) {
     ASSERT_TRUE(zeesdr::settings().hasOwner(kOwner));
     EXPECT_EQ(telStr("state"), "idle");
 }
+
+// ---- Review of list mode (I3) ----
+
+TEST(Scanner, ListAllLockedOutStops) {
+    REQUIRE_ENGINE();
+    ListFixture fx({chan(50000), chan(100000)});
+    ASSERT_EQ(set("levelMode", "manual"), ZSE_OK);
+    ASSERT_EQ(set("level", -150.0), ZSE_OK);  // every channel is active
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    auto h1 = nextHit(lastSeq());
+    ASSERT_TRUE(h1.is_object());
+    EXPECT_EQ(h1["index"].get<int64_t>(), 0);
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }));
+    ASSERT_EQ(act("lockout"), ZSE_OK) << zse_last_error();
+    auto h2 = nextHit(h1["seq"].get<int64_t>());
+    ASSERT_TRUE(h2.is_object());
+    EXPECT_EQ(h2["index"].get<int64_t>(), 1);
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }));
+    ASSERT_EQ(act("lockout"), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(waitUntil([] { return telStr("notice") == "Scan stopped: none of the channels can be reached or all are locked out."; }))
+        << "notice: " << telStr("notice");
+    EXPECT_EQ(telStr("state"), "idle");
+}
+
+TEST(Scanner, SetChannelsRefusedWhileScanning) {
+    REQUIRE_ENGINE();
+    ListFixture fx({chan(50000), chan(100000)});
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    const std::string params = nlohmann::json{{"channels", nlohmann::json::array({chan(200000)})}}.dump();
+    char buf[64];
+    size_t needed = 0;
+    EXPECT_EQ(zse_call(kOwner, "setChannels", params.c_str(), buf, sizeof buf, &needed), ZSE_ERR_REJECTED);
+    EXPECT_STREQ(zse_last_error(), "Stop the scan before changing what it scans.");
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    EXPECT_EQ(zse_call(kOwner, "setChannels", params.c_str(), buf, sizeof buf, &needed), ZSE_OK) << zse_last_error();
+}
+
+TEST(Scanner, ChannelBandwidthOutsideItsModeIsReported) {
+    REQUIRE_ENGINE();
+    // NFM accepts 1 kHz and more: 500 Hz is refused; the radio keeps its own bandwidth and the scan goes on
+    ListFixture fx({chan(50000), chan(100000, "NFM", 500)});
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    const std::string want = "The radio can't use a bandwidth of 0.5 kHz in NFM for 100.1000 MHz; it keeps its own.";
+    EXPECT_TRUE(waitUntil([&] { return telStr("notice") == want; }, 5s)) << "notice: " << telStr("notice");
+    EXPECT_TRUE(waitUntil([] { return telStr("state") == "listening"; }, 5s)) << "notice " << telStr("notice");
+    auto bw = zeesdr::settings().get("Radio", "bandwidth");
+    ASSERT_TRUE(bw && bw->is_number());
+    EXPECT_GE(bw->get<double>(), 1000.0);
+}
+
+TEST(Scanner, ListHitIndexCountsSkippedChannels) {
+    REQUIRE_ENGINE();
+    // Index 0 is out of the recording's band (skipped), 1 is quiet, 2 has the carrier: the hit's index stays 2
+    ListFixture fx({chan(700000), chan(50000), chan(100000)});
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    auto h = nextHit(lastSeq());
+    ASSERT_TRUE(h.is_object()) << "notice " << telStr("notice");
+    EXPECT_EQ(h["index"].get<int64_t>(), 2);
+    EXPECT_NEAR(h["hz"].get<double>(), kCenter + 100000, 1.0);
+}
+
+// Review M1/M2: a channel whose own passband (USB: above its frequency) would leave the band is not reachable, and its
+// mode is never applied to the radio
+TEST(Scanner, UnreachableChannelLeavesTheRadiosMode) {
+    REQUIRE_ENGINE();
+    ListFixture fx(nlohmann::json::array({chan(511000, "USB", 2800)}));  // (one element: an explicit array)
+    ASSERT_EQ(zse_set_value("Radio", "mode", "\"AM\""), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(waitUntil([] { return telStr("notice") == "Scan stopped: none of the channels can be reached or all are locked out."; }))
+        << "notice: " << telStr("notice");
+    EXPECT_EQ(radioMode(), "AM");
+}

@@ -219,4 +219,12 @@ TEST(ScanLogic, ListCursorEmptyNeverAdvances) {
 TEST(ScanLogic, RadioModes) {
     for (const char* m : {"WFM", "NFM", "AM", "DSB", "USB", "LSB", "CW", "RAW"}) EXPECT_TRUE(validRadioMode(m)) << m;
     for (const char* m : {"XYZ", "FM", "wfm", ""}) EXPECT_FALSE(validRadioMode(m)) << m;
+    // The radio's reference points (zeesdr::VfoRef) and default bandwidths per mode (review M2)
+    EXPECT_EQ(modeReference("USB"), 0);
+    EXPECT_EQ(modeReference("LSB"), 2);
+    for (const char* m : {"WFM", "NFM", "AM", "DSB", "CW", "RAW"}) EXPECT_EQ(modeReference(m), 1) << m;
+    EXPECT_EQ(modeDefaultBandwidth("WFM"), 150000);
+    EXPECT_EQ(modeDefaultBandwidth("NFM"), 12500);
+    EXPECT_EQ(modeDefaultBandwidth("USB"), 2800);
+    EXPECT_EQ(modeDefaultBandwidth("CW"), 200);
 }
