@@ -193,7 +193,9 @@
     "connections.turnedOnEarlier": "Other computers can connect (turned on earlier).",
     "connections.connectedFor": "{peer}, connected {time}",
     "connections.rigctlHowToTitle": "How to connect WSJT-X, Gpredict or fldigi",
-    "connections.bandwidth": "This needs {text}."
+    "connections.bandwidth": "This needs {text}.",
+    "decoders.view.gap": "Some messages arrived too fast to show.",
+    "decoders.view.empty": "Nothing yet."
   },
   "lines": {
     "coach.checklistSteps": [

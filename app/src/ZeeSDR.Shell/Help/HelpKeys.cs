@@ -147,6 +147,10 @@ public static class HelpKeys
     public const string ConnectionsConnectedFor = "connections.connectedFor";
     public const string ConnectionsRigctlHowToTitle = "connections.rigctlHowToTitle";
     public const string ConnectionsBandwidth = "connections.bandwidth";
+
+    // Decoder views (Phase 4a Task 7).
+    public const string DecodersViewGap = "decoders.view.gap";
+    public const string DecodersViewEmpty = "decoders.view.empty";
     public const string ConnectionsRigctlHowToWsjtxSteps = "connections.rigctlHowToWsjtxSteps";
     public const string ConnectionsRigctlHowToGpredictSteps = "connections.rigctlHowToGpredictSteps";
     public const string ConnectionsRigctlHowToFldigiSteps = "connections.rigctlHowToFldigiSteps";

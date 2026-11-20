@@ -20,6 +20,9 @@ public sealed partial class AppSettings
     public const double MaxSidePanelWidth = 520;
     public const double MinWindowWidth = 400;
     public const double MinWindowHeight = 300;
+    public const double DefaultDecoderPaneHeight = 240;
+    public const double MinDecoderPaneHeight = 120;
+    public const double MaxDecoderPaneHeight = 600;
 
     /// <summary>The most coaching rules kept in <see cref="CoachingMuted"/> (P15).</summary>
     public const int MaxCoachingMuted = 16;
@@ -59,6 +62,9 @@ public sealed partial class AppSettings
     /// <summary>The starter-list offer of the empty Bookmarks section was dismissed or used (Phase 3a P15).</summary>
     public bool StarterListsOffered { get; set; }
 
+    /// <summary>The decoder output pane's height under the waterfall (Phase 4a P7), 120–600 DIP.</summary>
+    public double DecoderPaneHeight { get; set; } = DefaultDecoderPaneHeight;
+
     /// <summary>Keys this version does not know (a newer ZeeSDR wrote them). They are written back unchanged.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }
@@ -73,6 +79,7 @@ public sealed partial class AppSettings
 
         Display = (Display ?? DisplayPrefs.Default).Clamped();
         SidePanelWidth = double.IsFinite(SidePanelWidth) ? Math.Clamp(SidePanelWidth, MinSidePanelWidth, MaxSidePanelWidth) : DefaultSidePanelWidth;
+        DecoderPaneHeight = double.IsFinite(DecoderPaneHeight) ? Math.Clamp(DecoderPaneHeight, MinDecoderPaneHeight, MaxDecoderPaneHeight) : DefaultDecoderPaneHeight;
         if (Window is { } w && !(double.IsFinite(w.X) && double.IsFinite(w.Y) && double.IsFinite(w.Width) && double.IsFinite(w.Height)
             && w.Width >= MinWindowWidth && w.Height >= MinWindowHeight))
         {
