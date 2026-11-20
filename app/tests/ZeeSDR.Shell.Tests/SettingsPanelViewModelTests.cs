@@ -622,6 +622,40 @@ public class SettingsPanelViewModelTests
         rig.Ui.RunAll();
         Assert.HasCount(1, yes.Asked, "confirmed once this session");
     }
+    /// <summary>
+    /// An owner that registers after load (a stream's output switched to the network audio sink, <c>sink.Radio.Network</c>) is
+    /// guarded like the tools: its rows sit in Audio, its "Allow other computers" asks and is never pinned, and turning it on
+    /// while an earlier session left that on asks first.
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void DynamicNetworkSinkIsGuarded()
+    {
+        using var rig = new Rig(TestContext);
+        const string Sink = "sink.Radio.Network";
+        string[] keys = ["enabled", "allowLan", "host", "port"];
+        SettingDescriptor[] d = [.. rig.Catalog.SettingsOf("Rigctl Server").Where(x => keys.Contains(x.Id.Key))
+            .Select(x => x with { Id = new SettingId(Sink, x.Id.Key), Tier = Tier.Simple })];
+        Assert.IsTrue(d.Any(x => x.Id.Key == "enabled") && d.Any(x => x.Id.Key == "allowLan") && d.Any(x => x.Id.Key == "port"), string.Join(", ", d.Select(x => x.Id.Key)));
+        using var values = JsonDocument.Parse("""{"enabled": false, "allowLan": true, "host": "localhost", "port": 7355}""");
+        rig.Catalog.ReplaceOwner(Sink, d, values.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone()));
+        rig.Ui.RunAll();
+
+        SettingViewModel enabled = rig.Panel.Find(new SettingId(Sink, "enabled")) ?? throw new AssertFailedException("no row for the new owner");
+        Assert.IsTrue(Section(rig.Panel, SectionIds.Audio).Groups.SelectMany(g => g.Settings).Contains(enabled), "next to the stream's output, in Audio");
+        Assert.IsFalse(TierFilter.CanPin(rig.Panel.Find(new SettingId(Sink, "allowLan"))!.Descriptor with { Tier = Tier.Advanced }), "never pinned");
+
+        var no = new FakeConfirm(false);
+        rig.Panel.Lan.Confirm = no;
+        rig.Engine.ClearCalls();
+        enabled.BoolValue = true;
+        rig.Ui.RunAll();
+        CollectionAssert.AreEqual(new[] { (Sink, 7355) }, no.Asked, "an earlier session left it open to other computers");
+        Assert.IsFalse(rig.Engine.Calls.Any(c => c.Contains(Sink, StringComparison.Ordinal)), string.Join(" | ", rig.Engine.Calls));
+
+        Assert.IsTrue(Connections.LanGuard.NeedsConfirmation(new SettingId(Sink, "allowLan"), "true"), "turning its allowLan on asks");
+        Assert.IsTrue(Connections.NetworkOwners.IsGuarded(new SettingId(Sink, "port")), "never set by a preset, an import or a remote");
+    }
+
     /// <summary>With no confirmation service (tests, a remote), a turn-on is refused.</summary>
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void LanWithoutConfirmRefused()

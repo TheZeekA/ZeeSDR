@@ -144,6 +144,7 @@ public static class HelpKeys
     public const string ConnectionsNoPrograms = "connections.noPrograms";
     public const string ConnectionsDisconnectAll = "connections.disconnectAll";
     public const string ConnectionsTurnedOnEarlier = "connections.turnedOnEarlier";
+    public const string ConnectionsNetworkSink = "connections.networkSink";
     public const string ConnectionsConnectedFor = "connections.connectedFor";
     public const string ConnectionsRigctlHowToTitle = "connections.rigctlHowToTitle";
     public const string ConnectionsBandwidth = "connections.bandwidth";

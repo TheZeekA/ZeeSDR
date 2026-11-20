@@ -191,6 +191,7 @@
     "connections.noPrograms": "No programs connected.",
     "connections.disconnectAll": "Disconnect all",
     "connections.turnedOnEarlier": "Other computers can connect (turned on earlier).",
+    "connections.networkSink": "Network sound output ({stream})",
     "connections.connectedFor": "{peer}, connected {time}",
     "connections.rigctlHowToTitle": "How to connect WSJT-X, Gpredict or fldigi",
     "connections.bandwidth": "This needs {text}.",

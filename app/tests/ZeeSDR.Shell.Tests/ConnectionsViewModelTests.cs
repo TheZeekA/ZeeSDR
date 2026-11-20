@@ -128,6 +128,40 @@ public class ConnectionsViewModelTests
         Assert.AreEqual("127.0.0.1:4532", clip.Text);
     }
 
+    /// <summary>
+    /// Ruling I2 for an owner that registers after start-up: a stream's output switched to the network audio sink
+    /// (<c>sink.Radio 2.Network</c>) that an earlier session left open to other computers is pointed out, once.
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NetworkSinkRegisteredLaterIsPointedOut()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        Assert.IsFalse(rig.Main.Notifications.Visible.Any(x => x.Id == ConnectionsViewModel.TurnedOnEarlierId));
+
+        void Register(string owner, bool lan)
+        {
+            SettingDescriptor[] d = [.. rig.Catalog.SettingsOf(Rigctl).Where(x => x.Id.Key is "enabled" or "allowLan" or "port")
+                .Select(x => x with { Id = new SettingId(owner, x.Id.Key) })];
+            using var v = System.Text.Json.JsonDocument.Parse("{\"enabled\": true, \"allowLan\": " + (lan ? "true" : "false") + ", \"port\": 7355}");
+            rig.Catalog.ReplaceOwner(owner, d, v.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone()));
+        }
+
+        Register("sink.Radio.Network", lan: false);
+        Assert.IsFalse(rig.Main.Notifications.Visible.Any(x => x.Id == ConnectionsViewModel.TurnedOnEarlierId), "not open to other computers");
+
+        Register("sink.Radio 2.Network", lan: true);
+        ShellNotification n = rig.Main.Notifications.Visible.Single(x => x.Id == ConnectionsViewModel.TurnedOnEarlierId);
+        Assert.AreEqual("Network sound output (Radio 2)", n.Title);
+        Assert.AreEqual("Other computers can connect (turned on earlier).", n.Message);
+        Assert.IsNull(rig.Main.Connections.Tool("sink.Radio 2.Network"), "a sink has no card: it sits in Audio");
+
+        rig.Main.Notifications.Dismiss(ConnectionsViewModel.TurnedOnEarlierId);
+        rig.Catalog.RemoveOwner("sink.Radio 2.Network");
+        Register("sink.Radio 2.Network", lan: true); // switched away and back: the user has seen it this session
+        Assert.IsFalse(rig.Main.Notifications.Visible.Any(x => x.Id == ConnectionsViewModel.TurnedOnEarlierId), "once per owner");
+    }
+
     /// <summary>Ruling I2: a tool the engine loaded on and open to other computers is pointed out once.</summary>
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void TurnedOnEarlierNotice()

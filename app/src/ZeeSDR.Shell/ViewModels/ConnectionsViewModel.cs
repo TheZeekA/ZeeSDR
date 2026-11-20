@@ -330,8 +330,15 @@ public sealed class ConnectionsViewModel : ObservableObject, IDisposable
                     Said = s => main.Status.PostMessage(s, StatusPriority.Info, TimeSpan.FromSeconds(4)),
                 };
                 Tools.Add(tool);
-                WarnIfOpenedEarlier(tool);
+                WarnIfOpenedEarlier(tool.Owner, tool.Title);
             }
+        }
+
+        // Network sinks (sink.<stream>.Network) have no card: they sit in Audio, and can register at any time (a stream's
+        // output switched to Network). One loaded open to other computers is pointed out too, at its first sync.
+        foreach (string owner in catalog.Owners.Where(NetworkOwners.IsNetworkSink))
+        {
+            WarnIfOpenedEarlier(owner, SinkTitle(owner));
         }
 
         for (int i = Tools.Count - 1; i >= 0; i--)
@@ -346,17 +353,21 @@ public sealed class ConnectionsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Ruling I2: a tool the engine loaded with "Allow other computers" on is pointed out, once per owner, at its first sync.</summary>
-    private void WarnIfOpenedEarlier(ConnectionToolViewModel tool)
+    private void WarnIfOpenedEarlier(string owner, string title)
     {
         // Security review M1/M3: once per owner, at its first sync only, whenever "Allow other computers" is on.
-        if (!checkedEarlier.Add(tool.Owner) || !tool.AllowsOtherComputers)
+        if (!checkedEarlier.Add(owner) || catalog.ValueOf(new SettingId(owner, LanGuard.Key)).ValueKind != JsonValueKind.True)
         {
             return;
         }
 
-        main.Notifications.Show(new ShellNotification(TurnedOnEarlierId, NotificationSeverity.Warning, tool.Title,
+        main.Notifications.Show(new ShellNotification(TurnedOnEarlierId, NotificationSeverity.Warning, title,
             main.Help.Text(HelpKeys.ConnectionsTurnedOnEarlier), []));
     }
+
+    /// <summary>"Network sound output (Radio)" for <c>sink.Radio.Network</c>.</summary>
+    private string SinkTitle(string owner) =>
+        main.Help.Text(HelpKeys.ConnectionsNetworkSink).Replace("{stream}", owner["sink.".Length..^".Network".Length], StringComparison.Ordinal);
 
     private void OnTelemetry(SettingId id, JsonElement v)
     {
@@ -368,6 +379,12 @@ public sealed class ConnectionsViewModel : ObservableObject, IDisposable
 
     private void OnCatalogChanged(SettingsCatalogChange c)
     {
+        if (!disposed && c.Kind == SettingsChangeKind.OwnerReplaced && NetworkOwners.IsNetworkSink(c.Owner))
+        {
+            WarnIfOpenedEarlier(c.Owner, SinkTitle(c.Owner)); // registered after start-up too
+            return;
+        }
+
         if (disposed || !NetworkOwners.Connections.Contains(c.Owner))
         {
             return;
