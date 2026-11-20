@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Text;
 
 namespace ZeeSDR.Shell.ViewModels;
 
@@ -357,7 +358,7 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         string text = source;
         if (sampleRateHz is { } r)
         {
-            string rate = Math.Round(r / 1e6, 3, MidpointRounding.AwayFromZero).ToString("0.###", CultureInfo.InvariantCulture);
+            string rate = Math.Round(r / 1e6, 3, MidpointRounding.AwayFromZero).ToString("0.###", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator);
             text += " · " + rate + " MS/s";
         }
 

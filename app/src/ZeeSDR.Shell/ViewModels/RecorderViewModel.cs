@@ -9,6 +9,7 @@ using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Recording;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Text;
 
 namespace ZeeSDR.Shell.ViewModels;
 
@@ -154,7 +155,7 @@ public sealed class RecorderViewModel : ObservableObject, IDisposable
     public static string Size(double bytes)
     {
         (double v, string unit) = bytes >= 1e9 ? (bytes / 1e9, "GB") : bytes >= 1e6 ? (bytes / 1e6, "MB") : (Math.Max(0, bytes) / 1e3, "KB");
-        string n = v < 10 && unit != "KB" ? v.ToString("0.0", CultureInfo.InvariantCulture) : Math.Round(v).ToString("0", CultureInfo.InvariantCulture);
+        string n = v < 10 && unit != "KB" ? v.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator) : Math.Round(v).ToString("0", CultureInfo.InvariantCulture);
         return n + " " + unit;
     }
 

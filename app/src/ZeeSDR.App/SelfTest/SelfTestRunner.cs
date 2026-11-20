@@ -828,7 +828,7 @@ public sealed class SelfTestRunner
         }
 
         // 3. A number measured in Hz reads as a frequency ("100 kHz", not "100000").
-        string hzText = FrequencyText.Short(start);
+        string hzText = FrequencyText.Short(start, UiFormat.Culture);
         if (!await WaitFor(() => box.Text == hzText, TimeSpan.FromSeconds(2)).ConfigureAwait(true))
         {
             return $"Radio/snapInterval reads '{box.Text}', not '{hzText}'";
@@ -1180,13 +1180,13 @@ public sealed class SelfTestRunner
         }
 
         box.Value = start + step; // the echo of the first step arrives late
-        if (box.Text != Shell.Text.FrequencyText.Toolbar(start + (5 * step)))
+        if (box.Text != Shell.Text.FrequencyText.Toolbar(start + (5 * step), UiFormat.Culture))
         {
             return $"a late echo moved the stepping box to {box.Text}";
         }
 
         box.Value = start + (5 * step);
-        if (!await WaitFor(() => box.Text == Shell.Text.FrequencyText.Toolbar(start + (5 * step)), TimeSpan.FromSeconds(2)).ConfigureAwait(true))
+        if (!await WaitFor(() => box.Text == Shell.Text.FrequencyText.Toolbar(start + (5 * step), UiFormat.Culture), TimeSpan.FromSeconds(2)).ConfigureAwait(true))
         {
             return $"after the last echo the box shows {box.Text}";
         }
@@ -1217,7 +1217,7 @@ public sealed class SelfTestRunner
         }
 
         toolbar.Revert();
-        return await WaitFor(() => toolbar.Text == Shell.Text.FrequencyText.Toolbar(Main.TunedHz), TimeSpan.FromSeconds(2)).ConfigureAwait(true)
+        return await WaitFor(() => toolbar.Text == Shell.Text.FrequencyText.Toolbar(Main.TunedHz, UiFormat.Culture), TimeSpan.FromSeconds(2)).ConfigureAwait(true)
             ? null
             : $"Escape shows '{toolbar.Text}', not the tuned {Main.TunedHz}";
     }

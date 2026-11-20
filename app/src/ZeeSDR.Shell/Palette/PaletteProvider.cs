@@ -535,7 +535,7 @@ public sealed class PaletteProvider
         PaletteItem? frequency = null;
         if (FrequencyText.TryParse(q, out double hz))
         {
-            frequency = new PaletteItem(PaletteItemKind.Frequency, "Tune to " + FrequencyText.Toolbar(hz), "", "", 0, () => TuneAsync(hz, FrequencyText.Short(hz)));
+            frequency = new PaletteItem(PaletteItemKind.Frequency, "Tune to " + FrequencyText.Toolbar(hz, UiFormat.Culture), "", "", 0, () => TuneAsync(hz, FrequencyText.Short(hz, UiFormat.Culture)));
         }
 
         AddModes(fq, hits);
@@ -885,7 +885,7 @@ public sealed class PaletteProvider
             if (ScoreOf(q, title, search) is int s)
             {
                 Bookmark bm = b;
-                hits.Add((new PaletteItem(PaletteItemKind.Bookmark, title, FrequencyText.Short(b.FrequencyHz), search, 5,
+                hits.Add((new PaletteItem(PaletteItemKind.Bookmark, title, FrequencyText.Short(b.FrequencyHz, UiFormat.Culture), search, 5,
                     () => main.Bookmarks.TuneCommand.ExecuteAsync(bm)), s, 0));
             }
         }
@@ -905,7 +905,7 @@ public sealed class PaletteProvider
         {
             cachedPlan = plan;
             cachedBands = [.. plan.Bands.Select(b => new BandInfo(b,
-                Join(b.Type, FrequencyText.Short(b.StartHz) + "–" + FrequencyText.Short(b.EndHz)),
+                Join(b.Type, FrequencyText.Short(b.StartHz, UiFormat.Culture) + "–" + FrequencyText.Short(b.EndHz, UiFormat.Culture)),
                 b.Name + " " + b.Type + " " + BandSynonyms(b.Type)))];
         }
 

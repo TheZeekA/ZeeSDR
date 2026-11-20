@@ -88,6 +88,15 @@ public sealed class ShellComposition
         Time = TimeProvider.System;
         Adapter = AdapterIndex(cl.Adapter);
 
+        // 0. The display culture: the Windows region, or --culture (a test switch). Numbers shown to the user use it; data never does (5a P7).
+        if (cl.Culture is { } cultureTag)
+        {
+            var culture = System.Globalization.CultureInfo.GetCultureInfo(cultureTag);
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+            System.Globalization.CultureInfo.DefaultThreadCurrentCulture = culture;
+            Shell.Text.UiFormat.Culture = culture;
+        }
+
         // 1. Paths, log, settings, bookmarks, band plans.
         AppPaths? paths = null;
         try

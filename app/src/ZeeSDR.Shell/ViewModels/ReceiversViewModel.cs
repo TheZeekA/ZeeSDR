@@ -219,7 +219,7 @@ public sealed class ReceiversViewModel : ObservableObject, IDisposable
             .Where(v => v.Selectable && radios.Contains(v.Name))
             .OrderBy(v => v.Name == FirstName ? 0 : 1).ThenBy(v => v.Name, StringComparer.Ordinal)
             .Take(MaxReceivers)
-            .Select((v, i) => new ReceiverItem(v.Name, ColorOf(v.Name), FrequencyText.Short(main.CentreHz + v.OffsetHz),
+            .Select((v, i) => new ReceiverItem(v.Name, ColorOf(v.Name), FrequencyText.Short(main.CentreHz + v.OffsetHz, UiFormat.Culture),
                 Str(catalog.ValueOf(new SettingId(v.Name, "mode"))) ?? "",
                 catalog.ValueOf(new SettingId("core", $"stream.{v.Name}.muted")).ValueKind == JsonValueKind.True, v.Selected))
             .ToList();

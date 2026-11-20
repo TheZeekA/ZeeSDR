@@ -49,15 +49,15 @@ public class ValueTextTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
-    public void IgnoresCurrentCulture()
+    public void FollowsTheDisplayCulture()
     {
         CultureInfo old = CultureInfo.CurrentCulture;
         try
         {
             CultureInfo.CurrentCulture = new CultureInfo("de-DE");
-            Assert.AreEqual("29.7 dB", ValueText.Format(TierFilterTests.Get("source.RTL-SDR", "gain"), J("29.7")));
-            Assert.AreEqual("100.1 MHz", ValueText.Format(TierFilterTests.Get("Radio", "bandwidth"), J("100100000")));
-            Assert.AreEqual("\u2212100.0 dB", ValueText.Format(TierFilterTests.Get("Radio", "squelchLevel"), J("-100")));
+            Assert.AreEqual("29,7 dB", ValueText.Format(TierFilterTests.Get("source.RTL-SDR", "gain"), J("29.7")));
+            Assert.AreEqual("100,1 MHz", ValueText.Format(TierFilterTests.Get("Radio", "bandwidth"), J("100100000")));
+            Assert.AreEqual("\u2212100,0 dB", ValueText.Format(TierFilterTests.Get("Radio", "squelchLevel"), J("-100")));
         }
         finally
         {

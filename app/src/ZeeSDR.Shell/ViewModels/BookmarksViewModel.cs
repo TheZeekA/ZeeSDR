@@ -348,7 +348,7 @@ public sealed class BookmarksViewModel : ObservableObject, IDisposable
         string? mode = modeValue.ValueKind == JsonValueKind.String ? modeValue.GetString() : null;
         string name = owner.StationLabelSource == StationSource.Rds && owner.StationLabel is { Length: > 0 } rds
             ? rds
-            : FrequencyText.Short(hz) + (string.IsNullOrEmpty(mode) ? "" : " " + mode);
+            : FrequencyText.Short(hz, CultureInfo.InvariantCulture) + (string.IsNullOrEmpty(mode) ? "" : " " + mode);
         double? bw = owner.SelectedVfo?.BandwidthHz is { } b && b > 0 ? b : null;
         return new Bookmark(name, hz, bw, mode, selectedList ?? DefaultList);
     }
@@ -467,8 +467,10 @@ public sealed class BookmarksViewModel : ObservableObject, IDisposable
         if (q.Length > 0)
         {
             rows = rows.Where(b => b.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
-                || FrequencyText.Short(b.FrequencyHz).Contains(q, StringComparison.OrdinalIgnoreCase)
-                || FrequencyText.Toolbar(b.FrequencyHz).Contains(q, StringComparison.OrdinalIgnoreCase));
+                || FrequencyText.Short(b.FrequencyHz, UiFormat.Culture).Contains(q, StringComparison.OrdinalIgnoreCase)
+                || FrequencyText.Short(b.FrequencyHz, CultureInfo.InvariantCulture).Contains(q, StringComparison.OrdinalIgnoreCase)
+                || FrequencyText.Toolbar(b.FrequencyHz, UiFormat.Culture).Contains(q, StringComparison.OrdinalIgnoreCase)
+                || FrequencyText.Toolbar(b.FrequencyHz, CultureInfo.InvariantCulture).Contains(q, StringComparison.OrdinalIgnoreCase));
         }
 
         BookmarkListsViewModel.Sync(Rows, [.. rows.Take(BookmarkStore.MaxShown)]);

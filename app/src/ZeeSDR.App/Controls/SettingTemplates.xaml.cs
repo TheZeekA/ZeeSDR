@@ -40,7 +40,7 @@ public sealed partial class SettingTemplates : ResourceDictionary
     /// <summary>A Number box's placeholder: its range (<c>1–1000000000</c>), or nothing without one.</summary>
     public static string RangeText(double min, double max) =>
         double.IsFinite(min) && double.IsFinite(max) && min < max
-            ? min.ToString("0.#########", CultureInfo.InvariantCulture) + "–" + max.ToString("0.#########", CultureInfo.InvariantCulture)
+            ? min.ToString("0.#########", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator) + "–" + max.ToString("0.#########", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator)
             : "";
 
     /// <summary>Visible when <paramref name="text"/> is empty (or, with <paramref name="whenText"/>, when it is not).</summary>
@@ -141,9 +141,12 @@ public sealed partial class SettingTemplates : ResourceDictionary
     /// </summary>
     private void OnControlLoaded(object sender, RoutedEventArgs e)
     {
-        if (sender is NumberBox box && Vm(sender) is { } vm && ValueText.IsHz(vm.Descriptor) && box.NumberFormatter is not HzNumberFormatter)
+        if (sender is NumberBox box && Vm(sender) is { } vm && box.NumberFormatter is not IReadBackFormatter)
         {
-            box.NumberFormatter = HzNumberFormatter.Instance;
+            // Hz boxes read as frequencies; every other number box shows and reads the user's decimal separator (5a P7).
+            box.NumberFormatter = ValueText.IsHz(vm.Descriptor)
+                ? HzNumberFormatter.Instance
+                : new CultureNumberFormatter(vm.Descriptor.Type == SettingType.Int ? 0 : ValueText.Decimals(vm.Descriptor));
         }
 
         SettingRow.Of(sender as DependencyObject)?.ScheduleResync(force: false);
@@ -168,9 +171,7 @@ public sealed partial class SettingTemplates : ResourceDictionary
             // 1 000 500 Hz reads back as 1 001 000 although the user typed nothing (P21). Only the text tells the two
             // apart: the unchanged display text is a read-back, while a typed "1001000" (other text, same number) is a
             // real edit and is sent.
-            if (sender.NumberFormatter is HzNumberFormatter hz && !vm.NumberValue.Equals(v) && double.IsFinite(vm.NumberValue)
-                && string.Equals(sender.Text, hz.FormatDouble(vm.NumberValue), StringComparison.Ordinal)
-                && hz.ParseDouble(sender.Text) is double shown && shown.Equals(v))
+            if (sender.NumberFormatter is IReadBackFormatter formatter && ReadBackGuard.IsReadBack(formatter, sender.Text, vm.NumberValue, v))
             {
                 return;
             }

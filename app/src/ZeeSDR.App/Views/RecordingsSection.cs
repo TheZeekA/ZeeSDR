@@ -121,7 +121,7 @@ public sealed class RecordingsSection : UserControl
         var parts = new List<string>();
         if (f.FrequencyHz is double hz)
         {
-            parts.Add(FrequencyText.Short(hz));
+            parts.Add(FrequencyText.Short(hz, UiFormat.Culture));
         }
 
         if (f.Length is TimeSpan len)

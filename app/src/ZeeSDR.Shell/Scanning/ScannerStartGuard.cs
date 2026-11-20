@@ -3,6 +3,7 @@ using System.Text.Json;
 using ZeeSDR.Shell.Decoders;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.Shell.Scanning;
@@ -117,7 +118,7 @@ public sealed class ScannerStartGuard(ISettingBackend inner, SettingsCatalog cat
             .Replace("{range}", Mhz(band.StartHz) + "–" + Mhz(band.StopHz) + " MHz", StringComparison.Ordinal));
     }
 
-    private static string Mhz(double hz) => (hz / 1e6).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+    private static string Mhz(double hz) => (hz / 1e6).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator);
 
     private static string? StringOf(string json)
     {

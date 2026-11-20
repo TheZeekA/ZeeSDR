@@ -123,7 +123,10 @@ public static class FrequencyText
     }
 
     /// <summary>The toolbar form: MHz with 6 decimals grouped by three, for example <c>100.300 000 MHz</c> (U+0020 separators).</summary>
-    public static string Toolbar(double hz)
+    public static string Toolbar(double hz) => Toolbar(hz, CultureInfo.InvariantCulture);
+
+    /// <summary>The toolbar form with the decimal separator of <paramref name="provider"/> (<c>.</c> or <c>,</c>; anything else gives <c>.</c>): <c>100,300 000 MHz</c>.</summary>
+    public static string Toolbar(double hz, IFormatProvider provider)
     {
         if (!double.IsFinite(hz) || Math.Abs(hz) >= MaxPlain)
         {
@@ -134,15 +137,19 @@ public static class FrequencyText
         long mhz = whole / 1_000_000;
         long rest = whole % 1_000_000;
         string digits = rest.ToString("D6", CultureInfo.InvariantCulture);
-        string text = mhz.ToString(CultureInfo.InvariantCulture) + "." + digits[..3] + " " + digits[3..] + " MHz";
+        string text = mhz.ToString(CultureInfo.InvariantCulture) + UiFormat.SeparatorOf(provider) + digits[..3] + " " + digits[3..] + " MHz";
         return hz < 0 && whole != 0 ? Minus + text : text;
     }
 
     /// <summary>The short form: the largest unit that keeps the number at least 1, up to 3 decimals, trailing zeros dropped (<c>100.3 MHz</c>, <c>12.5 kHz</c>, <c>150 kHz</c>).</summary>
 #pragma warning disable CA1720 // The shared contract names it Short (the short form), not the type.
-    public static string Short(double hz)
+    public static string Short(double hz) => Short(hz, CultureInfo.InvariantCulture);
+
+    /// <summary>The short form with the decimal separator of <paramref name="provider"/>: <c>12,5 kHz</c>.</summary>
+    public static string Short(double hz, IFormatProvider provider)
 #pragma warning restore CA1720
     {
+        char sep = UiFormat.SeparatorOf(provider);
         if (!double.IsFinite(hz))
         {
             return Dash;
@@ -150,7 +157,7 @@ public static class FrequencyText
 
         if (Math.Abs(hz) >= MaxPlain)
         {
-            return hz.ToString("G6", CultureInfo.InvariantCulture).Replace("-", Minus.ToString(), StringComparison.Ordinal) + " Hz";
+            return hz.ToString("G6", CultureInfo.InvariantCulture).Replace("-", Minus.ToString(), StringComparison.Ordinal).Replace('.', sep) + " Hz";
         }
 
         (double Div, string Unit)[] units = [(1.0, "Hz"), (1e3, "kHz"), (1e6, "MHz"), (1e9, "GHz")];
@@ -174,6 +181,6 @@ public static class FrequencyText
             s = s.TrimEnd('0').TrimEnd('.');
         }
 
-        return s + " " + units[i].Unit;
+        return s.Replace('.', sep) + " " + units[i].Unit;
     }
 }

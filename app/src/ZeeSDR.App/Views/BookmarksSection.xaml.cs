@@ -78,7 +78,7 @@ public sealed partial class BookmarksSection : UserControl
     /// <summary>The line under a bookmark's name: <c>100.3 MHz · WFM</c>, and its list when that isn't the general one.</summary>
     public static string Detail(double frequencyHz, string? mode, string? list)
     {
-        string s = FrequencyText.Short(frequencyHz);
+        string s = FrequencyText.Short(frequencyHz, UiFormat.Culture);
         if (!string.IsNullOrEmpty(mode))
         {
             s = Localization.S.Fill(HelpKeys.BookmarksDetailMode, ("detail", s), ("mode", mode));

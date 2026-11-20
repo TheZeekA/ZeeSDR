@@ -109,7 +109,7 @@ public sealed class FmStationFinder
         ArgumentNullException.ThrowIfNull(p);
         string doing = p.Activity is { Length: > 0 } a
             ? a
-            : help.Text(HelpKeys.FinderChecking).Replace("{freq}", FrequencyText.Short(p.Hz), StringComparison.Ordinal);
+            : help.Text(HelpKeys.FinderChecking).Replace("{freq}", FrequencyText.Short(p.Hz, UiFormat.Culture), StringComparison.Ordinal);
         return doing + " · " + help.Text(HelpKeys.FinderFound).Replace("{n}", p.Found.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
@@ -266,7 +266,7 @@ public sealed class FmStationFinder
         new(ListName, true, [.. stations.Select(s => new Bookmark(s.Name, s.Hz, 150_000, "WFM", ListName))], ListColor);
 
     private string FallbackName(double hz) =>
-        help.Text(HelpKeys.FinderFallbackName).Replace("{freq}", FrequencyText.Short(hz).Replace(" MHz", "", StringComparison.Ordinal), StringComparison.Ordinal);
+        help.Text(HelpKeys.FinderFallbackName).Replace("{freq}", FrequencyText.Short(hz, CultureInfo.InvariantCulture).Replace(" MHz", "", StringComparison.Ordinal), StringComparison.Ordinal);
 
     private static string Num(double x) => x.ToString("R", CultureInfo.InvariantCulture);
 

@@ -212,7 +212,7 @@ public sealed class PresetApplier
             EngineResult r = await main.TuneAsync(hz).ConfigureAwait(true);
             if (!r.Ok)
             {
-                string where = FrequencyText.Short(hz);
+                string where = FrequencyText.Short(hz, UiFormat.Culture);
                 result = r.Status == EngineStatus.Rejected && main.CenterLocked
                     ? new PresetResult(PresetOutcome.AppliedNotTuned,
                         $"Set up for {p.Label}. This recording can't be tuned to {where}; the other settings were applied.{skipNote}")

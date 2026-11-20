@@ -85,7 +85,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private double centreHz;
     private bool centerLocked;
     private double tunedHz;
-    private string tunedText = FrequencyText.Toolbar(0);
+    private string tunedText = FrequencyText.Toolbar(0, UiFormat.Culture);
     private SettingViewModel? mode;
     private Tier tier;
     private bool isEngineBusy;
@@ -825,10 +825,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             if (effectiveSampleRateHz is { } band)
             {
-                return $"This recording covers {FrequencyText.Short(centreHz - band / 2)}–{FrequencyText.Short(centreHz + band / 2)}";
+                return $"This recording covers {FrequencyText.Short(centreHz - band / 2, UiFormat.Culture)}–{FrequencyText.Short(centreHz + band / 2, UiFormat.Culture)}";
             }
 
-            return $"This recording covers only the frequencies around {FrequencyText.Short(centreHz)}";
+            return $"This recording covers only the frequencies around {FrequencyText.Short(centreHz, UiFormat.Culture)}";
         }
 
         return string.IsNullOrEmpty(r.Message) ? "ZeeSDR couldn't tune there." : r.Message;
@@ -1219,7 +1219,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         TunedHz = hz;
-        TunedText = FrequencyText.Toolbar(hz);
+        TunedText = FrequencyText.Toolbar(hz, UiFormat.Culture);
         RefreshStationLabel();
     }
 

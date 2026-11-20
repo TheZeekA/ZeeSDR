@@ -148,14 +148,14 @@ public sealed class DecoderTableViewModel : ObservableObject, IDisposable
         CellKind.Text => c.Text ?? "",
         CellKind.Time when c.Number is double ms => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds((long)ms), zone)
             .ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-        CellKind.Frequency when c.Number is double hz => FrequencyText.Short(hz),
+        CellKind.Frequency when c.Number is double hz => FrequencyText.Short(hz, UiFormat.Culture),
         CellKind.Number when c.Number is double n => Number(n),
         _ => "",
     };
 
     /// <summary>A number without grouping: whole numbers as integers, others with up to 3 decimals.</summary>
     public static string Number(double n) =>
-        Math.Abs(n) < 1e15 && n == Math.Floor(n) ? ((long)n).ToString(CultureInfo.InvariantCulture) : n.ToString("0.###", CultureInfo.InvariantCulture);
+        Math.Abs(n) < 1e15 && n == Math.Floor(n) ? ((long)n).ToString(CultureInfo.InvariantCulture) : n.ToString("0.###", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator);
 
     private DecoderTableRow Format(DecoderRow r)
     {

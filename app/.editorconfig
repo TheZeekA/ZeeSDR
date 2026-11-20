@@ -15,3 +15,21 @@ indent_size = 2
 
 [*.cs]
 csharp_style_namespace_declarations = file_scoped:suggestion
+
+# 5a P7: text a user reads is formatted for their culture, data is invariant, and casing and comparison never depend on the
+# current culture. The call site always says which.
+dotnet_diagnostic.CA1304.severity = error
+dotnet_diagnostic.CA1305.severity = error
+dotnet_diagnostic.CA1307.severity = error
+dotnet_diagnostic.CA1309.severity = error
+dotnet_diagnostic.CA1310.severity = error
+dotnet_diagnostic.CA1311.severity = error
+
+# Tests assert on text with StringAssert and build expected strings in plain English; the analysers guard the product code.
+[tests/**.cs]
+dotnet_diagnostic.CA1304.severity = suggestion
+dotnet_diagnostic.CA1305.severity = suggestion
+dotnet_diagnostic.CA1307.severity = suggestion
+dotnet_diagnostic.CA1309.severity = suggestion
+dotnet_diagnostic.CA1310.severity = suggestion
+dotnet_diagnostic.CA1311.severity = suggestion

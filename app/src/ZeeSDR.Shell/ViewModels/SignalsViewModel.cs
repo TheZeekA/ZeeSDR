@@ -208,7 +208,7 @@ public sealed partial class SignalsViewModel : ObservableObject, IDisposable
             string hint = guess is null
                 ? TextTemplate.Fill(Help.Text(HelpKeys.SignalsChipHintPlain), ("width", width))
                 : TextTemplate.Fill(Help.Text(HelpKeys.SignalsChipHint), ("guess", guess), ("width", width));
-            chips.Add(new WaterfallBookmark(FrequencyText.Short(s.Hz), s.Hz, s.Active ? ActiveChipColor : InactiveChipColor, s.Active ? 2 : 1, hint));
+            chips.Add(new WaterfallBookmark(FrequencyText.Short(s.Hz, UiFormat.Culture), s.Hz, s.Active ? ActiveChipColor : InactiveChipColor, s.Active ? 2 : 1, hint));
         }
 
         return chips;
@@ -308,7 +308,7 @@ public sealed partial class SignalsViewModel : ObservableObject, IDisposable
 
         string? key = ModeGuess.Key(item.Hz, item.Signal.BandwidthHz);
         string mode = ModeGuess.ModeOf(key, item.Hz);
-        string name = item.Name ?? FrequencyText.Short(item.Hz) + (mode.Length == 0 ? "" : " " + mode);
+        string name = item.Name ?? FrequencyText.Short(item.Hz, CultureInfo.InvariantCulture) + (mode.Length == 0 ? "" : " " + mode);
         main.Bookmarks.RequestAdd(new Waterfall.Bookmark(name, item.Hz, null, mode.Length == 0 ? null : mode, ""));
     }
 
@@ -394,7 +394,7 @@ public sealed partial class SignalsViewModel : ObservableObject, IDisposable
 
     private SignalItemViewModel Describe(DetectedSignal s)
     {
-        string freq = FrequencyText.Short(s.Hz);
+        string freq = FrequencyText.Short(s.Hz, UiFormat.Culture);
         string strength = Help.Text(SignalProtocol.StrengthOf(s.SnrDb) switch
         {
             SignalStrength.Strong => HelpKeys.SignalsStrengthStrong,
@@ -572,9 +572,9 @@ internal static class SignalText
         if (hz < 1_000_000)
         {
             double k = hz / 1_000;
-            return (k < 100 ? Math.Round(k, 1) : Math.Round(k)).ToString("0.#", CultureInfo.InvariantCulture) + " kHz";
+            return (k < 100 ? Math.Round(k, 1) : Math.Round(k)).ToString("0.#", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator) + " kHz";
         }
 
-        return Math.Round(hz / 1_000_000, 1).ToString("0.#", CultureInfo.InvariantCulture) + " MHz";
+        return Math.Round(hz / 1_000_000, 1).ToString("0.#", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator) + " MHz";
     }
 }

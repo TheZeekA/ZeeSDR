@@ -10,15 +10,15 @@ namespace ZeeSDR.App.Controls;
 /// (<see cref="FrequencyText.TryParseHz"/>). Text it can't read gives no number, which the box shows as the owner's
 /// value again.
 /// </summary>
-public sealed partial class HzNumberFormatter : INumberFormatter2, INumberParser
+public sealed partial class HzNumberFormatter : INumberFormatter2, INumberParser, IReadBackFormatter
 {
     public static HzNumberFormatter Instance { get; } = new();
 
-    public string FormatDouble(double value) => FrequencyText.Short(value);
+    public string FormatDouble(double value) => FrequencyText.Short(value, UiFormat.Culture);
 
-    public string FormatInt(long value) => FrequencyText.Short(value);
+    public string FormatInt(long value) => FrequencyText.Short(value, UiFormat.Culture);
 
-    public string FormatUInt(ulong value) => FrequencyText.Short(value);
+    public string FormatUInt(ulong value) => FrequencyText.Short(value, UiFormat.Culture);
 
     public double? ParseDouble(string text) => FrequencyText.TryParseHz(text, out double hz) ? hz : null;
 

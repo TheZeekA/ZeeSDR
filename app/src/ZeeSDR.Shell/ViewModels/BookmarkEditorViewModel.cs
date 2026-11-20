@@ -2,6 +2,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using ZeeSDR.Shell.Bookmarks;
 using ZeeSDR.Shell.Help;
+using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.Waterfall;
 
 namespace ZeeSDR.Shell.ViewModels;
@@ -51,10 +52,10 @@ public sealed partial class BookmarkEditorViewModel : ObservableObject
         Bookmark? start = existing ?? template;
         name = start?.Name ?? "";
         initialHz = start?.FrequencyHz;
-        frequencyText = initialFrequencyText = start is null ? "" : Text.FrequencyText.Short(start.FrequencyHz);
+        frequencyText = initialFrequencyText = start is null ? "" : Text.FrequencyText.Short(start.FrequencyHz, UiFormat.Culture);
         mode = start?.Mode ?? "";
         initialBandwidthHz = start?.BandwidthHz;
-        bandwidthText = initialBandwidthText = start?.BandwidthHz is { } bw ? Text.FrequencyText.Short(bw) : "";
+        bandwidthText = initialBandwidthText = start?.BandwidthHz is { } bw ? Text.FrequencyText.Short(bw, UiFormat.Culture) : "";
         list = existing?.List ?? this.defaultList;
         notes = start?.Notes ?? "";
         Validate();

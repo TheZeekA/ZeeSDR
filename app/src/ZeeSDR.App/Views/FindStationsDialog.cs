@@ -185,10 +185,10 @@ public sealed class FindStationsDialog : ContentDialog
             var include = new CheckBox { IsChecked = true, MinWidth = 0 };
             var name = new TextBox { Text = s.Name, MinWidth = 200 };
             AutomationProperties.SetName(include, Localization.S.Fill(HelpKeys.FinderKeepName, ("name", s.Name)));
-            AutomationProperties.SetName(name, Localization.S.Fill(HelpKeys.FinderNameFor, ("freq", FrequencyText.Short(s.Hz))));
+            AutomationProperties.SetName(name, Localization.S.Fill(HelpKeys.FinderNameFor, ("freq", FrequencyText.Short(s.Hz, UiFormat.Culture))));
             var detail = new TextBlock
             {
-                Text = s.FromRds ? Localization.S.Fill(HelpKeys.FinderDetailRds, ("freq", FrequencyText.Short(s.Hz))) : FrequencyText.Short(s.Hz),
+                Text = s.FromRds ? Localization.S.Fill(HelpKeys.FinderDetailRds, ("freq", FrequencyText.Short(s.Hz, UiFormat.Culture))) : FrequencyText.Short(s.Hz, UiFormat.Culture),
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
             };
