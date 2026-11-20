@@ -96,6 +96,7 @@ public sealed partial class MainWindow : Window
         WireRecorder();
         WireConnections();
         WireDecoders();
+        WireReceivers();
         Palette.ViewModel = Composition.Palette;
         Palette.Log = s => Composition.Log.Warn(s);
         Composition.ShowImport = () => ShowImportAsync(null);

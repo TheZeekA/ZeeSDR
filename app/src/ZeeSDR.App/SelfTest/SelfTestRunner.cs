@@ -116,6 +116,7 @@ public sealed class SelfTestRunner
             // After the coaching checks: it plays another recording (and puts the first one back).
             await Step("pager-decode", TimeSpan.FromSeconds(40), PagerDecodeAsync).ConfigureAwait(true);
             await Step("decoders-off-cost", TimeSpan.FromSeconds(10), DecodersOffCostAsync).ConfigureAwait(true);
+            await Step("receivers", TimeSpan.FromSeconds(30), ReceiversAsync).ConfigureAwait(true);
             await Step("dialog-gate", TimeSpan.FromSeconds(60), DialogGateAsync).ConfigureAwait(true);
             await Step("wizard", TimeSpan.FromSeconds(120), WizardAsync).ConfigureAwait(true);
             await Step("driver-dialog", TimeSpan.FromSeconds(60), DriverDialogAsync).ConfigureAwait(true);
@@ -1431,6 +1432,65 @@ public sealed class SelfTestRunner
         }
 
         Write($"INFO decoders-off-cost: {checkedCount} decoder(s) checked");
+        return null;
+    }
+
+    /// <summary>
+    /// 3c receivers: add a second receiver, select it (the Radio section shows only its settings, the new stream is
+    /// silent), then select the first again and remove the second. Puts back what it changed.
+    /// </summary>
+    private async Task<string?> ReceiversAsync()
+    {
+        ReceiversViewModel r = Main.Receivers;
+        if (r.Items.Count != 1 || Main.SelectedVfo?.Name is not { } first)
+        {
+            return $"expected one selected receiver, found {r.Items.Count}";
+        }
+
+        string second = r.NextName();
+        if (!await r.AddAsync().ConfigureAwait(true))
+        {
+            return "add: " + r.Error;
+        }
+
+        if (!await WaitFor(() => r.Items.Count == 2 && r.HasSeveral, TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+        {
+            return $"{second} didn't appear in the receivers bar";
+        }
+
+        var sinkId = new SettingId("core", $"stream.{second}.sink");
+        await WaitFor(() => c.Catalog.ValueOf(sinkId).ValueKind == System.Text.Json.JsonValueKind.String, TimeSpan.FromSeconds(5)).ConfigureAwait(true);
+        System.Text.Json.JsonElement sink = c.Catalog.ValueOf(sinkId);
+        Write($"INFO receivers: {second} plays to {sink}");
+        if (cl.Mute && !(sink.ValueKind == System.Text.Json.JsonValueKind.String && sink.GetString() == "None"))
+        {
+            return $"--mute: {second} plays to {sink}, not None";
+        }
+
+        EngineResult sel = await r.SelectAsync(second).ConfigureAwait(true);
+        if (!sel.Ok)
+        {
+            return $"select {second}: {sel.Status} {sel.Message}";
+        }
+
+        bool OnlyRows(string owner) => c.Panel.Sections.Where(s => s.Id == SectionIds.Radio).SelectMany(s => s.Groups)
+            .SelectMany(g => g.Settings).Select(s => s.Id.Owner).ToList() is { Count: > 0 } owners && owners.All(o => o == owner);
+        if (!await WaitFor(() => Main.SelectedVfo?.Name == second && c.Panel.SelectedRadio == second && OnlyRows(second), TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+        {
+            return $"the Radio section didn't follow {second} (selected {Main.SelectedVfo?.Name}, panel {c.Panel.SelectedRadio})";
+        }
+
+        await r.SelectAsync(first).ConfigureAwait(true);
+        if (!await r.RemoveAsync(second).ConfigureAwait(true))
+        {
+            return "remove: " + r.Error;
+        }
+
+        if (!await WaitFor(() => r.Items.Count == 1 && Main.SelectedVfo?.Name == first && OnlyRows(first), TimeSpan.FromSeconds(5)).ConfigureAwait(true))
+        {
+            return $"after removing {second}: {r.Items.Count} receivers, selected {Main.SelectedVfo?.Name}";
+        }
+
         return null;
     }
 

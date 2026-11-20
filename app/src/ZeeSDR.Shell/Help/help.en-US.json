@@ -235,7 +235,9 @@
     "receivers.keep": "Keep it",
     "receivers.mute": "Mute {name}",
     "receivers.unmute": "Unmute {name}",
-    "receivers.select": "Show {name}'s settings and tune it"
+    "receivers.select": "Show {name}'s settings and tune it",
+    "receivers.addLabel": "Add a receiver",
+    "receivers.selected": "selected"
   },
   "lines": {
     "coach.checklistSteps": [

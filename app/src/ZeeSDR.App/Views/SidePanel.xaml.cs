@@ -26,6 +26,8 @@ public sealed partial class SidePanel : UserControl
     private TextBlock? bookmarksPlaceholder;
     private ContentControl? recorderHost;
     private UIElement? recorderContent;
+    private ContentControl? receiversHost;
+    private UIElement? receiversContent;
     private ContentControl? decodersHost;
     private UIElement? decodersContent;
     private ContentControl? connectionsHost;
@@ -86,6 +88,22 @@ public sealed partial class SidePanel : UserControl
     public static Visibility WhenRecorder(string? sectionId) => sectionId == SectionIds.Recorder ? Visibility.Visible : Visibility.Collapsed;
 
     public static Visibility WhenConnections(string? sectionId) => sectionId == SectionIds.Connections ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility WhenRadio(string? sectionId) => sectionId == SectionIds.Radio ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>What the Radio section shows above its rows (the receivers bar); nothing until it is set.</summary>
+    public UIElement? ReceiversContent
+    {
+        get => receiversContent;
+        set
+        {
+            receiversContent = value;
+            if (receiversHost is not null)
+            {
+                receiversHost.Content = value;
+            }
+        }
+    }
 
     public static Visibility WhenDecoders(string? sectionId) => sectionId == SectionIds.Decoders ? Visibility.Visible : Visibility.Collapsed;
 
@@ -206,6 +224,20 @@ public sealed partial class SidePanel : UserControl
 
             bookmarksHost = host;
             UpdateBookmarksHost();
+        }
+    }
+
+    private void OnReceiversHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (receiversHost is not null && !ReferenceEquals(receiversHost, host))
+            {
+                receiversHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            receiversHost = host;
+            host.Content = receiversContent;
         }
     }
 

@@ -43,6 +43,7 @@ public sealed class ReceiversViewModel : ObservableObject, IDisposable
         main.VfoUpdated += OnVfo;
         main.PropertyChanged += OnMain;
         catalog.Changed += OnCatalog;
+        main.Sync.Resynced += Refresh; // the radio instances are known only after the resync reads the module list
         Refresh();
     }
 
@@ -200,6 +201,7 @@ public sealed class ReceiversViewModel : ObservableObject, IDisposable
         main.VfoUpdated -= OnVfo;
         main.PropertyChanged -= OnMain;
         catalog.Changed -= OnCatalog;
+        main.Sync.Resynced -= Refresh;
     }
 
     private static string? Str(JsonElement v) => v.ValueKind == JsonValueKind.String ? v.GetString() : null;

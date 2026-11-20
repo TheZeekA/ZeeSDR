@@ -91,6 +91,10 @@
                                 </StackPanel>
                             </Expander.Header>
                             <StackPanel>
+                                <!-- The receivers bar (3c), above the selected receiver's settings. -->
+                                <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
+                                                Visibility="{x:Bind views:SidePanel.WhenRadio(Id)}"
+                                                Loaded="OnReceiversHostLoaded" />
                                 <!-- The Recordings list (Task 12), above the Recorder section's settings. -->
                                 <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
                                                 Visibility="{x:Bind views:SidePanel.WhenRecorder(Id)}"

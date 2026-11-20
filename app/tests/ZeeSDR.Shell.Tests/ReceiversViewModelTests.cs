@@ -211,6 +211,23 @@ public class ReceiversViewModelTests
         Assert.AreEqual("Radio 2", rig.Main.Receivers.NextName());
     }
 
+    [TestMethod, Timeout(20000, CooperativeCancellation = true)]
+    public void VfoBeforeTheModuleListStillShows()
+    {
+        // The real engine: the new VFO's VFO_CHANGED can be handled before the resync after MODULES_CHANGED has read the
+        // module list (it reads the owners first), so the VFO isn't a radio instance yet when it arrives.
+        using MainRig rig = Rig(TestContext);
+        var resync = new TaskCompletionSource();
+        rig.Engine.ListOwnersGate = resync.Task;
+        Assert.IsTrue(rig.Complete(rig.Main.Receivers.AddAsync()));
+        rig.Ui.RunAll();
+        Assert.HasCount(1, rig.Main.Receivers.Items, "not known as a radio instance yet");
+
+        rig.Engine.ListOwnersGate = null;
+        resync.SetResult();
+        Pump(rig, () => rig.Main.Receivers.Items.Count == 2, "Radio 2 once the module list has it");
+    }
+
     [TestMethod]
     [DataRow("Radio", 0)]
     [DataRow("Radio 2", 1)]
