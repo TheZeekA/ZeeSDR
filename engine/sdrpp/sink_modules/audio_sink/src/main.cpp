@@ -13,6 +13,8 @@
 #include <mutex>
 // ZeeSDR: the ImGui menu (imgui.h, gui/gui.h) is replaced by settings descriptors (owner "sink.<stream>.Audio");
 // see docs/module-porting.md. The audio worker (doStart/doStop/callback) is unchanged except where marked.
+#include <chrono>
+#include <thread>
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/settings/registry.h>
 #ifndef NOMINMAX
@@ -480,8 +482,26 @@ private:
     bool doStart() {
         // If no device is selected, just start the null sink. ZeeSDR: also when ZEESDR_TEST_NO_AUDIO=1 (set by every engine
         // test executable, engine/tests/support/no_audio.cpp): tests must never make a sound on the speakers
-        if (devId < 0 || testsMustBeSilent()) {
+        if (devId < 0) {
             ns.start();
+            return true;
+        }
+        if (testsMustBeSilent()) {
+            // ZeeSDR: the device is never opened, but the stream is still consumed at the device's real-time pace, as the
+            // tests that measure durations (the recorder's) expect from the Audio provider
+            const unsigned int frames = (unsigned int)(sampleRate / 60);
+            stereoPacker.setSampleCount(frames);
+            stereoPacker.start();
+            silentPlayer = std::thread([this, frames] {
+                const auto period = std::chrono::duration<double>((double)frames / (double)sampleRate);
+                auto next = std::chrono::steady_clock::now();
+                for (;;) {
+                    if (stereoPacker.out.read() < 0) { break; }
+                    stereoPacker.out.flush();
+                    next += std::chrono::duration_cast<std::chrono::steady_clock::duration>(period);
+                    std::this_thread::sleep_until(next);
+                }
+            });
             return true;
         }
 
@@ -535,6 +555,7 @@ private:
         stereoPacker.stop();
         monoPacker.out.stopReader();
         stereoPacker.out.stopReader();
+        if (silentPlayer.joinable()) { silentPlayer.join(); }  // ZeeSDR: the silent test player (read() returned -1)
         if (audio) {
             try {
                 if (audio->isStreamRunning()) { audio->stopStream(); }
@@ -568,6 +589,7 @@ private:
     dsp::buffer::Packer<float> monoPacker;
     dsp::buffer::Packer<dsp::stereo_t> stereoPacker;
     dsp::sink::Null<dsp::stereo_t> ns;
+    std::thread silentPlayer;  // ZeeSDR: consumes the stream in real time while tests must be silent
 
     std::string selectedKey;   // ZeeSDR: what the user chose ("none", "default" or a device key; also in the config)
     std::string effectiveKey = KEY_NONE;  // ZeeSDR: what is in use (the chosen device may be unplugged)
