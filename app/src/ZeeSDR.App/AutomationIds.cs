@@ -167,6 +167,11 @@ public static class AutomationIds
 
     // About.
     public const string AboutDialog = "AboutDialog";
+    public const string AboutVersion = "AboutVersion";
+    public const string AboutLicences = "AboutLicences";
+    public const string AboutSource = "AboutSource";
+    public const string AboutLogFolder = "AboutLogFolder";
+    public const string AboutCopyDetails = "AboutCopyDetails";
 
     /// <summary>The window's one first-use TeachingTip (plan P4).</summary>
     public const string TeachingTip = "TeachingTip";

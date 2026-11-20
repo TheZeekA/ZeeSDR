@@ -204,6 +204,29 @@ public static class HelpKeys
     public const string ScannerDecoderReceiver = "scanner.decoderReceiver";
     public const string DecodersOffForScan = "decoders.offForScan";
     public const string DecodersOffForPreset = "decoders.offForPreset";
+
+    // About box v2 and the unclean-exit notice (5a P13, P14).
+    public const string AboutTitle = "about.title";
+    public const string AboutClose = "about.close";
+    public const string AboutVersion = "about.version";
+    public const string AboutVersionDev = "about.versionDev";
+    public const string AboutLicenceTitle = "about.licenceTitle";
+    public const string AboutLicenceBody = "about.licenceBody";
+    public const string AboutLicenceLink = "about.licenceLink";
+    public const string AboutCreditTitle = "about.creditTitle";
+    public const string AboutCreditBody = "about.creditBody";
+    public const string AboutCreditLink = "about.creditLink";
+    public const string AboutLicences = "about.licences";
+    public const string AboutLicencesMissing = "about.licencesMissing";
+    public const string AboutSource = "about.source";
+    public const string AboutSourceMissing = "about.sourceMissing";
+    public const string AboutLogFolder = "about.logFolder";
+    public const string AboutCopyDetails = "about.copyDetails";
+    public const string AboutCopied = "about.copied";
+    public const string AboutAbi = "about.abi";
+    public const string LogUncleanExitTitle = "log.uncleanExitTitle";
+    public const string LogUncleanExit = "log.uncleanExit";
+    public const string LogOpenFolder = "log.openFolder";
     public const string ConnectionsRigctlHowToWsjtxSteps = "connections.rigctlHowToWsjtxSteps";
     public const string ConnectionsRigctlHowToGpredictSteps = "connections.rigctlHowToGpredictSteps";
     public const string ConnectionsRigctlHowToFldigiSteps = "connections.rigctlHowToFldigiSteps";

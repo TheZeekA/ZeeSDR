@@ -75,6 +75,12 @@ public sealed class CommandLine
     /// <summary><c>--test-shutdown-delay &lt;ms&gt;</c> (test only): shutdown waits this long after hiding the window (a slow shutdown).</summary>
     public int TestShutdownDelayMs { get; private set; }
 
+    /// <summary>
+    /// <c>--test-crash &lt;ui|threadpool|task&gt;</c> (test only, needs <c>--config-root</c>): once started, throws on the UI
+    /// thread, on a thread-pool thread, or in a task nobody observes, to test the crash logging (5a P13).
+    /// </summary>
+    public string? TestCrash { get; private set; }
+
     /// <summary>What was wrong with the command line, in plain language. Empty when it was fine.</summary>
     public IReadOnlyList<string> Errors => errors;
 
@@ -144,6 +150,20 @@ public sealed class CommandLine
                     }
 
                     break;
+                case "--test-crash":
+                    if (cl.Value(args, ref i, name, inline) is { } crash)
+                    {
+                        if (crash is "ui" or "threadpool" or "task")
+                        {
+                            cl.TestCrash = crash;
+                        }
+                        else
+                        {
+                            cl.errors.Add($"--test-crash must be ui, threadpool or task, not \"{crash}\".");
+                        }
+                    }
+
+                    break;
                 case "--test-shutdown-delay":
                     if (cl.Value(args, ref i, name, inline) is { } stopDelay && cl.DelayMs(name, stopDelay) is { } d)
                     {
@@ -157,6 +177,11 @@ public sealed class CommandLine
                         : $"Unexpected argument: {arg}");
                     break;
             }
+        }
+
+        if (cl.TestCrash is not null && string.IsNullOrWhiteSpace(cl.ConfigRoot))
+        {
+            cl.errors.Add("--test-crash needs --config-root (it must never touch your own settings).");
         }
 
         return cl;

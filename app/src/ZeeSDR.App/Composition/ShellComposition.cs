@@ -9,6 +9,7 @@ using ZeeSDR.Native.Devices;
 using ZeeSDR.Native.Engine;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
+using ZeeSDR.Shell;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Import;
@@ -101,7 +102,9 @@ public sealed class ShellComposition
         argsOk = cl.Errors.Count == 0 && pathError is null;
         Paths = paths ?? AppPaths.Default();
         Log = new FileLog(Paths.LogsDir, Time);
-        Log.Info($"ZeeSDR starting: {Environment.CommandLine}");
+        Log.Info(StartupLine());
+        Log.Info($"command line: {Environment.CommandLine}");
+        Marker = argsOk ? SessionMarker.Begin(Paths.LogsDir) : null; // after the single-instance check (ruling I7)
         Store = new AppSettingsStore(Paths, Ui, Time, s => Log.Warn("settings: " + s));
         if (argsOk)
         {
@@ -215,6 +218,23 @@ public sealed class ShellComposition
     public AppPaths Paths { get; }
 
     public FileLog Log { get; }
+
+    /// <summary>This run is the self-test.</summary>
+    public bool IsSelfTest => cl.SelfTestSeconds > 0;
+
+    /// <summary>The settings live in a <c>--config-root</c> folder, not <c>%APPDATA%ZeeSDR</c>.</summary>
+    public bool HasCustomConfigRoot => !string.IsNullOrWhiteSpace(cl.ConfigRoot);
+
+    /// <summary>The unclean-exit marker (5a P13); null when the command line was broken.</summary>
+    public SessionMarker? Marker { get; }
+
+    /// <summary>The app's version and commit, from its <c>InformationalVersion</c>.</summary>
+    public static AppVersion Version { get; } = AppVersion.Parse(
+        System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(ShellComposition).Assembly)?.InformationalVersion);
+
+    /// <summary>"ZeeSDR 0.5.0+1a2b3c4d5e6f starting on Windows 26300 X64" (invariant, for the log).</summary>
+    public static string StartupLine() => string.Create(CultureInfo.InvariantCulture,
+        $"ZeeSDR {Version} starting on Windows {Environment.OSVersion.Version.Build} {RuntimeInformation.ProcessArchitecture}");
 
     public AppSettingsStore Store { get; }
 
@@ -498,7 +518,61 @@ public sealed class ShellComposition
 
         // A close during startup has begun shutting down: stay not-ready, so nothing reaches the disposed view-models.
         ready = shutdownTask is null;
+        if (ready)
+        {
+            ReportUncleanExit();
+            if (cl.TestCrash is { } crash)
+            {
+                TestCrash.Run(crash, Log);
+            }
+        }
+
         return r;
+    }
+
+    /// <summary>The id of the unclean-exit notification (5a P13).</summary>
+    public const string UncleanExitId = "log-unclean-exit";
+
+    /// <summary>
+    /// The session before this one ended without a clean shutdown (its marker was left, ruling I7): a WARN line, and once a
+    /// notice with "Open log folder". The marker is already this session's, so the notice never comes back by itself.
+    /// </summary>
+    private void ReportUncleanExit()
+    {
+        if (Marker is not { PreviousEndedUnexpectedly: true } m)
+        {
+            return;
+        }
+
+        Log.Warn(string.Create(CultureInfo.InvariantCulture, $"the previous session (started {m.PreviousStart:yyyy-MM-dd HH:mm:ss}) ended unexpectedly"));
+        Main.Notifications.Show(new ShellNotification(UncleanExitId, NotificationSeverity.Warning, HelpPack.Text(HelpKeys.LogUncleanExitTitle),
+            HelpPack.Text(HelpKeys.LogUncleanExit), [new NotificationAction(HelpPack.Text(HelpKeys.LogOpenFolder), () =>
+            {
+                OpenLogFolder();
+                return Task.CompletedTask;
+            })]));
+    }
+
+    /// <summary>Opens the log folder (Windows opens the folder itself: no command line is built from the path).</summary>
+    public void OpenLogFolder()
+    {
+        try
+        {
+            string dir = Paths.LogsDir;
+            if (Shell.Recording.LaunchRules.FolderProblem(dir, Directory.Exists, File.GetAttributes) is { } why)
+            {
+                Log.Warn($"not opening the log folder: {why}");
+                return;
+            }
+
+            Process.Start(Shell.Recording.LaunchRules.FolderStartInfo(dir))?.Dispose();
+        }
+#pragma warning disable CA1031 // A failed launch is logged, never a crash.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Log.Warn("opening the log folder failed: " + e.Message);
+        }
     }
 
     /// <summary>
@@ -683,6 +757,8 @@ public sealed class ShellComposition
         Panel.Dispose();
         Sync.Dispose();
         Store.Dispose();
+
+        Marker?.EndCleanly(); // a clean end: the next start shows no unclean-exit notice
 
         // 4.
         Log.Info("shutdown complete");

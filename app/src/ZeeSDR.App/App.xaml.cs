@@ -13,6 +13,8 @@ public partial class App : Application
         this.commandLine = commandLine ?? throw new ArgumentNullException(nameof(commandLine));
         InitializeComponent();
         UnhandledException += OnUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
     }
 
     /// <summary>The main window once launched; the single-instance redirect brings it to the front.</summary>
@@ -28,6 +30,34 @@ public partial class App : Application
         w.Begin();
     }
 
+    /// <summary>A crash on any other thread (5a P13): the reason is on disk before the process ends (ruling I7: only this line is flushed).</summary>
+    private void OnDomainUnhandledException(object sender, System.UnhandledExceptionEventArgs e)
+    {
+        try
+        {
+            Window?.Composition.Log.Error($"unhandled exception: {e.ExceptionObject}", flushToDisk: true);
+        }
+#pragma warning disable CA1031 // The process is going down; logging must not throw instead.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+        }
+    }
+
+    /// <summary>A task that failed and nobody looked at: logged, not marked observed (5a P13: behaviour isn't changed).</summary>
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        try
+        {
+            Window?.Composition.Log.Error($"unobserved task exception: {e.Exception}");
+        }
+#pragma warning disable CA1031 // A finalizer thread: logging must not throw.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+        }
+    }
+
     /// <summary>
     /// A crash on the UI thread: the reason goes to the log before the process ends (it is not marked handled). FileLog
     /// writes and closes the file for every line, so the line is on disk when this returns.
@@ -36,7 +66,7 @@ public partial class App : Application
     {
         try
         {
-            Window?.Composition.Log.Error($"unhandled exception: {e.Exception?.ToString() ?? e.Message}");
+            Window?.Composition.Log.Error($"unhandled exception: {e.Exception?.ToString() ?? e.Message}", flushToDisk: true);
         }
 #pragma warning disable CA1031 // The process is going down; logging must not throw instead.
         catch (Exception)

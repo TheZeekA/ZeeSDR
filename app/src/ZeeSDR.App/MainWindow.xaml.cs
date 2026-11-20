@@ -1425,7 +1425,7 @@ public sealed partial class MainWindow : Window
     {
         if (CanShowDialog)
         {
-            await ShowDialogAsync(new AboutDialog()).ConfigureAwait(true);
+            await ShowDialogAsync(new AboutDialog(Composition)).ConfigureAwait(true);
         }
     }
 
@@ -1437,7 +1437,7 @@ public sealed partial class MainWindow : Window
             return null;
         }
 
-        var about = new AboutDialog();
+        var about = new AboutDialog(Composition);
         _ = ShowDialogAsync(about);
         return about;
     }
