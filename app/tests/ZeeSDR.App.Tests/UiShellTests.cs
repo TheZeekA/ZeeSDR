@@ -102,6 +102,7 @@ public sealed partial class UiShellTests
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
+            Environment = { [TestPaths.NoAudioVariable] = "1" },
             WorkingDirectory = Path.GetDirectoryName(TestPaths.AppExe)!,
             Arguments = $"--config-root \"{first.ConfigRoot}\" --adapter warp --mute",
         };
@@ -145,6 +146,7 @@ public sealed partial class UiShellTests
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
+            Environment = { [TestPaths.NoAudioVariable] = "1" },
             WorkingDirectory = Path.GetDirectoryName(TestPaths.AppExe)!,
             Arguments = $"--config-root \"{first.ConfigRoot}\" --adapter warp --mute",
         };

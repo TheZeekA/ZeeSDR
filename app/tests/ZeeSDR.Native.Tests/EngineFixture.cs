@@ -110,6 +110,7 @@ public static class EngineFixture
     {
         ArgumentNullException.ThrowIfNull(context);
         CancellationToken ct = context.CancellationToken;
+        Environment.SetEnvironmentVariable(TestPaths.NoAudioVariable, "1"); // in-process engine: never a sound device
         RootDir = TestPaths.NewTempDir("zeesdr-tëst-ζ");
         ConfigDir = Path.Combine(RootDir, "engine");
         string wav = Path.Combine(RootDir, WavName);

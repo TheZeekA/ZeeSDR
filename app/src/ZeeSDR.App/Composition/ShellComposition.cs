@@ -473,6 +473,7 @@ public sealed class ShellComposition
         if (cl.Mute)
         {
             // Before zse_init: the Audio sink never opens, not even before the shell could change it.
+            Environment.SetEnvironmentVariable("ZEESDR_TEST_NO_AUDIO", "1"); // the engine's audio sink never opens a device
             string engineDir = Paths.EngineConfigDir;
             testMute = await Task.Run(() => TestAudioMute.Prepare(engineDir, s => Log.Warn(s))).ConfigureAwait(true);
             Engine.EventsReceived += KeepTestAudioMuted;

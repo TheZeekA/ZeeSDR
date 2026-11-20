@@ -66,6 +66,7 @@ public sealed class AppOutputTests
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
+            Environment = { [TestPaths.NoAudioVariable] = "1" },
             WorkingDirectory = AppDir,
             Arguments = $"--config-root \"{configRoot}\" --adapter warp --mute",
         };
@@ -112,6 +113,7 @@ public sealed class AppOutputTests
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
+            Environment = { [TestPaths.NoAudioVariable] = "1" },
             WorkingDirectory = AppDir,
         };
         psi.ArgumentList.Add("--config-root");
