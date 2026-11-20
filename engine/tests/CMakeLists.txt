@@ -14,6 +14,7 @@ add_executable(zeesdr_tests
     test_net_policy.cpp test_net_listener.cpp test_net_send.cpp test_rigctl_proto.cpp test_dsp_guards.cpp
     test_rds_decoder.cpp test_decoder_output.cpp test_decoders_bundled.cpp test_pocsag_logic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src/rds.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src/rds_region.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/pager_decoder/src/pocsag/pocsag.cpp)
 target_link_libraries(zeesdr_tests PRIVATE zeesdr_core zeesdr_net GTest::gtest GTest::gtest_main)
 # Pure logic headers that live with their (unported upstream layout) module sources
