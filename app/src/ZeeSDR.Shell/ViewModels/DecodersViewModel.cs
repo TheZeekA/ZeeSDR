@@ -132,6 +132,9 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
 {
     public const string FollowStoppedId = "decoders-follow-stopped";
 
+    /// <summary>The notification that offers a preset's decoder (<see cref="ShowOffer"/>).</summary>
+    public const string OfferNotificationId = "decoder-offer";
+
     private readonly IEngineClient engine;
     private readonly MainViewModel main;
     private readonly AppSettingsStore store;
@@ -241,6 +244,33 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
         {
             c.OfferedByPreset = module is not null && c.Info.Module == module && !c.IsOn;
         }
+    }
+
+    /// <summary>
+    /// A preset the user picked suggests the decoder of <paramref name="module"/> (owner bug, 0.2.0-beta.2: the card's offer
+    /// alone sat in the Decoders section, which starts collapsed): a notification asks "Turn on the ...?" with a button that
+    /// turns it on (the pager notice still comes first), and says to press Start while the radio is stopped. Nothing is
+    /// turned on until the button is pressed (P10).
+    /// </summary>
+    public void ShowOffer(string? module)
+    {
+        Offer(module);
+        if (Cards.FirstOrDefault(c => module is not null && c.Info.Module == module && !c.IsOn) is not { } card)
+        {
+            return;
+        }
+
+        string title = card.Title.ToLowerInvariant();
+        string message = main.RunState == RunState.Running ? card.Summary : card.Summary + " " + help.Text(HelpKeys.DecodersOfferStopped);
+        main.Notifications.Show(new ShellNotification(OfferNotificationId, NotificationSeverity.Informational,
+            help.Text(HelpKeys.DecodersOfferAsk).Replace("{title}", title, StringComparison.Ordinal), message,
+            [new NotificationAction(card.OfferText, async () =>
+            {
+                if (await TurnOnAsync(card).ConfigureAwait(true))
+                {
+                    main.Notifications.Dismiss(OfferNotificationId);
+                }
+            })]));
     }
 
     /// <summary>Turns a decoder on (see the class remarks). Returns true when it is on.</summary>

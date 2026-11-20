@@ -7,7 +7,7 @@
   "rangesHz": [[108000000, 117950000]],
   "tuneHz": 113000000,
   "mode": "AM",
-  "bandwidthHz": 25000,
+  "bandwidthHz": 15000,
   "stepHz": 50000,
   "decoder": "vor_receiver",
   "note": "A VOR is an aircraft navigation beacon. Tune one near you (look up the beacons around your nearest airport), then turn on the airport beacon decoder: it shows the radial, the direction from the beacon to you."

@@ -201,6 +201,8 @@
     "decoders.turnOff": "Turn off",
     "decoders.move": "Move to where I'm listening",
     "decoders.offer": "Turn on the {title}",
+    "decoders.offerAsk": "Turn on the {title}?",
+    "decoders.offerStopped": "Press Start first: the decoder listens while the radio runs.",
     "decoders.couldNotTurnOn": "The decoder couldn't be turned on. Press Start, then try again.",
     "decoders.outsideBand": "The frequency you're listening to is outside what the decoder can reach. Tune inside the band first.",
     "decoders.couldNotTurnOff": "The decoder couldn't be turned off. Its messages were cleared; try again.",

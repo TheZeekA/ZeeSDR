@@ -94,6 +94,7 @@ public sealed class PresetApplier
 
         // The settings whose visibility depends on the mode, left alone when the new mode never showed up (R17).
         var skipped = new List<string>();
+        string? bandwidthRefused = null; // the radio's reason: a refused bandwidth is left as before, the rest still applies
         bool modeConfirmed = true;
         if (p.Mode is { } mode)
         {
@@ -123,12 +124,17 @@ public sealed class PresetApplier
             else if (IsVisible(radio, "bandwidth"))
             {
                 EngineResult r = await engine.SetValueAsync(radio, "bandwidth", MainViewModel.JsonNumber(bw)).ConfigureAwait(true);
-                if (!r.Ok)
+                if (r.Ok)
                 {
-                    return FailedAfter(applied, "the bandwidth", r);
+                    applied.Add("set the bandwidth");
                 }
-
-                applied.Add("set the bandwidth");
+                else
+                {
+                    // Owner bug (0.2.0-beta.2): Airport beacons asked AM for 25 kHz (AM allows 15) and the whole preset
+                    // stopped: no tune, no decoder offer. The bandwidth is a refinement; the rest still applies.
+                    bandwidthRefused = string.IsNullOrEmpty(r.Message) ? "the radio refused it" : r.Message;
+                    Log?.Invoke($"presets: {p.Id}: the bandwidth {bw} was refused: {bandwidthRefused}");
+                }
             }
         }
 
@@ -182,6 +188,11 @@ public sealed class PresetApplier
         string skipNote = skipped.Count == 0
             ? ""
             : $" The radio didn't confirm the new mode, so the {Join(skipped)} {(skipped.Count == 1 ? "was" : "were")} left as before.";
+        if (bandwidthRefused is not null)
+        {
+            skipNote += $" The bandwidth was left as before ({bandwidthRefused}).";
+        }
+
         var result = new PresetResult(PresetOutcome.Applied, $"Set up for {p.Label}.{skipNote}") { OfferDecoder = p.Decoder };
         if (p.TuneHz is { } tune && !p.Covers(main.TunedHz, Region))
         {

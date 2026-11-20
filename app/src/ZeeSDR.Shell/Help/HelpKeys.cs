@@ -158,6 +158,8 @@ public static class HelpKeys
     public const string DecodersTurnOff = "decoders.turnOff";
     public const string DecodersMove = "decoders.move";
     public const string DecodersOffer = "decoders.offer";
+    public const string DecodersOfferAsk = "decoders.offerAsk";
+    public const string DecodersOfferStopped = "decoders.offerStopped";
     public const string DecodersCouldNotTurnOn = "decoders.couldNotTurnOn";
     public const string DecodersOutsideBand = "decoders.outsideBand";
     public const string DecodersFollowStopped = "decoders.followStopped";

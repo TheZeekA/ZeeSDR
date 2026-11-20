@@ -346,6 +346,43 @@ public class DecodersViewModelTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void PresetOfferIsANotificationWithATurnOnButton()
+    {
+        // Owner bug (0.2.0-beta.2): the offer was only a button on a card in the Decoders section, which starts collapsed.
+        using MainRig rig = Rig(TestContext);
+        DecodersViewModel d = rig.Main.Decoders;
+        d.Dialogs = new FakeDialogs(true);
+        d.ShowOffer("pager_decoder");
+        ShellNotification n = rig.Main.Notifications.Visible.Single(x => x.Id == DecodersViewModel.OfferNotificationId);
+        Assert.AreEqual("Turn on the pager decoder?", n.Title);
+        StringAssert.EndsWith(n.Message, "Press Start first: the decoder listens while the radio runs.", "stopped: says what to do");
+        Assert.AreEqual("Turn on the pager decoder", n.Actions.Single().Label);
+        Assert.IsTrue(d.Cards[0].OfferedByPreset, "the card offers it too");
+
+        rig.Complete(n.Actions.Single().Execute());
+        Assert.IsTrue(d.Cards[0].IsOn, "through the pager notice (accepted here)");
+        Assert.IsFalse(rig.Main.Notifications.Visible.Any(x => x.Id == DecodersViewModel.OfferNotificationId), "the offer goes once it is on");
+
+        rig.Start();
+        d.ShowOffer("pager_decoder");
+        Assert.IsFalse(rig.Main.Notifications.Visible.Any(x => x.Id == DecodersViewModel.OfferNotificationId), "nothing to offer: it is on");
+        d.ShowOffer(null);
+        d.ShowOffer("meteor_decoder");
+        Assert.IsFalse(rig.Main.Notifications.Visible.Any(x => x.Id == DecodersViewModel.OfferNotificationId), "no such decoder here");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void PresetOfferWhileRunningSaysNoStart()
+    {
+        using MainRig rig = Rig(TestContext);
+        rig.Start();
+        rig.Main.Decoders.ShowOffer("pager_decoder");
+        ShellNotification n = rig.Main.Notifications.Visible.Single(x => x.Id == DecodersViewModel.OfferNotificationId);
+        Assert.IsFalse(n.Message.Contains("Press Start", StringComparison.Ordinal), n.Message);
+        StringAssert.StartsWith(n.Message, "Shows the short text and number messages");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void DecoderVfoIgnoredForStationLabelAndSelection()
     {
         var t = new VfoTracker();
@@ -370,7 +407,7 @@ public class DecodersViewModelTests
         StringAssert.Contains(pagers.Note, "against the law");
         Assert.IsNull(presets.Get("weather-satellites")!.Decoder, "Meteor is 4b");
         Preset vor = presets.Get("vor-beacons")!;
-        Assert.AreEqual(("vor_receiver", "AM", 25_000d), (vor.Decoder, vor.Mode, vor.BandwidthHz));
+        Assert.AreEqual(("vor_receiver", "AM", 15_000d), (vor.Decoder, vor.Mode, vor.BandwidthHz)); // AM allows up to 15 kHz
         Assert.IsTrue(vor.Covers(108_000_000, "NZ") && vor.Covers(117_950_000, "NZ") && !vor.Covers(118_000_000, "NZ"));
         StringAssert.Contains(presets.Get("weather-satellites")!.Note, "2025");
 

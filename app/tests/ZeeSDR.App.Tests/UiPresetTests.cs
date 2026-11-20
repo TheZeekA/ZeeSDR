@@ -36,6 +36,36 @@ public sealed class UiPresetTests
         Assert.AreEqual(0, s.Close(), "exit code after closing");
     }
 
+    /// <summary>
+    /// Owner bug (0.2.0-beta.2): Airport beacons did nothing visible (AM refused its 25 kHz and the preset stopped). Now the
+    /// mode becomes AM, the status says what happened, and a notification offers the decoder with a button.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void AirportBeaconsSetsUpAndOffersTheDecoder()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiToolbar.WaitReady(s);
+        AutomationElement mode = s.Find(AutomationIds.ModePicker, FindTimeout);
+
+        UiToolbar.ChoosePreset(s, "Airport beacons (VOR)");
+
+        s.WaitUntil(() => UiToolbar.Selected(mode) == "AM", Bounded.Io, $"the mode picker to show AM (shows '{UiToolbar.Selected(mode)}')");
+        string status = "";
+        s.WaitUntil(() => (status = s.Find(AutomationIds.StatusMessage, FindTimeout).Name ?? "").StartsWith("Set up for Airport beacons", StringComparison.Ordinal),
+            Bounded.Io, $"the status message (says '{status}')");
+        Assert.IsFalse(status.Contains("couldn't set", StringComparison.Ordinal), status);
+        AutomationElement area = s.Find(AutomationIds.NotificationArea, FindTimeout);
+        AutomationElement? button = null;
+        s.WaitUntil(() => (button = area.FindFirstDescendant(cf => cf.ByName("Turn on the airport beacon direction").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.Button)))) is not null,
+            Bounded.Io, "the decoder offer's button");
+        Assert.IsNotNull(area.FindFirstDescendant(cf => cf.ByName("Turn on the airport beacon direction?")), "the offer asks");
+        button!.Patterns.Invoke.Pattern.Invoke();
+        s.WaitUntil(() => s.TryFindAnywhere(AutomationIds.DecoderMeter("VOR Receiver", "bearing")) is not null, Bounded.Io, "the compass");
+        Assert.AreEqual(0, s.Close(), "exit code after closing");
+    }
+
     /// <summary>R9: after a preset, a different mode picked by the user makes the picker read Custom.</summary>
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]

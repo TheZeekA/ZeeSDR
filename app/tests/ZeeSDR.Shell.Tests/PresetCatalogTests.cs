@@ -26,6 +26,29 @@ public class PresetCatalogTests
         return c;
     }
 
+    /// <summary>
+    /// The bandwidth range of each radio mode, as the engine's demodulators allow it
+    /// (<c>engine/sdrpp/decoder_modules/radio/src/demodulators/*.h</c>, getMinBandwidth / getMaxBandwidth).
+    /// </summary>
+    private static readonly Dictionary<string, (double Min, double Max)> ModeBandwidth = new(StringComparer.Ordinal)
+    {
+        ["NFM"] = (1000, 50000), ["WFM"] = (50000, 250000), ["AM"] = (1000, 15000), ["DSB"] = (1000, 12000),
+        ["USB"] = (500, 12000), ["LSB"] = (500, 12000), ["CW"] = (50, 500),
+    };
+
+    [TestMethod]
+    public void ShippedBandwidthsFitTheirMode()
+    {
+        // Owner bug (0.2.0-beta.2): Airport beacons asked AM for 25 kHz; the radio refused it and the preset stopped.
+        foreach (Preset p in LoadShipped().All.Where(p => p.BandwidthHz is not null))
+        {
+            Assert.IsNotNull(p.Mode, $"{p.Id}: a bandwidth needs a mode");
+            Assert.IsTrue(ModeBandwidth.TryGetValue(p.Mode, out (double Min, double Max) range), $"{p.Id}: unknown mode {p.Mode}");
+            Assert.IsTrue(p.BandwidthHz >= range.Min && p.BandwidthHz <= range.Max,
+                $"{p.Id}: {p.BandwidthHz} Hz is outside what {p.Mode} allows ({range.Min}..{range.Max} Hz)");
+        }
+    }
+
     /// <summary>A valid preset with <paramref name="extra"/> appended as raw JSON members (each starting with a comma).</summary>
     private static string Json(string extra = "", string id = "test", string ranges = "[[100000000, 200000000]]") =>
         "{\"schema\":\"zeesdr-preset/1\",\"id\":\"" + id + "\",\"label\":\"Test\",\"description\":\"A test.\",\"rangesHz\":" + ranges + extra + "}";

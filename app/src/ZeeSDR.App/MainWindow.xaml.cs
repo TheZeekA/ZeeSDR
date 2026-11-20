@@ -1282,6 +1282,10 @@ public sealed partial class MainWindow : Window
 
         StatusPriority priority = r.Outcome == PresetOutcome.Applied ? StatusPriority.Info : StatusPriority.Warning;
         Main.Status.PostMessage(r.Message, priority, TimeSpan.FromSeconds(6));
+        if (r.Outcome is PresetOutcome.Applied or PresetOutcome.AppliedNotTuned)
+        {
+            Main.Decoders.ShowOffer(r.OfferDecoder); // a clear "Turn on the ...?" with a button, not only the card's offer
+        }
     }
 
     /// <summary>The palette's "What are you listening to?": opens the list, or the "More" menu when the list is in it.</summary>

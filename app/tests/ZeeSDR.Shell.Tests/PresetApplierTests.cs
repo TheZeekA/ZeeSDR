@@ -284,7 +284,7 @@ public class PresetApplierTests
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
-    public void LaterFailureSaysWhatWasApplied()
+    public void BandwidthRefusalLeavesItAndAppliesTheRest()
     {
         using var rig = new PresetRig(TestContext);
         bool armed = false;
@@ -299,11 +299,12 @@ public class PresetApplierTests
 
         PresetResult r = rig.Apply("airband");
 
-        Assert.AreEqual(PresetOutcome.Failed, r.Outcome);
-        Assert.AreEqual("Changed the mode to AM, but couldn't set the bandwidth: too wide", r.Message);
-        CollectionAssert.AreEqual(A("SetValueAsync(Radio, mode, \"AM\")", "SetValueAsync(Radio, bandwidth, 8000)"), rig.Sent(),
-            "nothing after the failure is sent");
-        Assert.AreEqual(0, rig.Applier.AppliedCount);
+        // Owner bug (0.2.0-beta.2): a refused bandwidth stopped the whole preset (no tune, no decoder offer).
+        Assert.AreEqual(PresetOutcome.Applied, r.Outcome, r.Message);
+        StringAssert.EndsWith(r.Message, " The bandwidth was left as before (too wide).");
+        CollectionAssert.IsSubsetOf(A("SetValueAsync(Radio, mode, \"AM\")", "SetValueAsync(Radio, bandwidth, 8000)"), rig.Sent());
+        Assert.IsTrue(rig.Sent().Any(c => c.StartsWith("SetValueAsync(Radio, snapInterval", StringComparison.Ordinal)), "the step still applies: " + string.Join(" | ", rig.Sent()));
+        Assert.AreEqual(1, rig.Applier.AppliedCount);
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
