@@ -57,6 +57,7 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(RecordButton, r.ToggleTooltip);
         ToolTipService.SetToolTip(OverflowRecord, r.ToggleTooltip);
         AutomationProperties.SetHelpText(RecordButton, r.ToggleTooltip);
+        AutomationProperties.SetHelpText(OverflowRecord, r.ToggleTooltip);
         if (RecordButton.Visibility == Visibility.Collapsed && OverflowRecord.Visibility == Visibility.Collapsed && r.IsAvailable)
         {
             FitToolbar();

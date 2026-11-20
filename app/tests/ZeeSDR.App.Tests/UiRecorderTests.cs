@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
@@ -24,12 +24,13 @@ public sealed class UiRecorderTests
         UiSession.RequireDesktop();
         using UiSession s = UiSession.Start("", TestContext.CancellationToken);
         UiToolbar.WaitReady(s);
-        AutomationElement record = s.Find(AutomationIds.RecordButton, FindTimeout);
-        s.WaitUntil(() => !record.IsEnabled && record.HelpText == StoppedSourceText, ReactTimeout, "Record disabled with the stopped-source sentence");
+        (bool Enabled, string Help) state = default;
+        s.WaitUntil(() => (state = RecordState(s)) is { Enabled: false, Help: StoppedSourceText }, ReactTimeout,
+            $"Record disabled with the stopped-source sentence ({state})");
 
         s.Find(AutomationIds.StartButton, FindTimeout).Patterns.Invoke.Pattern.Invoke();
-        s.WaitUntil(() => record.IsEnabled, ReactTimeout, "Record enabled once the radio runs");
-        StringAssert.Contains(record.HelpText, "Ctrl+R");
+        s.WaitUntil(() => (state = RecordState(s)).Enabled, ReactTimeout, "Record enabled once the radio runs");
+        StringAssert.Contains(state.Help, "Ctrl+R");
         Assert.AreEqual(0, s.Close(), "exit code after closing");
     }
 
@@ -53,13 +54,12 @@ public sealed class UiRecorderTests
         s.WaitUntil(() => s.TryFindAnywhere(AutomationIds.RecordingsList) is not null, FindTimeout, "the Recordings list");
 
         s.Find(AutomationIds.StartButton, FindTimeout).Patterns.Invoke.Pattern.Invoke();
-        AutomationElement record = s.Find(AutomationIds.RecordButton, FindTimeout);
-        s.WaitUntil(() => record.IsEnabled, ReactTimeout, "Record enabled once the radio runs");
-        record.Patterns.Invoke.Pattern.Invoke();
+        s.WaitUntil(() => RecordState(s).Enabled, ReactTimeout, "Record enabled once the radio runs");
+        PressRecord(s);
         AutomationElement indicator = s.Find(AutomationIds.StatusRecording, FindTimeout);
         s.WaitUntil(() => indicator.Name.Contains("Recording", StringComparison.Ordinal), ReactTimeout, "the status bar to show the recording");
         Thread.Sleep(3000); // a 3 s recording
-        record.Patterns.Invoke.Pattern.Invoke();
+        indicator.Patterns.Invoke.Pattern.Invoke(); // the indicator stops it
         s.WaitUntil(() => s.TryFindAnywhere(AutomationIds.StatusRecording) is null, ReactTimeout, "the indicator to go");
 
         AutomationElement list = s.FindAnywhere(AutomationIds.RecordingsList, FindTimeout);
@@ -82,5 +82,25 @@ public sealed class UiRecorderTests
         Assert.IsFalse(item.IsEnabled, "disabled while the radio is stopped");
         Keyboard.Type(VirtualKeyShort.ESCAPE);
         Assert.AreEqual(0, s.Close(), "exit code after closing");
+    }
+
+    /// <summary>Record's enabled state and help text: the toolbar button, or the "More" menu item in a compact toolbar.</summary>
+    private static (bool Enabled, string Help) RecordState(UiSession s)
+    {
+        if (s.TryFindRaw(AutomationIds.RecordButton) is { } b)
+        {
+            return (b.IsEnabled, b.HelpText ?? "");
+        }
+
+        AutomationElement item = UiToolbar.OpenMenuItem(s, AutomationIds.OverflowRecord);
+        (bool, string) r = (item.IsEnabled, item.HelpText ?? "");
+        Keyboard.Type(VirtualKeyShort.ESCAPE);
+        return r;
+    }
+
+    private static void PressRecord(UiSession s)
+    {
+        AutomationElement e = s.TryFindRaw(AutomationIds.RecordButton) ?? UiToolbar.OpenMenuItem(s, AutomationIds.OverflowRecord);
+        e.Patterns.Invoke.Pattern.Invoke();
     }
 }
