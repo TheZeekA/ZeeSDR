@@ -97,6 +97,12 @@ internal sealed class FakeEngine : IEngineClient
     /// <summary>Instances of the module "radio" and whether each is enabled.</summary>
     public Dictionary<string, bool> RadioInstanceStates { get; } = new() { ["Radio"] = true };
 
+    /// <summary>Other module instances (decoders): instance → (module, enabled). Listed by the module list.</summary>
+    public Dictionary<string, (string Module, bool Enabled)> Instances { get; } = [];
+
+    /// <summary>As a decoder module does: enabling an <see cref="Instances"/> entry adds its VFO (not selectable), disabling removes it.</summary>
+    public double DecoderVfoBandwidth { get; set; } = 12_500;
+
     public string ListVfosJson
     {
         get
@@ -301,6 +307,21 @@ internal sealed class FakeEngine : IEngineClient
             new JsonObject { ["name"] = "radio", ["loaded"] = true, ["instances"] = names, ["instanceInfo"] = infos },
             new JsonObject { ["name"] = "rtl_sdr_source", ["loaded"] = true, ["instances"] = new JsonArray("RTL-SDR"), ["instanceInfo"] = new JsonArray(new JsonObject { ["name"] = "RTL-SDR", ["enabled"] = true }) },
         };
+        lock (gate)
+        {
+            foreach (IGrouping<string, KeyValuePair<string, (string Module, bool Enabled)>> g in Instances.GroupBy(kv => kv.Value.Module))
+            {
+                var ns = new JsonArray();
+                var ii = new JsonArray();
+                foreach (KeyValuePair<string, (string Module, bool Enabled)> kv in g)
+                {
+                    ns.Add(kv.Key);
+                    ii.Add(new JsonObject { ["name"] = kv.Key, ["enabled"] = kv.Value.Enabled });
+                }
+
+                arr.Add(new JsonObject { ["name"] = g.Key, ["loaded"] = true, ["instances"] = ns, ["instanceInfo"] = ii });
+            }
+        }
         return Task.FromResult(new EngineResult<string>(EngineStatus.Ok, "", arr.ToJsonString()));
     }
 
@@ -462,6 +483,104 @@ internal sealed class FakeEngine : IEngineClient
 
         EventsReceived?.Invoke(batch);
         return Task.FromResult(EngineResult.Success);
+    }
+
+    public Task<EngineResult> SetVfoOffsetAsync(string vfo, double offsetHz)
+    {
+        if (Begin("SetVfoOffsetAsync", vfo, offsetHz.ToString("R", CultureInfo.InvariantCulture)) is { } f)
+        {
+            return Task.FromResult(f);
+        }
+
+        if (!double.IsFinite(offsetHz))
+        {
+            return Task.FromResult(new EngineResult(EngineStatus.InvalidArg, "offset must be finite"));
+        }
+
+        EngineEvent e;
+        lock (gate)
+        {
+            JsonObject? found = vfos.OfType<JsonObject>().FirstOrDefault(o => o["name"]!.GetValue<string>() == vfo);
+            if (found is null)
+            {
+                return Task.FromResult(new EngineResult(EngineStatus.NotFound, "no such VFO"));
+            }
+
+            // Like zse_vfo_set_offset: clamped to the band, never retunes the centre.
+            double half = EffectiveSampleRate / 2.0;
+            found["offsetHz"] = Math.Clamp(offsetHz, -half, half);
+            e = new EngineEvent(EngineEventType.VfoChanged, vfo, found.ToJsonString());
+        }
+
+        EventsReceived?.Invoke([e]);
+        return Task.FromResult(EngineResult.Success);
+    }
+
+    public Task<EngineResult> EnableInstanceAsync(string instance, bool enabled)
+    {
+        if (Begin("EnableInstanceAsync", instance, enabled ? "1" : "0") is { } f)
+        {
+            return Task.FromResult(f);
+        }
+
+        var batch = new List<EngineEvent>();
+        lock (gate)
+        {
+            if (RadioInstanceStates.ContainsKey(instance))
+            {
+                RadioInstanceStates[instance] = enabled;
+            }
+            else if (Instances.TryGetValue(instance, out (string Module, bool Enabled) info))
+            {
+                if (info.Enabled == enabled)
+                {
+                    return Task.FromResult(EngineResult.Success); // idempotent (ruling B2)
+                }
+
+                Instances[instance] = (info.Module, enabled);
+                JsonObject? vfo = vfos.OfType<JsonObject>().FirstOrDefault(o => o["name"]!.GetValue<string>() == instance);
+                if (enabled && vfo is null)
+                {
+                    var o = new JsonObject
+                    {
+                        ["name"] = instance, ["offsetHz"] = 0, ["bandwidthHz"] = DecoderVfoBandwidth, ["minBw"] = DecoderVfoBandwidth,
+                        ["maxBw"] = DecoderVfoBandwidth, ["snapInterval"] = 1, ["reference"] = 1, ["bandwidthLocked"] = true,
+                        ["selected"] = false, ["selectable"] = false,
+                    };
+                    vfos.Add(o);
+                    batch.Add(new EngineEvent(EngineEventType.VfoChanged, instance, o.ToJsonString()));
+                }
+                else if (!enabled && vfo is not null)
+                {
+                    vfos.Remove(vfo);
+                    batch.Add(new EngineEvent(EngineEventType.VfoChanged, instance, $"{{\"name\":\"{instance}\",\"removed\":true}}"));
+                }
+            }
+            else
+            {
+                return Task.FromResult(new EngineResult(EngineStatus.NotFound, "no such instance"));
+            }
+        }
+
+        if (batch.Count > 0)
+        {
+            EventsReceived?.Invoke(batch);
+        }
+
+        return Task.FromResult(EngineResult.Success);
+    }
+
+    public async Task<EngineResult<IReadOnlyList<ModuleInstanceInfo>>> ListInstancesAsync()
+    {
+        EngineResult<string> json = await ListModulesJsonAsync().ConfigureAwait(false);
+        if (!json.Ok)
+        {
+            return new EngineResult<IReadOnlyList<ModuleInstanceInfo>>(json.Status, json.Message, null);
+        }
+
+        return ModuleInstanceInfo.Parse(json.Value, out string? problem) is { } list
+            ? new EngineResult<IReadOnlyList<ModuleInstanceInfo>>(EngineStatus.Ok, "", list)
+            : new EngineResult<IReadOnlyList<ModuleInstanceInfo>>(EngineStatus.Internal, problem ?? "", null);
     }
 
     public Task<EngineResult<string>> GetTelemetryJsonAsync(string owner)

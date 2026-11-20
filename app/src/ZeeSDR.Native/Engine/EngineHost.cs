@@ -273,6 +273,37 @@ public sealed unsafe class EngineHost : IEngineClient
     public Task<EngineResult> TuneVfoAsync(string? vfo, double hz) => Run(() => ZseApi.zse_tune_vfo(vfo, hz));
 
     /// <inheritdoc/>
+    public Task<EngineResult> SetVfoOffsetAsync(string vfo, double offsetHz)
+    {
+        ArgumentNullException.ThrowIfNull(vfo);
+        return Run(() => ZseApi.zse_vfo_set_offset(vfo, offsetHz));
+    }
+
+    /// <inheritdoc/>
+    public Task<EngineResult> EnableInstanceAsync(string instance, bool enabled)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        return Run(() => ZseApi.zse_enable_instance(instance, enabled ? 1 : 0));
+    }
+
+    /// <inheritdoc/>
+    public Task<EngineResult<IReadOnlyList<ModuleInstanceInfo>>> ListInstancesAsync() =>
+        ListModulesJsonAsync().ContinueWith(
+            t =>
+            {
+                EngineResult<string> json = t.Result;
+                if (!json.Ok)
+                {
+                    return new EngineResult<IReadOnlyList<ModuleInstanceInfo>>(json.Status, json.Message, null);
+                }
+
+                return ModuleInstanceInfo.Parse(json.Value, out string? problem) is { } list
+                    ? new EngineResult<IReadOnlyList<ModuleInstanceInfo>>(EngineStatus.Ok, "", list)
+                    : new EngineResult<IReadOnlyList<ModuleInstanceInfo>>(EngineStatus.Internal, problem ?? "", null);
+            },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    /// <inheritdoc/>
     public Task<EngineResult<string>> GetTelemetryJsonAsync(string owner)
     {
         ArgumentNullException.ThrowIfNull(owner);

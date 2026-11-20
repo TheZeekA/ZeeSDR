@@ -50,6 +50,18 @@ public interface IEngineClient
 
     Task<EngineResult> TuneVfoAsync(string? vfo, double hz);
 
+    /// <summary>
+    /// Phase 4a (ruling I1): moves <paramref name="vfo"/> to <paramref name="offsetHz"/> from the centre frequency
+    /// (<c>zse_vfo_set_offset</c>). Never retunes the centre, unlike <see cref="TuneVfoAsync"/>.
+    /// </summary>
+    Task<EngineResult> SetVfoOffsetAsync(string vfo, double offsetHz);
+
+    /// <summary>Turns a module instance on or off (<c>zse_enable_instance</c>).</summary>
+    Task<EngineResult> EnableInstanceAsync(string instance, bool enabled);
+
+    /// <summary>Every module instance with its on/off state (the <c>instanceInfo</c> of <c>zse_list_modules</c>).</summary>
+    Task<EngineResult<IReadOnlyList<ModuleInstanceInfo>>> ListInstancesAsync();
+
     Task<EngineResult<string>> GetTelemetryJsonAsync(string owner);
 
     /// <summary>

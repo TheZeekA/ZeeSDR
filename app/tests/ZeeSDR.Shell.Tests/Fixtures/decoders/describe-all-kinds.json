@@ -1,0 +1,10 @@
+{"protocol": 1, "title": "Pager messages",
+ "views": [
+  {"id": "messages", "kind": "table", "title": "Messages", "sensitive": true, "maxRows": 500,
+   "columns": [{"id": "time", "title": "Time", "kind": "time"}, {"id": "address", "title": "Pager number", "kind": "number"},
+               {"id": "function", "title": "Function", "kind": "number"}, {"id": "type", "title": "Kind", "kind": "text"},
+               {"id": "baud", "title": "Speed", "kind": "number"}, {"id": "text", "title": "Message", "kind": "text"}]},
+  {"id": "activity", "kind": "log", "title": "What's happening", "sensitive": false, "maxRows": 200},
+  {"id": "colour", "kind": "image", "title": "Colour", "sensitive": false, "width": 1568, "format": "rgb8", "maxHeight": 8192},
+  {"id": "bearing", "kind": "meter", "title": "Direction", "sensitive": false, "style": "compass",
+   "keys": {"value": "bearingDeg", "quality": "qualityPct"}}]}
