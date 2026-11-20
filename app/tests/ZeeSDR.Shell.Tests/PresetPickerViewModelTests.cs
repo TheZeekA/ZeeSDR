@@ -139,11 +139,12 @@ public class PresetPickerTests
     }
 
     /// <summary>
-    /// A second pick (any path: the list, the palette's "Preset: …", the wizard) while one is still applying never starts
-    /// an overlapping apply.
+    /// Owner bug (0.2.0-beta.5): "when I select a new preset from the dropdown it doesn't switch to it". A user's pick while
+    /// another is still applying is never dropped: it waits and is applied next, the latest pick winning; two applies
+    /// never overlap. A direct ApplyAsync from another path (the wizard) is still refused while one runs.
     /// </summary>
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
-    public void PickWhileApplyingIsIgnored()
+    public void PickWhileApplyingIsQueuedLatestWins()
     {
         using var rig = new PresetRig(TestContext);
         using PresetPickerViewModel picker = NewPicker(rig);
@@ -160,7 +161,10 @@ public class PresetPickerTests
         Assert.IsTrue(picker.IsApplying, "the first pick is applying");
         int sentBefore = rig.Sent().Length;
 
+        Assert.IsTrue(picker.ChooseCommand.CanExecute(picker.Items.Single(i => i.Id == "marine-vhf")), "the list may pick again at once");
         rig.Run(() => picker.ChooseCommand.ExecuteAsync(picker.Items.Single(i => i.Id == "fm-broadcast")));
+        rig.Run(() => picker.ChooseCommand.ExecuteAsync(picker.Items.Single(i => i.Id == "marine-vhf")));
+        Assert.AreEqual("marine-vhf", picker.Showing.Id, "the list shows the latest pick while it waits");
         PresetResult direct = rig.Run(() => picker.ApplyAsync(rig.Get("fm-broadcast")));
 
         Assert.AreEqual(PresetOutcome.Failed, direct.Outcome);
@@ -170,11 +174,13 @@ public class PresetPickerTests
 
         rig.Engine.SetValueGate = null;
         gate.SetResult();
-        rig.Pump(() => first.IsCompleted, "first pick");
+        rig.Pump(() => first.IsCompleted, "the first pick and the queued one");
 
-        Assert.HasCount(1, results, "only the first pick was applied");
-        Assert.AreEqual(PresetOutcome.Applied, results[0].Outcome, results[0].Message);
-        Assert.AreEqual("airband", rig.Main.Store.Current.LastPreset);
+        CollectionAssert.AreEqual((string[])["Set up for Airband (AM).", "Set up for Marine VHF."], results.Select(r => r.Message).ToArray(),
+            "the first pick, then the latest; the one in between is skipped");
+        Assert.AreEqual("marine-vhf", rig.Main.Store.Current.LastPreset);
+        Assert.AreEqual("marine-vhf", picker.Current.Id);
+        Assert.AreEqual("marine-vhf", picker.Showing.Id);
         Assert.IsFalse(picker.IsApplying);
     }
 

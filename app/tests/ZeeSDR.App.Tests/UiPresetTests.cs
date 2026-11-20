@@ -66,6 +66,35 @@ public sealed class UiPresetTests
         Assert.AreEqual(0, s.Close(), "exit code after closing");
     }
 
+    /// <summary>
+    /// Owner bug (0.2.0-beta.5): "when I select a new preset from the dropdown it doesn't switch to it". Quick picks while
+    /// the previous one is still applying are never dropped: the list keeps the latest, and the radio ends set up for it.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void QuickPicksEndOnTheLatest()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiToolbar.WaitReady(s);
+        AutomationElement mode = s.Find(AutomationIds.ModePicker, FindTimeout);
+        foreach (string label in new[] { "Marine VHF", "Airband (AM)", "FM broadcast", "Shortwave broadcast", "Marine VHF" })
+        {
+            UiToolbar.ChoosePreset(s, label); // no wait between picks
+        }
+
+        string shown = "";
+        s.WaitUntil(() => (shown = UiToolbar.PresetShown(s)) == "Marine VHF", Bounded.Io, $"the picker to end on Marine VHF (reads '{shown}')");
+        s.WaitUntil(() => UiToolbar.Selected(mode) == "NFM", Bounded.Io, $"the radio set up for Marine VHF (mode '{UiToolbar.Selected(mode)}')");
+        Thread.Sleep(1500); // nothing later takes it back
+        Assert.AreEqual("Marine VHF", UiToolbar.PresetShown(s));
+        Assert.AreEqual("NFM", UiToolbar.Selected(mode));
+
+        UiToolbar.ChoosePreset(s, "Airband (AM)");
+        s.WaitUntil(() => UiToolbar.Selected(mode) == "AM", Bounded.Io, "a later single pick still switches");
+        Assert.AreEqual(0, s.Close(), "exit code after closing");
+    }
+
     /// <summary>R9: after a preset, a different mode picked by the user makes the picker read Custom.</summary>
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]

@@ -28,6 +28,8 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, PresetItem> itemsById;
     private PresetItem current;
     private bool isApplying;
+    private PresetItem? applying; // the user's pick being applied
+    private PresetItem? queued;   // the latest pick made while another applies: applied next
     private bool disposed;
     private (string Id, double TunedHz)? notTuned;
 
@@ -46,7 +48,8 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
         Items = items;
         itemsById = items.Where(i => !i.IsCustom).ToDictionary(i => i.Id, StringComparer.Ordinal);
         current = Custom;
-        choose = new AsyncRelayCommand<PresetItem>(ChooseAsync);
+        // Concurrent executions: a pick while another applies is queued by ChooseAsync, never refused by the command.
+        choose = new AsyncRelayCommand<PresetItem>(ChooseAsync, AsyncRelayCommandOptions.AllowConcurrentExecutions);
 
         main.PropertyChanged += OnMainChanged;
         settings.Changed += OnSettingsChanged;
@@ -69,8 +72,17 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
     public PresetItem Current
     {
         get => current;
-        private set => SetProperty(ref current, value);
+        private set
+        {
+            if (SetProperty(ref current, value))
+            {
+                OnPropertyChanged(nameof(Showing));
+            }
+        }
     }
+
+    /// <summary>What the list shows: the latest pick still waiting, else the one being applied, else <see cref="Current"/>.</summary>
+    public PresetItem Showing => queued ?? applying ?? current;
 
     /// <summary>True while a pick is being applied.</summary>
     public bool IsApplying
@@ -172,18 +184,50 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
         return result;
     }
 
+    /// <summary>
+    /// A user's pick. Owner bug (0.2.0-beta.5): a pick while another is still applying was dropped and the list went back.
+    /// Now it waits and is applied next; only the latest waiting pick is kept. Two applies never overlap.
+    /// </summary>
     private async Task ChooseAsync(PresetItem? item)
     {
-        if (disposed || isApplying || item is null || item.IsCustom || catalog.Get(item.Id) is not { } preset)
+        if (disposed || item is null || item.IsCustom || catalog.Get(item.Id) is null)
         {
-            return; // a pick while another apply runs (from any path) is ignored
+            return;
         }
 
-        PresetResult result = await ApplyAsync(preset).ConfigureAwait(true);
-        if (!disposed)
+        if (applying is not null || isApplying)
         {
-            Applied?.Invoke(result);
+            queued = item; // the latest wins
+            OnPropertyChanged(nameof(Showing));
+            return;
         }
+
+        PresetItem? next = item;
+        while (next is not null && !disposed && catalog.Get(next.Id) is { } preset)
+        {
+            applying = next;
+            queued = null;
+            OnPropertyChanged(nameof(Showing));
+            PresetResult result;
+            try
+            {
+                result = await ApplyAsync(preset).ConfigureAwait(true);
+            }
+            finally
+            {
+                applying = null;
+            }
+
+            if (!disposed)
+            {
+                Applied?.Invoke(result);
+            }
+
+            next = queued;
+        }
+
+        queued = null;
+        OnPropertyChanged(nameof(Showing));
     }
 
     private void OnMainChanged(object? sender, PropertyChangedEventArgs e)

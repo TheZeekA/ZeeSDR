@@ -1124,7 +1124,7 @@ public sealed partial class MainWindow : Window
 
     private void OnPresetsChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!UiLifetime.IsClosed && e.PropertyName is nameof(PresetPickerViewModel.Current) or nameof(PresetPickerViewModel.IsApplying))
+        if (!UiLifetime.IsClosed && e.PropertyName is nameof(PresetPickerViewModel.Current) or nameof(PresetPickerViewModel.Showing) or nameof(PresetPickerViewModel.IsApplying))
         {
             SyncPreset();
         }
@@ -1135,7 +1135,7 @@ public sealed partial class MainWindow : Window
     /// has ever been chosen and the radio is therefore simply set up by hand. Null before the presets exist.
     /// </summary>
     public PresetItem? PresetShown =>
-        presets is not { } vm ? null : vm.Current.IsCustom && Composition.Store.Current.LastPreset is null ? null : vm.Current;
+        presets is not { } vm ? null : vm.Showing.IsCustom && Composition.Store.Current.LastPreset is null ? null : vm.Showing;
 
     /// <summary>Shows the current preset in the list (sends nothing).</summary>
     private void SyncPreset()
@@ -1169,7 +1169,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (ReferenceEquals(item, vm.Current))
+        if (ReferenceEquals(item, vm.Showing))
         {
             // Picking Custom while the placeholder shows changes nothing: the list goes back to the placeholder (after
             // this selection change has finished; the list doesn't take a new selection from inside its own event).
@@ -1233,7 +1233,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// A user's pick (the list, the "More" menu or the palette); afterwards the list shows the current preset again
-    /// (Custom changes nothing). A pick while another is still being applied is ignored.
+    /// (Custom changes nothing). A pick while another is still being applied waits and is applied next (the latest wins).
     /// </summary>
     private async Task ChoosePresetAsync(PresetItem item)
     {
@@ -1244,7 +1244,7 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            if (!vm.IsApplying && vm.ChooseCommand.CanExecute(item))
+            if (vm.ChooseCommand.CanExecute(item)) // a pick while another applies is queued (owner bug, beta.5)
             {
                 await vm.ChooseCommand.ExecuteAsync(item).ConfigureAwait(true);
             }
