@@ -482,14 +482,16 @@ TEST(Config, AddsMissingBundledModules) {
     EXPECT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 1u);
     // Appended after the user's own list, in bundling order: rtl_tcp_source (1d), recorder and scanner (3a), then the
     // rigctl server (3b; its instance exists, but it listens only once the user turns it on), then the pager decoder
-    // (4a; its instance is added turned off)
-    ASSERT_GE(c["modules"].size(), 5u);
-    EXPECT_EQ(c["modules"][c["modules"].size() - 5], "rtl_tcp_source.dll") << "appended after the user's own list";
-    EXPECT_EQ(c["modules"][c["modules"].size() - 4], "recorder.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "scanner.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "rigctl_server.dll");
-    EXPECT_EQ(c["modules"].back(), "pager_decoder.dll");
+    // and the VOR receiver (4a; their instances are added turned off)
+    ASSERT_GE(c["modules"].size(), 6u);
+    EXPECT_EQ(c["modules"][c["modules"].size() - 6], "rtl_tcp_source.dll") << "appended after the user's own list";
+    EXPECT_EQ(c["modules"][c["modules"].size() - 5], "recorder.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 4], "scanner.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "rigctl_server.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "pager_decoder.dll");
+    EXPECT_EQ(c["modules"].back(), "vor_receiver.dll");
     EXPECT_EQ(c["moduleInstances"]["Pager Decoder"], (json{{"module", "pager_decoder"}, {"enabled", false}}));
+    EXPECT_EQ(c["moduleInstances"]["VOR Receiver"], (json{{"module", "vor_receiver"}, {"enabled", false}}));
     EXPECT_EQ(c["moduleInstances"]["Rigctl Server"], (json{{"module", "rigctl_server"}, {"enabled", true}}));
     EXPECT_EQ(c["moduleInstances"]["Recorder"], (json{{"module", "recorder"}, {"enabled", true}}));
     EXPECT_EQ(c["moduleInstances"]["Scanner"], (json{{"module", "scanner"}, {"enabled", true}}));

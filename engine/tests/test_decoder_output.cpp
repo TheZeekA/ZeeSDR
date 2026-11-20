@@ -327,6 +327,8 @@ TEST(DecoderOutput, CleanTextRules) {
     EXPECT_EQ(cleanText("x\xC3", 100), "x\xEF\xBF\xBD") << "a truncated sequence";
     EXPECT_EQ(cleanText("L\xE2\x80\xAER", 100), "LR") << "U+202E";
     EXPECT_EQ(cleanText("L\xE2\x80\x8E\xE2\x81\xA6R", 100), "LR") << "U+200E, U+2066";
+    EXPECT_EQ(cleanText("a\xE2\x80\x8B" "b\xE2\x80\x8D" "c\xE2\x81\xA0" "d\xEF\xBB\xBF" "e\xD8\x9C" "f", 100), "abcdef")
+        << "U+200B, U+200D, U+2060, U+FEFF, U+061C (review M-d)";
     EXPECT_EQ(cleanText("a\xE2\x80\xA8" "b\xE2\x80\xA9" "c", 100), "a b c") << "U+2028/2029 become a space (ruling M4)";
     EXPECT_EQ(cleanText("a\x7f\x01" "b\xC2\x85" "c", 100), "abc") << "DEL, C0 and C1 (U+0085)";
     EXPECT_EQ(cleanText("  a    b  ", 100), "a b");

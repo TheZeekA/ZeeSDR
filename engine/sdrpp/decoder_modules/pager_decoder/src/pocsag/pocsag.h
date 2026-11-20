@@ -3,11 +3,17 @@
 // correction, alphanumeric messages only, and its message type and desync handling were TODOs. This version:
 //  - corrects up to 2 bit errors per codeword with the BCH(31,21) syndrome, plus the even-parity bit (the extended
 //    code then detects 3 errors), and drops a codeword it cannot correct;
-//  - ends a message on two corrupt codewords in a row, and flushes it when sync is lost;
-//  - takes the message kind from the function bits: 0 = numbers, 3 = text, 1 and 2 = text unless every character of
-//    the payload is a valid BCD digit (or the space used as padding), then numbers. This is a heuristic: networks use
-//    the function bits differently, and numeric pagers are usually sent on function 0;
+//  - ends a message on two corrupt codewords in a row (after one, the raw bits are kept so the 7-bit character
+//    alignment survives), and flushes it when sync is lost;
+//  - takes the message kind from the function bits: 0 = numbers, 3 = text, 1 and 2 = text unless the payload looks
+//    numeric: every 4-bit character is a valid numeric character (0-9, space, -, U, *, brackets), at least one is a
+//    digit, and the same bits read as 7-bit text contain a control character (real text does not). This is a
+//    heuristic: networks use the function bits differently, and numeric pagers are usually sent on function 0;
 //  - reports tone-only pages: an address followed by the idle codeword or by another address, with no message;
+//  - guards against noise (review I1): searching, it locks only on an exact sync codeword, or on one with up to 2
+//    differing bits right after a preamble (32 bits of 1010...). Messages from a lock that is not yet confirmed by
+//    the next batch's sync are held back; if the lock ends without that confirmation and one of its codewords could
+//    not be corrected, they are dropped;
 //  - is pure (no DSP, no logging): bits in, messages out through onMessage.
 #include <cstdint>
 #include <functional>
@@ -18,8 +24,10 @@ namespace pocsag {
 
 constexpr uint32_t kSyncCodeword = 0x7CD215D8;
 constexpr uint32_t kIdleCodeword = 0x7A89C197;
+constexpr uint32_t kPreambleWord = 0xAAAAAAAA;  // the preamble's last 32 bits before the sync codeword
 constexpr int kBatchCodewords = 16;
-constexpr int kSearchSyncDistance = 2;      // bits of the sync codeword that may differ when searching (noise rarely matches)
+constexpr int kSearchSyncDistance = 2;      // differing sync bits accepted when searching, and only after a preamble
+constexpr int kPreambleDistance = 2;        // differing preamble bits accepted in those 32 bits
 constexpr int kContinueSyncDistance = 4;    // ... where the next batch's sync is expected
 constexpr int kMaxPayloadCodewords = 512;   // about 1 460 characters; longer messages are cut (text cells hold 1 KB)
 
@@ -41,8 +49,8 @@ bool correctCodeword(uint32_t in, uint32_t& out, int* bitsCorrected = nullptr);
 
 // Text of message codeword payloads (20 bits each; the first transmitted bit is bit 19)
 std::string decodeAlphanumeric(const std::vector<uint32_t>& payloads);  // 7-bit characters, LSB first; ends at ETX/EOT
-std::string decodeNumeric(const std::vector<uint32_t>& payloads);       // 4-bit BCD digits, LSB first; padding trimmed
-bool payloadIsBcd(const std::vector<uint32_t>& payloads);
+std::string decodeNumeric(const std::vector<uint32_t>& payloads);       // 4-bit BCD characters, LSB first; padding trimmed
+bool payloadIsBcd(const std::vector<uint32_t>& payloads);               // the numeric heuristic above
 
 class Decoder {
 public:
@@ -58,13 +66,21 @@ private:
     enum class Mode { Search, Batch, ExpectSync };
     void codeword(uint32_t cw, int index);
     void endMessage(bool toneOnlyAllowed);
+    void emit(const Message& m);
+    void lockConfirmed();
+    void lockLost();
 
     Mode mode = Mode::Search;
-    uint32_t shift = 0;     // Search: the last 32 bits
+    uint64_t history = 0;   // Search: the last 64 bits (preamble + sync candidate)
     int bitCount = 0;       // bits in the current codeword (Batch, ExpectSync)
     uint32_t cwBits = 0;
     int cwIndex = 0;        // codeword index in the batch
     int corruptRun = 0;
+    bool rawPushed = false;  // the last payload is the raw bits of an uncorrected codeword (review I2)
+
+    bool confirmed = false;  // the lock was confirmed by an expected sync
+    bool tainted = false;    // an uncorrectable codeword since the (unconfirmed) lock
+    std::vector<Message> held;
 
     bool pending = false;   // an address was received
     Message msg;

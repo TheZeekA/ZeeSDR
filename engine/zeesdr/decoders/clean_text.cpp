@@ -65,7 +65,9 @@ void appendUtf8(std::string& out, uint32_t cp) {
 }
 
 bool isBidiControl(uint32_t cp) {
-    return cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069);
+    // ... and invisible characters: zero-width space/joiners, word joiner, BOM, Arabic letter mark (review M-d)
+    return cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069) ||
+           (cp >= 0x200B && cp <= 0x200D) || cp == 0x2060 || cp == 0xFEFF || cp == 0x061C;
 }
 
 }  // namespace

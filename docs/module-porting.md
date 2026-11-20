@@ -335,7 +335,9 @@ CPU rules (a decoder that is off costs nothing):
 Threading: DSP and worker threads never take `Engine::apiMutex()`. They call `addRow`, `log`, `appendImageRows` and
 `newPicture`, which take only the output's own mutex (held to copy). Destructors and `disable()` follow the hard rule
 of "Engine tasks". The doorbell `outSeq` goes through the throttled `telemetry().publish`, so its last value always
-arrives (ruling B3); row `seq` numbers never restart, also across `clear` (ruling M3).
+arrives (ruling B3); row `seq` numbers never restart, also across `clear` (ruling M3). `firstSeq` in a `rows` reply is
+per generation: the highest seq the ring dropped in the current generation, plus 1 (1 when none was dropped). So a
+reader that starts a new generation from `sinceSeq` 0 sees a gap only when rows of that generation were really lost.
 
 Untrusted input: everything decoded is untrusted. Text cells, log lines and statuses go through
 `decoders::cleanText` (done by `DecoderOutput`); check every length before indexing; keep every ring and picture
