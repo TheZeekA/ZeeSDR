@@ -142,7 +142,8 @@ public sealed partial class SignalsViewModel : ObservableObject, IDisposable
     /// <summary>Raised with the sentence to announce (UI thread): after a Tune, Next or Previous, and when there is no next or previous signal.</summary>
     public event Action<string>? Announce;
 
-    private HelpPack Help => main.Help;
+    /// <summary>The help pack the view-model words its text from (the section words its labels from it too).</summary>
+    public HelpPack Help => main.Help;
 
     /// <summary>Reads whether the finder is on (reads only; nothing is sent to the engine).</summary>
     public Task RefreshAsync() => Client.RefreshAsync();

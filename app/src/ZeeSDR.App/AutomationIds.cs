@@ -165,6 +165,22 @@ public static class AutomationIds
 
     public static string ReceiverRemove(string name) => "ReceiverRemove:" + name;
 
+    // Signals (Phase 5a Task 11).
+    public const string SignalsToggle = "SignalsToggle";
+    public const string SignalsSection = "SignalsSection";
+    public const string SignalsList = "SignalsList";
+    public const string SignalsNext = "SignalsNext";
+    public const string SignalsPrevious = "SignalsPrevious";
+    public const string SignalsCount = "SignalsCount";
+    public const string SignalsSectionToggle = "SignalsSectionToggle";
+
+    /// <summary>The hidden text that carries what a screen reader is told after Tune, Next or Previous (raw view).</summary>
+    public const string Announcer = "ZeeSDR.Announcer";
+
+    public static string SignalTune(uint id) => "SignalTune:" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public static string SignalBookmark(uint id) => "SignalBookmark:" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     // About.
     public const string AboutDialog = "AboutDialog";
     public const string AboutButton = "AboutButton";

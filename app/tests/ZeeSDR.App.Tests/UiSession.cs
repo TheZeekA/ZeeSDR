@@ -179,6 +179,28 @@ internal sealed class UiSession : IDisposable
         return found!;
     }
 
+    /// <summary>
+    /// Clicks (or double-clicks) the waterfall at the x position of <paramref name="hz"/>, assuming the view shows the whole
+    /// recording band: <paramref name="spanHz"/> wide (1.024 MHz for the UI tests' file) around <paramref name="centreHz"/>.
+    /// A double-click, since a click snaps to a found signal only on a double-click in practice (B2).
+    /// </summary>
+    public void ClickWaterfallAtHz(double hz, double centreHz = 100_000_000, double spanHz = 1_024_000, bool doubleClick = true)
+    {
+        System.Drawing.Rectangle r = Find(AutomationIds.WaterfallView, TimeSpan.FromSeconds(30)).BoundingRectangle;
+        double x = r.Left + ((hz - (centreHz - spanHz / 2)) / spanHz * r.Width);
+        var at = new System.Drawing.Point((int)Math.Round(x), r.Top + (r.Height / 2));
+        Window.Focus();
+        FlaUI.Core.Input.Mouse.MoveTo(at);
+        if (doubleClick)
+        {
+            FlaUI.Core.Input.Mouse.DoubleClick(at);
+        }
+        else
+        {
+            FlaUI.Core.Input.Mouse.Click(at);
+        }
+    }
+
     /// <summary>Waits (bounded) until <paramref name="cond"/> holds, failing early if the app exits.</summary>
     public void WaitUntil(Func<bool> cond, TimeSpan timeout, string what) =>
         Bounded.Wait(() =>

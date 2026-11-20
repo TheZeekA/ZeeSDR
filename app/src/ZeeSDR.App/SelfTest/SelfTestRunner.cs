@@ -12,6 +12,7 @@ using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Signals;
 using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.ViewModels;
 
@@ -94,6 +95,7 @@ public sealed class SelfTestRunner
             await Step("settings-reorder", TimeSpan.FromSeconds(5), SettingsReorderAsync).ConfigureAwait(true);
             await Step("frequency-box", TimeSpan.FromSeconds(8), FrequencyBoxAsync).ConfigureAwait(true);
             await Step("bookmark", TimeSpan.FromSeconds(5), BookmarkAsync).ConfigureAwait(true);
+            await Step("signals-find", TimeSpan.FromSeconds(30), SignalsFindAsync).ConfigureAwait(true);
             await Step("toolbar-narrow", TimeSpan.FromSeconds(15), ToolbarNarrowAsync).ConfigureAwait(true);
             await Step("title-bar-regions", TimeSpan.FromSeconds(80), TitleBarRegionsAsync).ConfigureAwait(true);
 
@@ -334,6 +336,124 @@ public sealed class SelfTestRunner
         await WaitFor(() => c.Waterfall.IsAttached, TimeSpan.FromSeconds(10)).ConfigureAwait(true)
             ? null
             : $"the waterfall is not attached ({(c.Renderer is null ? "no renderer" : "renderer created")})";
+
+    /// <summary>
+    /// Phase 5a P16, the Signal Finder end to end: with the radio tuned away from it, turn the
+    /// finder on, wait for a listed signal at 100.2 MHz (the recording's carrier), Tune to it (the toolbar frequency moves
+    /// there and the sentence is announced), turn the finder off and check it runs nothing (state off; no threads where
+    /// the test hook exists). Puts back the finder's state and the frequency.
+    /// </summary>
+    private async Task<string?> SignalsFindAsync()
+    {
+        SignalsViewModel sig = Main.Signals;
+        bool wasOn = sig.IsOn;
+        double before = Main.TunedHz;
+        string? problem = null;
+        try
+        {
+            // Start well away from the carrier, so that Tune below is seen to move the radio.
+            if (Math.Abs(before - 100_200_000) < 50_000)
+            {
+                EngineResult away = await Main.TuneAsync(100_200_000 - 150_000).ConfigureAwait(true);
+                if (!away.Ok)
+                {
+                    return $"tune away from the carrier refused: {away.Status} {away.Message}";
+                }
+
+                await WaitFor(() => Math.Abs(Main.TunedHz - 100_200_000) > 50_000, TimeSpan.FromSeconds(3)).ConfigureAwait(true);
+            }
+
+            EngineResult on = await sig.Client.SetEnabledAsync(true).ConfigureAwait(true);
+            if (!on.Ok)
+            {
+                return $"turning the finder on: {on.Status} {on.Message}";
+            }
+
+            SignalItemViewModel? row = null;
+            if (!await WaitFor(() => (row = sig.Items.FirstOrDefault(i => Math.Abs(i.Hz - 100_200_000) < 2_000)) is not null, TimeSpan.FromSeconds(8)).ConfigureAwait(true))
+            {
+                return $"no listed signal near 100.2 MHz after 8 s ({sig.Items.Count} listed)";
+            }
+
+            string heard = "";
+            void OnAnnounce(string s) => heard = s;
+            sig.Announce += OnAnnounce;
+            try
+            {
+                await sig.TuneCommand.ExecuteAsync(row).ConfigureAwait(true);
+            }
+            finally
+            {
+                sig.Announce -= OnAnnounce;
+            }
+
+            if (!await WaitFor(() => Math.Abs(Main.TunedHz - row!.Hz) < 1_000, TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+            {
+                return $"Tune left the radio at {Main.TunedText}";
+            }
+
+            if (heard.Length == 0)
+            {
+                return "Tune announced nothing";
+            }
+
+            EngineResult off = await sig.Client.SetEnabledAsync(false).ConfigureAwait(true);
+            if (!off.Ok)
+            {
+                return $"turning the finder off: {off.Status} {off.Message}";
+            }
+
+            string state = "";
+            bool IsOff() => state is "\"off\"" or "null"; // a disabled instance may have no value to report
+            for (int i = 0; i < 30 && !IsOff(); i++)
+            {
+                EngineResult<string> read = await c.Engine.GetValueJsonAsync(SignalProtocol.Owner, "state").ConfigureAwait(true);
+                state = read.Ok ? read.Value ?? "" : "";
+                if (!IsOff())
+                {
+                    await Task.Delay(100).ConfigureAwait(true);
+                }
+            }
+
+            if (!IsOff())
+            {
+                return $"the finder's state is {state}, not off";
+            }
+
+            EngineResult<string> test = await c.Engine.CallAsync(SignalProtocol.Owner, "_test", "{}").ConfigureAwait(true);
+            if (test.Ok && test.Value is not null)
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(test.Value);
+                long threads = doc.RootElement.TryGetProperty("threads", out var th) && th.TryGetInt64(out long nt) ? nt : -1;
+                if (threads != 0)
+                {
+                    return $"the finder is off but runs {threads} threads";
+                }
+            }
+
+            Write($"INFO signals-find: {row!.Text}");
+        }
+        finally
+        {
+            EngineResult restored = await sig.Client.SetEnabledAsync(wasOn).ConfigureAwait(true);
+            if (!restored.Ok)
+            {
+                problem = $"restoring the finder: {restored.Status} {restored.Message}";
+            }
+
+            // Always sent, and waited for: a later step (frequency-box) starts from this frequency, and the telemetry that
+            // moves TunedHz lags the tune by a moment, so comparing first could skip a restore that is needed.
+            await Main.TuneAsync(before).ConfigureAwait(true);
+            if (!await WaitFor(() => Math.Abs(Main.TunedHz - before) < 1, TimeSpan.FromSeconds(3)).ConfigureAwait(true))
+            {
+                problem ??= $"the frequency did not come back to {before} (it is {Main.TunedHz})";
+            }
+
+            Write($"INFO signals-find restored: tuned {Main.TunedHz} (was {before}), offset {Main.SelectedVfo?.OffsetHz}, finder on {sig.IsOn} (was {wasOn})");
+        }
+
+        return problem;
+    }
 
     private async Task<string?> FramesAsync() =>
         await WaitFor(() => Stats() is { FftFramesIngested: > 0, FramesRendered: > 0 }, TimeSpan.FromSeconds(10)).ConfigureAwait(true)

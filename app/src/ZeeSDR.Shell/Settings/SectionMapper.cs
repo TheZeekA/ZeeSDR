@@ -19,10 +19,10 @@ public static class SectionIds
     public const string OwnerPrefix = "owner:";
 
     /// <summary>The default section order.</summary>
-    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, Recorder, Decoders, Connections, General];
+    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, Signals, Recorder, Decoders, Connections, General];
 
     /// <summary>Sections that hold more than settings (a list), so they show in Simple mode too.</summary>
-    public static bool AlwaysShown(string id) => id is Bookmarks or Recorder or Decoders;
+    public static bool AlwaysShown(string id) => id is Bookmarks or Signals or Recorder or Decoders;
 }
 
 /// <summary>What the mapper needs to know about the running session.</summary>
@@ -94,7 +94,13 @@ public static class SectionMapper
 
         if (owner == AppSignalsSchema.Owner)
         {
-            return SectionIds.Signals; // Phase 5a P16; the section itself (and its place in DefaultOrder) comes with Task 11
+            return SectionIds.Signals; // Phase 5a P16
+        }
+
+        // The Signal Finder's own (advanced) settings sit in the Signals section; its doorbell is not a setting to show.
+        if (owner == ZeeSDR.Shell.Signals.SignalProtocol.Owner)
+        {
+            return key == "seq" ? null : SectionIds.Signals;
         }
 
         if (owner == AppHelpSchema.Owner)

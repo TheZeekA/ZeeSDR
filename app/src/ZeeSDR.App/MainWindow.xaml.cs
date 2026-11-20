@@ -101,6 +101,7 @@ public sealed partial class MainWindow : Window
         WireRecorder();
         WireConnections();
         WireDecoders();
+        WireSignals();
         WireReceivers();
         Palette.ViewModel = Composition.Palette;
         Palette.Log = s => Composition.Log.Warn(s);

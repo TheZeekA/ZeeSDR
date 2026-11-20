@@ -74,6 +74,7 @@ public sealed partial class WaterfallView : UserControl
         SwapPanel.ManipulationDelta += OnManipulationDelta;
         KeyDown += (_, e) => OnKey(e, true);
         KeyUp += (_, e) => OnKey(e, false);
+        SignalsToggle.KeyDown += (_, e) => e.Handled = e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down; // the switch keeps its own arrows; they don't tune
         LostFocus += (_, _) => CancelPresses(touchOnly: false);
     }
 
@@ -95,6 +96,8 @@ public sealed partial class WaterfallView : UserControl
         {
             return;
         }
+
+        HookSignals(c);
 
         // A second Loaded (re-templating, moved in the tree) reuses the renderer.
         if (renderer is not null || loading)
@@ -162,6 +165,61 @@ public sealed partial class WaterfallView : UserControl
         {
             loading = false;
         }
+    }
+
+    // ---- The signal finder's corner switch. ----
+
+    private SignalsViewModel? signals;
+
+    /// <summary>Shows the corner switch and keeps it in step with the finder (once).</summary>
+    private void HookSignals(ShellComposition c)
+    {
+        if (signals is not null)
+        {
+            return;
+        }
+
+        signals = c.Main.Signals;
+        signals.PropertyChanged += (_, _) => UpdateSignalsToggle();
+        SignalsToggle.Visibility = Visibility.Visible;
+        UpdateSignalsToggle();
+    }
+
+    private void UpdateSignalsToggle()
+    {
+        if (signals is null || UiLifetime.IsClosed)
+        {
+            return;
+        }
+
+        syncingSignals = true; // the Checked events this raises show the finder's state; they are not the user's choice
+        SignalsToggle.IsChecked = signals.IsOn;
+        syncingSignals = false;
+        AutomationProperties.SetName(SignalsToggle, signals.ToggleText);
+        ToolTipService.SetToolTip(SignalsToggle, signals.ToggleText + " (Ctrl+Shift+F)");
+    }
+
+    private bool syncingSignals;
+
+    /// <summary>The user's choice: a click, Space or UI Automation's Toggle (which raises no Click, but does change IsChecked).</summary>
+    private async void OnSignalsToggleChanged(object sender, RoutedEventArgs e)
+    {
+        if (syncingSignals || signals is null || UiLifetime.IsClosed || SignalsToggle.IsChecked == signals.IsOn)
+        {
+            return;
+        }
+
+#pragma warning disable CA1031 // An async void handler must not throw; the switch is put back either way.
+        try
+        {
+            await signals.ToggleCommand.ExecuteAsync(null).ConfigureAwait(true);
+        }
+        catch (Exception)
+        {
+        }
+#pragma warning restore CA1031
+
+        UpdateSignalsToggle(); // a refused change puts the switch back
     }
 
     // ---- Size and scale. ----

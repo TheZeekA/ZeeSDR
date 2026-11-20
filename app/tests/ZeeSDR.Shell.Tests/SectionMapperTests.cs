@@ -116,7 +116,8 @@ public class SectionMapperTests
     {
         Assert.AreEqual(SectionIds.Display, SectionMapper.Map(TierFilterTests.Get("core", "fft.size"), Ctx("File")));
         Assert.AreEqual(SectionIds.General, SectionMapper.Map(TierFilterTests.Get("core", "tuning.mode"), Ctx("File")));
-        Assert.AreEqual("radio,source,audio,display,bookmarks,recorder,decoders,connections,general", string.Join(",", SectionIds.DefaultOrder));
+        Assert.AreEqual("radio,source,audio,display,bookmarks,signals,recorder,decoders,connections,general", string.Join(",", SectionIds.DefaultOrder));
+        Assert.IsTrue(SectionIds.AlwaysShown(SectionIds.Signals), "the Signals section holds a list and a switch, so Simple shows it too");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

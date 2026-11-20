@@ -24,5 +24,12 @@
                    AutomationProperties.AccessibilityView="Raw"
                    AutomationProperties.AutomationId="ZeeSDR.Stats"
                    AutomationProperties.Name="frames=0 ingested=0" />
+        <!-- The corner switch for the signal finder (Phase 5a P16): small, top right, over the waterfall. -->
+        <ToggleButton x:Name="SignalsToggle" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0"
+                      Width="36" Height="32" Padding="0" Checked="OnSignalsToggleChanged" Unchecked="OnSignalsToggleChanged" Visibility="Collapsed"
+                      AutomationProperties.AutomationId="SignalsToggle" AutomationProperties.Name="Find signals"
+                      AutomationProperties.AcceleratorKey="Ctrl+Shift+F">
+            <FontIcon Glyph="&#xE774;" FontSize="14" />
+        </ToggleButton>
     </Grid>
 </UserControl>

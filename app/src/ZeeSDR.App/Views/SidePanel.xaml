@@ -109,6 +109,10 @@
                                 <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
                                                 Visibility="{x:Bind views:SidePanel.WhenDecoders(Id)}"
                                                 Loaded="OnDecodersHostLoaded" />
+                                <!-- The Signals list (Phase 5a Task 11), above the signal finder's own rows. -->
+                                <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
+                                                Visibility="{x:Bind views:SidePanel.WhenSignals(Id)}"
+                                                Loaded="OnSignalsHostLoaded" />
                                 <ItemsControl ItemsSource="{x:Bind Groups}" IsTabStop="False">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:SettingGroupViewModel">

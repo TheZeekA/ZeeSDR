@@ -30,6 +30,8 @@ public sealed partial class SidePanel : UserControl
     private UIElement? receiversContent;
     private ContentControl? decodersHost;
     private UIElement? decodersContent;
+    private ContentControl? signalsHost;
+    private UIElement? signalsContent;
     private ContentControl? connectionsHost;
     private UIElement? connectionsContent;
     private int dragFrom = -1;
@@ -101,6 +103,22 @@ public sealed partial class SidePanel : UserControl
             if (receiversHost is not null)
             {
                 receiversHost.Content = value;
+            }
+        }
+    }
+
+    public static Visibility WhenSignals(string? sectionId) => sectionId == SectionIds.Signals ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>What the Signals section shows above the signal finder's own rows (the list of found signals); nothing until it is set.</summary>
+    public UIElement? SignalsContent
+    {
+        get => signalsContent;
+        set
+        {
+            signalsContent = value;
+            if (signalsHost is not null)
+            {
+                signalsHost.Content = value;
             }
         }
     }
@@ -269,6 +287,20 @@ public sealed partial class SidePanel : UserControl
 
             receiversHost = host;
             host.Content = receiversContent;
+        }
+    }
+
+    private void OnSignalsHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (signalsHost is not null && !ReferenceEquals(signalsHost, host))
+            {
+                signalsHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            signalsHost = host;
+            host.Content = signalsContent;
         }
     }
 

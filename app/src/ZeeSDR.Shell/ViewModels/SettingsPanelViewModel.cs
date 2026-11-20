@@ -503,7 +503,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
     {
         var section = new SectionViewModel(id, SectionMapper.TitleOf(id), SectionViewModel.GlyphOf(id))
         {
-            IsExpanded = store.Current.SectionExpanded.TryGetValue(id, out bool expanded) ? expanded : id != SectionIds.Decoders, // Decoders starts collapsed (4a P8)
+            IsExpanded = store.Current.SectionExpanded.TryGetValue(id, out bool expanded) ? expanded : id is not (SectionIds.Decoders or SectionIds.Signals), // Decoders (4a P8) and Signals (off until asked for) start collapsed
             IsShown = SectionIds.AlwaysShown(id),
         };
         section.PropertyChanged += OnSectionPropertyChanged;

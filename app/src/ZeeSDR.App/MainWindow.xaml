@@ -29,6 +29,7 @@
             <KeyboardAccelerator Modifiers="Control" Key="R" Invoked="OnRecordAccelerator" />
             <KeyboardAccelerator Modifiers="Control" Key="B" Invoked="OnSidePanelAccelerator" />
             <KeyboardAccelerator Modifiers="Control,Shift" Key="S" Invoked="OnSnapshotAccelerator" />
+            <KeyboardAccelerator Modifiers="Control,Shift" Key="F" Invoked="OnFindSignalsAccelerator" />
         </Grid.KeyboardAccelerators>
 
         <!--
@@ -236,6 +237,11 @@
             <!-- The decoder output pane (Phase 4a P7) under the waterfall, collapsed while no decoder is on. -->
             <ContentControl x:Name="DecoderPaneHost" Grid.Column="2" Grid.Row="1" HorizontalContentAlignment="Stretch" IsTabStop="False" />
         </Grid>
+
+        <!-- What a screen reader is told after Tune, Next and Previous (Phase 5a P16): raw view only, 1x1 and clear. -->
+        <TextBlock x:Name="AnnounceText" Grid.Row="1" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top"
+                   Foreground="Transparent" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"
+                   AutomationProperties.AutomationId="ZeeSDR.Announcer" />
 
         <!-- Row 2: the status bar. -->
         <views:StatusBar x:Name="StatusBarView" Grid.Row="2" />

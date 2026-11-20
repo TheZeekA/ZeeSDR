@@ -163,7 +163,7 @@ public sealed partial class UiWaterfallTests
     }
 
     /// <summary>Starts the radio and waits until the waterfall has taken in FFT frames and drawn some.</summary>
-    private static void StartAndWaitForData(UiSession s)
+    internal static void StartAndWaitForData(UiSession s)
     {
         AutomationElement start = s.Find(AutomationIds.StartButton, FindTimeout);
         s.WaitUntil(() => start.Name == "Start" && start.IsEnabled, FindTimeout, "the Start button to be ready");
@@ -196,7 +196,7 @@ public sealed partial class UiWaterfallTests
     }
 
     /// <summary>The toolbar's "100.200 000 MHz" as MHz (NaN when it is not a frequency yet).</summary>
-    private static double Mhz(AutomationElement box)
+    internal static double Mhz(AutomationElement box)
     {
         string text = (box.Patterns.Value.Pattern.Value.Value ?? "").Replace(" MHz", "", StringComparison.Ordinal).Replace(" ", "", StringComparison.Ordinal);
         return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : double.NaN;

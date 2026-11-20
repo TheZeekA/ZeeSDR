@@ -232,7 +232,7 @@ public sealed class UiSettingsTests
     }
 
     /// <summary>The ids of the setting rows currently in the UIA tree (a collapsed row is not).</summary>
-    private static HashSet<string> RowIds(UiSession s)
+    internal static HashSet<string> RowIds(UiSession s)
     {
         AutomationElement panel = s.Find(AutomationIds.SidePanel, FindTimeout);
         var request = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.None };

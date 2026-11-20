@@ -30,7 +30,7 @@ public sealed class SelfTestTests
         Assert.AreEqual("self-test: PASS", lines[^1], diag);
         foreach (string step in new[]
         {
-            "startup", "waterfall-attached", "sources", "settings-untouched", "preset-picker", "start", "tune", "mode-picker", "palette", "palette-search", "tier", "waterfall-frames",
+            "startup", "waterfall-attached", "sources", "settings-untouched", "preset-picker", "start", "tune", "mode-picker", "palette", "palette-search", "tier", "waterfall-frames", "signals-find",
             "waterfall-resize", "waterfall-minimise", "waterfall-snapshot", "settings-render", "settings-controls", "help-flyout", "tooltip-text", "settings-reorder",
             "frequency-box", "bookmark", "toolbar-narrow", "title-bar-regions", "preset-apply", "bookmarks-import", "station-label", "find-stations-cancel", "record-audio", "rigctl-loopback", "pager-decode", "decoders-off-cost", "receivers", "import",
             "palette-persist", "tips", "tip-fallback", "coach", "dialog-gate", "wizard", "driver-dialog", "rtl-tcp", "rtl-tcp-refused", "record-close", "decoders-close",
