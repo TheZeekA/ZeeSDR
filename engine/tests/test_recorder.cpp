@@ -19,6 +19,7 @@ using namespace std::chrono_literals;
 namespace {
 
 constexpr const char* kOwner = "Recorder";
+constexpr const char* kRadio2 = "Rec Radio";
 
 const bool g_hooks = moduletest::onPreInit([](const fs::path&) { SetEnvironmentVariableA("ZEESDR_RECORDER_TEST_HOOKS", "1"); });
 
@@ -38,6 +39,13 @@ zse_status call(const char* method, const nlohmann::json& p) {
     size_t n = 0;
     return zse_call(kOwner, method, p.dump().c_str(), buf, sizeof buf, &n);
 }
+// A test-only hook; the test skips in a Release build, which has none (Phase 3b security review).
+#define TEST_HOOK(...)                                                                         \
+    do {                                                                                       \
+        const zse_status hookStatus = call("_test", __VA_ARGS__);                              \
+        if (hookStatus == ZSE_ERR_NOT_FOUND) GTEST_SKIP() << "Release build: no test hooks";   \
+        ASSERT_EQ(hookStatus, ZSE_OK);                                                         \
+    } while (0)
 
 nlohmann::json tel() {
     std::string buf(512, '\0');
@@ -111,7 +119,7 @@ struct RecFixture {
         std::error_code ec;
         fs::remove_all(dir, ec);
         act("stop");
-        EXPECT_EQ(call("_test", {{"maxDataBytes", 0xF0000000ull}, {"freeBytes", nullptr}, {"failWrites", false}}), ZSE_OK);
+        call("_test", {{"maxDataBytes", 0xF0000000ull}, {"freeBytes", nullptr}, {"failWrites", false}});  // absent in Release builds (no test hooks)
         EXPECT_EQ(zse_select_source("File"), ZSE_OK) << zse_last_error();
         EXPECT_EQ(zse_set_value("source.File", "float32", "false"), ZSE_OK);
         EXPECT_EQ(zse_set_value("source.File", "path", nlohmann::json(u8(recording())).dump().c_str()), ZSE_OK) << zse_last_error();
@@ -275,7 +283,7 @@ TEST(Recorder, RateChangeStartsNewPart) {
 TEST(Recorder, RollsOverBeforeWavLimit) {
     REQUIRE_ENGINE();
     RecFixture fx("rollover", "baseband");
-    ASSERT_EQ(call("_test", {{"maxDataBytes", 1 << 20}}), ZSE_OK);
+    TEST_HOOK({{"maxDataBytes", 1 << 20}});
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     EXPECT_TRUE(waitUntil([&] { return wavsIn(fx.dir).size() >= 2; }, 5s));
     ASSERT_EQ(act("stop"), ZSE_OK);
@@ -291,7 +299,7 @@ TEST(Recorder, DiskFullStopsAndKeepsValidFile) {
     RecFixture fx("diskfull");
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     const std::string path = telStr("filePath");
-    ASSERT_EQ(call("_test", {{"freeBytes", 100ll << 20}}), ZSE_OK);
+    TEST_HOOK({{"freeBytes", 100ll << 20}});
     EXPECT_TRUE(waitUntil([] { return !recordingNow(); }, 5s));
     EXPECT_EQ(telStr("lastStop"), "Recording stopped: the drive is almost full. What was recorded is saved in " + path + ".");
     const auto files = wavsIn(fx.dir);
@@ -307,7 +315,7 @@ TEST(Recorder, WriteFailureStopsWithSentence) {
     RecFixture fx("writefail");
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
     const std::string path = telStr("filePath");
-    ASSERT_EQ(call("_test", {{"failWrites", true}}), ZSE_OK);
+    TEST_HOOK({{"failWrites", true}});
     EXPECT_TRUE(waitUntil([] { return !recordingNow(); }, 5s));
     EXPECT_EQ(telStr("lastStop"), "Recording stopped: ZeeSDR couldn't write to " + path + ". Was the drive removed?");
 }
@@ -412,25 +420,26 @@ TEST(Recorder, SettingsPersist) {
 }
 
 // Ruling B1 and review I1: an automatic stop racing a user stop, and deleting the instance while its threads post,
-// never deadlock and always leave a finished file (ctest runs this with --repeat until-fail:20).
+// never deadlock and always leave a finished file. Run it with ctest --repeat until-fail:20 after changing the
+// recorder's threading.
 TEST(Recorder, AutoStopRacesUserStop) {
     REQUIRE_ENGINE();
     {
         RecFixture fx("race");
         for (int i = 0; i < 4; i++) {
             ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
-            ASSERT_EQ(call("_test", {{"freeBytes", 100ll << 20}}), ZSE_OK);
+            TEST_HOOK({{"freeBytes", 100ll << 20}});
             std::this_thread::sleep_for(std::chrono::milliseconds(500 * i + 1700));  // around the 2 s tick
             ASSERT_EQ(act("stop"), ZSE_OK);
             EXPECT_FALSE(recordingNow());
-            ASSERT_EQ(call("_test", {{"freeBytes", nullptr}}), ZSE_OK);
+            TEST_HOOK({{"freeBytes", nullptr}});
         }
         for (const auto& f : wavsIn(fx.dir)) EXPECT_TRUE(finalised(readWav(f))) << u8(f);
         // Delete the instance mid-recording (a write-failure post may be in flight), then recreate it
         ASSERT_EQ(set("mode", "baseband"), ZSE_OK);
         for (int i = 0; i < 3; i++) {
             ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
-            ASSERT_EQ(call("_test", {{"failWrites", true}}), ZSE_OK);
+            TEST_HOOK({{"failWrites", true}});
             std::this_thread::sleep_for(std::chrono::milliseconds(20 * i));
             ASSERT_EQ(zse_delete_instance(kOwner), ZSE_OK) << zse_last_error();
             ASSERT_EQ(zse_create_instance("recorder", kOwner), ZSE_OK) << zse_last_error();
@@ -450,4 +459,228 @@ TEST(Recorder, ShutdownFinalisesFile) {
     ASSERT_EQ(files.size(), 1u);
     EXPECT_TRUE(finalised(readWav(files[0])));
     ASSERT_EQ(zse_create_instance("recorder", kOwner), ZSE_OK) << zse_last_error();
+}
+
+// ---- Review of Task 9 ----
+
+namespace {
+// "\\?\" + the absolute path, so the test can read files past MAX_PATH.
+fs::path lp(const fs::path& p) { return fs::path(L"\\\\?\\" + fs::absolute(p).lexically_normal().wstring()); }
+uint16_t alignOf(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    unsigned char h[44];
+    if (!f.read(reinterpret_cast<char*>(h), 44)) return 0;
+    uint16_t a;
+    std::memcpy(&a, h + 32, 2);
+    return a;
+}
+uint64_t framesOf(const Wav& w) { return w.channels && w.bits ? w.dataSize / (w.channels * (w.bits / 8)) : 0; }
+}  // namespace
+
+// I1: a rate change rolls over at once: part 1 holds exactly the time before the change, and a change and a change back
+// within one 2 s tick give three parts.
+TEST(Recorder, RateChangeRollsOverAtOnce) {
+    REQUIRE_ENGINE();
+    RecFixture fx("ratechange_now", "baseband");
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    const auto t0 = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(1000ms);
+    ASSERT_EQ(zse_set_value("core", "iq.decimation", "\"2\""), ZSE_OK) << zse_last_error();
+    const double before = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::this_thread::sleep_for(500ms);
+    ASSERT_EQ(zse_set_value("core", "iq.decimation", "\"1\""), ZSE_OK) << zse_last_error();
+    std::this_thread::sleep_for(500ms);
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    const auto files = wavsIn(fx.dir);
+    ASSERT_EQ(files.size(), 3u) << "change and change back within 2 s must give three parts";
+    std::vector<Wav> parts(3);
+    for (const auto& f : files) {
+        const std::string n = u8(f.filename());
+        const size_t i = n.find("_part3") != std::string::npos ? 2 : n.find("_part2") != std::string::npos ? 1 : 0;
+        parts[i] = readWav(f);
+        EXPECT_TRUE(finalised(parts[i])) << n;
+    }
+    EXPECT_EQ(parts[0].rate, 1024000u);
+    EXPECT_EQ(parts[1].rate, 512000u);
+    EXPECT_EQ(parts[2].rate, 1024000u);
+    EXPECT_NEAR(static_cast<double>(framesOf(parts[0])) / parts[0].rate, before, 0.35) << "part 1 holds the time before the change";
+}
+
+// I2: a folder around 240 characters deep, rolling over to part 2 (both names past MAX_PATH).
+TEST(Recorder, LongFolderPathAndParts) {
+    REQUIRE_ENGINE();
+    RecFixture fx("longpath", "baseband");
+    fs::path dir = fx.dir;
+    while (u8(dir).size() < 240) dir /= "deep_folder_name";
+    ASSERT_EQ(set("folder", u8(dir)), ZSE_OK) << zse_last_error();
+    TEST_HOOK({{"maxDataBytes", 1 << 20}});
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(waitUntil([&] { return wavsIn(lp(dir)).size() >= 2; }, 5s));
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    const auto files = wavsIn(lp(dir));
+    ASSERT_GE(files.size(), 2u);
+    for (const auto& f : files) EXPECT_TRUE(finalised(readWav(f))) << u8(f);
+    EXPECT_GT(u8(files.back()).size(), 260u) << "the test must exceed MAX_PATH";
+}
+
+TEST(Recorder, Float32BasebandHeaderAndPlayback) {
+    REQUIRE_ENGINE();
+    RecFixture fx("float32", "baseband");
+    ASSERT_EQ(set("sampleType", "float32"), ZSE_OK);
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    std::this_thread::sleep_for(700ms);
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    const auto files = wavsIn(fx.dir);
+    ASSERT_EQ(files.size(), 1u);
+    const Wav w = readWav(files[0]);
+    ASSERT_TRUE(finalised(w));
+    EXPECT_EQ(w.format, 3);
+    EXPECT_EQ(w.bits, 32);
+    EXPECT_EQ(alignOf(files[0]), 8);
+    // "Play in ZeeSDR": the File source with float32 on plays it at its frequency
+    ASSERT_EQ(zse_stop(), ZSE_OK);
+    ASSERT_EQ(zse_set_value("source.File", "float32", "true"), ZSE_OK);
+    ASSERT_EQ(zse_set_value("source.File", "path", nlohmann::json(u8(files[0])).dump().c_str()), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    double hz = 0;
+    ASSERT_EQ(zse_get_center_frequency(&hz, nullptr), ZSE_OK);
+    EXPECT_DOUBLE_EQ(hz, 100e6);
+    zse_stop();
+    zse_set_value("source.File", "float32", "false");
+}
+
+TEST(Recorder, MonoAudio) {
+    REQUIRE_ENGINE();
+    RecFixture fx("mono");
+    ASSERT_EQ(set("stereo", false), ZSE_OK);
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    std::this_thread::sleep_for(700ms);
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    const auto files = wavsIn(fx.dir);
+    ASSERT_EQ(files.size(), 1u);
+    const Wav w = readWav(files[0]);
+    ASSERT_TRUE(finalised(w));
+    EXPECT_EQ(w.channels, 1);
+    EXPECT_EQ(alignOf(files[0]), 2);
+}
+
+// Frames continue across parts: together the parts hold the whole recording.
+TEST(Recorder, FramesContinueAcrossParts) {
+    REQUIRE_ENGINE();
+    RecFixture fx("continuity", "baseband");
+    TEST_HOOK({{"maxDataBytes", 1 << 20}});
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    std::this_thread::sleep_for(1500ms);
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    const double elapsed = tel().value("elapsedSec", 0.0);
+    uint64_t frames = 0;
+    const auto files = wavsIn(fx.dir);
+    ASSERT_GE(files.size(), 3u);
+    for (const auto& f : files) {
+        const Wav w = readWav(f);
+        EXPECT_TRUE(finalised(w));
+        EXPECT_EQ(w.dataSize % 4, 0u) << "a part ends on a whole frame";
+        frames += framesOf(w);
+    }
+    EXPECT_NEAR(static_cast<double>(frames) / 1024000.0, elapsed, 0.05) << "parts lost or repeated samples";
+    EXPECT_NEAR(elapsed, 1.5, 0.6);
+}
+
+TEST(Recorder, ReceiverRemovedStopsRecording) {
+    REQUIRE_ENGINE();
+    RecFixture fx("receiver");
+    struct Cleanup {
+        ~Cleanup() {
+            if (zeesdr::settings().hasOwner(kRadio2)) zse_delete_instance(kRadio2);
+            set("audioStream", "");
+        }
+    } cleanup;
+    ASSERT_EQ(zse_create_instance("radio", kRadio2), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(set("audioStream", kRadio2), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    const std::string path = telStr("filePath");
+    std::this_thread::sleep_for(300ms);
+    ASSERT_EQ(zse_delete_instance(kRadio2), ZSE_OK) << zse_last_error();
+    EXPECT_FALSE(recordingNow());
+    EXPECT_EQ(telStr("lastStop"), "Recording stopped because its receiver was removed. What was recorded is saved in " + path + ".");
+    EXPECT_TRUE(finalised(readWav(wavsIn(fx.dir).at(0))));
+}
+
+// skipSilence leaves out what the squelch mutes.
+TEST(Recorder, SkipSilenceWritesNothingWhileMuted) {
+    REQUIRE_ENGINE();
+    RecFixture fx("silence");
+    const std::string sqOn = moduletest::value("Radio", "squelchEnabled"), sqLevel = moduletest::value("Radio", "squelchLevel");
+    struct Restore {
+        std::string on, level;
+        ~Restore() {
+            zse_set_value("Radio", "squelchEnabled", on.c_str());
+            zse_set_value("Radio", "squelchLevel", level.c_str());
+            set("skipSilence", false);
+        }
+    } restore{sqOn, sqLevel};
+    ASSERT_EQ(zse_set_value("Radio", "squelchEnabled", "true"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_set_value("Radio", "squelchLevel", "0"), ZSE_OK) << zse_last_error();  // never opens
+    std::this_thread::sleep_for(300ms);
+    ASSERT_EQ(set("skipSilence", true), ZSE_OK);
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    std::this_thread::sleep_for(1500ms);
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    auto files = wavsIn(fx.dir);
+    ASSERT_EQ(files.size(), 1u);
+    const Wav quiet = readWav(files[0]);
+    ASSERT_TRUE(finalised(quiet));
+    EXPECT_LT(quiet.dataSize, quiet.rate * 4u / 4u) << "more than 0.25 s of silence was written";
+    // The same without skipSilence writes it all
+    ASSERT_EQ(set("skipSilence", false), ZSE_OK);
+    ASSERT_EQ(set("nameTemplate", "$t_loud"), ZSE_OK);
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    std::this_thread::sleep_for(1500ms);
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    ASSERT_TRUE(fs::exists(fx.dir / "audio_loud.wav"));
+    EXPECT_GT(readWav(fx.dir / "audio_loud.wav").dataSize, quiet.rate * 4u);
+}
+
+// Review M2: parts are named after part 1's actual name, " (n)" included.
+TEST(Recorder, PartsKeepTheUniqueSuffix) {
+    REQUIRE_ENGINE();
+    RecFixture fx("unique_parts", "baseband");
+    ASSERT_EQ(set("nameTemplate", "$t_fixed_$f"), ZSE_OK);
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    TEST_HOOK({{"maxDataBytes", 1 << 20}});
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(waitUntil([&] { return fs::exists(fx.dir / "baseband_fixed_100000000Hz (2)_part2.wav"); }, 5s));
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    EXPECT_TRUE(fs::exists(fx.dir / "baseband_fixed_100000000Hz.wav"));
+    EXPECT_TRUE(fs::exists(fx.dir / "baseband_fixed_100000000Hz (2).wav"));
+    EXPECT_FALSE(fs::exists(fx.dir / "baseband_fixed_100000000Hz_part2.wav")) << "part 2 took the name of the first recording";
+}
+
+// After a write failure the file is still readable: its header describes no more than the file holds.
+TEST(Recorder, FileReadableAfterWriteFailure) {
+    REQUIRE_ENGINE();
+    RecFixture fx("readable", "baseband");
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    std::this_thread::sleep_for(2500ms);  // one header patch
+    TEST_HOOK({{"failWrites", true}});
+    EXPECT_TRUE(waitUntil([] { return !recordingNow(); }, 5s));
+    const auto files = wavsIn(fx.dir);
+    ASSERT_EQ(files.size(), 1u);
+    const Wav w = readWav(files[0]);
+    ASSERT_TRUE(w.ok);
+    EXPECT_GT(w.dataSize, 0u) << "the 2 s patch wrote the sizes";
+    EXPECT_EQ(w.riffSize, w.dataSize + 36);
+    EXPECT_LE(w.dataSize + 44, w.fileSize);
+}
+
+TEST(Recorder, StartRefusedWhileDisabled) {
+    REQUIRE_ENGINE();
+    RecFixture fx("disabled");
+    struct ReEnable {
+        ~ReEnable() { zse_enable_instance(kOwner, 1); }
+    } reEnable;
+    ASSERT_EQ(zse_enable_instance(kOwner, 0), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(act("start"), ZSE_ERR_REJECTED);
+    EXPECT_STREQ(zse_last_error(), "The recorder is turned off. Turn it on first.");
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <zeesdr/settings/lint.h>
 
+#include <algorithm>
 #include <set>
 #include <variant>
 #include <zeesdr/settings/registry.h>
@@ -15,6 +16,19 @@ std::vector<LintError> lintOwner(const std::string& owner, const std::vector<Set
     std::set<std::string> keys;
     for (const auto& d : descs) {
         if (!keys.insert(d.key).second) add(d.key, "duplicate key '" + d.key + "'");
+    }
+
+    // Phase 3b (Lint.NetworkOwnersHaveAllowLan): a network tool is off by default and has the "allowLan" bool, also off
+    // by default, so the shell's LAN guard (which keys on that name) protects it.
+    const bool networkOwner = owner == "Rigctl Server" || owner == "Rigctl Client" || owner == "IQ Exporter" ||
+                              (owner.rfind("sink.", 0) == 0 && owner.size() > 8 && owner.compare(owner.size() - 8, 8, ".Network") == 0);
+    if (networkOwner) {
+        for (const char* k : {"enabled", "allowLan"}) {
+            const auto it = std::find_if(descs.begin(), descs.end(), [&](const SettingDescriptor& d) { return d.key == k; });
+            if (it == descs.end()) add(k, std::string("a network owner needs a bool '") + k + "'");
+            else if (it->type != SettingType::Bool || it->defaultValue != false || it->readOnly)
+                add(k, std::string("'") + k + "' must be a bool that defaults to false");
+        }
     }
 
     for (const auto& d : descs) {

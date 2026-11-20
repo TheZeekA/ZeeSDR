@@ -114,6 +114,7 @@ struct ScanFixture {
         EXPECT_EQ(zse_set_value("source.File", "float32", "false"), ZSE_OK) << zse_last_error();
         EXPECT_EQ(zse_set_value("source.File", "path", nlohmann::json(u8(recording())).dump().c_str()), ZSE_OK) << zse_last_error();
         EXPECT_EQ(set("vfo", ""), ZSE_OK) << zse_last_error();
+        EXPECT_EQ(set("target", "range"), ZSE_OK) << zse_last_error();
         EXPECT_EQ(set("startHz", startHz), ZSE_OK) << zse_last_error();
         EXPECT_EQ(set("stopHz", stopHz), ZSE_OK) << zse_last_error();
         EXPECT_EQ(set("stepHz", 10000.0), ZSE_OK) << zse_last_error();
@@ -129,9 +130,47 @@ struct ScanFixture {
         act("stop");
         zse_stop();
         set("levelMode", "auto");
+        set("target", "range");
     }
     size_t needed = 0;
 };
+
+// setChannels; returns the reply ({"accepted","rejected"}) or null on an error.
+nlohmann::json setChannels(const nlohmann::json& channels) {
+    const std::string params = nlohmann::json{{"channels", channels}}.dump();
+    char buf[256];
+    size_t needed = 0;
+    const zse_status s = zse_call(kOwner, "setChannels", params.c_str(), buf, sizeof buf, &needed);
+    EXPECT_EQ(s, ZSE_OK) << zse_last_error();
+    return s == ZSE_OK ? nlohmann::json::parse(buf) : nlohmann::json();
+}
+
+// A narrow channel (NFM, 12.5 kHz) at kCenter + offset: its whole passband holds at most one of the two carriers.
+nlohmann::json chan(double offsetHz, const char* mode = "NFM", double bw = 12500) {
+    return {{"hz", kCenter + offsetHz}, {"mode", mode}, {"bandwidthHz", bw}};
+}
+
+// The ScanFixture in list mode with the given channels.
+struct ListFixture : ScanFixture {
+    explicit ListFixture(const nlohmann::json& channels) {
+        EXPECT_EQ(set("target", "list"), ZSE_OK) << zse_last_error();
+        auto r = setChannels(channels);
+        EXPECT_EQ(r.value("accepted", -1), static_cast<int>(channels.size()));
+    }
+    // The channels change the radio's mode and bandwidth: put them back for the range tests
+    ~ListFixture() {
+        act("stop");
+        if (mode) zse_set_value("Radio", "mode", mode->dump().c_str());
+        if (bandwidth) zse_set_value("Radio", "bandwidth", bandwidth->dump().c_str());
+    }
+    std::optional<nlohmann::json> mode = zeesdr::settings().get("Radio", "mode");
+    std::optional<nlohmann::json> bandwidth = zeesdr::settings().get("Radio", "bandwidth");
+};
+
+std::string radioMode() {
+    auto m = zeesdr::settings().get("Radio", "mode");
+    return m && m->is_string() ? m->get<std::string>() : std::string();
+}
 
 }  // namespace
 
@@ -238,7 +277,7 @@ TEST(Scanner, ManualTuneStopsScan) {
     ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; })) << "notice " << telStr("notice");
     ASSERT_EQ(zse_tune_vfo("Radio", kCenter + 200000), ZSE_OK) << zse_last_error();
     EXPECT_TRUE(waitUntil([] { return telStr("state") == "idle"; }, 3s));
-    EXPECT_EQ(telStr("notice"), "Scan stopped because you tuned by hand.");
+    EXPECT_EQ(telStr("notice"), "Scan stopped because the frequency was changed (by you or another program).");
     auto radio = zeesdr::vfos().get("Radio");
     ASSERT_TRUE(radio.has_value());
     EXPECT_NEAR(kCenter + radio->offsetHz, kCenter + 200000, 1.0) << "the scanner must not move the receiver afterwards";
@@ -305,8 +344,10 @@ TEST(Scanner, UnreachableGridStops) {
     ScanFixture fx(99.4e6, 100.7e6);  // positions 99.4 and 100.6 MHz; the recording covers 99.488 .. 100.512 MHz
     ASSERT_EQ(set("stepHz", 1200000.0), ZSE_OK);
     ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
-    EXPECT_TRUE(waitUntil([] { return telStr("state") == "idle"; }, 5s));
-    EXPECT_EQ(telStr("notice"), "Scan stopped: none of the range is inside what the radio receives now.");
+    // The state is idle before the worker runs, too: wait for the reason (a flake seen in Task 3's repeat runs)
+    EXPECT_TRUE(waitUntil([] { return telStr("notice") == "Scan stopped: none of the range is inside what the radio receives now."; }, 5s))
+        << "notice: " << telStr("notice");
+    EXPECT_EQ(telStr("state"), "idle");
 }
 
 // Review I4: lock-outs last until the scan stops.
@@ -362,7 +403,7 @@ TEST(Scanner, SampleRateChangeMidScanIsNotAManualTune) {
     // Decimation 2 halves the band to +-256 kHz: the receiver at +300 kHz is pulled back inside it
     ASSERT_EQ(zse_set_value("core", "iq.decimation", "\"2\""), ZSE_OK) << zse_last_error();
     std::this_thread::sleep_for(1500ms);
-    EXPECT_NE(telStr("notice"), "Scan stopped because you tuned by hand.");
+    EXPECT_NE(telStr("notice"), "Scan stopped because the frequency was changed (by you or another program).");
     EXPECT_NE(telStr("state"), "idle") << "notice: " << telStr("notice");
 }
 
@@ -456,7 +497,7 @@ TEST(Scanner, SettingsPersist) {
 }
 
 // Ruling B1 and review I1: stopping while a retune task is pending never deadlocks, and deleting the instance while its
-// worker is posting tasks is safe (ctest runs this with --repeat until-fail:20).
+// worker is posting tasks is safe. Run it with ctest --repeat until-fail:20 after changing the scanner's threading.
 TEST(Scanner, StopWhileRetunePendingNoDeadlock) {
     REQUIRE_ENGINE();
     {
@@ -465,7 +506,8 @@ TEST(Scanner, StopWhileRetunePendingNoDeadlock) {
         // mutex was lost
         size_t n = 0;
         char out[16];
-        ASSERT_EQ(zse_call(kOwner, "_test", R"({"tuneWaitDelayMs":20})", out, sizeof out, &n), ZSE_OK) << zse_last_error();
+        const zse_status hs = zse_call(kOwner, "_test", R"({"tuneWaitDelayMs":20,"noBackstop":true})", out, sizeof out, &n);
+        ASSERT_TRUE(hs == ZSE_OK || hs == ZSE_ERR_NOT_FOUND) << zse_last_error();  // no hooks in Release: the test still runs
         const auto t0 = std::chrono::steady_clock::now();
         for (int i = 0; i < 20; i++) {
             ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
@@ -484,6 +526,163 @@ TEST(Scanner, StopWhileRetunePendingNoDeadlock) {
         }
     }
     // The engine still runs tasks and the new instance works
+    ASSERT_TRUE(zeesdr::settings().hasOwner(kOwner));
+    EXPECT_EQ(telStr("state"), "idle");
+}
+
+// ---- List mode (Phase 3b Task 3) ----
+
+TEST(Scanner, ListStopsOnActiveChannel) {
+    REQUIRE_ENGINE();
+    ListFixture fx({chan(50000), chan(100000), chan(200000)});
+    const int64_t before = lastSeq();
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(waitUntil([] { return telStr("state") == "listening"; }, 5s)) << "notice " << telStr("notice");
+    EXPECT_NEAR(telNum("currentHz"), kCenter + 100000, 1.0);
+    auto h = nextHit(before);
+    ASSERT_TRUE(h.is_object());
+    EXPECT_NEAR(h["hz"].get<double>(), kCenter + 100000, 1.0);
+    EXPECT_EQ(h["index"].get<int64_t>(), 1) << "index is the channel's place in the list";
+    auto radio = zeesdr::vfos().get("Radio");
+    ASSERT_TRUE(radio.has_value());
+    EXPECT_NEAR(kCenter + radio->offsetHz, kCenter + 100000, 1.0);
+    // The quiet channels around it never stop the scan, and a skip comes back to it after a pass
+    const double passesBefore = telNum("passes");
+    ASSERT_EQ(act("skip"), ZSE_OK);
+    auto h2 = nextHit(h["seq"].get<int64_t>());
+    ASSERT_TRUE(h2.is_object());
+    EXPECT_EQ(h2["index"].get<int64_t>(), 1);
+    EXPECT_GT(telNum("passes"), passesBefore);
+}
+
+TEST(Scanner, ListSkipMovesOnAndLockoutSticks) {
+    REQUIRE_ENGINE();
+    ListFixture fx({chan(50000), chan(100000), chan(200000), chan(300000)});
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    auto h1 = nextHit(lastSeq());
+    ASSERT_TRUE(h1.is_object());
+    ASSERT_EQ(h1["index"].get<int64_t>(), 1);
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }));
+    ASSERT_EQ(act("lockout"), ZSE_OK) << zse_last_error();
+    auto h2 = nextHit(h1["seq"].get<int64_t>());
+    ASSERT_TRUE(h2.is_object());
+    EXPECT_EQ(h2["index"].get<int64_t>(), 3);
+    // A whole pass later it stops at +300 kHz again, never at the locked-out +100 kHz
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }));
+    ASSERT_EQ(act("skip"), ZSE_OK);
+    auto h3 = nextHit(h2["seq"].get<int64_t>());
+    ASSERT_TRUE(h3.is_object());
+    EXPECT_EQ(h3["index"].get<int64_t>(), 3) << "the locked-out channel stopped the scan";
+    size_t needed = 0;
+    char buf[16];
+    ASSERT_EQ(zse_call(kOwner, "clearLockouts", "{}", buf, sizeof buf, &needed), ZSE_OK) << zse_last_error();
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }));
+    ASSERT_EQ(act("skip"), ZSE_OK);
+    auto h4 = nextHit(h3["seq"].get<int64_t>());
+    ASSERT_TRUE(h4.is_object());
+    EXPECT_EQ(h4["index"].get<int64_t>(), 1) << "clearLockouts makes the channel count again";
+}
+
+TEST(Scanner, SetChannelsValidates) {
+    REQUIRE_ENGINE();
+    ASSERT_EQ(act("stop"), ZSE_OK);
+    // NaN cannot be written in JSON: a non-number frequency stands in for it
+    auto r = setChannels({{{"hz", "NaN"}}, {{"hz", 0}}, {{"hz", 2e12}}, {{"hz", 100e6}, {"mode", "XYZ"}}});
+    EXPECT_EQ(r.value("rejected", -1), 4);
+    EXPECT_EQ(r.value("accepted", -1), 0);
+    r = setChannels({{{"hz", 100e6}, {"bandwidthHz", -5}}, {{"hz", -1}}, 42, {{"hz", 100e6}, {"mode", 7}}});
+    EXPECT_EQ(r.value("rejected", -1), 4);
+    nlohmann::json many = nlohmann::json::array();
+    for (int i = 0; i < 5000; i++) many.push_back({{"hz", 100e6 + i * 1000.0}});
+    r = setChannels(many);
+    EXPECT_EQ(r.value("accepted", -1), 4096);
+    EXPECT_EQ(r.value("rejected", -1), 5000 - 4096) << "valid channels past the limit count as rejected";
+    r = setChannels({{{"hz", 100e6}}, {{"hz", 101e6}, {"mode", "AM"}, {"bandwidthHz", 10000}}});
+    EXPECT_EQ(r.value("accepted", -1), 2);
+    char buf[64];
+    size_t needed = 0;
+    EXPECT_EQ(zse_call(kOwner, "setChannels", "[]", buf, sizeof buf, &needed), ZSE_ERR_TYPE_MISMATCH);
+    EXPECT_EQ(zse_call(kOwner, "setChannels", R"({"channels":3})", buf, sizeof buf, &needed), ZSE_ERR_TYPE_MISMATCH);
+}
+
+TEST(Scanner, SetsModePerChannel) {
+    REQUIRE_ENGINE();
+    ListFixture fx({chan(50000), chan(100000, "AM", 10000)});
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }, 5s)) << "notice " << telStr("notice");
+    EXPECT_NEAR(telNum("currentHz"), kCenter + 100000, 1.0);
+    EXPECT_EQ(radioMode(), "AM");
+    auto bw = zeesdr::settings().get("Radio", "bandwidth");
+    ASSERT_TRUE(bw && bw->is_number());
+    EXPECT_NEAR(bw->get<double>(), 10000, 1.0);
+}
+
+TEST(Scanner, StartListWithoutChannelsRefused) {
+    REQUIRE_ENGINE();
+    ScanFixture fx;
+    ASSERT_EQ(set("target", "list"), ZSE_OK) << zse_last_error();
+    auto r = setChannels(nlohmann::json::array());
+    EXPECT_EQ(r.value("accepted", -1), 0);
+    EXPECT_EQ(act("start"), ZSE_ERR_REJECTED);
+    EXPECT_STREQ(zse_last_error(), "Choose what to scan first: a bookmark list or a band.");
+    EXPECT_EQ(telStr("state"), "idle");
+    // The range check belongs to range mode only: an empty range does not matter in list mode
+    ASSERT_EQ(set("stopHz", 99.0e6), ZSE_OK);
+    setChannels(nlohmann::json::array({chan(100000)}));  // (a one-element brace list would be the object itself)
+    EXPECT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    EXPECT_EQ(set("target", "range"), ZSE_ERR_REJECTED) << "the target is part of what is scanned";
+}
+
+TEST(Scanner, ExternalTuneStopsScanWithReason) {
+    REQUIRE_ENGINE();
+    ListFixture fx({chan(50000), chan(100000), chan(200000)});
+    ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+    ASSERT_TRUE(waitUntil([] { return telStr("state") == "listening"; }, 5s)) << "notice " << telStr("notice");
+    ASSERT_EQ(zse_tune_vfo("Radio", kCenter + 250000), ZSE_OK) << zse_last_error();
+    EXPECT_TRUE(waitUntil([] { return telStr("state") == "idle"; }, 3s));
+    EXPECT_EQ(telStr("notice"), "Scan stopped because the frequency was changed (by you or another program).");
+}
+
+TEST(Scanner, ListUnreachableChannelsSkippedAndCounted) {
+    REQUIRE_ENGINE();
+    {
+        // +700 kHz is outside the recording's band (+-512 kHz around a fixed centre)
+        ListFixture fx({chan(50000), chan(700000), chan(100000)});
+        ASSERT_EQ(set("levelMode", "manual"), ZSE_OK);
+        ASSERT_EQ(set("level", 0.0), ZSE_OK);  // nothing reaches it: the scan keeps wrapping
+        ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+        EXPECT_TRUE(waitUntil([] { return telStr("notice") == "Skipped 1 channel of the list that the radio can't reach now."; }))
+            << "notice: " << telStr("notice");
+        auto radio = zeesdr::vfos().get("Radio");
+        ASSERT_TRUE(radio.has_value());
+        EXPECT_LT(std::fabs(radio->offsetHz), 512000.0) << "an unreachable channel was tuned";
+    }
+    {
+        ListFixture fx({chan(700000), chan(-800000)});
+        ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+        // (the state is idle before the worker starts as well: wait for the notice instead)
+        EXPECT_TRUE(waitUntil([] { return telStr("notice") == "Scan stopped: none of the channels can be reached or all are locked out."; }, 3s))
+            << "notice: " << telStr("notice");
+        EXPECT_EQ(telStr("state"), "idle");
+    }
+}
+
+// Run it with ctest --repeat until-fail:20 after changing the scanner's threading.
+TEST(Scanner, DeleteWhileListScanningNoCrash) {
+    REQUIRE_ENGINE();
+    const nlohmann::json list = {chan(50000, "AM"), chan(100000, "USB", 3000), chan(200000, "WFM", 150000), chan(300000)};
+    {
+        ListFixture fx(list);
+        for (int i = 0; i < 5; i++) {
+            ASSERT_EQ(set("target", "list"), ZSE_OK) << zse_last_error();
+            setChannels(list);  // a recreated instance starts with no channels
+            ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+            std::this_thread::sleep_for(std::chrono::milliseconds(25 * i));
+            ASSERT_EQ(zse_delete_instance(kOwner), ZSE_OK) << zse_last_error();
+            EXPECT_FALSE(zeesdr::settings().hasOwner(kOwner));
+            ASSERT_EQ(zse_create_instance("scanner", kOwner), ZSE_OK) << zse_last_error();
+        }
+    }
     ASSERT_TRUE(zeesdr::settings().hasOwner(kOwner));
     EXPECT_EQ(telStr("state"), "idle");
 }

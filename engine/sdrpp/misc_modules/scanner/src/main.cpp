@@ -68,7 +68,9 @@ constexpr const char* kNeedReceiver = "Add a receiver first: the scanner tunes a
 constexpr const char* kBadRange = "The start of the range must be below its end.";
 constexpr const char* kStopFirst = "Stop the scan before changing what it scans.";
 constexpr const char* kNothingToLockOut = "There is nothing to lock out: the scanner is not stopped on a frequency.";
-constexpr const char* kStoppedByHand = "Scan stopped because you tuned by hand.";
+constexpr const char* kStoppedByHand = "Scan stopped because the frequency was changed (by you or another program).";  // 3b P10
+constexpr const char* kNoChannels = "Choose what to scan first: a bookmark list or a band.";
+constexpr const char* kNoChannelReachable = "Scan stopped: none of the channels can be reached or all are locked out.";
 constexpr const char* kStoppedRadio = "Scan stopped because the radio stopped.";
 constexpr const char* kStoppedReceiver = "Scan stopped because its receiver was removed.";
 constexpr const char* kBusy = "Every channel is busy \xE2\x80\x94 raise the level.";
@@ -113,13 +115,15 @@ std::vector<SettingDescriptor> makeDescriptors(const std::vector<std::string>& v
     std::vector<SettingDescriptor> out;
 
     auto target = base("target", "What to scan", SettingType::Enum);
-    target.options = { { "range", "A frequency range", "Steps through every frequency between Start and End." } };
+    target.options = { { "list", "Channels from a list", "Visits each channel of a list, such as one of your bookmark lists." },
+                       { "range", "A frequency range", "Steps through every frequency between Start and End." } };
     target.defaultValue = "range";
     target.help = { "What the scanner steps through.",
                     "The scanner moves a receiver through the frequencies you choose and stops where it hears "
-                    "something. In this version it scans a frequency range; scanning a list of your bookmarks comes later.",
+                    "something: either every step of a frequency range, or the channels of a list (the Scanner section "
+                    "fills it from one of your bookmark lists, each channel with its own mode).",
                     "Decides which frequencies the scan visits.",
-                    "Leave it on A frequency range." };
+                    "Choose Channels from a list to scan your bookmarks; A frequency range to search a whole band." };
     out.push_back(target);
 
     auto start = base("startHz", "Start", SettingType::Frequency);
@@ -286,7 +290,11 @@ std::vector<SettingDescriptor> makeDescriptors(const std::vector<std::string>& v
 struct Params {
     double startHz = 88e6, stopHz = 108e6, stepHz = 100000;
     std::string vfo;
+    bool list = false;                 // target "list" (Phase 3b Task 3)
+    std::vector<scan::Channel> channels;  // snapshot of setChannels at start
 };
+
+constexpr size_t kMaxChannels = 4096;
 
 }  // namespace
 
@@ -303,6 +311,7 @@ public:
         if (ownerRegistered) {
             pushValues();
             zeesdr::methods().registerMethod(name, "hits", [this](const json& p, json& r) { return hitsMethod(p, r); });
+            zeesdr::methods().registerMethod(name, "setChannels", [this](const json& p, json& r) { return setChannelsMethod(p, r); });
             zeesdr::methods().registerMethod(name, "clearLockouts", [this](const json&, json&) {
                 std::lock_guard<std::mutex> lk(mtx);
                 lockouts.clear();
@@ -310,15 +319,18 @@ public:
             });
             // Test-only hook, registered only when the test harness sets ZEESDR_SCANNER_TEST_HOOKS=1 before zse_init:
             // "tuneWaitDelayMs" widens the window between tune()'s predicate check and its wait (review C1).
+#ifdef ZEESDR_TESTING  // test hooks exist only in Debug builds (security review of 3b)
             char flag[4] = {};
             if (GetEnvironmentVariableA("ZEESDR_SCANNER_TEST_HOOKS", flag, sizeof flag) == 1 && flag[0] == '1') {
                 zeesdr::methods().registerMethod(name, "_test", [this](const json& p, json&) {
                     if (!p.is_object()) return ZSE_ERR_TYPE_MISMATCH;
                     if (p.contains("tuneWaitDelayMs") && p["tuneWaitDelayMs"].is_number_integer())
                         tuneWaitDelayMs = std::clamp(p["tuneWaitDelayMs"].get<int>(), 0, 1000);
+                    if (p.contains("noBackstop") && p["noBackstop"].is_boolean()) noBackstop = p["noBackstop"].get<bool>();
                     return ZSE_OK;
                 });
             }
+#endif
             publish("state", "idle", true);
             publish("notice", "", true);
             publish("hitSeq", 0, true);
@@ -391,6 +403,7 @@ private:
         params.stopHz = std::round(num("stopHz", 108e6, 0, 1e12));
         params.stepHz = num("stepHz", 100000, 1, 1e7);
         params.vfo = c.contains("vfo") && c["vfo"].is_string() ? c["vfo"].get<std::string>() : "";
+        params.list = c.contains("target") && c["target"].is_string() && c["target"].get<std::string>() == "list";
         levelMode = levelModeFrom(c.contains("levelMode") && c["levelMode"].is_string() ? c["levelMode"].get<std::string>() : "auto");
         marginDb = (float)num("marginDb", 10, 3, 30);
         manualDb = (float)num("level", -50, -150, 0);
@@ -404,6 +417,7 @@ private:
         c["stopHz"] = params.stopHz;
         c["stepHz"] = params.stepHz;
         c["vfo"] = params.vfo;
+        c["target"] = params.list ? "list" : "range";
         c["levelMode"] = levelModeName();
         c["marginDb"] = marginDb.load();
         c["level"] = manualDb.load();
@@ -431,7 +445,7 @@ private:
         std::vector<std::pair<const char*, json>> v;
         {
             std::lock_guard<std::mutex> lk(mtx);
-            v = { { "startHz", params.startHz }, { "stopHz", params.stopHz }, { "stepHz", params.stepHz },
+            v = { { "target", params.list ? "list" : "range" }, { "startHz", params.startHz }, { "stopHz", params.stopHz }, { "stepHz", params.stepHz },
                   { "levelMode", levelModeName() }, { "marginDb", marginDb.load() }, { "level", manualDb.load() },
                   { "dwellMs", dwellMs.load() }, { "lingerMs", lingerMs.load() }, { "passbandRatio", passbandRatio.load() } };
         }
@@ -471,16 +485,29 @@ private:
             stopWorker();
             return true;
         }
+        // `listening` and the request flags are read and written under wakeMtx on both sides (review S2), so a request
+        // is accepted only while the worker is listening and cannot survive into the scan.
         if (key == "skip") {
-            if (listening) wake(skipReq);  // ignored while scanning (review I2): there is nothing to move on from
+            {
+                std::lock_guard<std::mutex> lk(wakeMtx);
+                if (!listening) return true;  // ignored while scanning (review I2): there is nothing to move on from
+                skipReq = true;
+            }
+            wakeCv.notify_all();
             return true;
         }
         if (key == "lockout") {
-            if (!listening) {
+            bool accepted;
+            {
+                std::lock_guard<std::mutex> lk(wakeMtx);
+                accepted = listening;
+                if (accepted) lockoutReq = true;
+            }
+            if (!accepted) {
                 zeesdr::SettingsRegistry::rejectReason(kNothingToLockOut);
                 return false;
             }
-            wake(lockoutReq);
+            wakeCv.notify_all();
             return true;
         }
         const bool geometry = key == "startHz" || key == "stopHz" || key == "stepHz" || key == "vfo" || key == "target";
@@ -494,6 +521,7 @@ private:
             else if (key == "stopHz") params.stopHz = v.get<double>();
             else if (key == "stepHz") params.stepHz = v.get<double>();
             else if (key == "vfo") params.vfo = v.get<std::string>();
+            else if (key == "target") params.list = v.get<std::string>() == "list";
             else if (key == "levelMode") levelMode = levelModeFrom(v.get<std::string>());
             else if (key == "marginDb") marginDb = v.get<float>();
             else if (key == "level") manualDb = v.get<float>();
@@ -538,7 +566,11 @@ private:
             std::lock_guard<std::mutex> lk(mtx);
             p = params;
         }
-        if (!(p.startHz < p.stopHz)) {
+        if (p.list && p.channels.empty()) {
+            zeesdr::SettingsRegistry::rejectReason(kNoChannels);
+            return false;
+        }
+        if (!p.list && !(p.startHz < p.stopHz)) {
             zeesdr::SettingsRegistry::rejectReason(kBadRange);
             return false;
         }
@@ -567,7 +599,10 @@ private:
             scannedVfo = p.vfo;
             vfoGone = false;
         }
-        listening = false;
+        {
+            std::lock_guard<std::mutex> lk(wakeMtx);
+            listening = false;
+        }
         running = true;
         publish("notice", "", true);
         publish("passes", 0, true);
@@ -587,6 +622,43 @@ private:
             publish("notice", "", true);
         }
         listening = false;
+    }
+
+    // setChannels {"channels":[{"hz","bandwidthHz"?,"mode"?}]} -> {"accepted","rejected"}. The list replaces the stored
+    // one; a running scan keeps the list it started with. Valid entries past kMaxChannels count as rejected.
+    zse_status setChannelsMethod(const json& p, json& r) {
+        if (!p.is_object() || !p.contains("channels") || !p["channels"].is_array()) return ZSE_ERR_TYPE_MISMATCH;
+        std::vector<scan::Channel> list;
+        int64_t rejected = 0;
+        for (const json& e : p["channels"]) {
+            scan::Channel ch;
+            bool ok = e.is_object() && e.contains("hz") && e["hz"].is_number();
+            if (ok) {
+                ch.hz = e["hz"].get<double>();
+                ok = std::isfinite(ch.hz) && ch.hz > 0 && ch.hz <= 1e12;
+            }
+            if (ok && e.contains("bandwidthHz") && !e["bandwidthHz"].is_null()) {
+                const json& b = e["bandwidthHz"];
+                ok = b.is_number() && std::isfinite(b.get<double>()) && b.get<double>() > 0 && b.get<double>() <= 1e9;
+                if (ok) ch.bandwidthHz = b.get<double>();
+            }
+            if (ok && e.contains("mode") && !e["mode"].is_null()) {
+                ok = e["mode"].is_string() && scan::validRadioMode(e["mode"].get<std::string>());
+                if (ok) ch.mode = e["mode"].get<std::string>();
+            }
+            if (!ok || list.size() >= kMaxChannels) {
+                rejected++;
+                continue;
+            }
+            list.push_back(std::move(ch));
+        }
+        const auto accepted = (int64_t)list.size();
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            params.channels = std::move(list);
+        }
+        r = { { "accepted", accepted }, { "rejected", rejected } };
+        return ZSE_OK;
     }
 
     zse_status hitsMethod(const json& p, json& r) {
@@ -627,11 +699,15 @@ private:
     }
 
     // Runs Engine::tuneVfoExact as an engine task and waits for its result, or for a stop (then nullopt).
-    std::optional<TuneResult> tune(const std::string& vfo, double hz) {
+    // A list channel's mode and bandwidth are set on the radio in the same task, before the retune (3b Task 3).
+    std::optional<TuneResult> tune(const std::string& vfo, double hz, std::optional<std::string> mode = std::nullopt,
+                                   std::optional<double> bandwidthHz = std::nullopt) {
         const uint64_t ticket = ++tuneTicket;
-        zeesdr::postEngineTask(name, [this, vfo, hz, ticket] {
+        zeesdr::postEngineTask(name, [this, vfo, hz, ticket, mode, bandwidthHz] {
             TuneResult r;
             r.ticket = ticket;
+            if (mode) zeesdr::settings().set(vfo, "mode", *mode);
+            if (bandwidthHz) zeesdr::settings().set(vfo, "bandwidth", *bandwidthHz);
             r.result = zeesdr::Engine::tuneVfoExact(vfo, hz);
             auto st = zeesdr::vfos().get(vfo);
             r.offsetHz = st ? st->offsetHz : NAN;
@@ -644,11 +720,19 @@ private:
             wakeCv.notify_all();
         });
         // Every wake flag is set under wakeMtx (wake()), so no notify is lost; the 100 ms timeout is a backstop
-        // (review C1). The test hook widens the window between the check and the wait.
+        // (review C1). Test hooks: tuneWaitDelayMs sleeps between the predicate check and the wait WITH wakeMtx held.
+        // That is the window a lost wakeup needs: a stop set without the mutex lands in it and its notify is lost, while
+        // with wake() the setter blocks on wakeMtx until the wait has released it. noBackstop waits without the
+        // timeout, so a lost wakeup hangs the test instead of being hidden by the 100 ms backstop.
         std::unique_lock<std::mutex> lk(wakeMtx);
         while (!(stopReq.load() || tuneDone.ticket == ticket)) {
+#ifdef ZEESDR_TESTING
             if (const int d = tuneWaitDelayMs.load()) std::this_thread::sleep_for(std::chrono::milliseconds(d));
+            if (noBackstop) wakeCv.wait(lk);
+            else wakeCv.wait_for(lk, std::chrono::milliseconds(100));
+#else
             wakeCv.wait_for(lk, std::chrono::milliseconds(100));
+#endif
         }
         if (stopReq) return std::nullopt;
         return tuneDone;
@@ -656,10 +740,14 @@ private:
 
     // Ends the scan from the worker itself (the thread is joined by the next start, a stop or the destructor).
     void finish(const std::string& notice) {
-        listening = false;
+        {
+            std::lock_guard<std::mutex> lk(wakeMtx);
+            listening = false;
+        }
         running = false;
-        publish("state", "idle", true);
+        // The reason first: whoever sees "idle" can read why (a reader polling state, then notice, raced between them)
         publish("notice", notice, true);
+        publish("state", "idle", true);
     }
 
     void run(Params p) {
@@ -675,7 +763,12 @@ private:
         double expOffset = NAN, expCenter = NAN, expBand = NAN;
         int64_t retuneNs = 0;
         enum class Phase { Tune, Search, Confirm, Listen };
-        Phase phase = Phase::Tune, afterTune = Phase::Search;
+        // List mode (3b Task 3): each channel is tuned and its own level measured (Confirm), with no search
+        const Phase scanPhase = p.list ? Phase::Confirm : Phase::Search;
+        Phase phase = Phase::Tune, afterTune = scanPhase;
+        scan::ChannelCursor cursor = scan::ChannelCursor::fromList(p.channels);
+        size_t chIdx = 0;
+        bool pickNext = true;  // list mode: the next Tune moves to the next channel (false: tune the current one again)
         int64_t lastSeq = -1;
         uint32_t gen = 0;
         std::vector<float> buf;
@@ -690,7 +783,7 @@ private:
         auto wrap = [&] {
             passes++;
             publish("passes", passes, true);
-            if (tunedThisPass == 0) nothingReachable = true;  // a whole pass without one reachable position
+            if (tunedThisPass == 0) nothingReachable = true;  // a whole pass without one reachable position or channel
             // Busy only after a full pass in which every visited position was active; shown once, cleared once
             const bool allBusy = visitedThisPass > 0 && quietThisPass == 0;
             if (allBusy && !busyShown) {
@@ -702,12 +795,18 @@ private:
                 if (lastNotice == kBusy) notice("");
             }
             if (skipped > 0)
-                notice("Skipped " + std::to_string(skipped) + " frequencies of the range that the radio can't reach now.");
+                notice(p.list ? "Skipped " + std::to_string(skipped) + (skipped == 1 ? " channel" : " channels") +
+                                    " of the list that the radio can't reach now."
+                              : "Skipped " + std::to_string(skipped) + " frequencies of the range that the radio can't reach now.");
             skipped = 0;
             tunedThisPass = visitedThisPass = quietThisPass = 0;
-            pos = p.startHz;
+            if (!p.list) pos = p.startHz;
         };
         auto advance = [&] {
+            if (p.list) {
+                pickNext = true;
+                return;
+            }
             bool wrapped = false;
             pos = scan::nextPosition(pos, p.startHz, p.stopHz, p.stepHz, wrapped);
             if (wrapped) wrap();
@@ -715,12 +814,12 @@ private:
         auto toScanning = [&] {
             {
                 std::lock_guard<std::mutex> lk(wakeMtx);
-                skipReq = false;  // review I2: no stale request survives into the scan
+                listening = false;  // first, under the same lock the handlers check it with (review S2)
+                skipReq = false;    // review I2: no stale request survives into the scan
                 lockoutReq = false;
             }
-            listening = false;
             publish("state", "scanning", true);
-            afterTune = Phase::Search;
+            afterTune = scanPhase;
             phase = Phase::Tune;
         };
         // The newest frame that passes the gate (ruling I5); false (after a short pause) when there is none yet.
@@ -786,12 +885,62 @@ private:
             }
             if (haveTune && (std::fabs(st->offsetHz - expOffset) > 1.0 || std::fabs(zeesdr::vfos().viewCenterHz.load() - expCenter) > 1.0))
                 return finish(kStoppedByHand);
-            const double width = st->bandwidthHz * passbandRatio.load() / 100.0;
+            // List mode measures the receiver's own level over its whole bandwidth (a channel is tuned exactly)
+            const double width = p.list ? st->bandwidthHz : st->bandwidthHz * passbandRatio.load() / 100.0;
             // Where the passband centre lies relative to the tuned frequency (review M2: USB/LSB/CW)
             const double shift = zeesdr::tuning::centerOffsetOf(*st) - st->offsetHz;
 
             switch (phase) {
                 case Phase::Tune: {
+                    if (p.list) {
+                        if (pickNext) {
+                            std::vector<double> locks;
+                            {
+                                std::lock_guard<std::mutex> lk(mtx);
+                                locks = lockouts;
+                            }
+                            const bool fixed = zeesdr::vfos().centerFrequencyLocked.load();
+                            const double c = zeesdr::vfos().viewCenterHz.load();
+                            auto reachable = [&](const scan::Channel& ch) {
+                                if (!fixed) return true;  // the engine retunes the centre
+                                const double bw = ch.bandwidthHz.value_or(st->bandwidthHz);
+                                return ch.hz - bw / 2 >= c - band / 2 && ch.hz + bw / 2 <= c + band / 2;
+                            };
+                            auto locked = [&](double hz) {
+                                return std::any_of(locks.begin(), locks.end(), [&](double l) { return std::fabs(l - hz) <= 1.0; });
+                            };
+                            const auto i = cursor.next(reachable, locked);
+                            scan::ChannelCursor::Summary sum;
+                            if (cursor.passCompleted(sum)) {
+                                skipped = sum.unreachable;
+                                wrap();
+                                if (nothingReachable) return finish(kNoChannelReachable);
+                            }
+                            if (!i) return finish(kNoChannelReachable);
+                            chIdx = *i;
+                            pos = cursor.at(chIdx).hz;
+                            pickNext = false;
+                        }
+                        const scan::Channel& ch = cursor.at(chIdx);
+                        auto r = tune(vfo, ch.hz, ch.mode, ch.bandwidthHz);
+                        if (!r) return;
+                        if (r->result == zeesdr::Engine::ERR_CENTER_LOCKED) {
+                            cursor.markUnreachable();
+                            pickNext = true;
+                            continue;
+                        }
+                        if (r->result != zeesdr::Engine::OK)
+                            return finish("Scan stopped: the radio couldn't tune to " + mhz(ch.hz) + ".");
+                        tunedThisPass++;
+                        haveTune = true;
+                        expOffset = r->offsetHz;
+                        expCenter = r->centerHz;
+                        expBand = zeesdr::vfos().viewBandwidthHz.load();
+                        retuneNs = r->ns;
+                        publish("currentHz", ch.hz);
+                        phase = afterTune;
+                        break;
+                    }
                     if (zeesdr::vfos().centerFrequencyLocked.load()) {
                         // A fixed centre (a recording): positions whose passband leaves the band are skipped and counted
                         const double c = zeesdr::vfos().viewCenterHz.load();
@@ -861,15 +1010,20 @@ private:
                     scan::Frame f;
                     if (!frame(f)) break;
                     const double sdb = strength(f, width);
+                    if (p.list) visitedThisPass++;  // range mode counts its visits in the search
                     if (sdb >= levelFor(f, width)) {
                         int64_t seq;
                         {
                             std::lock_guard<std::mutex> lk(mtx);
-                            hits.push(pos, (float)sdb, (int64_t)std::llround((pos - p.startHz) / p.stepHz), unixMs());
+                            const int64_t index = p.list ? (int64_t)chIdx : (int64_t)std::llround((pos - p.startHz) / p.stepHz);
+                            hits.push(pos, (float)sdb, index, unixMs());
                             seq = hits.lastSeq();
                         }
                         // Skip and lock-out are accepted only while listening, so none is pending here (review M6)
-                        listening = true;
+                        {
+                            std::lock_guard<std::mutex> lk(wakeMtx);
+                            listening = true;
+                        }
                         publish("state", "listening", true);
                         publish("hitSeq", seq, true);
                         lastActive = std::chrono::steady_clock::now();
@@ -934,7 +1088,8 @@ private:
 
     std::mutex workerMtx;  // guards starting and joining `worker` (review M7)
     std::thread worker;
-    std::atomic<int> tuneWaitDelayMs{ 0 };  // test hook ("_test" method)
+    std::atomic<int> tuneWaitDelayMs{ 0 };  // test hooks ("_test" method)
+    std::atomic<bool> noBackstop{ false };
     std::atomic<bool> running{ false }, stopReq{ false }, skipReq{ false }, lockoutReq{ false }, listening{ false };
     std::mutex wakeMtx;  // guards tuneDone; the worker waits on wakeCv with it
     std::condition_variable wakeCv;

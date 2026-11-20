@@ -1,7 +1,9 @@
 #pragma once
 #include <stdint.h>
 #include <string>
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <mutex>
 
 #define RDS_BLOCK_A_TIMEOUT_MS  5000.0
@@ -11,6 +13,18 @@
 #define RDS_GROUP_10_TIMEOUT_MS 5000.0
 
 namespace rds {
+    // ZeeSDR: tells a retune from the receiver's absolute frequency (centre + offset), lock-free, so the DSP side can
+    // ask for it without the engine's API lock. The first frequency and changes under 1 Hz are not retunes; an unknown
+    // (non-finite) frequency is ignored.
+    struct RetuneWatch {
+        bool changed(double hz) {
+            if (!std::isfinite(hz)) { return false; }
+            const double prev = last.exchange(hz);
+            return std::isfinite(prev) && std::fabs(hz - prev) >= 1.0;
+        }
+        std::atomic<double> last{ NAN };
+    };
+
     enum BlockType {
         BLOCK_TYPE_A,
         BLOCK_TYPE_B,
@@ -215,6 +229,11 @@ namespace rds {
     public:
         void process(uint8_t* symbols, int count);
 
+        // ZeeSDR: forget the station (call on a retune). Any thread, lock-free: every readout is invalid from this
+        // call on, and the next process() (DSP thread) clears the decoded state and the block sync before decoding,
+        // so the new station's first segments are never mixed with the old station's name or text.
+        void requestReset() { resetRequests.fetch_add(1); }
+
         bool piCodeValid() { std::lock_guard<std::mutex> lck(blockAMtx); return blockAValid(); }
         uint16_t getPICode() { std::lock_guard<std::mutex> lck(blockAMtx); return piCode; }
         uint8_t getCountryCode() { std::lock_guard<std::mutex> lck(blockAMtx); return countryCode; }
@@ -254,6 +273,12 @@ namespace rds {
         bool group0Valid();
         bool group2Valid();
         bool group10Valid();
+
+        // ZeeSDR: requestReset() bookkeeping. A reset is pending while the counters differ; process() clears the state
+        // first and only then marks the requests it saw as done, so no readout is valid in between.
+        bool resetPending() const { return resetRequests.load() != resetsDone.load(); }
+        void resetState();
+        std::atomic<uint32_t> resetRequests{ 0 }, resetsDone{ 0 };
 
         // State machine
         uint32_t shiftReg = 0;

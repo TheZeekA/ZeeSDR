@@ -184,10 +184,12 @@ std::string folderPathProblem(const std::string& path) {
         if (seg.back() == ' ' || seg.back() == '.') return "a folder name in it ends with a space or a dot";
         // Reserved device names, also with an extension ("NUL.txt"), compared without case
         std::string base = seg.substr(0, seg.find('.'));
+        // Windows trims spaces before the extension, so "NUL .txt" is NUL too (shell review)
+        while (!base.empty() && base.back() == ' ') base.pop_back();
         for (char& ch : base) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
         const bool numbered = base.size() == 4 && (base.compare(0, 3, "COM") == 0 || base.compare(0, 3, "LPT") == 0) &&
                               base[3] >= '1' && base[3] <= '9';
-        if (base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || numbered)
+        if (base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || base == "CONIN$" || base == "CONOUT$" || numbered)
             return "it contains the reserved Windows name " + seg.substr(0, seg.find('.'));
     }
     return "";

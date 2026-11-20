@@ -253,6 +253,10 @@ namespace demod {
         //    the North America region, rdsCallsign (call sign derived from the PI code).
         // Called from the radio's telemetry tick (another thread than applySetting): reads only the atomic mirrors of
         // the settings (syncTickFlags) and the decoder's internally locked getters.
+        // ZeeSDR: a retune clears the RDS readouts at once (the decoder reports nothing valid until its DSP thread has
+        // reset it), so a new station's first segments are not mixed with the old station's name.
+        void onRetune() override { rdsDecode.requestReset(); }
+
         nlohmann::json telemetry() {
             nlohmann::json t = nlohmann::json::object();
             if (!tickRds.load()) { return t; }

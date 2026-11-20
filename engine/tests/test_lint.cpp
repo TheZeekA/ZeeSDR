@@ -234,3 +234,23 @@ TEST(Lint, FolderRules) {
     number.defaultValue = 5;
     EXPECT_TRUE(hasError(lintOwner("m", {number}), "dir", "must be a string"));
 }
+
+// Phase 3b: every network owner is off by default and has the "allowLan" bool (off), which the shell's LAN guard keys on.
+TEST(Lint, NetworkOwnersHaveAllowLan) {
+    auto boolSetting = [](const char* key, bool def) {
+        auto d = good(key);
+        d.type = SettingType::Bool;
+        d.defaultValue = def;
+        d.min = d.max = 0;
+        return d;
+    };
+    const std::vector<SettingDescriptor> ok = {boolSetting("enabled", false), boolSetting("allowLan", false)};
+    for (const char* owner : {"Rigctl Server", "Rigctl Client", "IQ Exporter", "sink.Radio.Network"})
+        EXPECT_TRUE(lintOwner(owner, ok).empty()) << owner;
+    EXPECT_TRUE(hasError(lintOwner("Rigctl Server", {boolSetting("enabled", false)}), "allowLan", "needs a bool"));
+    EXPECT_TRUE(hasError(lintOwner("IQ Exporter", {boolSetting("enabled", true), boolSetting("allowLan", false)}), "enabled",
+                         "defaults to false"));
+    EXPECT_TRUE(hasError(lintOwner("sink.Radio.Network", {boolSetting("enabled", false), boolSetting("allowLan", true)}),
+                         "allowLan", "defaults to false"));
+    EXPECT_TRUE(lintOwner("Radio", {boolSetting("x", true)}).empty()) << "other owners are not network owners";
+}

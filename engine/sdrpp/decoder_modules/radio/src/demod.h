@@ -57,6 +57,9 @@ namespace demod {
         // applySetting and the demodulator's own DSP threads: read only atomics and internally locked state. Must not
         // block.
         virtual nlohmann::json telemetry() { return nlohmann::json::object(); }
+        // ZeeSDR: the receiver was retuned (or the centre moved): forget decoded station data such as RDS. Same thread
+        // and rules as telemetry(); lock-free (the decoder's DSP thread does the actual clearing).
+        virtual void onRetune() {}
         virtual void setBandwidth(double bandwidth) = 0;
         virtual void setInput(dsp::stream<dsp::complex_t>* input) = 0;
         virtual void AFSampRateChanged(double newSR) = 0;

@@ -214,6 +214,20 @@ void SinkManager::stopStream(std::string name) {
     streams[name]->stop();
 }
 
+// ZeeSDR: see sink.h
+bool SinkManager::bindStreamSrChange(std::string name, EventHandler<float>* handler) {
+    auto it = streams.find(name);
+    if (it == streams.end()) { return false; }
+    it->second->srChange.bindHandler(handler);
+    return true;
+}
+
+// ZeeSDR: see sink.h
+void SinkManager::unbindStreamSrChange(std::string name, EventHandler<float>* handler) {
+    auto it = streams.find(name);
+    if (it != streams.end()) { it->second->srChange.unbindHandler(handler); }
+}
+
 float SinkManager::getStreamSampleRate(std::string name) {
     if (streams.find(name) == streams.end()) {
         flog::error("Cannot get sample rate of stream '{0}', this stream doesn't exist", name);
