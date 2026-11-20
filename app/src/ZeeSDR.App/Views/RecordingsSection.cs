@@ -145,11 +145,11 @@ public sealed class RecordingsSection : UserControl
         AutomationProperties.SetName(text, f.Name + ", " + detail.Text);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        buttons.Children.Add(IconButton("", help.Text(HelpKeys.RecordingsPlay) + " " + f.Name, AutomationIds.RecordingPlay,
+        buttons.Children.Add(IconButton("", Localization.S.Fill(HelpKeys.RecordingsPlay, ("name", f.Name)), AutomationIds.RecordingPlay,
             () => vm.PlayCommand.Execute(f), f.Readable));
         if (f.Kind == RecordingKind.Baseband && f.Header is not null)
         {
-            buttons.Children.Add(IconButton("", help.Text(HelpKeys.RecordingsPlayInZeeSdr) + " " + f.Name, AutomationIds.RecordingPlayInZeeSdr,
+            buttons.Children.Add(IconButton("", Localization.S.Fill(HelpKeys.RecordingsPlayInZeeSdr, ("name", f.Name)), AutomationIds.RecordingPlayInZeeSdr,
                 () => _ = vm.PlayInZeeSdrCommand.ExecuteAsync(f), vm.PlayInZeeSdrCommand.CanExecute(f)));
         }
 

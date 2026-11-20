@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
+using ZeeSDR.Shell.Help;
 using Windows.UI;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Text;
@@ -57,7 +58,8 @@ public sealed partial class SettingTemplates : ResourceDictionary
     /// <summary>A Frequency row's Up/Down step: the descriptor's step, else 1 kHz.</summary>
     public static double FrequencyStep(SettingDescriptor? d) => d is { Step: > 0 } ? d.Step : DefaultFrequencyStep;
 
-    public static string BrowseName(string? label) => "Browse for " + (label ?? "a file");
+    public static string BrowseName(string? label) =>
+        label is null ? Localization.S.Text(HelpKeys.SettingsBrowseForFile) : Localization.S.Fill(HelpKeys.SettingsBrowseFor, ("label", label));
 
     public static object? NullIfEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;
 

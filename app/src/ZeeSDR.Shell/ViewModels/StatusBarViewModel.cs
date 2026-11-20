@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Text;
 
@@ -18,7 +19,8 @@ public enum StatusPriority { Tip, Info, Coaching, Warning }
 /// </summary>
 public sealed class StatusBarViewModel : ObservableObject, IDisposable
 {
-    public const string DefaultTip = "Tip: scroll on the waterfall to zoom";
+    /// <summary>The tip shown when nothing else is: <c>Tip: scroll on the waterfall to zoom</c> in the app's language.</summary>
+    public static string DefaultTip => HelpPack.Current.Text(HelpKeys.StatusDefaultTip);
 
     /// <summary>How often process CPU is sampled.</summary>
     public static readonly TimeSpan CpuInterval = TimeSpan.FromSeconds(2);
@@ -46,10 +48,10 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
 
     private string? message = DefaultTip;
     private StatusPriority messagePriority = StatusPriority.Tip;
-    private string signalText = "Signal —";
+    private string signalText = HelpPack.Current.Text(HelpKeys.StatusSignalNone);
     private bool overloadVisible;
     private string sourceText = "";
-    private string cpuText = "CPU —";
+    private string cpuText = HelpPack.Current.Text(HelpKeys.StatusCpuNone);
     private string? selectedVfo;
     private string? source;
     private double? sampleRateHz;
@@ -320,7 +322,7 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         {
             double share = (cpu - lastCpu).TotalSeconds / (wall.TotalSeconds * Environment.ProcessorCount) * 100;
             int pct = (int)Math.Round(Math.Clamp(double.IsFinite(share) ? share : 0, 0, 100), MidpointRounding.AwayFromZero);
-            CpuText = "CPU " + pct.ToString(CultureInfo.InvariantCulture) + " %";
+            CpuText = TextTemplate.Fill(HelpPack.Current.Text(HelpKeys.StatusCpu), ("pct", pct.ToString(CultureInfo.InvariantCulture)));
         }
 
         lastCpu = cpu;
@@ -331,15 +333,13 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
     {
         if (selectedVfo is null || !signal.TryGetValue((selectedVfo, SignalKey), out double level))
         {
-            SignalText = "Signal —";
+            SignalText = HelpPack.Current.Text(HelpKeys.StatusSignalNone);
             return;
         }
 
-        string text = "Signal " + Db(level);
-        if (signal.TryGetValue((selectedVfo, SnrKey), out double snr))
-        {
-            text += " · SNR " + Db(snr);
-        }
+        string text = signal.TryGetValue((selectedVfo, SnrKey), out double snr)
+            ? TextTemplate.Fill(HelpPack.Current.Text(HelpKeys.StatusSignalSnr), ("level", Db(level)), ("snr", Db(snr)))
+            : TextTemplate.Fill(HelpPack.Current.Text(HelpKeys.StatusSignal), ("level", Db(level)));
 
         SignalText = text;
     }
@@ -359,12 +359,11 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         if (sampleRateHz is { } r)
         {
             string rate = Math.Round(r / 1e6, 3, MidpointRounding.AwayFromZero).ToString("0.###", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator);
-            text += " · " + rate + " MS/s";
+            text = TextTemplate.Fill(HelpPack.Current.Text(running ? HelpKeys.StatusSourceRate : HelpKeys.StatusSourceRateStopped), ("source", source), ("rate", rate));
         }
-
-        if (!running)
+        else if (!running)
         {
-            text += " · stopped";
+            text = TextTemplate.Fill(HelpPack.Current.Text(HelpKeys.StatusSourceStopped), ("source", source));
         }
 
         SourceText = text;

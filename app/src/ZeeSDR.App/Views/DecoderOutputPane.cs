@@ -39,6 +39,8 @@ public sealed class DecoderOutputPane : UserControl
         this.vm = vm ?? throw new ArgumentNullException(nameof(vm));
         AutomationProperties.SetAutomationId(this, AutomationIds.DecoderPane);
         AutomationProperties.SetName(this, Localization.S.Text(HelpKeys.DecodersOutputName));
+        AutomationProperties.SetLandmarkType(this, Microsoft.UI.Xaml.Automation.Peers.AutomationLandmarkType.Custom);
+        AutomationProperties.SetLocalizedLandmarkType(this, Localization.S.Text(HelpKeys.RegionsOutput));
         grip = new Border
         {
             Height = 6,

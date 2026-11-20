@@ -22,7 +22,7 @@ public sealed class UiDecodersTests
         return found!;
     }
 
-    private static void Expand(UiSession s)
+    internal static void Expand(UiSession s)
     {
         AutomationElement section = Section(s);
         if (section.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value != ExpandCollapseState.Expanded)
@@ -33,7 +33,7 @@ public sealed class UiDecodersTests
         s.FindAnywhere(AutomationIds.DecoderCard(Pager), FindTimeout);
     }
 
-    private static void StartRadio(UiSession s)
+    internal static void StartRadio(UiSession s)
     {
         s.Find(AutomationIds.StartButton, FindTimeout).Patterns.Invoke.Pattern.Invoke();
         s.WaitUntil(() => s.Find(AutomationIds.StartButton, FindTimeout).Name == "Stop", ReactTimeout, "the radio to run");
@@ -51,7 +51,7 @@ public sealed class UiDecodersTests
     private static string ToggleName(UiSession s) => s.FindAnywhere(AutomationIds.DecoderToggle(Pager), FindTimeout).Properties.Name.ValueOrDefault ?? "";
 
     /// <summary>Turns the pager decoder on through the notice ("I understand").</summary>
-    private static void TurnOnAccepting(UiSession s)
+    internal static void TurnOnAccepting(UiSession s)
     {
         s.FindAnywhere(AutomationIds.DecoderToggle(Pager), FindTimeout).Patterns.Invoke.Pattern.Invoke();
         AutomationElement text = s.FindAnywhere(AutomationIds.PagerNoticeText, FindTimeout);

@@ -40,6 +40,13 @@ public static class AutomationIds
     public const string SidePanel = "SidePanel";
     public const string WaterfallView = "WaterfallView";
 
+    // The five regions F6 cycles through, each a landmark (5a P8): the toolbar, the settings panel, the waterfall area, the decoder output pane and the status bar.
+    public const string RegionToolbar = "RegionToolbar";
+    public const string RegionSidePanel = SidePanel;
+    public const string RegionWaterfall = "RegionWaterfall";
+    public const string RegionOutputPane = "DecoderPane";
+    public const string RegionStatusBar = "StatusBar";
+
     // Inside a setting row (each row is <see cref="Setting"/>): its control, its pin button and its error text.
     public const string SettingControl = "SettingControl";
     public const string SettingPin = "SettingPin";

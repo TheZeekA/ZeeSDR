@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 
 namespace ZeeSDR.Shell.ViewModels;
@@ -9,19 +10,21 @@ namespace ZeeSDR.Shell.ViewModels;
 public sealed class SectionViewModel : ObservableObject
 {
     private bool isShown;
+    private readonly string title;
     private bool isExpanded = true;
 
     public SectionViewModel(string id, string title, string glyph)
     {
         Id = id ?? throw new ArgumentNullException(nameof(id));
-        Title = title ?? throw new ArgumentNullException(nameof(title));
+        this.title = title ?? throw new ArgumentNullException(nameof(title));
         Glyph = glyph ?? throw new ArgumentNullException(nameof(glyph));
     }
 
     /// <summary>The section id (<see cref="SectionIds"/>).</summary>
     public string Id { get; }
 
-    public string Title { get; }
+    /// <summary>The section's name as shown: English, or the pseudo-locale's version of it (5a P10).</summary>
+    public string Title => HelpResolver.Display(title, HelpPack.Current);
 
     /// <summary>A Segoe Fluent Icons code point.</summary>
     public string Glyph { get; }

@@ -1,0 +1,15 @@
+# Automation ids whose text is data, not interface text, so the pseudo-locale audit (SelfTest/PseudoAudit.cs) skips them
+# and everything inside them (ruling I5). One id per line: "id  # why"; an id ending in * stands for the family that starts
+# with it. Each of these is a translation INPUT for 5b: the text comes from a data file, the engine or the user's files and
+# is translated with its data, not through the help pack. Interface text inside one of these (a button, a label) is
+# still a bug: keep the entries narrow.
+ZeeSDR.Stats  # renderer statistics for the UI tests, never read by a person
+SourcePicker  # the names of the engine's sources (File, RTL-SDR, ...)
+Setting:VOR Receiver/status  # a module's own status sentence (engine telemetry, English from the module)
+Setting:Pager Decoder/status  # the same, for the pager decoder
+Setting:Scanner/state  # the scanner's state word (engine telemetry)
+RecordingsList  # the file names of the user's recordings
+DecoderCard:*  # a decoder module's title and summary (engine module metadata)
+ConnectionTool:*  # a network tool module's title (engine module metadata)
+BookmarkStarterOffer  # the titles of the shipped station lists (stationlists/*.json)
+AboutEmail  # the author's e-mail address

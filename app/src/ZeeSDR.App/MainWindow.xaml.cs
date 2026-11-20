@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using ZeeSDR.App.Accessibility;
 using ZeeSDR.App.Composition;
 using ZeeSDR.App.SelfTest;
 using ZeeSDR.App.Services;
@@ -47,6 +48,7 @@ public sealed partial class MainWindow : Window
     private bool presetArmed;
     private bool syncingPreset;
     private readonly ContrastWatcher contrast;
+    private readonly RegionNavigator regionNavigator;
 
     public MainWindow(CommandLine cl)
     {
@@ -81,6 +83,14 @@ public sealed partial class MainWindow : Window
         Composition.CapturePlacement = placement.Capture;
 
         StatusBarView.ViewModel = Main.Status;
+        regionNavigator = new RegionNavigator(() => RootGrid.XamlRoot,
+        [
+            (TitleBar, null),
+            (SidePanel, null),
+            (WaterfallArea, () => Waterfall),
+            (DecoderPaneHost, null),
+            (StatusBarView, null),
+        ]);
         SidePanel.Panel = Composition.Panel;
         Composition.Panel.RevealRequested += _ => OpenSidePanel(); // a revealed setting needs the panel open
         SidePanel.RevealFailed += text =>
@@ -389,10 +399,10 @@ public sealed partial class MainWindow : Window
 
     private static string StartLabel(RunState s) => s switch
     {
-        RunState.Starting => "Starting…",
-        RunState.Running => "Stop",
-        RunState.Stopping => "Stopping…",
-        _ => "Start",
+        RunState.Starting => Localization.S.Text(HelpKeys.ToolbarStarting),
+        RunState.Running => Localization.S.Text(HelpKeys.ToolbarStop),
+        RunState.Stopping => Localization.S.Text(HelpKeys.ToolbarStopping),
+        _ => Localization.S.Text(HelpKeys.ToolbarStart),
     };
 
     /// <summary>The toolbar's radio controls work only once the engine has started (a Start before that would fail).</summary>
@@ -1743,6 +1753,16 @@ public sealed partial class MainWindow : Window
     {
         args.Handled = true;
         OpenPalette();
+    }
+
+    /// <summary>F6 and Shift+F6: the next or previous region of the window (the toolbar, settings, waterfall, decoder output, status bar). A dialog, the palette and the wizard keep the keyboard.</summary>
+    private void OnRegionAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (wizard is null && !DialogGate.IsOpen && Palette.Visibility != Visibility.Visible && !UiLifetime.IsClosed && !closing)
+        {
+            regionNavigator.Move(back: sender.Modifiers.HasFlag(Windows.System.VirtualKeyModifiers.Shift));
+        }
     }
 
     private void OnFocusFrequencyAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)

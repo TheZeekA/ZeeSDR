@@ -15,6 +15,7 @@ using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.ViewModels;
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
@@ -78,6 +79,24 @@ public sealed partial class WaterfallView : UserControl
         SignalsToggle.KeyDown += (_, e) => e.Handled = e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down; // the switch keeps its own arrows; they don't tune
         LostFocus += (_, _) => CancelPresses(touchOnly: false);
     }
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Accessibility.WaterfallAutomationPeer(this);
+
+    /// <summary>The name a screen reader reads: the middle and the width of the band on show (the whole band; the renderer owns the zoom), or the tuned frequency while the band is unknown.</summary>
+    internal string AccessibleName()
+    {
+        if (Composition?.Main is not { } m)
+        {
+            return Localization.S.Text("waterfall.waterfall");
+        }
+
+        return m.BandHz > 0
+            ? Localization.S.Fill(HelpKeys.WaterfallA11yName, ("centre", FrequencyText.Short(m.CentreHz, UiFormat.Culture)), ("span", FrequencyText.Short(m.BandHz, UiFormat.Culture)))
+            : Localization.S.Fill(HelpKeys.WaterfallA11yNameNoBand, ("tuned", m.TunedText));
+    }
+
+    /// <summary>"{n} signals" while Find signals is on (the section header's count), else nothing.</summary>
+    internal string AccessibleStatus() => signals is { IsOn: true } s ? s.CountText : "";
 
     /// <summary>The window's composition; set by the window before the view is loaded.</summary>
     public ShellComposition? Composition { get; set; }

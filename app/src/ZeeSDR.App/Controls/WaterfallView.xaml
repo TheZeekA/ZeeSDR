@@ -28,6 +28,7 @@
         <!-- The corner switch for the signal finder (Phase 5a P16): small, top right, over the waterfall. -->
         <ToggleButton x:Name="SignalsToggle" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0"
                       Width="36" Height="32" Padding="0" Checked="OnSignalsToggleChanged" Unchecked="OnSignalsToggleChanged" Visibility="Collapsed"
+                      AccessKey="{loc:S Key=accessKeys.signals}"
                       AutomationProperties.AutomationId="SignalsToggle" AutomationProperties.Name="{loc:S Key=signals.turnOn}"
                       AutomationProperties.AcceleratorKey="Ctrl+Shift+F">
             <FontIcon Glyph="&#xE774;" FontSize="14" />

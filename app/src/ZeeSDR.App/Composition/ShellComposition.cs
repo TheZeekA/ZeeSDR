@@ -113,6 +113,14 @@ public sealed class ShellComposition
         Log = new FileLog(Paths.LogsDir, Time);
         Log.Info(StartupLine());
         Log.Info($"command line: {Environment.CommandLine}");
+        // The pack follows --ui-language (a test switch) or the Windows display language, English where there is no pack (5a P5, P9).
+        // Set before any view-model is built: they say their sentences in the app's language from the start (the pseudo audit found they did not).
+        Shell.Help.HelpPack.Log = s => Log.Info(s);
+        Localization.S.Log = s => Log.Warn(s);
+        HelpPack = cl.UiLanguage is { } uiTag
+            ? Shell.Help.HelpPack.ForTag(uiTag)
+            : Shell.Help.HelpPack.ForCulture(System.Globalization.CultureInfo.CurrentUICulture);
+        Shell.Help.HelpPack.SetCurrent(HelpPack);
         Marker = argsOk ? SessionMarker.Begin(Paths.LogsDir) : null; // after the single-instance check (ruling I7)
         Store = new AppSettingsStore(Paths, Ui, Time, s => Log.Warn("settings: " + s));
         if (argsOk)
@@ -164,12 +172,6 @@ public sealed class ShellComposition
 
         // 4. Help: the bundled pack, and the flyout the rows' ⓘ and F1 open (the window sets its mode-picker focus).
         // The pack follows --ui-language (a test switch) or the Windows display language, English where there is no pack (5a P5, P9).
-        Shell.Help.HelpPack.Log = s => Log.Info(s);
-        Localization.S.Log = s => Log.Warn(s);
-        HelpPack = cl.UiLanguage is { } uiTag
-            ? Shell.Help.HelpPack.ForTag(uiTag)
-            : Shell.Help.HelpPack.ForCulture(System.Globalization.CultureInfo.CurrentUICulture);
-        Shell.Help.HelpPack.SetCurrent(HelpPack);
 #if DEBUG
         TextTemplate.Strict = cl.SelfTestSeconds > 0; // a missing or unused token fails a self-test run instead of showing "{n}"
 #endif

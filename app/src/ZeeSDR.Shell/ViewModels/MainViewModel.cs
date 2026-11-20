@@ -208,7 +208,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public Func<Task>? ShowDriverSetup { get; set; }
 
     /// <summary>The shell copy (the driver offer's message). The embedded pack unless a test replaces it.</summary>
-    public HelpPack Help { get; set; } = HelpPack.Embedded;
+    public HelpPack Help { get; set; } = HelpPack.Current;
 
     public SettingsSync Sync { get; }
 

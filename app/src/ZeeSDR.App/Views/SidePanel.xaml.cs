@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using ZeeSDR.App.Controls;
@@ -257,6 +258,7 @@ public sealed partial class SidePanel : UserControl
         if (!args.InRecycleQueue && args.Item is SectionViewModel s && args.ItemContainer?.ContentTemplateRoot is Expander x)
         {
             SyncExpander(x, s);
+            NameHeaderButton(x, s.Title);
         }
     }
 
@@ -265,9 +267,39 @@ public sealed partial class SidePanel : UserControl
         if (sender is Expander { DataContext: SectionViewModel s } x)
         {
             SyncExpander(x, s);
+            NameHeaderButton(x, s.Title);
         }
     }
 #pragma warning restore CA1822
+
+    /// <summary>The expander's own header button is what Tab lands on: it carries the section's name too (the expander's name is not read for it).</summary>
+    private static void NameHeaderButton(Expander x, string title)
+    {
+        if (FindByName(x, "ExpanderHeader") is Microsoft.UI.Xaml.Controls.Primitives.ToggleButton b)
+        {
+            AutomationProperties.SetName(b, title);
+        }
+    }
+
+    private static DependencyObject? FindByName(DependencyObject root, string name)
+    {
+        int n = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement { Name: var nm } && nm == name)
+            {
+                return child;
+            }
+
+            if (FindByName(child, name) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
 
     private static void SyncExpander(Expander x, SectionViewModel s)
     {

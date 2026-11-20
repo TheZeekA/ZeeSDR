@@ -342,7 +342,7 @@ public sealed class UiBookmarksTests
     }
 
     /// <summary>A config root with bookmarks.json v2: FM (2 bookmarks) and Marine (1, amber).</summary>
-    private static string SeedTwoLists()
+    internal static string SeedTwoLists()
     {
         string root = global::ZeeSDR.Tests.Shared.TestPaths.NewTempDir("ui-bm");
         File.WriteAllText(Path.Combine(root, "bookmarks.json"),
@@ -356,7 +356,7 @@ public sealed class UiBookmarksTests
         s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.BookmarkList))?.FindFirstDescendant(cf => cf.ByControlType(ControlType.ListItem))?.Name ?? "";
 
     /// <summary>An element by automation id in the window or in a popup of the app (a ContentDialog's own window).</summary>
-    private static AutomationElement FindAnywhereById(UiSession s, string id, TimeSpan timeout)
+    internal static AutomationElement FindAnywhereById(UiSession s, string id, TimeSpan timeout)
     {
         AutomationElement? found = null;
         s.WaitUntil(() =>
@@ -379,7 +379,7 @@ public sealed class UiBookmarksTests
     }
 
     /// <summary>Waits for a bookmark row (the list reappears after an undo) and gives it the keyboard focus.</summary>
-    private static void FocusFirstRow(UiSession s)
+    internal static void FocusFirstRow(UiSession s)
     {
         AutomationElement? row = null;
         s.WaitUntil(() => (row = s.Window.FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.BookmarkList))
@@ -389,7 +389,7 @@ public sealed class UiBookmarksTests
         s.WaitUntil(() => row.Properties.HasKeyboardFocus.ValueOrDefault, ReactTimeout, "the bookmark row to take the focus");
     }
 
-    private static AutomationElement? FindMenuItem(UiSession s, string name)
+    internal static AutomationElement? FindMenuItem(UiSession s, string name)
     {
         AutomationElement? e = s.Window.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.MenuItem)));
         if (e is not null)

@@ -25,7 +25,7 @@ namespace ZeeSDR.App.Views;
 /// </summary>
 public sealed partial class BookmarksSection : UserControl
 {
-    private const string AllLists = "All lists";
+    private static string AllLists => Localization.S.Text(HelpKeys.BookmarksAllLists);
     private const string DefaultColor = "#22D3EE";
 
     private BookmarksViewModel? vm;

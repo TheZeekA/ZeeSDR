@@ -40,6 +40,7 @@
         <ScrollViewer x:Name="Scroller" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                       VerticalScrollBarVisibility="Auto">
             <ListView x:Name="SectionList"
+                      TabNavigation="Local"
                       ContainerContentChanging="OnSectionContainerChanging"
                       ItemsSource="{x:Bind Panel.Sections, Mode=OneWay}"
                       SelectionMode="None"
@@ -71,7 +72,8 @@
                                   Loaded="OnSectionExpanderLoaded"
                                   IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
                                   Visibility="{x:Bind IsShown, Mode=OneWay}"
-                                  AutomationProperties.Name="{x:Bind Title}">
+                                  AutomationProperties.Name="{x:Bind Title}"
+                                  AutomationProperties.HeadingLevel="Level2">
                             <!-- Reordering without a mouse: the section's context menu (Shift+F10 or the Menu key on its header). -->
                             <Expander.ContextFlyout>
                                 <MenuFlyout Opening="OnSectionMenuOpening">
@@ -148,6 +150,7 @@
         <!-- Always here, below the sections (General is hidden in Simple, so the import can't live there). -->
         <HyperlinkButton x:Name="ImportLink" Grid.Row="2" Margin="8,4,8,8" Click="OnImportLinkClick"
                          ToolTipService.ToolTip="{loc:S Key=settings.copyYourSettingsBookmarksColour}"
+                         AutomationProperties.Name="{loc:S Key=settings.importFromSDR}"
                          AutomationProperties.AutomationId="ImportLink">
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <FontIcon Glyph="&#xE8B5;" FontSize="14" />

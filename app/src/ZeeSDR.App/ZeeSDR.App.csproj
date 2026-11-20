@@ -48,6 +48,7 @@
     <Content Include="..\..\..\bandplans\*.json" Link="bandplans\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- Phase 4a: the synthetic pager recording for the self-test step pager-decode (ruling I5). Never published or packaged. -->
     <None Include="..\..\..\test-data\decoders\pocsag-synthetic-48k.wav" Link="selftest\pocsag-synthetic-48k.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <None Include="SelfTest/pseudo-audit-allowlist.txt" Link="selftest/pseudo-audit-allowlist.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>
   <!--
     dotnet publish of an unpackaged app with EnableMsixTooling=false leaves out the compiled XAML (*.xbf) and the

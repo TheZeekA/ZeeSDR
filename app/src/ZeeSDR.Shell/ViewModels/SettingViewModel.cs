@@ -6,6 +6,7 @@ using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 
 namespace ZeeSDR.Shell.ViewModels;
@@ -94,7 +95,8 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
 
     public ControlKind Kind { get; private set; }
 
-    public string Label => descriptor.Label;
+    /// <summary>The label as shown: the descriptor's English, or the pseudo-locale's version of it (5a P10).</summary>
+    public string Label => HelpResolver.Label(descriptor, HelpPack.Current);
 
     public string Unit => descriptor.Unit;
 
@@ -444,7 +446,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     private bool Editing => inFlight > 0 || time.GetUtcNow() < editingUntil;
 
     private static OptionViewModel[] BuildOptions(SettingDescriptor d) =>
-        d.Options.Select(o => new OptionViewModel(o.Value, o.Label, o.Help)).ToArray();
+        d.Options.Select(o => HelpResolver.Option(o, HelpPack.Current)).Select(o => new OptionViewModel(o.Value, o.Label, o.Help)).ToArray();
 
     private static OptionViewModel? Find(IReadOnlyList<OptionViewModel> options, string? value) =>
         value is null ? null : options.FirstOrDefault(o => string.Equals(o.Value, value, StringComparison.Ordinal));

@@ -2,6 +2,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using CommunityToolkit.Mvvm.ComponentModel;
+using ZeeSDR.Shell.Help;
 
 namespace ZeeSDR.Shell.ViewModels;
 
@@ -30,7 +31,7 @@ public sealed class SettingGroupViewModel : ObservableObject
     /// </summary>
     public string Header
     {
-        get => header;
+        get => HelpResolver.Display(header, HelpPack.Current);
         private set => SetProperty(ref header, value);
     }
 

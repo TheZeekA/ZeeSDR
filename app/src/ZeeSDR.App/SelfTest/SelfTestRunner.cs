@@ -134,6 +134,16 @@ public sealed class SelfTestRunner
                 await Step("layout-audit", TimeSpan.FromSeconds(40), LayoutAuditAsync).ConfigureAwait(true);
             }
 
+            if (Wanted("a11y-audit", true))
+            {
+                await Step("a11y-audit", TimeSpan.FromSeconds(60), A11yAuditAsync).ConfigureAwait(true);
+            }
+
+            if (Wanted("pseudo-audit", cl.UiLanguage == "qps-ploc"))
+            {
+                await Step("pseudo-audit", TimeSpan.FromSeconds(60), PseudoAuditAsync).ConfigureAwait(true);
+            }
+
             if (Wanted("high-contrast", cl.HighContrastTest))
             {
                 await Step("high-contrast", TimeSpan.FromSeconds(15), HighContrastAsync).ConfigureAwait(true);
@@ -321,6 +331,109 @@ public sealed class SelfTestRunner
             }
 
             await Main.SetTierAsync(tier).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>
+    /// A11y audit: every section open in Advanced, <see cref="A11yAudit"/> over the main window (and the decoder pane when
+    /// it is open), then over the About box, the import dialog and the bookmark editor, each opened through the gate and
+    /// closed again. Puts the tier and the open sections back.
+    /// </summary>
+    private Task<string?> A11yAuditAsync() => AuditEverythingAsync("a11y-audit", (root, xr) => A11yAudit.RunAll(root, xr));
+
+    /// <summary>Pseudo audit (under <c>qps-ploc</c>): as the a11y audit, with <see cref="PseudoAudit"/>.</summary>
+    private Task<string?> PseudoAuditAsync()
+    {
+        string file = Path.Combine(AppContext.BaseDirectory, "selftest", "pseudo-audit-allowlist.txt");
+        if (!File.Exists(file))
+        {
+            return Task.FromResult<string?>("the allowlist is missing: " + file);
+        }
+
+        HashSet<string> allow = PseudoAudit.ParseAllowlist(File.ReadAllLines(file, Utf8));
+        if (!c.HelpPack.IsPseudo)
+        {
+            return Task.FromResult<string?>("the help pack isn't the pseudo pack (run with --ui-language qps-ploc)");
+        }
+
+        return AuditEverythingAsync("pseudo-audit", (root, xr) => PseudoAudit.RunAll(root, xr, allow));
+    }
+
+    private async Task<string?> AuditEverythingAsync(string label, Func<UIElement?, XamlRoot, IReadOnlyList<string>> audit)
+    {
+        if (c.Window is not MainWindow w || w.Content?.XamlRoot is not { } xamlRoot)
+        {
+            return "no main window";
+        }
+
+        Tier tier = Main.Tier;
+        (SectionViewModel Section, bool Open)[] open = [.. c.Panel.Sections.Select(s => (s, s.IsExpanded))];
+        var problems = new List<string>();
+        try
+        {
+            await Main.SetTierAsync(Tier.Advanced).ConfigureAwait(true);
+            foreach (SectionViewModel s in c.Panel.Sections.Where(s => s.IsShown))
+            {
+                s.IsExpanded = true;
+            }
+
+            await Task.Delay(800).ConfigureAwait(true); // the rows realise and lay out
+            problems.AddRange(audit(w.AuditRoot, xamlRoot).Select(p => "main window: " + p));
+            await AuditDialogAsync(w, xamlRoot, "About", () => w.ShowAboutForTest() is not null, audit, problems).ConfigureAwait(true);
+            await AuditDialogAsync(w, xamlRoot, "Import", () =>
+            {
+                _ = c.ShowImport?.Invoke();
+                return c.ShowImport is not null;
+            }, audit, problems).ConfigureAwait(true);
+            await AuditDialogAsync(w, xamlRoot, "Bookmark editor", () =>
+            {
+                Main.Bookmarks.EditCommand.Execute(null);
+                return true;
+            }, audit, problems).ConfigureAwait(true);
+        }
+        finally
+        {
+            foreach ((SectionViewModel s, bool o) in open)
+            {
+                s.IsExpanded = o;
+            }
+
+            await Main.SetTierAsync(tier).ConfigureAwait(true);
+        }
+
+        Write($"INFO {label}: {problems.Count} problem(s)");
+        foreach (string p in problems.Distinct().Take(300))
+        {
+            Write($"INFO {label} offender: {p}");
+        }
+
+        return problems.Count == 0 ? null : string.Join(" | ", problems.Distinct().Take(25));
+    }
+
+    private static async Task AuditDialogAsync(MainWindow w, XamlRoot root, string what, Func<bool> open, Func<UIElement?, XamlRoot, IReadOnlyList<string>> audit, List<string> problems)
+    {
+        if (!await WaitFor(() => !DialogGate.IsOpen, IoWait).ConfigureAwait(true) || !open())
+        {
+            problems.Add($"{what}: didn't open");
+            return;
+        }
+
+        if (!await WaitFor(() => Dialogs(root) == 1, IoWait).ConfigureAwait(true))
+        {
+            problems.Add($"{what}: isn't showing");
+            return;
+        }
+
+        await Task.Delay(500).ConfigureAwait(true);
+        problems.AddRange(audit(null, root).Select(p => $"{what}: {p}"));
+        foreach (Microsoft.UI.Xaml.Controls.Primitives.Popup p in Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root).ToArray())
+        {
+            (p.Child as ContentDialog)?.Hide();
+        }
+
+        if (!await WaitFor(() => !DialogGate.IsOpen && Dialogs(root) == 0, IoWait).ConfigureAwait(true))
+        {
+            problems.Add($"{what}: didn't close");
         }
     }
 

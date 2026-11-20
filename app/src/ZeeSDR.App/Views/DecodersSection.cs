@@ -129,7 +129,7 @@ public sealed class DecodersSection : UserControl
         private void Show()
         {
             toggle.Content = c.ToggleText;
-            AutomationProperties.SetName(toggle, c.ToggleText + " " + c.Title.ToLowerInvariant());
+            AutomationProperties.SetName(toggle, Localization.S.Fill(HelpKeys.DecodersToggleName, ("toggle", c.ToggleText), ("title", c.Title.ToLowerInvariant())));
             move.Visibility = c.IsOn ? Visibility.Visible : Visibility.Collapsed;
             offer.Visibility = c.OfferedByPreset && !c.IsOn ? Visibility.Visible : Visibility.Collapsed;
             status.Text = c.Status;

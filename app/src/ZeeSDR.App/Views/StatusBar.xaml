@@ -7,6 +7,8 @@
              xmlns:loc="using:ZeeSDR.App.Localization"
              Height="28"
              AutomationProperties.AutomationId="StatusBar"
+             AutomationProperties.LandmarkType="Custom"
+             AutomationProperties.LocalizedLandmarkType="{loc:S Key=regions.status}"
              AutomationProperties.Name="{loc:S Key=statusBar.statusBar}">
     <Grid Padding="12,0" ColumnSpacing="16">
         <Grid.ColumnDefinitions>

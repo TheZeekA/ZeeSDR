@@ -472,15 +472,59 @@ public static class HelpKeys
     public const string SignalsShortcutOn = "signals.shortcutOn";
     public const string SignalsShortcutOff = "signals.shortcutOff";
 
+    // The status bar's sentences.
+    public const string StatusDefaultTip = "status.defaultTip";
+    public const string StatusSignalNone = "status.signalNone";
+    public const string StatusSignal = "status.signal";
+    public const string StatusSignalSnr = "status.signalSnr";
+    public const string StatusCpuNone = "status.cpuNone";
+    public const string StatusCpu = "status.cpu";
+    public const string StatusSourceRate = "status.sourceRate";
+    public const string StatusSourceRateStopped = "status.sourceRateStopped";
+    public const string StatusSourceStopped = "status.sourceStopped";
+
+    public const string BookmarksAllLists = "bookmarks.allLists";
+    public const string SettingsBrowseFor = "settings.browseFor";
+    public const string SettingsBrowseForFile = "settings.browseForFile";
+    public const string DecodersToggleName = "decoders.toggleName";
+
+    // The Start button's four states.
+    public const string ToolbarStarting = "toolbar.starting";
+    public const string ToolbarStop = "toolbar.stop";
+    public const string ToolbarStopping = "toolbar.stopping";
+
+    // The waterfall's screen-reader peer and the window's regions (5a P8).
+    public const string ToolbarFrequency = "toolbar.frequency";
+    public const string RegionsToolbar = "regions.toolbar";
+    public const string RegionsWaterfall = "regions.waterfall";
+    public const string RegionsStatus = "regions.status";
+    public const string WaterfallA11yName = "waterfall.a11yName";
+    public const string WaterfallA11yNameNoBand = "waterfall.a11yNameNoBand";
+    public const string WaterfallA11yKeys = "waterfall.a11yKeys";
+    public const string WaterfallA11yType = "waterfall.a11yType";
+    public const string RegionsOutput = "regions.output";
+
     /// <summary>
     /// Pack keys built at run time from a prefix and a code (never named by a constant), so the dead-key lint
     /// (<c>LocalisationLint.XamlKeysExist</c>) accepts them.
     /// </summary>
-    public static readonly IReadOnlyList<string> DynamicPrefixes = [];
+    public static readonly IReadOnlyList<string> DynamicPrefixes = ["accessKeys."]; // the Alt keys of the toolbar, named in MainWindow.xaml by their ids
 
     private static readonly Dictionary<string, string[]> TokenMap = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         [DriverExplain] = ["device"],
+        [RecordingsPlay] = ["name"],
+        [RecordingsPlayInZeeSdr] = ["name"],
+        [SettingsBrowseFor] = ["label"],
+        [DecodersToggleName] = ["toggle", "title"],
+        [StatusSignal] = ["level"],
+        [StatusSignalSnr] = ["level", "snr"],
+        [StatusCpu] = ["pct"],
+        [StatusSourceRate] = ["source", "rate"],
+        [StatusSourceRateStopped] = ["source", "rate"],
+        [StatusSourceStopped] = ["source"],
+        [WaterfallA11yName] = ["centre", "span"],
+        [WaterfallA11yNameNoBand] = ["tuned"],
         [WizardSummaryPreset] = ["preset"],
         [StationListsChipHint] = ["list"],
         [StationLabelFromLists] = ["name"],
