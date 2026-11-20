@@ -201,6 +201,31 @@ public class StatusBarViewModelTests
         Assert.AreEqual(Tip, s.Message);
     }
 
+    /// <summary>Owner bug (0.2.0-beta.6): after the scanner was stopped the sentence stayed. An idle state clears it at once.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ScannerStoppingClearsTheSentenceWithoutAnActivityUpdate()
+    {
+        var ui = new QueueDispatcher();
+        using var s = new StatusBarViewModel(ui, NewTime());
+
+        s.OnTelemetry("Scanner", "state", J("\"scanning\""));
+        s.OnTelemetry("Scanner", "activity", J("\"Checking 74.000–76.000 MHz for signals…\""));
+        Assert.AreEqual("Checking 74.000–76.000 MHz for signals…", s.Message);
+        s.OnTelemetry("Scanner", "state", J("\"listening\""));
+        Assert.AreEqual("Checking 74.000–76.000 MHz for signals…", s.Message, "still running");
+
+        s.OnTelemetry("Scanner", "state", J("\"idle\""));
+        Assert.AreEqual(Tip, s.Message, "stopped: the sentence goes at once");
+
+        s.OnTelemetry("Scanner", "activity", J("\"Checking 1.000–2.000 MHz for signals…\""));
+        s.OnTelemetry("Scanner", "state", J("null"));
+        Assert.AreEqual(Tip, s.Message, "a missing state ends it too");
+
+        s.OnTelemetry("Scanner", "activity", J("\"Listening to 74.300 MHz.\""));
+        s.OnTelemetry("Recorder", "state", J("\"idle\""));
+        Assert.AreEqual("Listening to 74.300 MHz.", s.Message, "another owner's state is not the scanner's");
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void CpuIsSampledOnTheUiThread()
     {

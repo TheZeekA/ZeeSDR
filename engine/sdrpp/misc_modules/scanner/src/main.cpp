@@ -660,6 +660,7 @@ private:
         if (running.exchange(false)) {
             publish("state", "idle", true);
             publish("notice", "", true);
+            publish("activity", "", true);  // owner bug (0.2.0-beta.6): the last sentence outlived a stop
         }
         listening = false;
     }

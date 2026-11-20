@@ -30,6 +30,7 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
     private const char Minus = '\u2212';
     private const string ScannerOwner = "Scanner";
     private const string ActivityKey = "activity";
+    private const string StateKey = "state";
 
     private readonly IUiDispatcher ui;
     private readonly TimeProvider time;
@@ -190,6 +191,16 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         else if (owner == ScannerOwner && key == ActivityKey)
         {
             OnScanActivity(value.ValueKind == JsonValueKind.String ? value.GetString() : null);
+        }
+        else if (owner == ScannerOwner && key == StateKey)
+        {
+            // Owner bug (0.2.0-beta.6): the sentence outlived a stop. The scanner's state is the truth: anything but
+            // scanning or listening (idle, a missing value) means the scan is over, whatever the activity readout says.
+            string? state = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            if (state is not ("scanning" or "listening"))
+            {
+                OnScanActivity(null);
+            }
         }
         else if (key is SignalKey or SnrKey)
         {
