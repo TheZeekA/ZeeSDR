@@ -707,6 +707,40 @@ public class MainViewModelTests
         Assert.AreEqual(centre + 50_000, rig.Main.TunedHz, "where the engine put it");
     }
 
+    /// <summary>
+    /// A slow engine and a pause between notches: the next notch counts from the target on screen, not from the engine's
+    /// older value (which would make a notch up show a lower frequency), and an older echo never replaces the target.
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void PausedNotchCountsFromTheShownTargetNeverAStaleEcho()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        double centre = rig.Main.CentreHz;
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio", Vfo("Radio", 0, 10_000, true)));
+        rig.Ui.RunAll();
+        var busy = new TaskCompletionSource();
+        rig.Engine.TuneGate = busy.Task;
+
+        Task<EngineResult> first = rig.Main.TuneByStepsAsync(null, 1);
+        rig.Main.TuneByStepsAsync(null, 1);
+        rig.Main.TuneByStepsAsync(null, 1);
+        Assert.AreEqual(centre + 30_000, rig.Main.TunedHz);
+
+        rig.Time.Advance(TimeSpan.FromSeconds(1)); // a pause; the engine still hasn't answered
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio", Vfo("Radio", -100_000, 10_000, true))); // an older echo
+        rig.Ui.RunAll();
+        Assert.AreEqual(centre + 30_000, rig.Main.TunedHz, "an older echo doesn't replace the target");
+        rig.Main.TuneByStepsAsync(null, 1);
+        Assert.AreEqual(centre + 40_000, rig.Main.TunedHz, "a notch up after the pause goes up from the shown target");
+
+        busy.SetResult();
+        rig.Complete(first);
+        rig.Ui.RunAll();
+        Assert.AreEqual($"TuneVfoAsync(Radio, {centre + 40_000})", rig.CallsOf("TuneVfoAsync")[^1], "the latest target goes out");
+        Assert.AreEqual(centre + 40_000, rig.Main.TunedHz, "where the engine put it");
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void RefusedWheelTuneShowsWhereTheRadioIs()
     {

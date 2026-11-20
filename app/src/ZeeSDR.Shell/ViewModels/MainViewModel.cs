@@ -98,6 +98,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>How long a wheel move counts as still on its way (its VFO_CHANGED not yet seen).</summary>
     private static readonly TimeSpan WheelPendingFor = TimeSpan.FromMilliseconds(600);
 
+    /// <summary>The longest the wheel's target is shown without the engine reporting it (a lost echo can't pin the display).</summary>
+    private static readonly TimeSpan OptimisticHoldFor = TimeSpan.FromSeconds(5);
+
     private (string Vfo, double Hz, DateTimeOffset At)? wheelPending;
     private (string Vfo, double Hz, double Step, DateTimeOffset Until)? optimistic; // the wheel's target, shown before the engine confirms it
     private readonly Dictionary<string, double> wheelTargets = new(StringComparer.Ordinal);
@@ -538,13 +541,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         double step = v.SnapInterval > 1 ? v.SnapInterval : WheelFallbackStepHz;
         DateTimeOffset now = time.GetUtcNow();
-        double from = wheelPending is { } p && p.Vfo == v.Name && now - p.At < WheelPendingFor ? p.Hz : CentreHz + v.OffsetHz;
+        // From the target on screen while the engine hasn't confirmed it (a slow engine and a pause must never make a notch up
+        // count from an older, lower value), else from where the receiver is.
+        double from = optimistic is { } o && o.Vfo == v.Name ? o.Hz
+            : wheelPending is { } p && p.Vfo == v.Name && (wheelBusy.Contains(v.Name) || now - p.At < WheelPendingFor) ? p.Hz
+            : CentreHz + v.OffsetHz;
         double hz = (Math.Round(from / step) * step) + (notches * step);
         wheelPending = (v.Name, hz, now);
         if (v.Name == vfos.Selected?.Name)
         {
             // Owner bug (0.2.0-beta.5, "there is a delay"): the toolbar shows the new frequency at once; the engine catches up.
-            optimistic = (v.Name, hz, step, now + WheelPendingFor);
+            optimistic = (v.Name, hz, step, now + OptimisticHoldFor);
             UpdateTuned();
         }
 

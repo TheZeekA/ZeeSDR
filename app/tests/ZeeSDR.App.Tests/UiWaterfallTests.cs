@@ -84,6 +84,23 @@ public sealed partial class UiWaterfallTests
         AutomationElement box = s.Find(AutomationIds.FrequencyBox, FindTimeout);
         double before = double.NaN;
         s.WaitUntil(() => double.IsFinite(before = Mhz(box)) && before > 0, FindTimeout, "the frequency box to show a frequency");
+
+        // Settled first: the same frequency for a second, so no move from the start can be mistaken for the notch's.
+        double seen = before;
+        DateTime since = DateTime.UtcNow;
+        s.WaitUntil(() =>
+        {
+            double now = Mhz(box);
+            if (now != seen)
+            {
+                seen = now;
+                since = DateTime.UtcNow;
+            }
+
+            return DateTime.UtcNow - since > TimeSpan.FromSeconds(1);
+        }, FindTimeout, "the frequency to settle");
+        before = seen;
+
         AutomationElement view = s.Find(AutomationIds.WaterfallView, FindTimeout);
         System.Drawing.Rectangle r = view.BoundingRectangle;
         var at = new System.Drawing.Point(r.Left + (r.Width / 2), r.Top + (r.Height / 2));
@@ -94,6 +111,7 @@ public sealed partial class UiWaterfallTests
         double after = before;
         s.WaitUntil(() => double.IsFinite(after = Mhz(box)) && after != before, TimeSpan.FromSeconds(5), $"the frequency to change after a wheel notch up (was {before} MHz)");
         Assert.IsGreaterThan(before, after, $"a notch up tunes higher: {before} -> {after} MHz");
+        Assert.AreEqual(Math.Round(before, 1) + 0.1, after, 1e-6, $"one step (100 kHz in WFM) up: {before} -> {after} MHz");
     }
 
     [TestMethod]
