@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Diagnostics;
 using ZeeSDR.Shell.Presets;
+using ZeeSDR.Shell.Settings;
 using ZeeSDR.Tests.Shared;
 
 namespace ZeeSDR.Shell.Tests;
@@ -48,6 +49,64 @@ public class PresetCatalogTests
                 $"{p.Id}: {p.BandwidthHz} Hz is outside what {p.Mode} allows ({range.Min}..{range.Max} Hz)");
         }
     }
+
+    /// <summary>
+    /// Every shipped preset against the engine's own schema dump (Fixtures/schema-v3.json) and every region variant:
+    /// the mode and de-emphasis are options the radio has, every step fits its range, every tune frequency is inside
+    /// that region's band, and a preset that sets a mode also sets its own step (a coarse step from the last preset,
+    /// VOR's 50 kHz say, must not carry over to the next band).
+    /// </summary>
+    [TestMethod]
+    public void ShippedPresetsFitTheEngineSchema()
+    {
+        SettingDescriptor mode = TierFilterTests.Get("Radio", "mode");
+        SettingDescriptor deemphasis = TierFilterTests.Get("Radio", "deemphasis");
+        SettingDescriptor snap = TierFilterTests.Get("Radio", "snapInterval");
+        var problems = new List<string>();
+        foreach (Preset p in LoadShipped().All.Where(p => !p.InfoOnly))
+        {
+            if (p.Mode is { } m && !mode.Options.Any(o => o.Value == m))
+            {
+                problems.Add($"{p.Id}: mode {m} isn't one of the radio's ({string.Join(", ", mode.Options.Select(o => o.Value))})");
+            }
+
+            if (p.Mode is not null && p.StepHz is null)
+            {
+                problems.Add($"{p.Id}: sets the mode but not its own step");
+            }
+
+            foreach (int step in Variants(p.StepHz))
+            {
+                if (step < snap.Min || (snap.Max > snap.Min && step > snap.Max))
+                {
+                    problems.Add($"{p.Id}: step {step} is outside {snap.Min}..{snap.Max}");
+                }
+            }
+
+            foreach (string d in Variants(p.Deemphasis))
+            {
+                if (!deemphasis.Options.Any(o => o.Value == d))
+                {
+                    problems.Add($"{p.Id}: de-emphasis {d} isn't one of the radio's");
+                }
+            }
+
+            if (p.TuneHz is { } tune)
+            {
+                foreach (string region in tune.Regions.Keys.Concat(p.Ranges.Regions.Keys).Append("").Distinct())
+                {
+                    if (!p.Covers(tune.For(region), region))
+                    {
+                        problems.Add($"{p.Id}: tunes to {tune.For(region)} in region '{region}', outside its band there");
+                    }
+                }
+            }
+        }
+
+        Assert.IsEmpty(problems, string.Join("\n", problems));
+    }
+
+    private static IEnumerable<T> Variants<T>(Regional<T>? r) => r is null ? [] : [r.Default, .. r.Regions.Values];
 
     /// <summary>A valid preset with <paramref name="extra"/> appended as raw JSON members (each starting with a comma).</summary>
     private static string Json(string extra = "", string id = "test", string ranges = "[[100000000, 200000000]]") =>
