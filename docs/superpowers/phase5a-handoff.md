@@ -139,7 +139,10 @@ for Tapped handlers on Border, Grid or StackPanel.
 - The source zips and SHA-256 files feed a winget manifest.
 
 ## Test totals (end of the second pass, Debug x64, ZEESDR_TEST_NO_AUDIO=1 and ZEESDR_TEST_NO_RTLSDR=1)
-@@TOTALS@@
+- Engine CTest: 1036 tests. The full `-j 2` run had one failure, `SignalFinder.EnabledPersistsAcrossInit`, a flake under
+  load; it passed 5 of 5 reruns singly. Hardware and long-bench tests are skipped.
+- Shell 882 passed, 3 skipped (885); Native 87/87; App UI 114/114 (about 8 minutes). No UI flakes, no fix commits in the
+  final run.
 
 ## Owner [HW] checklist (RTL-SDR and antenna)
 1. **Find signals on the FM band** marks stations; Tune, Next and Previous, and double-click snap work.
