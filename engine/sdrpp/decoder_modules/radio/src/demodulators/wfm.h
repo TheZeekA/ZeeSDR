@@ -214,7 +214,11 @@ namespace demod {
                 return true;
             }
             if (key == "rds") {
+                const bool wasOn = _rds;
                 _rds = value.get<bool>();
+                // ZeeSDR (crash fix): turning RDS on starts its demodulator from a clean state (AGC gain, Costas loops,
+                // clock recovery), not from whatever it held when it last ran or was built
+                if (_rds && !wasOn) rdsDemod.reset();
                 demod.setRDSOut(_rds);
                 settings::save(_config, name, getName(), "rds", _rds);
                 syncTickFlags();  // ZeeSDR

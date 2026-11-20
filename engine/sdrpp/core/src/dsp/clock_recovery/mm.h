@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include "../processor.h"
 #include "../loop/phase_control_loop.h"
 #include "../taps/windowed_sinc.h"
@@ -32,8 +33,9 @@ namespace dsp::clock_recovery {
             pcl.init(_muGain, _omegaGain, 0.0, 0.0, 1.0, _omega, _omega * (1.0 - omegaRelLimit), _omega * (1.0 + omegaRelLimit));
             generateInterpTaps();
             buffer = buffer::alloc<T>(STREAM_BUFFER_SIZE + _interpTapCount);
+            buffer::clear(buffer, STREAM_BUFFER_SIZE + _interpTapCount);  // ZeeSDR: the history was dirty volk_malloc memory
             bufStart = &buffer[_interpTapCount - 1];
-        
+
             base_type::init(in);
         }
 
@@ -80,7 +82,9 @@ namespace dsp::clock_recovery {
             buffer::free(buffer);
             generateInterpTaps();
             buffer = buffer::alloc<T>(STREAM_BUFFER_SIZE + _interpTapCount);
+            buffer::clear(buffer, STREAM_BUFFER_SIZE + _interpTapCount);  // ZeeSDR
             bufStart = &buffer[_interpTapCount - 1];
+            offset = 0;  // ZeeSDR: the old offset may not fit the new tap count
             base_type::tempStart();
         }
 
@@ -94,12 +98,27 @@ namespace dsp::clock_recovery {
             lastOut = 0.0f;
             _p_0T = { 0.0f, 0.0f }; _p_1T = { 0.0f, 0.0f }; _p_2T = { 0.0f, 0.0f };
             _c_0T = { 0.0f, 0.0f }; _c_1T = { 0.0f, 0.0f }; _c_2T = { 0.0f, 0.0f };
+            buffer::clear(buffer, _interpTapCount - 1);  // ZeeSDR: the interpolation history too
             base_type::tempStart();
         }
 
         inline int process(int count, const T* in, T* out) {
             // Copy data to work buffer
             memcpy(bufStart, in, count * sizeof(T));
+            // ZeeSDR (crash fix): a non-finite input sample would stay in the interpolation history; it becomes 0
+            for (int i = 0; i < count; i++) {
+                if constexpr (std::is_same_v<T, float>) {
+                    if (!std::isfinite(bufStart[i])) { bufStart[i] = 0.0f; }
+                }
+                if constexpr (std::is_same_v<T, complex_t>) {
+                    if (!std::isfinite(bufStart[i].re) || !std::isfinite(bufStart[i].im)) { bufStart[i] = { 0.0f, 0.0f }; }
+                }
+            }
+
+            // ZeeSDR (crash fix): the read below covers buffer[offset .. offset + taps - 1], which must lie inside the
+            // buffer; an offset that a bad phase pushed out of range starts over at 0 (a positive offset past this
+            // block is normal with tiny blocks: it only skips reads)
+            if (offset < 0 || offset > STREAM_BUFFER_SIZE) { offset = 0; }
 
             // Process all samples
             int outCount = 0;
@@ -137,15 +156,36 @@ namespace dsp::clock_recovery {
                     error = (((_p_0T - _p_2T) * _c_1T.conj()) - ((_c_0T - _c_2T) * _p_1T.conj())).re;
                 }
 
+                // ZeeSDR (crash fix, upstream bug): a NaN or infinite sample passed the clamp below (comparisons with NaN
+                // are false), poisoned the loop's phase, and offset += floorf(NaN) became INT_MIN: the next read went
+                // gigabytes before the buffer. A non-finite value resets the loop and the error instead.
+                bool finite;
+                if constexpr (std::is_same_v<T, float>) { finite = std::isfinite(outVal); }
+                if constexpr (std::is_same_v<T, complex_t>) { finite = std::isfinite(outVal.re) && std::isfinite(outVal.im); }
+                if (!finite || !std::isfinite(error)) {
+                    out[outCount - 1] = T{};
+                    error = 0.0f;
+                    pcl.phase = 0.0f;
+                    pcl.freq = _omega;
+                    lastOut = 0.0f;
+                    _p_0T = { 0.0f, 0.0f }; _p_1T = { 0.0f, 0.0f }; _p_2T = { 0.0f, 0.0f };
+                    _c_0T = { 0.0f, 0.0f }; _c_1T = { 0.0f, 0.0f }; _c_2T = { 0.0f, 0.0f };
+                }
+
                 // Clamp symbol phase error
                 if (error > 1.0f) { error = 1.0f; }
                 if (error < -1.0f) { error = -1.0f; }
 
                 // Advance symbol offset and phase
                 pcl.advance(error);
+                if (!std::isfinite(pcl.phase) || !std::isfinite(pcl.freq)) {  // ZeeSDR: never a non-finite step
+                    pcl.phase = 0.0f;
+                    pcl.freq = _omega;
+                }
                 float delta = floorf(pcl.phase);
                 offset += delta;
                 pcl.phase -= delta;
+                if (offset < 0) { offset = 0; }  // ZeeSDR: never read before the buffer
             }
             offset -= count;
 
