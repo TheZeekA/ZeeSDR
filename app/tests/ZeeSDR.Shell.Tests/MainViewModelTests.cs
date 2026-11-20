@@ -651,6 +651,27 @@ public class MainViewModelTests
         Assert.AreEqual($"TuneVfoAsync(Radio, {centre + 75_000})", rig.CallsOf("TuneVfoAsync").Single(), "two notches down from 125 kHz");
     }
 
+    /// <summary>Beta.6: the renderer gets the selected receiver's wheel step, the grid the shell tunes to, whenever it changes.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void WheelStepFollowsTheSelectedReceiver()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio", Vfo("Radio", 0, 25_000, true)));
+        rig.Ui.RunAll();
+        Assert.AreEqual(25_000, rig.Waterfall.WheelStep);
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio", Vfo("Radio", 0, 12_500, true))); // a mode with another step
+        rig.Ui.RunAll();
+        Assert.AreEqual(12_500, rig.Waterfall.WheelStep);
+        int pushes = rig.Waterfall.Calls.Count(c => c.StartsWith("SetWheelStep", StringComparison.Ordinal));
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio", Vfo("Radio", 50_000, 12_500, true)));
+        rig.Ui.RunAll();
+        Assert.AreEqual(pushes, rig.Waterfall.Calls.Count(c => c.StartsWith("SetWheelStep", StringComparison.Ordinal)), "only a change is sent");
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VfoChanged, "Radio", Vfo("Radio", 50_000, 1, true)));
+        rig.Ui.RunAll();
+        Assert.AreEqual(1000, rig.Waterfall.WheelStep, "1 kHz when the receiver has no step");
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void WheelTunesANamedReceiverNeverADecoder()
     {

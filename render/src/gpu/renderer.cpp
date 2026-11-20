@@ -1579,6 +1579,7 @@ bool Renderer::runInteraction(int64_t nowNs) {
                     cursorIn_ = false;
                 }
                 interaction_.setWheelMode(wheelMode_.load());  // ABI v3 (zsr_set_wheel_mode)
+                interaction_.setWheelStep(wheelStepHz_.load());  // zsr_set_wheel_step
                 interaction_.pointer(e.p, c, requests_);
                 break;
             case InputEvent::Kind::Manipulation:

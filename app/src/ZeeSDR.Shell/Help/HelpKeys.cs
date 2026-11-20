@@ -227,6 +227,7 @@ public static class HelpKeys
     public const string LogUncleanExitTitle = "log.uncleanExitTitle";
     public const string LogUncleanExit = "log.uncleanExit";
     public const string LogOpenFolder = "log.openFolder";
+    public const string ScannerPresetBand = "scanner.presetBand";
     public const string ConnectionsRigctlHowToWsjtxSteps = "connections.rigctlHowToWsjtxSteps";
     public const string ConnectionsRigctlHowToGpredictSteps = "connections.rigctlHowToGpredictSteps";
     public const string ConnectionsRigctlHowToFldigiSteps = "connections.rigctlHowToFldigiSteps";

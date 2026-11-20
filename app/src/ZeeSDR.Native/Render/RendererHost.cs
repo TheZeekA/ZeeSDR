@@ -385,6 +385,10 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
     internal const bool DrawsBookmarkHints = true;
 
     /// <inheritdoc/>
+    public void SetWheelStep(double stepHz) =>
+        Quick(r => ZsrApi.zsr_set_wheel_step(r, double.IsFinite(stepHz) && stepHz > 0 ? stepHz : 0), "zsr_set_wheel_step");
+
+    /// <inheritdoc/>
     public void SetWheelZoom(bool zoom) =>
         Quick(r => ZsrApi.zsr_set_wheel_mode(r, zoom ? ZsrConst.WheelZoom : ZsrConst.WheelTune), "zsr_set_wheel_mode");
 
@@ -646,7 +650,8 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
                 {
                     string? vfo = q.Vfo.Length == 0 ? null : q.Vfo;
                     double hz = q.A;
-                    engine.TuneVfoAsync(vfo, hz).ContinueWith(t =>
+                    // b = 1: a double-click (renderer ABI 3, beta.6): exactly where it was made, not snapped to the step.
+                    (q.B == 1 ? engine.TuneVfoExactAsync(vfo, hz) : engine.TuneVfoAsync(vfo, hz)).ContinueWith(t =>
                     {
                         if (!t.Result.Ok)
                         {

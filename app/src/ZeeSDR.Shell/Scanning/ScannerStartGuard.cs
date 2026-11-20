@@ -26,6 +26,18 @@ public sealed class ScannerStartGuard(ISettingBackend inner, SettingsCatalog cat
     private readonly ISettingBackend inner = inner ?? throw new ArgumentNullException(nameof(inner));
     private readonly SettingsCatalog catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
 
+    /// <summary>The band of the preset in use (in the user's region) and its name, or null (Custom): set by the app.</summary>
+    public Func<(double StartHz, double StopHz, string Label)?>? CurrentBand { get; set; }
+
+    /// <summary>True once the user has set the scan range by hand (saved): set by the app.</summary>
+    public Func<bool>? RangeSetByHand { get; set; }
+
+    /// <summary>The user changed the scan range in the panel: set by the app (it saves that).</summary>
+    public Action? RangeChangedByHand { get; set; }
+
+    /// <summary>A sentence for the status bar ("Scanning the Airband (AM) band: …").</summary>
+    public Action<string>? Said { get; set; }
+
     /// <summary>The Scanner's receiver choice without decoder receivers; any other descriptor as it is.</summary>
     public static SettingDescriptor Offered(SettingDescriptor d)
     {
@@ -42,6 +54,11 @@ public sealed class ScannerStartGuard(ISettingBackend inner, SettingsCatalog cat
         {
             done(new EngineResult(EngineStatus.Rejected, DecoderReceiver));
             return;
+        }
+
+        if (id.Owner == Owner && id.Key is "startHz" or "stopHz")
+        {
+            RangeChangedByHand?.Invoke(); // from now on the user's own range is scanned
         }
 
         inner.Set(id, json, done);
@@ -66,9 +83,41 @@ public sealed class ScannerStartGuard(ISettingBackend inner, SettingsCatalog cat
             }
         }
 
+        await FollowThePresetsBandAsync().ConfigureAwait(true);
         EngineResult r = await inner.InvokeAsync(id).ConfigureAwait(true);
         return r.Ok || !string.IsNullOrWhiteSpace(r.Message) ? r : new EngineResult(r.Status, CouldNotStart);
     }
+
+    /// <summary>
+    /// Owner bug (0.2.0-beta.5): "Start Scanner after VOR" scanned an old range (74–76 MHz), not the band in view. A
+    /// range scan whose range the user never set by hand follows the preset in use, and the status bar says which band.
+    /// </summary>
+    private async Task FollowThePresetsBandAsync()
+    {
+        if (RangeSetByHand?.Invoke() != false || CurrentBand?.Invoke() is not { } band
+            || catalog.ValueOf(new SettingId(Owner, "target")) is { ValueKind: JsonValueKind.String } t && t.GetString() == "list")
+        {
+            return;
+        }
+
+        foreach ((string key, double hz) in new[] { ("startHz", band.StartHz), ("stopHz", band.StopHz) })
+        {
+            JsonElement now = catalog.ValueOf(new SettingId(Owner, key));
+            if (now.ValueKind == JsonValueKind.Number && now.GetDouble() == hz)
+            {
+                continue;
+            }
+
+            var set = new TaskCompletionSource<EngineResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            inner.Set(new SettingId(Owner, key), hz.ToString("R", System.Globalization.CultureInfo.InvariantCulture), set.SetResult);
+            await set.Task.ConfigureAwait(true);
+        }
+
+        Said?.Invoke(Help.HelpPack.Embedded.Text(Help.HelpKeys.ScannerPresetBand).Replace("{label}", band.Label, StringComparison.Ordinal)
+            .Replace("{range}", Mhz(band.StartHz) + "–" + Mhz(band.StopHz) + " MHz", StringComparison.Ordinal));
+    }
+
+    private static string Mhz(double hz) => (hz / 1e6).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
 
     private static string? StringOf(string json)
     {

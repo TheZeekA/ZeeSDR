@@ -336,6 +336,7 @@ public sealed class AppSettingsStore : IDisposable
                 case "tipsSeen": result.TipsSeen = one.TipsSeen; break;
                 case "lastPreset": result.LastPreset = one.LastPreset; break;
                 case "coaching": result.Coaching = one.Coaching; break;
+                case "scannerRangeByHand": result.ScannerRangeByHand = one.ScannerRangeByHand; break;
                 case "coachingMuted": result.CoachingMuted = one.CoachingMuted; break;
                 case "starterListsOffered": result.StarterListsOffered = one.StarterListsOffered; break;
                 default:

@@ -173,6 +173,16 @@ inline size_t binsIn(const Frame& f, double widthHz) {
 
 enum class LevelMode { Auto, Squelch, Manual };
 
+// The automatic level (owner bug, beta.5: "I see signals that don't get picked up"). It used to be the expected noise
+// peak (13-15 dB above the floor) PLUS the margin, so with the default 10 dB a signal needed about 23 dB, and with the
+// owner's 18 dB about 31 dB: measured live, a VOR beacon 28 dB up and FM stations 21-23 dB up were all missed. Now the
+// margin is measured from the noise floor itself, as its help says, and the expected noise peak only sets a floor under
+// it: kNoiseGuardDb above that peak, plain noise reaches the level in about 1 window in 10 000 (for 78 bins).
+constexpr float kNoiseGuardDb = 5.0f;
+inline float autoLevel(float floorDb, size_t bins, float marginDb) {
+    return std::max(floorDb + marginDb, expectedNoisePeak(floorDb, bins) + kNoiseGuardDb);
+}
+
 // The level a signal must reach. Auto: noise floor + margin. Squelch: the scanned radio's squelch level while its
 // squelch is on (squelchDb set), else auto. Manual: manualDb.
 inline float effectiveLevel(LevelMode mode, float floorDb, float marginDb, std::optional<float> squelchDb, float manualDb) {

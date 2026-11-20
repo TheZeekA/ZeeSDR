@@ -77,6 +77,14 @@ internal sealed class FakeWaterfall : IWaterfall
 
     public bool WheelZoom { get; private set; }
 
+    public double WheelStep { get; private set; }
+
+    public void SetWheelStep(double stepHz)
+    {
+        Calls.Add($"SetWheelStep({stepHz})");
+        WheelStep = stepHz;
+    }
+
     public void SetWheelZoom(bool zoom)
     {
         Calls.Add($"SetWheelZoom({zoom})");

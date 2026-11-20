@@ -272,6 +272,9 @@ public sealed unsafe class EngineHost : IEngineClient
     /// <inheritdoc/>
     public Task<EngineResult> TuneVfoAsync(string? vfo, double hz) => Run(() => ZseApi.zse_tune_vfo(vfo, hz));
 
+    /// <summary>As <see cref="TuneVfoAsync"/> without snapping to the VFO's step (<c>zse_tune_vfo_exact</c>, engine ABI 3): a double-click lands where it was made.</summary>
+    public Task<EngineResult> TuneVfoExactAsync(string? vfo, double hz) => Run(() => ZseApi.zse_tune_vfo_exact(vfo, hz));
+
     /// <inheritdoc/>
     public Task<EngineResult> SetVfoOffsetAsync(string vfo, double offsetHz)
     {

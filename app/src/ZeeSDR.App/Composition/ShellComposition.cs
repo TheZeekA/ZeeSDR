@@ -600,6 +600,40 @@ public sealed class ShellComposition
         }
     }
 
+    /// <summary>
+    /// Owner bug (0.2.0-beta.5): a scan started after a preset scanned an old range. A range the user never set by hand
+    /// follows the preset in use (its range that holds the tuned frequency, else its first, in the user's region).
+    /// </summary>
+    private void WireScannerRange()
+    {
+        Shell.Scanning.ScannerStartGuard g = Panel.Scanner;
+        g.CurrentBand = () =>
+        {
+            if (PresetPicker is not { Current: { IsCustom: false } item } || Presets.Get(item.Id) is not { } p || PresetApplier is not { } applier)
+            {
+                return null;
+            }
+
+            IReadOnlyList<HzRange> ranges = p.Ranges.For(applier.Region);
+            if (ranges.Count == 0)
+            {
+                return null;
+            }
+
+            HzRange r = ranges.FirstOrDefault(x => x.Contains(Main.TunedHz), ranges[0]);
+            return (r.Low, r.High, p.Label);
+        };
+        g.RangeSetByHand = () => Store.Current.ScannerRangeByHand;
+        g.RangeChangedByHand = () =>
+        {
+            if (!Store.Current.ScannerRangeByHand)
+            {
+                Store.Update(a => a.ScannerRangeByHand = true);
+            }
+        };
+        g.Said = s => Main.Status.PostMessage(s, StatusPriority.Info, TimeSpan.FromSeconds(8));
+    }
+
     /// <summary>The engine and renderer DLLs must be present and of the ABI this app was built for.</summary>
     private StartupResult? CheckAbi()
     {
@@ -840,6 +874,7 @@ public sealed class ShellComposition
             Log = info,
         };
         PresetPicker = new PresetPickerViewModel(Presets, PresetApplier, Main, Catalog, Store, HelpPack);
+        WireScannerRange();
         Log.Info($"presets: {Presets.All.Count} loaded, region {PresetApplier.Region}");
         foreach (PresetItem item in PresetPicker.Items.Where(i => !i.IsCustom))
         {

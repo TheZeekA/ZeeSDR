@@ -265,7 +265,8 @@
     "about.abi": "Radio engine ABI {engine} · Waterfall renderer ABI {renderer}",
     "log.uncleanExitTitle": "ZeeSDR closed unexpectedly last time",
     "log.uncleanExit": "The log may say why. If it keeps happening, send the log with your bug report.",
-    "log.openFolder": "Open log folder"
+    "log.openFolder": "Open log folder",
+    "scanner.presetBand": "Scanning the {label} band: {range}."
   },
   "lines": {
     "coach.checklistSteps": [

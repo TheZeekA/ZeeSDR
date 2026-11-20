@@ -56,6 +56,9 @@ public sealed partial class AppSettings
     /// <summary>Whether live coaching runs (<c>app.help/coaching</c>, P5).</summary>
     public bool Coaching { get; set; } = true;
 
+    /// <summary>The user set the scan range by hand (then a scan never moves it to the preset's band; owner bug, beta.5).</summary>
+    public bool ScannerRangeByHand { get; set; }
+
     /// <summary>The coaching rules muted with "Don't show this again" (<c>CoachRules</c> ids; distinct, at most 16).</summary>
     public List<string> CoachingMuted { get; set; } = [];
 

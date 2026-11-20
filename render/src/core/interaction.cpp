@@ -14,6 +14,7 @@ constexpr double kKeyZoomIn = 0.8, kKeyZoomOut = 1.25;
 constexpr double kEchoWindowSec = 1.0;  // a host view equal to a VIEW sent this recently is an echo
 constexpr size_t kMaxSentViews = 4096;  // safety bound only: the deque is sized by the 1 s window
 constexpr double kHoldSec = 1.0;         // a drag preview / splitter override waits this long for the host
+constexpr double kClickSnapPx = 4.0;     // DIP: a double-click this close to the snap grid lands on it (beta.6)
 constexpr double kMaxTickDt = 0.1;      // a long gap between frames (idle) does not jump animations
 constexpr double kVfoSpringTolHz = 0.05;
 constexpr float kMinSplit = 0.1f, kMaxSplit = 0.8f;  // the range zsr_set_display accepts
@@ -226,6 +227,31 @@ void Interaction::tune(double absHz, const InputContext& c, std::vector<Request>
     out.push_back({ZSR_REQ_TUNE, sel ? sel->name : std::string(), absHz, 0});
 }
 
+// Owner bug (beta.5: "when you double click on a frequency it misses it altogether and is a bit off to one side"): the
+// engine rounded the clicked frequency to the VFO's snap interval (50 kHz for AM after the VOR preset, 100 kHz for
+// WFM), up to half an interval away from the click. A double-click now lands where it was made: on the snap grid when
+// that point is within kClickSnapPx of the click (a station on its channel), else on the finest 1-2-5 step that is no
+// coarser than one pixel. It goes out as TUNE with b = 1: "exact", the host tunes without snapping.
+static double clickGridHz(double hzPerPx) {
+    if (!(hzPerPx > 1)) return 1;
+    const double p = std::pow(10.0, std::floor(std::log10(hzPerPx)));
+    for (double m : {5.0, 2.0, 1.0})
+        if (m * p <= hzPerPx) return m * p;
+    return p;
+}
+
+void Interaction::tuneClicked(double absHz, double hzPerPx, const InputContext& c, std::vector<Request>& out) {
+    if (!std::isfinite(absHz) || !(hzPerPx > 0)) return;
+    const VfoInfo* sel = selectedVfo(c);
+    if (sel && sel->nameTruncated) return;  // R27
+    double target = std::round(absHz / clickGridHz(hzPerPx)) * clickGridHz(hzPerPx);
+    if (sel && sel->snapInterval > 0) {
+        const double snapped = std::round(absHz / sel->snapInterval) * sel->snapInterval;
+        if (std::abs(snapped - absHz) <= kClickSnapPx * dpiScale_ * hzPerPx) target = snapped;
+    }
+    out.push_back({ZSR_REQ_TUNE, sel ? sel->name : std::string(), target, 1.0});
+}
+
 // ABI v3: whole notches go out as TUNE_STEP; fractions (precision touchpads) add up, and a change of direction drops
 // the leftover so a reversal answers at once.
 void Interaction::tuneSteps(double notches, const InputContext& c, std::vector<Request>& out) {
@@ -237,6 +263,32 @@ void Interaction::tuneSteps(double notches, const InputContext& c, std::vector<R
     wheelAcc_ -= whole;
     const VfoInfo* sel = selectedVfo(c);
     if (sel && sel->nameTruncated) return;  // R27: never a request for a truncated name
+    if (wheelStepHz_ > 0 && sel && std::isfinite(c.centerHz) && press_.kind == Press::None) {
+        // Owner bug (beta.5): no wait for the engine's round trip. TUNE_STEP goes out as before (the host steps on its own
+        // grid and keeps one tune in flight), and the VFO is shown at once on the same grid while that stays inside the view (no centre retune or view move is expected then: the
+        // engine's normal tuning only moves the VFO). Quick notches build on the preview, not on the late host value.
+        const double shown = displayedVfoOffset(sel->name);
+        const double current = c.centerHz + (std::isfinite(shown) ? shown : sel->geom.offsetHz);
+        const double target = (std::round(current / wheelStepHz_) + whole) * wheelStepHz_;
+        out.push_back({ZSR_REQ_TUNE_STEP, sel->name, whole, 0});
+        const double off = target - c.centerHz, half = sel->geom.bandwidthHz / 2;
+        const View v = currentView();
+        if (off - half >= v.offsetHz - v.spanHz / 2 && off + half <= v.offsetHz + v.spanHz / 2) {
+            previewOn_ = true;
+            previewHeld_ = true;
+            heldSince_ = now_;
+            previewVfo_ = sel->name;
+            previewEdge_ = false;
+            previewOffset_ = off;
+            previewBw_ = sel->geom.bandwidthHz;
+            vfoSentValid_ = true;
+            vfoSentA_ = off;
+            vfoSentB_ = 0;
+            if (auto it = vfoAnims_.find(sel->name); it != vfoAnims_.end()) it->second.spring.reset(off);
+        }
+        else releasePreview();  // the engine moves the band or the view: show what it reports
+        return;
+    }
     out.push_back({ZSR_REQ_TUNE_STEP, sel ? sel->name : std::string(), whole, 0});
 }
 
@@ -492,7 +544,7 @@ void Interaction::pressDown(float x, float y, double t, uint32_t pointerId, cons
             std::abs(x - lastClickX_) <= half && std::abs(y - lastClickY_) <= half) {
             lastClickValid_ = false;
             if (!truncated && p.startView.spanHz > 0 && w > 0)
-                tune(c.centerHz + pxToHz(x - layout_.freqAxis.x, p.startView, w), c, out);
+                tuneClicked(c.centerHz + pxToHz(x - layout_.freqAxis.x, p.startView, w), p.startView.spanHz / w, c, out);
             p.kind = Press::Inert;  // the second press belongs to the double-click
         } else {
             lastClickValid_ = true;

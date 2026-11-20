@@ -8,6 +8,8 @@
 #include <zeesdr/settings/lint.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
+#include <zeesdr/fft/fft_ring.h>
+#include "scan_logic.h"
 #include <cmath>
 #include <complex>
 #include <fstream>
@@ -877,4 +879,55 @@ TEST(Scanner, MovableCentreRangeScanCoversTheRangeInOneView) {
     }
     EXPECT_EQ(tel().value("activity", std::string()), "Checking 74.000\xE2\x80\x93" "76.000 MHz for signals\xE2\x80\xA6");
     EXPECT_EQ(tel().value("state", std::string()), "scanning");
+}
+
+// Live check for the owner's report "I see signals that don't get picked up": what the automatic level is on real
+// signals, per position, at the owner's settings (RTL-SDR 2.4 MS/s, gain 29.7 dB, FFT 65536). Prints a table; runs only
+// with ZEESDR_ALLOW_RTLSDR=1.
+TEST(Scanner, LiveLevelsOnRealSignals) {
+    {
+        char v[4] = {};
+        if (!(GetEnvironmentVariableA("ZEESDR_ALLOW_RTLSDR", v, sizeof v) == 1 && v[0] == '1'))
+            GTEST_SKIP() << "opens the RTL-SDR: run with ZEESDR_ALLOW_RTLSDR=1";
+    }
+    REQUIRE_ENGINE();
+    struct Stop {
+        ~Stop() { zse_stop(); }
+    } stopAll;
+    ASSERT_EQ(zse_select_source("RTL-SDR"), ZSE_OK) << zse_last_error();
+    zse_set_value("source.RTL-SDR", "sampleRate", "\"2400000\"");
+    zse_set_value("source.RTL-SDR", "gainMode", "\"manual\"");
+    zse_set_value("source.RTL-SDR", "gain", "29.7");
+    zse_set_value("core", "fftSize", "65536");
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    struct Band {
+        const char* what;
+        double centre, start, stop, step, bw, ratio;
+    };
+    for (const Band& b : {Band{"FM broadcast (WFM 150 kHz)", 98.0e6, 96.9e6, 99.1e6, 100e3, 150e3, 10},
+                          Band{"VOR (AM 15 kHz)", 114.0e6, 112.9e6, 115.1e6, 50e3, 15e3, 19},
+                          Band{"Airband (AM 15 kHz)", 119.5e6, 118.4e6, 120.6e6, 25e3, 15e3, 10}}) {
+        ASSERT_EQ(zse_tune(b.centre), ZSE_OK) << zse_last_error();
+        std::this_thread::sleep_for(800ms);
+        const zse_fft_ring* r = zeesdr::fftRing().header();
+        std::vector<float> buf;
+        zse_fft_slot_header hdr{};
+        ASSERT_TRUE(zeesdr::FftRing::readFrom(r, r->write_seq, buf, hdr));
+        const zeesdr::scan::Frame f{buf.data(), hdr.bins, hdr.center_hz, hdr.sample_rate};
+        const double width = b.bw * b.ratio / 100;
+        const float floorDb = zeesdr::scan::noiseFloor(std::span<const float>(f.bins, f.count));
+        const float noisePeak = zeesdr::scan::expectedNoisePeak(floorDb, zeesdr::scan::binsIn(f, width));
+        const size_t nb = zeesdr::scan::binsIn(f, width);
+        const float l16 = zeesdr::scan::autoLevel(floorDb, nb, 16), l18 = zeesdr::scan::autoLevel(floorDb, nb, 18);
+        std::printf("[ levels   ] %s: centre %.3f MHz, %u bins, floor %.1f dB, noise peak %.1f dB (+%.1f); level now m16 %.1f, "
+                    "m18 %.1f; before m10 %.1f\n",
+                    b.what, hdr.center_hz / 1e6, hdr.bins, floorDb, noisePeak, noisePeak - floorDb, l16, l18, noisePeak + 10);
+        for (double hz = b.start; hz <= b.stop + 1; hz += b.step) {
+            const double pk = zeesdr::scan::peakIn(f, hz - width / 2, hz + width / 2);
+            if (pk > floorDb + 6)
+                std::printf("[ levels   ]   %.3f MHz peak %.1f dB (floor +%.1f)%s%s\n", hz / 1e6, pk, pk - floorDb,
+                            pk >= l16 ? "  found (m16)" : "", pk >= noisePeak + 10 ? "  found before (m10)" : "");
+        }
+    }
+    std::fflush(stdout);
 }

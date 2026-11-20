@@ -83,6 +83,30 @@ public class RendererHostTests
         }
     }
 
+    /// <summary>Beta.6: a double-click (TUNE with b = 1) lands exactly where it was made, not on the step's grid.</summary>
+    [TestMethod, Timeout(60000, CooperativeCancellation = true)]
+    public void DoubleClickTuneIsExact()
+    {
+        RendererHost r = Create();
+        try
+        {
+            Await(EngineFixture.ResetVfoAsync(Ct), TimeSpan.FromSeconds(20), "ResetVfoAsync");
+            int mark = EngineFixture.Events.Mark;
+            r.InjectRequestForTest(Request(ZsrConst.ReqTune, 100_212_345, 1, "Radio"));
+            EngineFixture.Events.WaitFor(e => e.Type == EngineEventType.VfoChanged && e.Owner == "Radio"
+                && Offset(e.PayloadJson) is double off && Math.Abs(off - 212_345) <= 1, Wait, mark, Ct);
+
+            mark = EngineFixture.Events.Mark;
+            r.InjectRequestForTest(Request(ZsrConst.ReqTune, 100_312_345, 0, "Radio")); // b = 0: snapped as before
+            EngineFixture.Events.WaitFor(e => e.Type == EngineEventType.VfoChanged && e.Owner == "Radio"
+                && Offset(e.PayloadJson) is double off && Math.Abs(off - 312_345) > 1, Wait, mark, Ct);
+        }
+        finally
+        {
+            r.Dispose();
+        }
+    }
+
     [TestMethod, Timeout(60000, CooperativeCancellation = true)]
     public void SelectVfoRequestSelectsTheReceiver()
     {

@@ -774,3 +774,30 @@ TEST(Radio, AgcHelpNamesCwDefault) {
     ASSERT_NE(adv, nullptr);
     EXPECT_NE(adv->help.detail.find("strong"), std::string::npos) << adv->help.detail;
 }
+
+// Crash fix (Release self-test): RDS turned on right after the WFM demodulator was rebuilt (a preset) crashed in the
+// RDS clock recovery. Rebuild WFM and toggle RDS many times while a recording plays; the radio keeps playing.
+TEST(Radio, RdsToggledRepeatedlyOnAFreshWfmNoCrash) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    const fs::path wav = moduletest::root() / "rds_toggle_100000000Hz.wav";
+    zeesdr::test::writeIqWav(wav, zeesdr::test::makeFmTone(kIqRate, 1000, 75000, 2.0, kCarrierOffset), kIqRate, true);
+    ASSERT_EQ(setCore(kSinkKey, js(zeesdr::test::kCaptureProvider)), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(zse_vfo_set_offset(kRadio, kCarrierOffset), ZSE_OK);
+    ASSERT_EQ(zse_select_source("File"), ZSE_OK);
+    ASSERT_EQ(zse_set_value("source.File", "float32", "true"), ZSE_OK);
+    ASSERT_EQ(zse_set_value("source.File", "path", js(u8(wav)).c_str()), ZSE_OK);
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    for (int round = 0; round < 15; round++) {
+        ASSERT_EQ(setRadio("mode", js("NFM")), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(setRadio("mode", js("WFM")), ZSE_OK) << zse_last_error();  // a freshly built WFM demodulator
+        for (int t = 0; t < 4; t++) {
+            ASSERT_EQ(setRadio("rds", t % 2 == 0 ? "true" : "false"), ZSE_OK) << zse_last_error();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20 + 10 * t));
+        }
+    }
+    ASSERT_EQ(setRadio("rds", "false"), ZSE_OK);
+    zeesdr::test::takeCapturedAudio(kRadio);
+    std::this_thread::sleep_for(300ms);
+    EXPECT_FALSE(zeesdr::test::takeCapturedAudio(kRadio).empty()) << "the radio still plays";
+}

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <cmath>
 #include <map>
 #include <string>
 #include <vector>
@@ -76,6 +77,10 @@ public:
     float split() const;
     // ABI v3 (zsr_set_wheel_mode): ZSR_WHEEL_TUNE (the plain wheel tunes, Ctrl+wheel zooms) or ZSR_WHEEL_ZOOM (swapped)
     void setWheelMode(int mode) { wheelMode_ = mode; }
+    // Owner bug (beta.5, "the wheel doesn't move in real time"): with a wheel step (Hz, zsr_set_wheel_step) the selected
+    // VFO is drawn at (round(current / step) + notches) * step at once (a held preview, as after a drag) when that stays
+    // inside the view; TUNE_STEP is sent as always. 0 = no preview.
+    void setWheelStep(double hz) { wheelStepHz_ = std::isfinite(hz) && hz > 0 ? hz : 0; }
     void setHostSplit(float hostSplit);
 
     struct Hover {
@@ -145,6 +150,8 @@ private:
     void tune(double absHz, const InputContext&, std::vector<Request>& out);
     // ABI v3: TUNE_STEP for whole notches of the wheel (fractions accumulate)
     void tuneSteps(double notches, const InputContext&, std::vector<Request>& out);
+    // A double-click: TUNE with b = 1 (exact) on the snap grid when that is within 4 DIP, else on a grid finer than a pixel
+    void tuneClicked(double absHz, double hzPerPx, const InputContext&, std::vector<Request>& out);
     void pressDown(float x, float y, double t, uint32_t pointerId, const InputContext&, std::vector<Request>& out);
     void dragTo(float x, float y);  // applies a drag (past the threshold) at the pointer position
     void endPress(bool cancelled, float x, float y, double t, const InputContext&, std::vector<Request>& out);
@@ -195,6 +202,7 @@ private:
     int chipPending_ = -1;
     int wheelMode_ = ZSR_WHEEL_TUNE;  // ABI v3
     double wheelAcc_ = 0;             // fractions of a notch not sent yet (TUNE_STEP)
+    double wheelStepHz_ = 0;          // zsr_set_wheel_step (0: TUNE_STEP)
     double chipPendingSince_ = 0;
     bool cursorIn_ = false;
     float cursorX_ = 0, cursorY_ = 0;
