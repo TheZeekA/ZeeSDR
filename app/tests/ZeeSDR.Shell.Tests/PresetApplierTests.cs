@@ -533,10 +533,15 @@ public class PresetApplierTests
     {
         using var rig = new PresetRig(TestContext);
 
-        PresetResult r = rig.Apply("adsb");
+        Preset info = PresetCatalog.Parse(
+            "{\"schema\":\"zeesdr-preset/1\",\"id\":\"info\",\"label\":\"Info\",\"description\":\"Just words.\",\"rangesHz\":[[1000000,2000000]],\"infoOnly\":true}",
+            shipped: false, out string? problem)!;
+        Assert.IsNotNull(info, problem);
+
+        PresetResult r = rig.Apply(info);
 
         Assert.AreEqual(PresetOutcome.InfoOnly, r.Outcome);
-        Assert.AreEqual(rig.Get("adsb").Description, r.Message);
+        Assert.AreEqual(info.Description, r.Message);
         Assert.IsEmpty(rig.Engine.Calls);
         Assert.AreEqual(0, rig.Applier.AppliedCount);
         Assert.AreEqual("\"General\"", rig.ValueOf("app.display", "bandPlan"));

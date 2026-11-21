@@ -2,6 +2,7 @@
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Presets;
 using ZeeSDR.Shell.ViewModels;
+using ZeeSDR.Tests.Shared;
 
 namespace ZeeSDR.Shell.Tests;
 
@@ -12,8 +13,8 @@ public class PresetPickerTests
 
     public TestContext TestContext { get; set; } = null!;
 
-    private static PresetPickerViewModel NewPicker(PresetRig rig) =>
-        new(rig.Presets, rig.Applier, rig.Main.Main, rig.Main.Catalog, rig.Main.Store, HelpPack.Embedded);
+    private static PresetPickerViewModel NewPicker(PresetRig rig, PresetCatalog? presets = null) =>
+        new(presets ?? rig.Presets, rig.Applier, rig.Main.Main, rig.Main.Catalog, rig.Main.Store, HelpPack.Embedded);
 
     private static PresetResult Choose(PresetRig rig, PresetPickerViewModel picker, string id)
     {
@@ -41,7 +42,7 @@ public class PresetPickerTests
         Assert.IsEmpty(rig.Engine.Calls, string.Join(" | ", rig.Engine.Calls));
         Assert.AreEqual(0, rig.Applier.AppliedCount);
         Assert.AreEqual("fm-broadcast", picker.Current.Id, "WFM at 100 MHz is FM broadcast");
-        Assert.HasCount(12, picker.Items);
+        Assert.HasCount(10, picker.Items);
         Assert.AreSame(picker.Custom, picker.Items[^1]);
         Assert.AreEqual("Custom", picker.Custom.Label);
         Assert.IsTrue(picker.Custom.IsCustom);
@@ -102,7 +103,11 @@ public class PresetPickerTests
         CollectionAssert.AreEqual(TrueThenFalse, applying);
         Assert.IsFalse(picker.IsApplying);
 
-        PresetResult info = Choose(rig, picker, "adsb");
+        string userDir = TestPaths.NewTempDir("userpresets");
+        File.WriteAllText(Path.Combine(userDir, "info.json"),
+            "{\"schema\":\"zeesdr-preset/1\",\"id\":\"info\",\"label\":\"Info\",\"description\":\"Just words.\",\"rangesHz\":[[1000000,2000000]],\"infoOnly\":true}");
+        using PresetPickerViewModel withInfo = NewPicker(rig, PresetCatalog.Load(PresetCatalogTests.ShippedDir, userDir, _ => { }));
+        PresetResult info = Choose(rig, withInfo, "info");
         Assert.AreEqual(PresetOutcome.InfoOnly, info.Outcome);
         Assert.AreEqual("airband", rig.Main.Store.Current.LastPreset, "an info-only preset isn't saved");
         Assert.AreEqual("airband", picker.Current.Id);
