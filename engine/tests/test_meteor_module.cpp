@@ -321,3 +321,14 @@ TEST(Lint, MeteorOwnerClean) {
     for (const auto& e : zeesdr::lintOwner(kOwner, descs)) ADD_FAILURE() << e.key << ": " << e.message;
     for (const auto& d : descs) EXPECT_EQ(d.tier, zeesdr::Tier::Advanced) << d.key;
 }
+
+// 80 000 symbols/s is the interleaved layout, which is not decoded: the status says so instead of waiting silently
+TEST(Meteor, EightyThousandSaysNotDecoded) {
+    REQUIRE_ENGINE();
+    MeteorFixture fx("mt_80k", std::vector<std::complex<float>>(kRate / 2), false);
+    ASSERT_EQ(zse_set_value(kOwner, "symbolRate", "\"80000\""), ZSE_OK) << zse_last_error();
+    fx.on();
+    EXPECT_TRUE(waitUntil([] { return telStr("status").find("80 000") != std::string::npos; }, 5s)) << tel().dump();
+    ASSERT_EQ(zse_set_value(kOwner, "symbolRate", "\"72000\""), ZSE_OK);
+    EXPECT_TRUE(waitUntil([] { return telStr("status").find("80 000") == std::string::npos && telStr("state") == "waiting"; }, 5s)) << tel().dump();
+}

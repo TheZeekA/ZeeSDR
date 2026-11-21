@@ -66,6 +66,7 @@ constexpr double kSampleRate = 150000;  // the VFO's bandwidth and output rate (
 
 constexpr const char* kStatusOff = "The Meteor decoder is off.";
 constexpr const char* kStatusWaiting = "Waiting for a Meteor-M satellite. Turn this on a few minutes before a pass.";
+constexpr const char* kStatusWaiting80k = "Waiting. The 80 000 setting is not fully supported: the newer interleaved picture layout cannot be decoded yet.";
 constexpr const char* kStatusReceiving = "Receiving a picture.";
 constexpr const char* kStatusOutOfBand = "The decoder's frequency is outside what the radio is receiving.";
 
@@ -183,7 +184,7 @@ public:
                                                            [this](const std::string& key, json& v) { return onSetting(key, v); });
         if (ownerRegistered) {
             zeesdr::settings().setFromModule(name, "modulation", modulation);
-            zeesdr::settings().setFromModule(name, "symbolRate", std::to_string(symbolRate));
+            zeesdr::settings().setFromModule(name, "symbolRate", std::to_string(symbolRate.load()));
             output.registerMethods();
 #ifdef ZEESDR_TESTING
             zeesdr::methods().registerMethod(name, "_test", [this](const json& p, json& r) {
@@ -256,7 +257,7 @@ public:
         enabled = true;
         tickStop = false;
         tick = std::thread([this] { tickLoop(); });
-        output.setState(dec::State::Waiting, kStatusWaiting);
+        output.setState(dec::State::Waiting, waitingText());
         output.log("Looking for the satellite's signal.");
     }
 
@@ -310,6 +311,9 @@ private:
         MeteorModule& m_;
     };
 
+    // 80 000 symbols/s is the interleaved layout, which is not decoded (Phase 4b plan appendix): say so while waiting
+    const char* waitingText() const { return symbolRate.load() == 80000 ? kStatusWaiting80k : kStatusWaiting; }
+
     // ---- config ----
     void loadConfigLocked(json& c) {
         if (!c.is_object()) c = json::object();
@@ -318,12 +322,12 @@ private:
         const std::string r = c.contains("symbolRate") && c["symbolRate"].is_string() ? c["symbolRate"].get<std::string>() : "72000";
         symbolRate = r == "80000" ? 80000 : 72000;
         c["modulation"] = modulation;
-        c["symbolRate"] = std::to_string(symbolRate);
+        c["symbolRate"] = std::to_string(symbolRate.load());
     }
     void saveConfig() {
         config.acquire();
         config.conf[name]["modulation"] = modulation;
-        config.conf[name]["symbolRate"] = std::to_string(symbolRate);
+        config.conf[name]["symbolRate"] = std::to_string(symbolRate.load());
         config.release(true);
     }
 
@@ -343,10 +347,10 @@ private:
         }
         else if (key == "symbolRate") {
             const int r = v.get<std::string>() == "80000" ? 80000 : 72000;
-            const bool changed = r != symbolRate;
+            const bool changed = r != symbolRate.load();
             symbolRate = r;
             if (changed && enabled && demod) {
-                demod->setSymbolrate(symbolRate);
+                demod->setSymbolrate(symbolRate.load());
                 std::lock_guard<std::mutex> ll(linkMtx);
                 if (link) link->reset();
             }
@@ -361,7 +365,7 @@ private:
     // ---- DSP chain (mtx held) ----
     void buildChainLocked() {
         demod = std::make_unique<dsp::demod::Meteor>();
-        demod->init(vfo->output, static_cast<double>(symbolRate), kSampleRate, 33, 0.6, 0.1, 0.005, false, oqpskNow.load(), 1e-6, 0.01);
+        demod->init(vfo->output, static_cast<double>(symbolRate.load()), kSampleRate, 33, 0.6, 0.1, 0.005, false, oqpskNow.load(), 1e-6, 0.01);
         sink = std::make_unique<dsp::sink::Handler<dsp::complex_t>>();
         sink->init(&demod->out, sinkHandler, this);
         demod->start();
@@ -468,7 +472,7 @@ private:
             else {
                 const int64_t lr = lastRowMs.load();
                 if (lr > 0 && now - lr < kReceivingMs) output.setState(dec::State::Receiving, kStatusReceiving);
-                else output.setState(dec::State::Waiting, kStatusWaiting);
+                else output.setState(dec::State::Waiting, waitingText());
             }
         }
     }
@@ -480,7 +484,7 @@ private:
     std::mutex mtx;  // module lock: enabled, vfo, chain, settings changes
     std::atomic<bool> enabled{ false };
     std::string modulation = "auto";
-    int symbolRate = 72000;
+    std::atomic<int> symbolRate{ 72000 };
     VFOManager::VFO* vfo = nullptr;
     std::unique_ptr<dsp::demod::Meteor> demod;
     std::unique_ptr<dsp::sink::Handler<dsp::complex_t>> sink;
