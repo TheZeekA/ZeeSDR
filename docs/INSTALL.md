@@ -81,6 +81,12 @@ program folder.
 Your settings and logs stay behind so a reinstall picks them up. To remove them too, delete `%APPDATA%\ZeeSDR`
 and `%LOCALAPPDATA%\ZeeSDR`.
 
+## Other things an RTL-SDR can do
+
+ZeeSDR is a receiver for listening: it has no preset for things it can't decode. One example is ADS-B, the aircraft
+positions sent on 1090 MHz. For that, use a dedicated program such as dump1090 or readsb with your RTL-SDR. Close ZeeSDR
+first, because only one program can use the dongle at a time.
+
 ## Troubleshooting
 
 - **"ZeeSDR couldn't start"** page: the details on that page and the newest log in `%LOCALAPPDATA%\ZeeSDR\logs`

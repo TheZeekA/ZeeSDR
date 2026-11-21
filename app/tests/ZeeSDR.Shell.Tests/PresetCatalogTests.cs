@@ -16,7 +16,7 @@ public class PresetCatalogTests
     private static readonly string[] ShippedOrder =
     [
         "fm-broadcast", "airband", "vor-beacons", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs",
-        "weather-satellites", "pagers", "adsb",
+        "weather-satellites", "pagers",
     ];
 
     internal static PresetCatalog LoadShipped()
@@ -214,10 +214,10 @@ public class PresetCatalogTests
         Assert.IsTrue(pmr.Covers(462_562_500, "US"));
         Assert.IsFalse(pmr.Covers(462_562_500, "DE"));
 
-        Preset adsb = c.Get("adsb")!;
-        Assert.IsTrue(adsb.InfoOnly);
-        Assert.IsNull(adsb.Mode);
-        Assert.IsNull(adsb.TuneHz);
+        Assert.IsNull(c.Get("adsb"), "ZeeSDR cannot decode ADS-B, so there is no preset for it");
+        StringAssert.Contains(c.Get("weather-satellites")!.Label, "listen only");
+        StringAssert.Contains(c.Get("weather-satellites")!.Description, "into pictures");
+        StringAssert.Contains(c.Get("pagers")!.Description, "POCSAG");
 
         Preset air = c.Get("airband")!;
         Assert.AreEqual("AM", air.Mode);
@@ -231,7 +231,6 @@ public class PresetCatalogTests
         Assert.AreEqual("none", c.Get("weather-satellites")!.Deemphasis!.For("US"));
         StringAssert.Contains(c.Get("weather-satellites")!.Note, "2025");
         StringAssert.Contains(c.Get("hf-ham-ssb")!.Note, "direct sampling");
-        StringAssert.Contains(adsb.Description, "dump1090");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
@@ -276,7 +275,7 @@ public class PresetCatalogTests
         {
             ["fm-broadcast"] = "off", ["airband"] = "light", ["shortwave-broadcast"] = "medium", ["hf-ham-ssb"] = "medium",
             ["marine-vhf"] = "light", ["ham-2m-70cm"] = "light", ["pmr446-frs"] = "light",
-            ["vor-beacons"] = null, ["weather-satellites"] = null, ["pagers"] = null, ["adsb"] = null,
+            ["vor-beacons"] = null, ["weather-satellites"] = null, ["pagers"] = null,
         };
         foreach ((string id, string? level) in expected)
         {
@@ -415,7 +414,7 @@ public class PresetCatalogTests
 
         PresetCatalog c = PresetCatalog.Load(ShippedDir, user, log.Add);
 
-        Assert.HasCount(12, c.All);
+        Assert.HasCount(11, c.All);
         Assert.AreEqual("my-repeater", c.All[^1].Id, "user presets come after the shipped ones, whatever their order");
         Assert.IsFalse(c.Get("my-repeater")!.Shipped);
         Assert.AreEqual("FM broadcast", c.Get("fm-broadcast")!.Label);
