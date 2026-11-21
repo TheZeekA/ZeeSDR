@@ -514,6 +514,9 @@ public static class HelpKeys
 
     // The status bar's sentences.
     public const string StatusDefaultTip = "status.defaultTip";
+    public const string StatusDefaultTipZoom = "status.defaultTipZoom";
+    /// <summary>The zoom tip's body when the plain wheel zooms (the tip pack entry is the tune-mode wording).</summary>
+    public const string TipZoomWheelZoom = "tips.zoomWheelZoom";
     public const string StatusSignalNone = "status.signalNone";
     public const string StatusSignal = "status.signal";
     public const string StatusSignalSnr = "status.signalSnr";

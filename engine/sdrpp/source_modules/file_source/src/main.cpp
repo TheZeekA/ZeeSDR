@@ -16,6 +16,7 @@
 #include <zeesdr/engine.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/view/vfo_registry.h>
+#include "pacer.h" // ZeeSDR: files play at their own sample rate
 #include "network_path.h" // ZeeSDR: a stored network path is opened on the first start, not at start-up
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
@@ -345,11 +346,13 @@ private:
         double sampleRate = std::max(_this->reader->getSampleRate(), (uint32_t)1);
         int blockSize = std::min((int)(sampleRate / 200.0f), (int)STREAM_BUFFER_SIZE);
         int16_t* inBuf = new int16_t[blockSize * 2](); // ZeeSDR: zero-initialised
+        zeesdr::Pacer pacer(sampleRate);
 
         while (true) {
             _this->reader->readSamples(inBuf, blockSize * 2 * sizeof(int16_t));
             volk_16i_s32f_convert_32f((float*)_this->stream.writeBuf, inBuf, 32768.0f, blockSize * 2);
             if (!_this->stream.swap(blockSize)) { break; };
+            pacer.pace(blockSize);
         }
 
         delete[] inBuf;
@@ -360,6 +363,7 @@ private:
         double sampleRate = std::max(_this->reader->getSampleRate(), (uint32_t)1);
         int blockSize = std::min((int)(sampleRate / 200.0f), (int)STREAM_BUFFER_SIZE);
         dsp::complex_t* inBuf = new dsp::complex_t[blockSize]();
+        zeesdr::Pacer pacer(sampleRate);
 
         while (true) {
             _this->reader->readSamples(_this->stream.writeBuf, blockSize * sizeof(dsp::complex_t));
@@ -369,6 +373,7 @@ private:
                 if (!std::isfinite(f[i])) { f[i] = 0.0f; }
             }
             if (!_this->stream.swap(blockSize)) { break; };
+            pacer.pace(blockSize);
         }
 
         delete[] inBuf;

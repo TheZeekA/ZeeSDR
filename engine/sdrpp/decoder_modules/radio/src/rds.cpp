@@ -166,7 +166,7 @@ namespace rds {
             }
 
             // Save block while correcting errors (NOT YET) <- idk why the "not yet is here", TODO: find why
-            blocks[type] = correctErrors(shiftReg, type, blockAvail[type]);
+            blocks[type] = correctErrors(shiftReg, type, blockAvail[type], blockClean[type]);
 
             // If block type is A, decode it directly, otherwise, update continous count
             if (type == BLOCK_TYPE_A) {
@@ -214,13 +214,14 @@ namespace rds {
         return syn;
     }
 
-    uint32_t Decoder::correctErrors(uint32_t block, BlockType type, bool& recovered) {        
+    uint32_t Decoder::correctErrors(uint32_t block, BlockType type, bool& recovered, bool& clean) {        
         // Subtract the offset from block
         block ^= (uint32_t)OFFSETS[type];
         uint32_t out = block;
 
         // Calculate syndrome of corrected block
         uint16_t syn = calcSyndrome(block);
+        clean = (syn == 0);
 
         // Use the syndrome register to do error correction if errors are present
         uint8_t errorFound = 0;
@@ -248,10 +249,17 @@ namespace rds {
         std::lock_guard<std::mutex> lck(blockAMtx);
 
         // If it didn't decode properly return
-        if (!blockAvail[BLOCK_TYPE_A]) { return; }
+        if (!blockAvail[BLOCK_TYPE_A] || !blockClean[BLOCK_TYPE_A]) { return; }
 
         // Decode PI code
-        piCode = (blocks[BLOCK_TYPE_A] >> 10) & 0xFFFF;
+        const uint16_t newPi = (blocks[BLOCK_TYPE_A] >> 10) & 0xFFFF;
+        if (newPi != piCode) {
+            // ZeeSDR: another programme: its name is learned from scratch, never mixed with the old one
+            std::lock_guard<std::mutex> g0(group0Mtx);
+            psClearSegments();
+            programServiceName = programServiceNameFullUpdate = "        ";
+        }
+        piCode = newPi;
         countryCode = (blocks[BLOCK_TYPE_A] >> 22) & 0xF;
         programCoverage = (AreaCoverage)((blocks[BLOCK_TYPE_A] >> 18) & 0xF);
         programRefNumber = (blocks[BLOCK_TYPE_A] >> 10) & 0xFF;
@@ -290,10 +298,9 @@ namespace rds {
         uint8_t diBit = (blocks[BLOCK_TYPE_B] >> 12) & 1;
         uint8_t offset = ((blocks[BLOCK_TYPE_B] >> 10) & 0b11);
         uint8_t diOffset = 3 - offset;
-        uint8_t psOffset = offset * 2;
 
         // Decode Block C data
-        if (groupVer == GROUP_VER_A && blockAvail[BLOCK_TYPE_C]) {
+        if (groupVer == GROUP_VER_A && blockAvail[BLOCK_TYPE_C] && blockClean[BLOCK_TYPE_C]) {
             alternateFrequency = (blocks[BLOCK_TYPE_C] >> 10) & 0xFFFF;
         }
 
@@ -301,14 +308,27 @@ namespace rds {
         decoderIdent &= ~(1 << diOffset);
         decoderIdent |= (diBit << diOffset);
 
-        // Write chars at offset the PSName
-        if (blockAvail[BLOCK_TYPE_D]) {
-            programServiceName[psOffset] = (blocks[BLOCK_TYPE_D] >> 18) & 0xFF;
-            programServiceName[psOffset + 1] = (blocks[BLOCK_TYPE_D] >> 10) & 0xFF;
-
-            // Update the full version only when reaching the end
-            if (offset == 3) {
-                programServiceNameFullUpdate = programServiceName;
+        // ZeeSDR: station name only from clean blocks, and only as a complete cycle seen twice (see psSeg)
+        if (blockClean[BLOCK_TYPE_D]) {
+            const char c0 = (char)((blocks[BLOCK_TYPE_D] >> 18) & 0xFF), c1 = (char)((blocks[BLOCK_TYPE_D] >> 10) & 0xFF);
+            auto printable = [](char ch) { return ch >= 0x20 && ch <= 0x7E; };
+            const int seg = offset;
+            if (!printable(c0) || !printable(c1)) {
+                psSegCount[seg] = 0;
+            }
+            else if (psSegCount[seg] > 0 && psSeg[seg][0] == c0 && psSeg[seg][1] == c1) {
+                if (psSegCount[seg] < 2) { psSegCount[seg]++; }
+            }
+            else {
+                psSeg[seg][0] = c0; psSeg[seg][1] = c1; psSegCount[seg] = 1;
+            }
+            if (psSegCount[0] >= 2 && psSegCount[1] >= 2 && psSegCount[2] >= 2 && psSegCount[3] >= 2) {
+                std::string name;
+                for (int s = 0; s < 4; s++) { name += psSeg[s][0]; name += psSeg[s][1]; }
+                if (psNameAcceptable(name)) {
+                    programServiceName = name;
+                    programServiceNameFullUpdate = name;
+                }
             }
         }
 
@@ -405,9 +425,22 @@ namespace rds {
         group10LastUpdate = std::chrono::high_resolution_clock::now();
     }
 
+    bool Decoder::psNameAcceptable(const std::string& ps) {
+        if (ps.size() != 8) { return false; }
+        int nonSpace = 0;
+        char first = 0;
+        bool different = false;
+        for (char ch : ps) {
+            if (ch < 0x20 || ch > 0x7E) { return false; }
+            if (ch == ' ') { continue; }
+            if (!nonSpace++) { first = ch; } else if (ch != first) { different = true; }
+        }
+        return nonSpace >= 2 && different;
+    }
+
     void Decoder::decodeGroup() {
-        // Make sure blocks B is available
-        if (!blockAvail[BLOCK_TYPE_B]) { return; }
+        // Make sure block B is available (ZeeSDR: and checkword-clean, the group type is trusted only then)
+        if (!blockAvail[BLOCK_TYPE_B] || !blockClean[BLOCK_TYPE_B]) { return; }
 
         // Decode block B
         decodeBlockB();
@@ -504,6 +537,7 @@ namespace rds {
         }
         std::lock_guard<std::mutex> lck(group0Mtx);
         programServiceName = (ps + "        ").substr(0, 8);
+        psClearSegments();
         programServiceNameFullUpdate = programServiceName;
         group0LastUpdate = now;
     }
@@ -515,7 +549,7 @@ namespace rds {
         skip = 0;
         lastType = BLOCK_TYPE_A;
         contGroup = 0;
-        for (int i = 0; i < _BLOCK_TYPE_COUNT; i++) { blockAvail[i] = false; }
+        for (int i = 0; i < _BLOCK_TYPE_COUNT; i++) { blockAvail[i] = false; blockClean[i] = false; }
         const std::chrono::time_point<std::chrono::high_resolution_clock> never{};
         {
             std::lock_guard<std::mutex> lck(blockAMtx);
@@ -533,6 +567,7 @@ namespace rds {
             decoderIdent = 0;
             programServiceName = "        ";
             programServiceNameFullUpdate = "        ";
+            psClearSegments();
         }
         {
             std::lock_guard<std::mutex> lck(group2Mtx);

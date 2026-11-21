@@ -11,6 +11,7 @@ using ZeeSDR.Shell.Bookmarks;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Palette;
+using ZeeSDR.Shell.Scanning;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Signals;
 using ZeeSDR.Shell.Storage;
@@ -770,7 +771,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         waterfall.ApplyDisplay(display);
-        waterfall.SetWheelZoom(prefs.Clamped().WheelMode == "zoom");
+        bool wheelZoom = prefs.Clamped().WheelMode == "zoom";
+        waterfall.SetWheelZoom(wheelZoom);
+        Status.SetWheelZoom(wheelZoom);
         string plan = prefs.BandPlan;
         string? json = plan == NoBandPlan ? null : BandPlanJson?.Invoke(plan);
         if (!bandPlanPushed || !string.Equals(json, lastBandPlanJson, StringComparison.Ordinal))
@@ -1342,7 +1345,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             catalog.ValueOf(new SettingId(v.Name, "mode")) is { ValueKind: JsonValueKind.String } m && m.GetString() == "WFM" &&
             catalog.ValueOf(new SettingId(v.Name, "rds")).ValueKind == JsonValueKind.True)
         {
-            name = RdsText(catalog.TelemetryOf(new SettingId(v.Name, "rdsPS")));
+            name = catalog.TelemetryOf(new SettingId(v.Name, "rdsPS")) is { ValueKind: JsonValueKind.String } ps ? RdsStationName.Clean(ps.GetString()) : null;
             text = name is null ? null : RdsText(catalog.TelemetryOf(new SettingId(v.Name, "rdsRT")));
         }
 

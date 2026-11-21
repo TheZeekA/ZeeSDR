@@ -19,8 +19,12 @@ public enum StatusPriority { Tip, Info, Coaching, Warning }
 /// </summary>
 public sealed class StatusBarViewModel : ObservableObject, IDisposable
 {
-    /// <summary>The tip shown when nothing else is: <c>Tip: scroll on the waterfall to zoom</c> in the app's language.</summary>
-    public static string DefaultTip => HelpPack.Current.Text(HelpKeys.StatusDefaultTip);
+    /// <summary>The tip shown when nothing else is, for the default wheel mode (tune): <c>Tip: scroll on the waterfall to tune; hold Ctrl and scroll to zoom</c> in the app's language.</summary>
+    public static string DefaultTip => DefaultTipFor(false);
+
+    /// <summary>The default tip for the wheel mode: the plain wheel tunes (Ctrl zooms), or zooms (Ctrl tunes).</summary>
+    public static string DefaultTipFor(bool wheelZoom) =>
+        HelpPack.Current.Text(wheelZoom ? HelpKeys.StatusDefaultTipZoom : HelpKeys.StatusDefaultTip);
 
     /// <summary>How often process CPU is sampled.</summary>
     public static readonly TimeSpan CpuInterval = TimeSpan.FromSeconds(2);
@@ -45,6 +49,7 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
     private TimeSpan lastCpu;
     private long lastCpuStamp;
     private bool disposed;
+    private bool wheelZoom;
 
     private string? message = DefaultTip;
     private StatusPriority messagePriority = StatusPriority.Tip;
@@ -120,6 +125,25 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
             {
                 UpdateSignal();
             }
+        }
+    }
+
+    /// <summary>The tip for the current wheel mode.</summary>
+    public string CurrentTip => DefaultTipFor(wheelZoom);
+
+    /// <summary>The wheel mode changed: the default tip follows it, also while it is showing.</summary>
+    public void SetWheelZoom(bool zoom)
+    {
+        if (zoom == wheelZoom)
+        {
+            return;
+        }
+
+        string old = CurrentTip;
+        wheelZoom = zoom;
+        if (string.Equals(message, old, StringComparison.Ordinal) && messagePriority == StatusPriority.Tip)
+        {
+            Message = CurrentTip;
         }
     }
 
@@ -303,7 +327,7 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         ++messageGeneration;
         expiryTimer?.Dispose();
         expiryTimer = null;
-        Message = sticky ?? scanActivity ?? DefaultTip;
+        Message = sticky ?? scanActivity ?? CurrentTip;
         MessagePriority = sticky is not null ? stickyPriority : scanActivity is not null ? StatusPriority.Info : StatusPriority.Tip;
     }
 

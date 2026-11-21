@@ -55,7 +55,7 @@
     },
     "zoom": {
       "title": "Zoom in for detail",
-      "text": "Scroll the mouse wheel over the waterfall to zoom in and out. Drag the empty background to move along the band."
+      "text": "Hold Ctrl and scroll the mouse wheel over the waterfall to zoom in and out. Drag the empty background to move along the band."
     },
     "mode": {
       "title": "Different stations need different modes",
@@ -450,7 +450,9 @@
     "statusBar.stopRecording": "Stop recording",
     "statusBar.overload": "Overload",
     "statusBar.statusBar": "Status bar",
-    "status.defaultTip": "Tip: scroll on the waterfall to zoom",
+    "status.defaultTip": "Tip: scroll on the waterfall to tune; hold Ctrl and scroll to zoom",
+    "status.defaultTipZoom": "Tip: scroll on the waterfall to zoom; hold Ctrl and scroll to tune",
+    "tips.zoomWheelZoom": "Scroll the mouse wheel over the waterfall to zoom in and out (hold Ctrl and scroll to tune instead). Drag the empty background to move along the band.",
     "status.signalNone": "Signal —",
     "status.signal": "Signal {level}",
     "status.signalSnr": "Signal {level} · SNR {snr}",
