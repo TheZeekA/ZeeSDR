@@ -13,7 +13,7 @@ public static class DecoderCatalog
     public static IReadOnlyList<DecoderInfo> Known { get; } =
     [
         new("pager_decoder", "Pager Decoder", "Pager", "pager", NeedsNotice: true, PresetId: "pagers"),
-        new("meteor_demodulator", "Meteor Decoder", "Meteor", "meteor", false, "weather-satellites"),
+        new("meteor_demodulator", "Meteor Decoder", "Meteor", "meteor", false, null),
         new("vor_receiver", "VOR Receiver", "VOR", "vor", false, "vor-beacons"),
     ];
 

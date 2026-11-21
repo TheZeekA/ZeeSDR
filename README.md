@@ -12,7 +12,7 @@ to beginners.
 ## Beginner features
 
 - **"What are you listening to?"**: a toolbar picker with task presets (FM broadcast, airband, airport beacons (VOR),
-  shortwave, HF ham SSB, ham 2 m / 70 cm, marine VHF, pagers, PMR446/FRS, weather satellites (listen only)). A preset changes only its own settings.
+  shortwave, HF ham SSB, ham 2 m / 70 cm, marine VHF, pagers, PMR446/FRS). A preset changes only its own settings.
   Shipped presets live in `presets\` next to `ZeeSDR.exe`; add your own as JSON files in `%APPDATA%\ZeeSDR\presets`.
 - **Help everywhere**: every setting has a hover tooltip and an ⓘ button, and F1 opens the same help for the control in focus.
 - **Six TeachingTips and live coaching**: one-time tips introduce the core ideas, and the status bar suggests a fix when the

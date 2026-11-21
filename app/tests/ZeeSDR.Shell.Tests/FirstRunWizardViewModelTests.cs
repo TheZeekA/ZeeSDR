@@ -275,7 +275,7 @@ public class FirstRunWizardViewModelTests
         Assert.AreEqual("fm-broadcast", ids[0]);
         Assert.AreEqual("custom", ids[^1]);
         CollectionAssert.DoesNotContain(ids, "adsb", "there is no ADS-B preset");
-        Assert.HasCount(11, ids);
+        Assert.HasCount(10, ids);
         Assert.ThrowsExactly<ArgumentException>(() => rig.Wizard.Chosen = new Presets.PresetItem("x", "x", "", false));
     }
 

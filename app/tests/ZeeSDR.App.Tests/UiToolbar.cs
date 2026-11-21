@@ -239,7 +239,7 @@ internal static class UiToolbar
 
     private static AutomationElement? FindCheckedPreset(UiSession s)
     {
-        foreach (string id in new[] { "custom", "fm-broadcast", "airband", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs", "weather-satellites", "pagers" })
+        foreach (string id in new[] { "custom", "fm-broadcast", "airband", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs", "pagers" })
         {
             if (FindMenuItem(s, AutomationIds.OverflowPreset(id)) is { } item
                 && ((item.Patterns.SelectionItem.IsSupported && item.Patterns.SelectionItem.Pattern.IsSelected.ValueOrDefault)

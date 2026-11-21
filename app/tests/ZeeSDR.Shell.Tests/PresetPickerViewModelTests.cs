@@ -42,7 +42,7 @@ public class PresetPickerTests
         Assert.IsEmpty(rig.Engine.Calls, string.Join(" | ", rig.Engine.Calls));
         Assert.AreEqual(0, rig.Applier.AppliedCount);
         Assert.AreEqual("fm-broadcast", picker.Current.Id, "WFM at 100 MHz is FM broadcast");
-        Assert.HasCount(11, picker.Items);
+        Assert.HasCount(10, picker.Items);
         Assert.AreSame(picker.Custom, picker.Items[^1]);
         Assert.AreEqual("Custom", picker.Custom.Label);
         Assert.IsTrue(picker.Custom.IsCustom);
