@@ -27,7 +27,7 @@ public sealed class UiSettingsTests
     /// </summary>
     private static readonly string[] SimpleRows =
     [
-        "Setting:Radio/bandwidth", "Setting:Radio/squelchEnabled", "Setting:Radio/volume",
+        "Setting:Radio/bandwidth", "Setting:Radio/squelchEnabled", "Setting:Radio/volume", "Setting:Radio/noiseReduction",
         "Setting:source.File/path",
         "Setting:core/stream.Radio.muted", "Setting:core/stream.Radio.sink",
         "Setting:app.display/palette", "Setting:app.display/autoLevels",
@@ -54,7 +54,7 @@ public sealed class UiSettingsTests
         }
 
         Assert.IsTrue(ids.Count is >= 4 and <= 14, $"about ten controls: {ids.Count}");
-        Assert.HasCount(8, ids, Describe(ids));
+        Assert.HasCount(9, ids, Describe(ids));
         Assert.DoesNotContain(AutomationIds.Setting("core", "fft.size"), ids);
         Assert.DoesNotContain(AutomationIds.Setting("app.display", "bandPlan"), ids);
     }
@@ -101,6 +101,36 @@ public sealed class UiSettingsTests
         s.WaitUntil(() => !IsShown(s, level), RowChangeTimeout, "the squelch level row to disappear");
     }
 
+    /// <summary>
+    /// "Reduce hiss &amp; static": one choice in Simple (Off at first); picking a level in the real window shows its detail rows
+    /// in Advanced and Off hides them again. The choice is a named, keyboard-reachable combo box.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void ReduceHissAndStaticChoiceRevealsItsDetail()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        WaitReady(s);
+        string level = AutomationIds.Setting("Radio", "noiseReduction");
+        string hiss = AutomationIds.Setting("Radio", "hissReduction");
+        string blanker = AutomationIds.Setting("Radio", "staticBlanker");
+        s.WaitUntil(() => IsShown(s, level), FindTimeout, "the Reduce hiss & static choice in Simple");
+        Assert.IsFalse(IsShown(s, hiss), "the detail is not in Simple");
+
+        SetTier(s, "Advanced");
+        AutomationElement combo = Control(s, s.Find(level, FindTimeout));
+        Assert.IsTrue(combo.Properties.IsKeyboardFocusable.ValueOrDefault, "reachable by keyboard");
+        StringAssert.Contains(combo.Name ?? "", "Reduce hiss", StringComparison.Ordinal, "a screen reader names the choice");
+        Assert.AreEqual("Off", UiToolbar.Selected(combo), "off to start with");
+        Assert.IsFalse(IsShown(s, hiss), "the detail waits for a level");
+
+        UiToolbar.ChooseInList(s, combo, "Medium", "the Reduce hiss & static choice");
+        s.WaitUntil(() => IsShown(s, hiss) && IsShown(s, blanker), RowChangeTimeout, "the detail rows to appear");
+
+        UiToolbar.ChooseInList(s, combo, "Off", "the Reduce hiss & static choice");
+        s.WaitUntil(() => !IsShown(s, hiss) && !IsShown(s, blanker), RowChangeTimeout, "the detail rows to go again");
+    }
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]
     public void PinSurvivesRestart()

@@ -161,3 +161,18 @@ for Tapped handlers on Border, Grid or StackPanel.
 14. **Comma-decimal region** (for example German): type "100,3" in the frequency box and in number boxes.
 15. **`ZeeSDR.exe --ui-language qps-ploc`**: check the visual look.
 16. Still pending from earlier phases: the 1d, 1e, 3a, 3b and 4a [HW] batches (owner-trial-2026-11-20.md).
+
+## Reduce hiss & static (owner request, added after the second pass)
+
+Built on this branch after the Phase 5a work; rulings, measurements and the owner [HW] listening checklist are in
+[noise-reduction.md](noise-reduction.md). In short:
+- **Engine:** `engine/zeesdr/audio_nr/noise_reduction.h` (static blanker, STFT hiss reducer, auto-notch, treble cut; header only,
+  18 unit tests) and a `NoiseReductionBlock` last in the radio's audio chain. Settings `noiseReduction` (Off, Light, Medium, Strong,
+  Custom; Simple tier) and, once a level is chosen, `hissReduction`, `staticBlanker`, `trebleCutEnabled`, `trebleCutHz`,
+  `autoNotch` plus readouts `hissCutDb`, `clicksPerSec`, `notchedHz` (Advanced). Per mode, persisted with the radio config; WFM, NFM, AM,
+  DSB, USB and LSB only.
+- **Presets:** optional `noiseReduction` field; `PresetApplier` sets it and resets it to Off when a preset names none.
+- **Shell:** no new view model; the generated settings UI draws the choice, the sliders and the readouts. Help-pack value hints for the
+  three sliders; the fake engine's `visibleWhen` gained `!=`; the schema fixture gained the nine descriptors.
+- **Tests added:** engine `NoiseReduction.*` (18) and `Radio.NoiseReduction*` (2), Shell preset and panel tests (7), one App UI test
+  (`ReduceHissAndStaticChoiceRevealsItsDetail`).
