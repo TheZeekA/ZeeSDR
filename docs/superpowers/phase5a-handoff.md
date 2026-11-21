@@ -251,3 +251,49 @@ Built on this branch after the Phase 5a work; rulings, measurements and the owne
   The self-test's `ToolbarProblem` also checks the gain control is on the toolbar or in More.
 - **Tests:** Shell `GainToolbarViewModelTests` (6: default and range from the source, auto/manual writes, sync from the engine/panel and
   back with no feedback writes, hidden for File, a changed range, presets); App UI `UiGainTests.AutoSwitchShowsTheSliderAndFollowsThePanel`.
+
+## Owner decision: squelch next to gain, and visible labels (recorded 2026-11-21)
+
+- **What:** a squelch control sits right after the gain control: an On/Off switch (default off) and, only while the squelch is on, a
+  slider with the level in dB ("-85 dB"). Both groups now carry visible text labels, "Gain" and "Squelch", in front of their controls
+  (help-pack strings `gain.label`, `squelch.label`), not only tooltips and automation names. Tooltip: "Squelch silences the radio when
+  no station is strong enough. Raise it until the hiss stops; lower it if you miss quiet stations." Narrator names: "Gain, automatic"
+  (the Auto switch; `gain.autoName` changed from "Automatic gain"), "Squelch on or off", "Squelch level". Access key Q for the squelch
+  switch (A stays on gain).
+- **Single source of truth:** `SquelchToolbarViewModel` (`MainViewModel.Squelch`) holds no state of its own. It reads the selected
+  radio's (`SelectedVfo`, else the first radio instance, the same owner the presets use) `squelchEnabled` and `squelchLevel` from the
+  catalog and writes them to the engine; echoes update the toolbar and the Radio section's rows together. The same 300 ms echo
+  suppression and half-step skip as gain. The range comes from the radio's `squelchLevel` descriptor (-100 to 0 dB; arrow keys move 2 dB).
+- **Hidden where the Radio section hides it:** `IsAvailable` follows the `squelchEnabled` descriptor's visibility (the engine hides it
+  in CW, for example; WFM, NFM, AM, USB, LSB and DSB show it). The slider additionally follows the `squelchLevel` row's own visibility,
+  so a tone (CTCSS) squelch type keeps the switch but shows no slider (the level means nothing there).
+- **Presets:** a preset's `squelch` field, and the reset to off when it names none, go through the engine as before; the toolbar only
+  reflects the catalog and writes nothing while a preset applies (`PresetsSetTheSwitchAndTheToolbarNeverWritesDuringThem`).
+- **Narrow windows:** the toolbar now has 9 steps (0 to 8). The "Gain" and "Squelch" labels hide at step 5 (with Record going into More);
+  the sliders narrow to 80 DIP and drop their dB text at step 6; at step 7 the squelch control moves into More ("Squelch on/off"
+  checkable, "Lower squelch", "Higher squelch"), before gain, which moves at step 8 (unchanged items, now one step later). The
+  self-test's `ToolbarProblem` checks the squelch control is on the toolbar or in More. Both groups live in one `GainSquelchGroup`
+  panel in grid column 7 (no column renumbering). With the squelch off the control is the label and one 48 DIP button.
+- **Fake engine:** `FakeEngine` now also re-evaluates `visibleWhen` when `squelchEnabled` or `squelchMode` change (as the real engine
+  does), not only `mode`.
+- **Tests:** Shell `SquelchToolbarViewModelTests` (11: labels and names from the pack, default and range from the radio, switch and
+  slider writes with the panel row following, sync from the panel without writing back, hidden in CW and back, slider hidden for a tone
+  squelch, a changed range, presets); App UI `UiGainTests.SquelchSwitchShowsTheSliderAndFollowsThePanel`; the gain UI test expects
+  "Gain, automatic" and the label (which at the 1024 DIP test width may already be hidden by step 5).
+- **Not verified:** pseudo-locale and 200% text scaling were not looked at by eye; the visual width of the labelled groups at 1024 DIP
+  was not measured (the self-test and the full UI suite check for clipping).
+
+## Owner decision: light theme by default (recorded 2026-11-21)
+
+- **What:** `DisplayPrefs.Default.Theme` (and so the `app.display/theme` schema default) is now `light`; it was `system`. A new profile
+  starts light whatever Windows is set to. Dark and Same as Windows stay in Settings, Advanced, Appearance, Theme.
+- **Saved settings:** an explicit saved value (`system`, `dark` or `light`) is kept. The old implicit default `system` is stored the same
+  way as a deliberate choice of it, so the two cannot be told apart and existing profiles are left alone (a profile file without a theme
+  gets the new default).
+- **Already light-ready:** the brand resource dictionaries, the waterfall renderer's theme flag (follows the shown theme), the caption
+  buttons, About dialog and the first-run wizard already had light variants (the wizard overlay uses the theme-independent night
+  scrim), so no asset changes were needed. High contrast is unaffected (it maps from the system colours). The Theme row's help text no
+  longer says the waterfall stays dark.
+- **Tests:** `NewProfilesAreLightAndDarkAndSystemStayChoices`; the clamp test now expects an unknown theme to fall back to light.
+- **Not verified:** a by-eye pass of every light-theme surface (focus visuals, disabled states, the D3D11 chrome) was not done; the
+  existing light variants are the ones that shipped for the Light choice.
