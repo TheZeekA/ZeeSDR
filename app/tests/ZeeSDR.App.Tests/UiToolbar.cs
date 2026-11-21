@@ -166,9 +166,14 @@ internal static class UiToolbar
         {
             item.Patterns.Invoke.Pattern.Invoke();
         }
-        else
+        else if (item.Patterns.SelectionItem.IsSupported)
         {
             item.Patterns.SelectionItem.Pattern.Select();
+        }
+        else
+        {
+            // The submenu's radio items report the Toggle pattern; picking an unchecked one is a toggle.
+            item.Patterns.Toggle.Pattern.Toggle();
         }
     }
 

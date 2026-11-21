@@ -493,6 +493,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return new StartupResult(false, "ZeeSDR couldn't read the radio's settings", ex.Message);
         }
 
+        // Push the saved (or default) display now, so the renderer does not show its dark defaults while the source loads.
+        ApplyDisplay();
+
         await LoadSourcesAsync().ConfigureAwait(true);
 
         if (o.IqFile is { Length: > 0 } iq)

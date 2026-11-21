@@ -873,7 +873,8 @@ public sealed partial class MainWindow : Window
         FrequencyBox.Width = step >= 4 ? 220 : 240;
         SourcePicker.MinWidth = step >= 3 ? 96 : 120;
         ModePicker.MinWidth = step >= 3 ? 80 : 96;
-        PresetPicker.MinWidth = step >= 3 ? 120 : 168;
+        // A fixed width: the width a label needs must not change the step (a long pick pushed the picker into "More").
+        PresetPicker.Width = step >= 3 ? 152 : 208;
         PresetPicker.Visibility = step >= 6 ? Visibility.Collapsed : Visibility.Visible;
         OverflowPresets.Visibility = step >= 6 ? Visibility.Visible : Visibility.Collapsed;
         OverflowPresetsSeparator.Visibility = OverflowPresets.Visibility;
