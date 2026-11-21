@@ -73,14 +73,14 @@
       "text": [ "licenses/texts/communitytoolkit-mvvm-MIT.txt", "licenses/texts/communitytoolkit-mvvm-third-party-notices.txt" ]
     },
     {
-      "name": "Microsoft.WindowsAppSDK.WinUI", "version": "1.8.260803003", "spdx": "Microsoft Software License Terms (Windows App SDK)",
+      "name": "Microsoft.WindowsAppSDK.WinUI", "version": "1.8.260803003", "copyright": "Copyright (c) Microsoft Corporation. All rights reserved.", "spdx": "Microsoft Software License Terms (Windows App SDK)",
       "homepage": "https://github.com/microsoft/windowsappsdk", "source": "https://github.com/microsoft/microsoft-ui-xaml",
       "kind": "nuget",
       "files": [ "Microsoft.WinUI.dll", "Microsoft.UI.Xaml*.dll", "Microsoft.ui.xaml*.dll", "WinUIEdit.dll" ],
       "text": [ "licenses/texts/windowsappsdk-license.txt", "licenses/texts/windowsappsdk-notice.txt" ]
     },
     {
-      "name": "Microsoft.WindowsAppSDK.Foundation", "version": "1.8.260803002", "spdx": "Microsoft Software License Terms (Windows App SDK)",
+      "name": "Microsoft.WindowsAppSDK.Foundation", "version": "1.8.260803002", "copyright": "Copyright (c) Microsoft Corporation. All rights reserved.", "spdx": "Microsoft Software License Terms (Windows App SDK)",
       "homepage": "https://github.com/microsoft/windowsappsdk", "source": "https://github.com/microsoft/WindowsAppSDK",
       "kind": "nuget",
       "files": [ "Microsoft.WindowsAppRuntime*.dll", "Microsoft.Windows.*.Projection.dll", "Microsoft.Windows.ApplicationModel.*.dll",
@@ -88,7 +88,7 @@
       "text": [ "licenses/texts/windowsappsdk-license.txt" ]
     },
     {
-      "name": "Microsoft.WindowsAppSDK.InteractiveExperiences", "version": "1.8.260708001", "spdx": "Microsoft Software License Terms (Windows App SDK)",
+      "name": "Microsoft.WindowsAppSDK.InteractiveExperiences", "version": "1.8.260708001", "copyright": "Copyright (c) Microsoft Corporation. All rights reserved.", "spdx": "Microsoft Software License Terms (Windows App SDK)",
       "homepage": "https://github.com/microsoft/windowsappsdk", "source": "https://github.com/microsoft/WindowsAppSDK",
       "kind": "nuget",
       "files": [ "Microsoft.UI.dll", "Microsoft.UI.Input.dll", "Microsoft.UI.Windowing*.dll", "Microsoft.UI.Composition.OSSupport.dll", "Microsoft.UI.Designer.dll",
@@ -98,33 +98,33 @@
       "text": [ "licenses/texts/windowsappsdk-license.txt" ]
     },
     {
-      "name": "Microsoft.WindowsAppSDK.Base", "version": "1.8.251216001", "spdx": "Microsoft Software License Terms (Windows App SDK)",
+      "name": "Microsoft.WindowsAppSDK.Base", "version": "1.8.251216001", "copyright": "Copyright (c) Microsoft Corporation. All rights reserved.", "spdx": "Microsoft Software License Terms (Windows App SDK)",
       "homepage": "https://github.com/microsoft/windowsappsdk", "source": "https://github.com/microsoft/WindowsAppSDK",
       "kind": "nuget", "files": [],
       "text": [ "licenses/texts/windowsappsdk-license.txt" ],
       "note": "Restored with the Windows App SDK; its build-time parts do not ship."
     },
     {
-      "name": "Microsoft.Web.WebView2", "version": "1.0.3179.45", "spdx": "BSD-3-Clause (Microsoft WebView2 SDK licence)",
+      "name": "Microsoft.Web.WebView2", "version": "1.0.3179.45", "copyright": "Copyright (C) Microsoft Corporation. All rights reserved.", "spdx": "BSD-3-Clause (Microsoft WebView2 SDK licence)",
       "homepage": "https://aka.ms/webview", "source": "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3179.45",
       "kind": "nuget", "files": [ "Microsoft.Web.WebView2.Core*.dll", "WebView2Loader.dll" ],
       "text": [ "licenses/texts/webview2-license.txt", "licenses/texts/webview2-notice.txt" ],
       "note": "Part of the Windows App SDK's WinUI package; ZeeSDR does not host web content."
     },
     {
-      "name": "Microsoft.Windows.SDK.NET.Ref (Windows SDK projection)", "version": "10.0.26100.57", "spdx": "Microsoft Windows SDK licence terms",
+      "name": "Microsoft.Windows.SDK.NET.Ref (Windows SDK projection)", "version": "10.0.26100.57", "copyright": "Copyright (c) Microsoft Corporation.", "spdx": "Microsoft Windows SDK licence terms",
       "homepage": "https://aka.ms/WinSDKProjectURL", "source": "https://www.nuget.org/packages/Microsoft.Windows.SDK.NET.Ref/10.0.26100.57",
       "kind": "runtime", "files": [ "Microsoft.Windows.SDK.NET.dll" ],
       "text": [ "licenses/texts/windows-sdk-net-projection.txt" ]
     },
     {
-      "name": "WinRT.Runtime (C#/WinRT)", "version": "from Microsoft.Windows.SDK.NET.Ref 10.0.26100.57", "spdx": "MIT",
+      "name": "WinRT.Runtime (C#/WinRT)", "version": "from Microsoft.Windows.SDK.NET.Ref 10.0.26100.57", "copyright": "Copyright (c) Microsoft Corporation.", "spdx": "MIT",
       "homepage": "https://github.com/microsoft/CsWinRT", "source": "https://github.com/microsoft/CsWinRT",
       "kind": "runtime", "files": [ "WinRT.Runtime.dll" ],
       "text": [ "licenses/texts/winrt-runtime-MIT.txt" ]
     },
     {
-      "name": ".NET runtime (Microsoft.NETCore.App.Runtime.win-x64, self-contained)", "version": "10.0.15", "spdx": "MIT",
+      "name": ".NET runtime (Microsoft.NETCore.App.Runtime.win-x64, self-contained)", "version": "10.0.15", "copyright": "Copyright (c) .NET Foundation and Contributors", "spdx": "MIT",
       "homepage": "https://dot.net/", "source": "https://github.com/dotnet/dotnet/tree/v10.0.15",
       "kind": "runtime",
       "files": [ "System.dll", "System.*.dll", "Microsoft.CSharp.dll", "Microsoft.VisualBasic*.dll", "Microsoft.Win32.*.dll", "Microsoft.DiaSymReader.Native.amd64.dll",
@@ -133,7 +133,7 @@
       "text": [ "licenses/texts/dotnet-runtime-MIT.txt", "licenses/texts/dotnet-runtime-third-party-notices.txt" ]
     },
     {
-      "name": "Microsoft Visual C++ runtime (app-local)", "version": "14.x, from the build machine's Visual Studio redistributable", "spdx": "Visual Studio redistribution terms",
+      "name": "Microsoft Visual C++ runtime (app-local)", "version": "14.x, from the build machine's Visual Studio redistributable", "copyright": "Copyright (c) Microsoft Corporation.", "spdx": "Visual Studio redistribution terms",
       "homepage": "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files",
       "source": "Closed-source Microsoft redistributable; no source is offered.",
       "kind": "runtime", "files": [ "vcruntime140*.dll", "msvcp140*.dll", "concrt140.dll", "vcomp140.dll" ],

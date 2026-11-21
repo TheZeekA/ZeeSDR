@@ -361,6 +361,10 @@ kept in memory only. Nothing is uploaded; if you report a bug you choose what to
 - Licensed under the **GNU General Public License, version 3** ([LICENSE](LICENSE)). An additional permission under
   GPLv3 section 7 (linking with the Microsoft WinUI, Windows App SDK and .NET runtime components) is in
   [docs/ADDITIONAL-PERMISSIONS.md](docs/ADDITIONAL-PERMISSIONS.md).
+- **Microsoft components.** ZeeSDR ships the Microsoft WinUI, Windows App SDK, WebView2, .NET and Visual C++ runtimes
+  under their own licences, with Microsoft's copyright notices and licence texts in `THIRD-PARTY-NOTICES.txt`. Windows,
+  WinUI, WebView2, .NET and Visual C++ are trademarks of Microsoft Corporation; ZeeSDR is an independent project, not
+  affiliated with or endorsed by Microsoft.
 - **Source:** every release (installer and portable zip) bundles the complete corresponding source in a `source` folder
   (see `README-SOURCE.txt` there); the repository is at <https://github.com/TheZeekA/ZeeSDR>. Third-party licences are in
   [`licenses/`](licenses) and in About, Licences.

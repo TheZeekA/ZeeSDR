@@ -31,6 +31,8 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.Append("ADDITIONAL-PERMISSIONS.txt beside this file.$nl$nl")
 [void]$sb.Append("The complete source code of this version of ZeeSDR, and of the third-party libraries built into it, is offered with$nl")
 [void]$sb.Append("the installer and the portable zip at no charge (in the source folder); SOURCE.txt beside this file says where it is and how to pass it on.$nl$nl")
+[void]$sb.Append("Windows, WinUI, WebView2, .NET and Visual C++ are trademarks of Microsoft Corporation. ZeeSDR is an independent project,$nl")
+[void]$sb.Append("not affiliated with or endorsed by Microsoft, and is not signed or certified by it.$nl$nl")
 [void]$sb.Append("ZeeSDR also includes the components below. Each is listed with its version, licence, homepage and the place$nl")
 [void]$sb.Append("its exact source can be found, followed by its licence text.$nl")
 
@@ -41,6 +43,8 @@ foreach ($c in $m.components) {
     [void]$sb.Append("Licence:  $($c.spdx)$nl")
     [void]$sb.Append("Homepage: $($c.homepage)$nl")
     [void]$sb.Append("Source:   $($c.source)$nl")
+    $cr = if ($c.PSObject.Properties['copyright']) { $c.copyright } else { $null }
+    if ($cr) { [void]$sb.Append("Rights:   $cr$nl") }
     $note = if ($c.PSObject.Properties['note']) { $c.note } else { $null }
     if ($note) { [void]$sb.Append("Note:     $note$nl") }
     foreach ($t in (Get-Field $c 'text')) {
