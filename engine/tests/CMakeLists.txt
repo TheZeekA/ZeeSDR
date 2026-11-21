@@ -2,6 +2,7 @@
 find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 
+set(LRPT_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/meteor_demodulator/src)
 # All test executables link zeesdr_core (never zeesdr_support): the DLL owns the settings/VFO/FFT/event singletons.
 # They run from bin/ (CMAKE_RUNTIME_OUTPUT_DIRECTORY) where zeesdr_core.dll and the vcpkg DLLs are placed.
 # Every test has a CTest TIMEOUT (gtest tests 120 s; the slowest takes ~15 s) so a hang fails instead of blocking.
@@ -13,9 +14,12 @@ add_executable(zeesdr_tests
     test_tuner.cpp test_telemetry.cpp test_ring_buffer.cpp test_frame_buffer.cpp test_scan_logic.cpp test_recorder_logic.cpp
     test_net_policy.cpp test_net_listener.cpp test_net_send.cpp test_rigctl_proto.cpp test_dsp_guards.cpp
     test_rds_decoder.cpp test_decoder_output.cpp test_decoders_bundled.cpp test_pocsag_logic.cpp test_pocsag_dsp.cpp test_signal_detector.cpp test_noise_reduction.cpp
+    lrpt_link_test.cpp lrpt_image_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src/rds.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src/rds_region.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/pager_decoder/src/pocsag/pocsag.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/pager_decoder/src/pocsag/pocsag.cpp
+    ${LRPT_SRC_DIR}/lrpt/viterbi.cpp ${LRPT_SRC_DIR}/lrpt/sync.cpp ${LRPT_SRC_DIR}/lrpt/derand.cpp ${LRPT_SRC_DIR}/lrpt/rs.cpp
+    ${LRPT_SRC_DIR}/lrpt/cadu.cpp ${LRPT_SRC_DIR}/lrpt/mpdu.cpp ${LRPT_SRC_DIR}/lrpt/jpeg_dct.cpp ${LRPT_SRC_DIR}/lrpt/msumr.cpp)
 target_link_libraries(zeesdr_tests PRIVATE zeesdr_core zeesdr_net GTest::gtest GTest::gtest_main)
 # Pure logic headers that live with their (unported upstream layout) module sources
 target_include_directories(zeesdr_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/misc_modules/scanner/src
@@ -23,6 +27,7 @@ target_include_directories(zeesdr_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../s
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/misc_modules/rigctl_server/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/pager_decoder/src
+    ${LRPT_SRC_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/vor_receiver/src)
 if(ZEESDR_REQUIRE_SDR_DEPS)
     target_sources(zeesdr_tests PRIVATE test_deps.cpp)
@@ -74,6 +79,7 @@ target_include_directories(zeesdr_module_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DI
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/source_modules/rtl_tcp_source/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/misc_modules/rigctl_server/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/pager_decoder/src
+    ${LRPT_SRC_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/vor_receiver/src)
 target_link_libraries(zeesdr_module_tests PRIVATE zeesdr_core zeesdr_net zeesdr_test_support GTest::gtest GTest::gtest_main ws2_32)
 target_compile_definitions(zeesdr_module_tests PRIVATE ZEESDR_TEST_MODULES_DIR="${ZEESDR_MODULES_DIR}"
