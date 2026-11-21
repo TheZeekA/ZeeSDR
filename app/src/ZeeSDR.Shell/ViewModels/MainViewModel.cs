@@ -768,7 +768,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         waterfall.ApplyDisplay(display);
-        waterfall.SetWheelZoom(prefs.Clamped().WheelMode == "zoom");
+        bool wheelZoom = prefs.Clamped().WheelMode == "zoom";
+        waterfall.SetWheelZoom(wheelZoom);
+        Status.SetWheelZoom(wheelZoom);
         string plan = prefs.BandPlan;
         string? json = plan == NoBandPlan ? null : BandPlanJson?.Invoke(plan);
         if (!bandPlanPushed || !string.Equals(json, lastBandPlanJson, StringComparison.Ordinal))

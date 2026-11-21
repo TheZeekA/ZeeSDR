@@ -10,7 +10,7 @@ namespace ZeeSDR.Shell.Tests;
 [TestClass]
 public class StatusBarViewModelTests
 {
-    private const string Tip = "Tip: scroll on the waterfall to zoom";
+    private const string Tip = "Tip: scroll on the waterfall to tune; hold Ctrl and scroll to zoom";
 
     private static JsonElement J(string json)
     {
@@ -19,6 +19,20 @@ public class StatusBarViewModelTests
     }
 
     private static FakeTimeProvider NewTime() => new(new DateTimeOffset(2026, 11, 17, 8, 0, 0, TimeSpan.Zero));
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void DefaultTipNamesTheRightWheelAction()
+    {
+        using var s = new StatusBarViewModel(new QueueDispatcher(), NewTime());
+        Assert.AreEqual("Tip: scroll on the waterfall to tune; hold Ctrl and scroll to zoom", s.Message);
+        s.SetWheelZoom(true);
+        Assert.AreEqual("Tip: scroll on the waterfall to zoom; hold Ctrl and scroll to tune", s.Message);
+        s.PostMessage("x", StatusPriority.Info, null);
+        s.SetWheelZoom(false);
+        Assert.AreEqual("x", s.Message);
+        s.ClearMessage("x");
+        Assert.AreEqual("Tip: scroll on the waterfall to tune; hold Ctrl and scroll to zoom", s.Message);
+    }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void MessagePriorityAndExpiry()
