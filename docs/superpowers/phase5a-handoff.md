@@ -205,3 +205,25 @@ Built on this branch after the Phase 5a work; rulings, measurements and the owne
   carry SDR++'s copyright line and its GPLv3 text. **The ZeeSDR repository is private for now, so that link 404s for anyone else
   until it is made public** (nothing to code). "Get the source code" still opens the local `source\` folder (the source that
   matches the build), falling back to SOURCE.txt.
+
+## Owner decision: the side panel starts collapsed (recorded 2026-11-21)
+
+- **Request:** "When you open the app can we have all the options on the left not fully expanded unless selected."
+- **Behaviour:** every section of the left panel (Radio, Source, Audio, Display, Bookmarks, Signals, Recorder, Decoders, Connections,
+  General and any engine-owned section) starts as its header only on every launch. A section opens when the user chooses its header
+  (click, Enter or Space, or the expand/collapse pattern for assistive technology) or when a feature opens it on purpose:
+  `SettingsPanelViewModel.Reveal` (command palette, help links, notifications, first-run wizard results) and the new
+  `OpenSection` (Find FM stations opens Bookmarks once stations are saved). Several sections may be open at once.
+- **Not saved:** the open state is no longer persisted (`SectionExpanded` stays in `shell.json` only so older files still load; it is
+  ignored and not written). The section **order** is still saved.
+- **Nothing essential is hidden:** Start/Stop, frequency, mode, tier and presets are in the toolbar; the Radio section holds
+  bandwidth, squelch, volume and noise reduction, one click away. The receivers bar lives inside the Radio section, so it too waits for a click.
+- **Spurious opening:** the only code that sets `IsExpanded = true` is `Reveal`/`OpenSection` (user-initiated) and the self-test, which
+  saves and restores the state. The "Bookmarks section expanding by itself" report was the Expander showing a state its view-model
+  didn't have in a recycled container; `SidePanel` re-syncs the Expander from the view-model on container change and load (kept).
+- **No header summary lines** (such as "Scanner: off"): there is no cheap, already-localised summary per section, so none was added.
+- **Accessibility:** unchanged mechanism (an `Expander`, whose header button exposes the expanded/collapsed state, name, heading level 2
+  and context menu); WinUI honours the system animation setting, so reduced motion gives no animation.
+- **Tests:** Shell `EverySectionStartsCollapsed`, `SectionsOpenOnlyOnADeliberateActionAndTheyAreIndependent`, and the persistence test now
+  asserts nothing is saved; App UI `SectionsStartCollapsedAndOpenWhenChosen` plus the rewritten Bookmarks tests. UI tests open the
+  sections they drive through `UiToolbar.WaitReady` (which expands all unless told not to) and `SetTier`.

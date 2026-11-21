@@ -200,6 +200,9 @@ public sealed class FindStationsDialog : ContentDialog
         saveButtons.Visibility = Visibility.Visible;
     }
 
+    /// <summary>True once the user kept stations (the window then opens the Bookmarks section).</summary>
+    public bool Saved { get; private set; }
+
     private void Save(bool replace)
     {
         FoundStation[] keep =
@@ -208,6 +211,7 @@ public sealed class FindStationsDialog : ContentDialog
                 .Select(r => r.Station with { Name = string.IsNullOrWhiteSpace(r.Name.Text) ? r.Station.Name : r.Name.Text.Trim() }),
         ];
         int added = bookmarks.SaveFoundStations(keep, replace);
+        Saved = true;
         log($"find stations: saved {keep.Length} ({added} new, replace {replace})");
         status.Text = help.Text(HelpKeys.FinderSaved).Replace("{n}", keep.Length.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Hide();

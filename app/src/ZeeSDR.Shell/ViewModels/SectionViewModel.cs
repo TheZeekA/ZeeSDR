@@ -11,7 +11,7 @@ public sealed class SectionViewModel : ObservableObject
 {
     private bool isShown;
     private readonly string title;
-    private bool isExpanded = true;
+    private bool isExpanded;
 
     public SectionViewModel(string id, string title, string glyph)
     {
@@ -38,6 +38,7 @@ public sealed class SectionViewModel : ObservableObject
         set => SetProperty(ref isShown, value);
     }
 
+    /// <summary>False at start (a header only); true once the user, or a feature acting for them, opens it. Never saved.</summary>
     public bool IsExpanded
     {
         get => isExpanded;

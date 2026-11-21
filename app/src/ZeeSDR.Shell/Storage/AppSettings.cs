@@ -39,6 +39,7 @@ public sealed partial class AppSettings
 
     public List<string> SectionOrder { get; set; } = [];
 
+    /// <summary>Kept so older files still load; sections now always start collapsed and this is no longer read or written.</summary>
     public Dictionary<string, bool> SectionExpanded { get; set; } = [];
 
     public List<PinnedSetting> Pins { get; set; } = [];
