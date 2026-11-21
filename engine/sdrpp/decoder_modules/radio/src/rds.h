@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <mutex>
+#include <string.h>
 
 #define RDS_BLOCK_A_TIMEOUT_MS  5000.0
 #define RDS_BLOCK_B_TIMEOUT_MS  5000.0
@@ -271,7 +272,8 @@ namespace rds {
 
         bool musicValid() { std::lock_guard<std::mutex> lck(group0Mtx); return group0Valid(); }
         bool getMusic() { std::lock_guard<std::mutex> lck(group0Mtx); return music; }
-        bool PSNameValid() { std::lock_guard<std::mutex> lck(group0Mtx); return group0Valid(); }
+        bool PSNameValid() { std::lock_guard<std::mutex> lck(group0Mtx); return group0Valid() && psNameAcceptable(programServiceNameFullUpdate); }
+        // Both modes return only a complete, twice-confirmed name (never partial segments); blank until then.
         std::string getPSName(bool incremental) { std::lock_guard<std::mutex> lck(group0Mtx); return (incremental ? programServiceName : programServiceNameFullUpdate); }
 
         bool radioTextValid() { std::lock_guard<std::mutex> lck(group2Mtx); return group2Valid(); }
@@ -282,7 +284,10 @@ namespace rds {
 
     private:
         static uint16_t calcSyndrome(uint32_t block);
-        static uint32_t correctErrors(uint32_t block, BlockType type, bool& recovered);
+        // ZeeSDR: a complete 8-character name is shown only if every character is printable (0x20..0x7E), with at least two
+        // non-space characters, two of them different (rejects blank, one-letter and "aaaaaaaa" names).
+        static bool psNameAcceptable(const std::string& ps);
+        static uint32_t correctErrors(uint32_t block, BlockType type, bool& recovered, bool& clean);
         void decodeBlockA();
         void decodeBlockB();
         void decodeGroup0();
@@ -319,11 +324,14 @@ namespace rds {
         int contGroup = 0;
         uint32_t blocks[_BLOCK_TYPE_COUNT];
         bool blockAvail[_BLOCK_TYPE_COUNT];
+        // ZeeSDR: true only when the block's checkword matched exactly (no burst correction needed). The station name
+        // and the PI code trust only such blocks: burst correction lets about 1 noise block in 32 through.
+        bool blockClean[_BLOCK_TYPE_COUNT] = {};
 
         // Block A (All groups)
         std::mutex blockAMtx;
         std::chrono::time_point<std::chrono::high_resolution_clock> blockALastUpdate{};  // 1970-01-01
-        uint16_t piCode;
+        uint16_t piCode = 0;
         uint8_t countryCode;
         AreaCoverage programCoverage;
         uint8_t programRefNumber;
@@ -346,6 +354,11 @@ namespace rds {
         uint16_t alternateFrequency;
         std::string programServiceName = "        ";
         std::string programServiceNameFullUpdate = "        ";
+        // ZeeSDR: the name is published only when all four 2-character segments arrived clean and printable, each the
+        // same twice in a row (psSegCount >= 2), and the whole name passes psNameAcceptable().
+        char psSeg[4][2] = {};
+        uint8_t psSegCount[4] = {};
+        void psClearSegments() { memset(psSeg, 0, sizeof(psSeg)); memset(psSegCount, 0, sizeof(psSegCount)); }
 
         // Group type 2
         std::mutex group2Mtx;
