@@ -171,6 +171,7 @@ void Decoder::finishBatch() {
 }
 
 void Decoder::nextSync() {
+    if (!confirmed) confirmedSyncs++;
     confirmed = true;
     tainted = false;
     lastBatchBad = false;
@@ -297,6 +298,8 @@ void Decoder::process(const uint8_t* bits, int count) {
                     cwBits = 0;
                     cwIndex = 0;
                     confirmed = preambleOk;
+                    syncs++;
+                    if (preambleOk) confirmedSyncs++;
                     tainted = false;
                     batchFailures = 0;
                     lastBatchBad = false;
