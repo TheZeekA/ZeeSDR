@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" role="img" aria-labelledby="t d">
+  <title id="t">How ZeeSDR is put together</title>
+  <desc id="d">The RTL-SDR dongle feeds the SDR++ based engine, zeesdr_core.dll. The WinUI 3 app, ZeeSDR.exe, controls the engine through a C interface and draws the waterfall with the Direct3D 11 renderer, zeesdr_render.dll. The engine can also feed other programs over the network: rigctl and raw signal.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7dd3fc"/></marker>
+  </defs>
+  <rect width="960" height="430" rx="14" fill="#0b1220"/>
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif" fill="#e2e8f0">
+    <text x="480" y="36" text-anchor="middle" font-size="20" font-weight="600">How ZeeSDR is put together</text>
+
+    <!-- hardware -->
+    <rect x="30" y="170" width="150" height="90" rx="10" fill="#111c33" stroke="#334155"/>
+    <text x="105" y="205" text-anchor="middle" font-size="16" font-weight="600">RTL-SDR</text>
+    <text x="105" y="226" text-anchor="middle" font-size="12" fill="#94a3b8">USB dongle, or a</text>
+    <text x="105" y="242" text-anchor="middle" font-size="12" fill="#94a3b8">recording, or rtl_tcp</text>
+
+    <!-- engine -->
+    <rect x="250" y="70" width="270" height="290" rx="12" fill="#10243a" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="385" y="98" text-anchor="middle" font-size="16" font-weight="600">zeesdr_core.dll (C++ engine)</text>
+    <text x="385" y="118" text-anchor="middle" font-size="12" fill="#94a3b8">built on the SDR++ DSP and modules</text>
+    <g font-size="12.5">
+      <rect x="268" y="134" width="106" height="34" rx="6" fill="#16314f"/><text x="321" y="156" text-anchor="middle">Sources</text>
+      <rect x="386" y="134" width="116" height="34" rx="6" fill="#16314f"/><text x="444" y="156" text-anchor="middle">Radio + audio</text>
+      <rect x="268" y="176" width="106" height="34" rx="6" fill="#16314f"/><text x="321" y="198" text-anchor="middle">Noise reduction</text>
+      <rect x="386" y="176" width="116" height="34" rx="6" fill="#16314f"/><text x="444" y="198" text-anchor="middle">Signal Finder</text>
+      <rect x="268" y="218" width="106" height="34" rx="6" fill="#16314f"/><text x="321" y="240" text-anchor="middle">Scanner</text>
+      <rect x="386" y="218" width="116" height="34" rx="6" fill="#16314f"/><text x="444" y="240" text-anchor="middle">Recorder</text>
+      <rect x="268" y="260" width="106" height="34" rx="6" fill="#16314f"/><text x="321" y="282" text-anchor="middle">Pager decoder</text>
+      <rect x="386" y="260" width="116" height="34" rx="6" fill="#16314f"/><text x="444" y="282" text-anchor="middle">VOR compass</text>
+      <rect x="268" y="302" width="234" height="40" rx="6" fill="#1b3a5c"/><text x="385" y="327" text-anchor="middle">Network: rigctl server, IQ exporter</text>
+    </g>
+
+    <!-- app -->
+    <rect x="610" y="70" width="320" height="130" rx="12" fill="#17223b" stroke="#a78bfa" stroke-width="1.5"/>
+    <text x="770" y="98" text-anchor="middle" font-size="16" font-weight="600">ZeeSDR.exe (WinUI 3, C#)</text>
+    <text x="770" y="124" text-anchor="middle" font-size="12.5" fill="#94a3b8">toolbar, presets, side panel, wizard,</text>
+    <text x="770" y="142" text-anchor="middle" font-size="12.5" fill="#94a3b8">bookmarks, plain-language help,</text>
+    <text x="770" y="160" text-anchor="middle" font-size="12.5" fill="#94a3b8">accessibility, installer</text>
+
+    <rect x="610" y="230" width="320" height="130" rx="12" fill="#17223b" stroke="#34d399" stroke-width="1.5"/>
+    <text x="770" y="258" text-anchor="middle" font-size="16" font-weight="600">zeesdr_render.dll (Direct3D 11)</text>
+    <text x="770" y="284" text-anchor="middle" font-size="12.5" fill="#94a3b8">GPU spectrum and waterfall, palettes,</text>
+    <text x="770" y="302" text-anchor="middle" font-size="12.5" fill="#94a3b8">band plan and bookmark labels,</text>
+    <text x="770" y="320" text-anchor="middle" font-size="12.5" fill="#94a3b8">zoom, pan, click and wheel tuning</text>
+
+    <!-- arrows -->
+    <path d="M182,215 L246,215" stroke="#7dd3fc" stroke-width="2" fill="none" marker-end="url(#a)"/>
+    <text x="214" y="205" text-anchor="middle" font-size="11" fill="#94a3b8">IQ</text>
+    <path d="M524,135 L606,135" stroke="#7dd3fc" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+    <text x="565" y="124" text-anchor="middle" font-size="11" fill="#94a3b8">C ABI</text>
+    <path d="M524,295 L606,295" stroke="#7dd3fc" stroke-width="2" fill="none" marker-end="url(#a)"/>
+    <text x="565" y="284" text-anchor="middle" font-size="11" fill="#94a3b8">spectrum</text>
+    <path d="M770,202 L770,228" stroke="#7dd3fc" stroke-width="2" fill="none" marker-end="url(#a)"/>
+
+    <text x="480" y="400" text-anchor="middle" font-size="12.5" fill="#94a3b8">Everything runs on your PC. Nothing is sent anywhere unless you turn on a connection feature.</text>
+  </g>
+</svg>
