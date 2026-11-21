@@ -11,6 +11,11 @@ foreach(v BUILD_DIR CONSUMER_SRC GENERATOR BUILD_TYPE C_COMPILER CXX_COMPILER)
     endif()
 endforeach()
 
+# Started from a plain shell (no developer environment): use the toolchain environment the build was configured in
+if("$ENV{INCLUDE}" STREQUAL "" AND DEFINED TOOL_ENV AND EXISTS "${TOOL_ENV}")
+    include("${TOOL_ENV}")
+endif()
+
 set(stage "${BUILD_DIR}/stage")
 set(cbuild "${BUILD_DIR}/install_consumer")
 

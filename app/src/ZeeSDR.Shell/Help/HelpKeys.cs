@@ -150,6 +150,14 @@ public static class HelpKeys
     public const string ConnectionsConnectedFor = "connections.connectedFor";
     public const string ConnectionsRigctlHowToTitle = "connections.rigctlHowToTitle";
     public const string ConnectionsBandwidth = "connections.bandwidth";
+    public const string ConnectionsIqTitle = "connections.iqTitle";
+    public const string ConnectionsIqExplain = "connections.iqExplain";
+    public const string ConnectionsIqHowToTitle = "connections.iqHowToTitle";
+    public const string ConnectionsIqHowToSameComputer = "connections.iqHowToSameComputer";
+    public const string ConnectionsIqHowToOtherComputer = "connections.iqHowToOtherComputer";
+    public const string ConnectionsDataRate = "connections.dataRate";
+    public const string ConnectionsDropped = "connections.dropped";
+    public const string ConnectionsDroppedNone = "connections.droppedNone";
 
     // Decoder views (Phase 4a Task 7).
     public const string DecodersViewGap = "decoders.view.gap";
@@ -234,6 +242,8 @@ public static class HelpKeys
     public const string ConnectionsRigctlHowToWsjtxSteps = "connections.rigctlHowToWsjtxSteps";
     public const string ConnectionsRigctlHowToGpredictSteps = "connections.rigctlHowToGpredictSteps";
     public const string ConnectionsRigctlHowToFldigiSteps = "connections.rigctlHowToFldigiSteps";
+    public const string ConnectionsIqHowToSameComputerSteps = "connections.iqHowToSameComputerSteps";
+    public const string ConnectionsIqHowToOtherComputerSteps = "connections.iqHowToOtherComputerSteps";
     public const string RecordingsTitle = "recordings.title";
     public const string RecordingsFolder = "recordings.folder";
     public const string RecordingsPlay = "recordings.play";
@@ -423,6 +433,8 @@ public static class HelpKeys
     public const string DecodersSectionName = "decoders.sectionName";
     public const string DecodersNoneInstalled = "decoders.noneInstalled";
     public const string ConnectionsProgramsOf = "connections.programsOf";
+    public const string ConnectionsCopyAddressOf = "connections.copyAddressOf";
+    public const string ConnectionsDisconnectAllOf = "connections.disconnectAllOf";
     public const string ConnectionsStep = "connections.step";
     public const string FinderTitle = "finder.title";
     public const string FinderStart = "finder.start";
@@ -554,6 +566,8 @@ public static class HelpKeys
         [ConnectionsNetworkSink] = ["stream"],
         [ConnectionsConnectedFor] = ["peer", "time"],
         [ConnectionsBandwidth] = ["text"],
+        [ConnectionsDataRate] = ["rate"],
+        [ConnectionsDropped] = ["size"],
         [DecodersOffer] = ["title"],
         [DecodersOfferAsk] = ["title"],
         [DecodersPaletteOn] = ["title"],
@@ -594,6 +608,8 @@ public static class HelpKeys
         [StarterListsAddName] = ["title"],
         [StarterListsChannels] = ["description", "n"],
         [ConnectionsProgramsOf] = ["title"],
+        [ConnectionsCopyAddressOf] = ["title"],
+        [ConnectionsDisconnectAllOf] = ["title"],
         [ConnectionsStep] = ["n", "step"],
         [FinderKeepName] = ["name"],
         [FinderNameFor] = ["freq"],

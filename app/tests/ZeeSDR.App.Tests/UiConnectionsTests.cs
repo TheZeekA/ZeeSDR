@@ -118,6 +118,47 @@ public sealed class UiConnectionsTests
         Assert.AreEqual(0, s.Close(), "exit code after closing");
     }
 
+    /// <summary>
+    /// The "Send raw signal to another program" card (IQ exporter): plain-language explanation, the bandwidth sentence,
+    /// the dropped line and the how-to are there for a beginner; turning it on at a free port lists a connected program.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void IqExporterCardExplainsAndListsAProgram()
+    {
+        UiSession.RequireDesktop();
+        const string iq = "IQ Exporter";
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiToolbar.WaitReady(s);
+        UiToolbar.SetTier(s, "Advanced");
+        AutomationElement card = s.FindAnywhere(AutomationIds.ConnectionTool(iq), FindTimeout);
+        Assert.AreEqual("Send raw signal to another program", card.Name);
+        AutomationElement explain = s.FindAnywhere(AutomationIds.ConnectionExplain(iq), FindTimeout);
+        StringAssert.Contains(explain.Name, "off until you turn it on");
+        s.WaitUntil(() => (s.TryFindAnywhere(AutomationIds.ConnectionBandwidth(iq))?.Name ?? "").StartsWith("This needs", StringComparison.Ordinal),
+            ReactTimeout, "the bandwidth sentence");
+        s.WaitUntil(() => (s.TryFindAnywhere(AutomationIds.ConnectionDropped(iq))?.Name ?? "") == "Nothing thrown away.", ReactTimeout, "the dropped line");
+        AutomationElement howTo = s.FindAnywhere(AutomationIds.ConnectionHowTo(iq), FindTimeout);
+        howTo.Patterns.ExpandCollapse.Pattern.Expand();
+        s.WaitUntil(() => howTo.FindFirstDescendant(cf => cf.ByName("A program on this computer")) is not null, ReactTimeout, "the how-to steps");
+
+        int port = FreePort();
+        AutomationElement Ctl(string key) => s.Find(AutomationIds.Setting(iq, key), FindTimeout)
+            .FindFirstDescendant(cf => cf.ByAutomationId(AutomationIds.SettingControl)) ?? throw new AssertFailedException($"the {key} row has no control");
+        Ctl("port").Patterns.RangeValue.Pattern.SetValue(port);
+        Ctl("enabled").Patterns.Toggle.Pattern.Toggle();
+        string StatusOf() => s.TryFindAnywhere(AutomationIds.ConnectionStatus(iq))?.Properties.Name.ValueOrDefault ?? "";
+        s.WaitUntil(() => StatusOf().Contains($":{port}", StringComparison.Ordinal), ReactTimeout, $"the exporter to listen on {port} (status '{StatusOf()}')");
+        using var client = new TcpClient();
+        client.Connect(IPAddress.Loopback, port);
+        AutomationElement list = s.FindAnywhere(AutomationIds.ConnectionList(iq), FindTimeout);
+        s.WaitUntil(() => list.FindFirstDescendant(cf => cf.ByControlType(ControlType.Text))?.Name?.StartsWith("127.0.0.1:", StringComparison.Ordinal) == true,
+            ReactTimeout, "the program in the list");
+        client.Close();
+        Ctl("enabled").Patterns.Toggle.Pattern.Toggle();
+        Assert.AreEqual(0, s.Close(), "exit code after closing");
+    }
+
     /// <summary>A program connected from this computer shows in the card's list.</summary>
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]

@@ -64,7 +64,7 @@ target_compile_features(zeesdr_test_support PUBLIC cxx_std_20)
 # ZEESDR_MODULES_DIR (engine/CMakeLists.txt). The engine loads the modules named in its default config and skips
 # those not built. Kept apart from zeesdr_abi_tests, whose engine deliberately runs without modules.
 add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radio_golden.cpp test_audio_sink.cpp test_rtl_sdr.cpp
-    test_module_schemas.cpp test_instances.cpp test_core_iq.cpp test_rtl_tcp.cpp test_rtl_tcp_source.cpp test_abi_v3.cpp test_scanner.cpp test_recorder.cpp test_rigctl_server.cpp test_pager.cpp test_vor.cpp test_receivers.cpp test_network_sink.cpp test_signal_finder.cpp
+    test_module_schemas.cpp test_instances.cpp test_core_iq.cpp test_rtl_tcp.cpp test_rtl_tcp_source.cpp test_abi_v3.cpp test_scanner.cpp test_recorder.cpp test_rigctl_server.cpp test_pager.cpp test_vor.cpp test_receivers.cpp test_network_sink.cpp test_signal_finder.cpp test_iq_exporter.cpp
     ../sdrpp/source_modules/rtl_tcp_source/src/bounded_tcp.cpp ../sdrpp/decoder_modules/pager_decoder/src/pocsag/pocsag.cpp)
 # overload_meter.h (rtl_sdr_source), network_path.h (file_source) and the rtl_tcp units (endpoint.h, rtl_tcp_proto.h,
 # bounded_tcp.h; bounded_tcp.cpp is compiled in) are private to the module sources; the tests include them directly.
@@ -111,6 +111,17 @@ endif()
 
 # Installed engine consumed out of tree (Phase 1b renderer / C# shell): install to <build>/stage, then configure,
 # build and run install_consumer (C11 and C++) against it with the same generator, compilers and build type.
+# The toolchain environment the outer build was configured in (the developer shell: INCLUDE, LIB, PATH) is saved
+# here, so the inner build also works when ctest is started from a plain shell (it failed there: rc.exe not on PATH).
+set(_zs_env_file "${CMAKE_CURRENT_BINARY_DIR}/install_consumer_env.cmake")
+set(_zs_env "")
+foreach(_v INCLUDE LIB LIBPATH PATH)
+    string(APPEND _zs_env "set(ENV{${_v}} [==[$ENV{${_v}}]==])
+")
+endforeach()
+if(NOT "$ENV{INCLUDE}" STREQUAL "")  # a reconfigure from a plain shell keeps the saved one
+    file(WRITE "${_zs_env_file}" "${_zs_env}")
+endif()
 add_test(NAME Install.ConsumerBuilds
     COMMAND ${CMAKE_COMMAND}
         -DBUILD_DIR=${CMAKE_BINARY_DIR}
@@ -120,6 +131,7 @@ add_test(NAME Install.ConsumerBuilds
         -DC_COMPILER=${CMAKE_C_COMPILER}
         -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+        -DTOOL_ENV=${_zs_env_file}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/install_consumer/run.cmake)
 set_tests_properties(Install.ConsumerBuilds PROPERTIES TIMEOUT 900)
 

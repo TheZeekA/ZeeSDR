@@ -483,16 +483,18 @@ TEST(Config, AddsMissingBundledModules) {
     // Appended after the user's own list, in bundling order: rtl_tcp_source (1d), recorder and scanner (3a), then the
     // rigctl server (3b; its instance exists, but it listens only once the user turns it on), then the pager decoder
     // and the VOR receiver (4a; their instances are added turned off), then the network sink (3c; it only offers the
-    // "Network" sound output, which sends nothing until the user turns it on), then the Signal Finder (5a; turned off)
-    ASSERT_GE(c["modules"].size(), 8u);
-    EXPECT_EQ(c["modules"][c["modules"].size() - 8], "rtl_tcp_source.dll") << "appended after the user's own list";
-    EXPECT_EQ(c["modules"][c["modules"].size() - 7], "recorder.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 6], "scanner.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 5], "rigctl_server.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 4], "pager_decoder.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "vor_receiver.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "network_sink.dll");
-    EXPECT_EQ(c["modules"].back(), "signal_finder.dll");  // Phase 5a: ZeeSDR own module, added turned off
+    // "Network" sound output, which sends nothing until the user turns it on), then the Signal Finder (5a; turned off), then the IQ exporter (3c; sends nothing until the user turns it on)
+    ASSERT_GE(c["modules"].size(), 9u);
+    EXPECT_EQ(c["modules"][c["modules"].size() - 9], "rtl_tcp_source.dll") << "appended after the user's own list";
+    EXPECT_EQ(c["modules"][c["modules"].size() - 8], "recorder.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 7], "scanner.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 6], "rigctl_server.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 5], "pager_decoder.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 4], "vor_receiver.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "network_sink.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "signal_finder.dll");  // Phase 5a: ZeeSDR own module, added turned off
+    EXPECT_EQ(c["modules"].back(), "iq_exporter.dll");
+    EXPECT_EQ(c["moduleInstances"]["IQ Exporter"], (json{{"module", "iq_exporter"}, {"enabled", true}}));
     EXPECT_EQ(c["moduleInstances"]["Signal Finder"], (json{{"module", "signal_finder"}, {"enabled", false}}));
     EXPECT_EQ(c["moduleInstances"]["Network Sink"], (json{{"module", "network_sink"}, {"enabled", true}}));
     EXPECT_EQ(c["moduleInstances"]["Pager Decoder"], (json{{"module", "pager_decoder"}, {"enabled", false}}));

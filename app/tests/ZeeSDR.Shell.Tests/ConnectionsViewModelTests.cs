@@ -177,4 +177,87 @@ public class ConnectionsViewModelTests
         Assert.AreEqual("Other computers can connect (turned on earlier).", n.Message);
         Assert.IsTrue(rig.Main.Connections.Tool(Rigctl)!.OpenToNetwork);
     }
+
+    private const string Iq = "IQ Exporter";
+
+    private static void IqTelemetry(MainRig rig, string key, string json) =>
+        rig.Engine.Emit(new EngineEvent(EngineEventType.Telemetry, Iq, "{\"owner\":\"" + Iq + "\",\"key\":\"" + key + "\",\"value\":" + json + "}"));
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void IqExporterCardExplainsItselfAndHasTwoHowTos()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        rig.Complete(rig.Main.SetTierAsync(Tier.Advanced));
+        ConnectionToolViewModel tool = rig.Main.Connections.Tool(Iq)!;
+        Assert.IsNotNull(tool, "the engine has an IQ Exporter");
+        Assert.AreEqual("Send raw signal to another program", tool.Title);
+        Assert.Contains("raw signal", tool.Explanation, StringComparison.Ordinal);
+        Assert.Contains("off until you turn it on", tool.Explanation, StringComparison.Ordinal);
+        Assert.HasCount(2, tool.HowToSteps);
+        Assert.AreEqual("How to use the raw signal", tool.HowToTitle);
+        Assert.IsTrue(tool.HowToSteps[0].Steps.Any(s => s.Contains("127.0.0.1", StringComparison.Ordinal)));
+        Assert.IsFalse(tool.HowToSteps.SelectMany(h => h.Steps).Any(s => s.Contains("localhost", StringComparison.OrdinalIgnoreCase)));
+        Assert.AreEqual("", rig.Main.Connections.Tool(Rigctl)!.Explanation, "only the IQ exporter explains itself");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void IqExporterShowsRateEstimateAndDropped()
+    {
+        using var rig = new MainRig(TestContext);
+        int estimates = 0;
+        rig.Engine.Methods[(Iq, "estimate")] = _ =>
+        {
+            estimates++;
+            return new EngineResult<string>(EngineStatus.Ok, "", "{\"bytesPerSecond\":4096000,\"text\":\"about 4.1 MB/s, 33 Mbit/s\"}");
+        };
+        rig.Init();
+        rig.Ui.RunAll();
+        ConnectionToolViewModel tool = rig.Main.Connections.Tool(Iq)!;
+        Assert.AreEqual("This needs about 4.1 MB/s, 33 Mbit/s.", tool.BandwidthText);
+        int before = estimates;
+        Assert.IsGreaterThan(0, before);
+
+        IqTelemetry(rig, "bytesPerSecond", "2048000");
+        rig.Ui.RunAll();
+        Assert.AreEqual("Data rate: 2 MB/s", tool.DataRateText);
+        Assert.AreEqual(before + 1, estimates, "a changed rate asks for a new estimate");
+        IqTelemetry(rig, "bytesPerSecond", "0");
+        Assert.AreEqual("", tool.DataRateText);
+
+        Assert.AreEqual("Nothing thrown away.", tool.DroppedText);
+        IqTelemetry(rig, "droppedBytes", "1500000");
+        Assert.AreEqual("1.5 MB of signal thrown away because a program or the network was too slow.", tool.DroppedText);
+        IqTelemetry(rig, "droppedBytes", "0");
+        Assert.AreEqual("Nothing thrown away.", tool.DroppedText);
+        Assert.AreEqual("", rig.Main.Connections.Tool(Rigctl)!.DroppedText, "rigctl has no such line");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void IqExporterRowsFollowTheDoorbellAndCopyAddress()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Engine.Methods[(Iq, "connections")] = _ => new EngineResult<string>(EngineStatus.Ok, "",
+            "{\"connections\":[{\"peer\":\"127.0.0.1:50999\",\"sinceMs\":3000,\"bytesIn\":0,\"bytesOut\":900}]}");
+        rig.Init();
+        var clip = new FakeClipboard();
+        rig.Main.Connections.Clipboard = clip;
+        ConnectionToolViewModel tool = rig.Main.Connections.Tool(Iq)!;
+        IqTelemetry(rig, "address", "\"127.0.0.1:1234\"");
+        IqTelemetry(rig, "clients", "1");
+        rig.Ui.RunAll();
+        Assert.HasCount(1, tool.Connections);
+        Assert.AreEqual("127.0.0.1:50999, connected 3 s", tool.Describe(tool.Connections[0]));
+        tool.CopyAddressCommand.Execute(null);
+        Assert.AreEqual("127.0.0.1:1234", clip.Text);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SizeFormatsBytes()
+    {
+        Assert.AreEqual("900 B", ConnectionToolViewModel.Size(900));
+        Assert.AreEqual("12 KB", ConnectionToolViewModel.Size(12000));
+        Assert.AreEqual("4.1 MB", ConnectionToolViewModel.Size(4096000));
+        Assert.AreEqual("1.2 GB", ConnectionToolViewModel.Size(1.2e9));
+    }
 }

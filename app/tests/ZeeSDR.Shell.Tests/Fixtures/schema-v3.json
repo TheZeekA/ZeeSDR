@@ -1,5 +1,6 @@
 {
   "owners": [
+    "IQ Exporter",
     "Pager Decoder",
     "Radio",
     "Recorder",
@@ -13,6 +14,740 @@
     "source.RTL-TCP"
   ],
   "schemas": {
+    "IQ Exporter": {
+      "owner": "IQ Exporter",
+      "settings": [
+        {
+          "default": false,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "Programs that decode signals themselves can take the radio signal from ZeeSDR this way. With 'Programs connect to ZeeSDR', up to 4 programs connect to the port; with the other choices ZeeSDR sends to the address and port below.",
+            "effect": "The signal is sent while this is on. The whole band can be several megabytes per second.",
+            "short": "Sends the raw radio signal (IQ samples) to another program over the network.",
+            "whenToChange": "Turn it on when the other program is set up to receive the signal."
+          },
+          "key": "enabled",
+          "label": "Turn on",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "protocol",
+            "port",
+            "allowLan"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "baseband",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "The whole band is everything shown in the spectrum. One channel gets its own tuning marker (VFO) that you place on the signal, and is sent at the channel sample rate below.",
+            "effect": "Changes what the other program receives. It cannot be changed while on.",
+            "short": "Whether to send everything the radio receives, or one channel.",
+            "whenToChange": "Use one channel when the other program needs just one signal, to save bandwidth."
+          },
+          "key": "mode",
+          "label": "What to send",
+          "max": 0,
+          "min": 0,
+          "options": [
+            {
+              "help": "Everything the radio receives, at its sample rate.",
+              "label": "Whole band (raw signal)",
+              "value": "baseband"
+            },
+            {
+              "help": "A slice of the band around its own tuning marker.",
+              "label": "One channel (own VFO)",
+              "value": "vfo"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "vfoSampleRate"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "baseband",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "1000000",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "The channel's width equals its sample rate. It must not be higher than the radio's own sample rate.",
+            "effect": "A higher rate sends a wider slice and more data.",
+            "short": "How wide the channel is, as IQ samples per second.",
+            "whenToChange": "Pick what the other program expects."
+          },
+          "key": "vfoSampleRate",
+          "label": "Channel sample rate",
+          "max": 0,
+          "min": 0,
+          "options": [
+            {
+              "help": "",
+              "label": "3.0 kS/s",
+              "value": "3000"
+            },
+            {
+              "help": "",
+              "label": "6.0 kS/s",
+              "value": "6000"
+            },
+            {
+              "help": "",
+              "label": "12.0 kS/s",
+              "value": "12000"
+            },
+            {
+              "help": "",
+              "label": "24.0 kS/s",
+              "value": "24000"
+            },
+            {
+              "help": "",
+              "label": "48.0 kS/s",
+              "value": "48000"
+            },
+            {
+              "help": "",
+              "label": "96.0 kS/s",
+              "value": "96000"
+            },
+            {
+              "help": "",
+              "label": "192.0 kS/s",
+              "value": "192000"
+            },
+            {
+              "help": "",
+              "label": "250.0 kS/s",
+              "value": "250000"
+            },
+            {
+              "help": "",
+              "label": "500.0 kS/s",
+              "value": "500000"
+            },
+            {
+              "help": "",
+              "label": "750.0 kS/s",
+              "value": "750000"
+            },
+            {
+              "help": "",
+              "label": "1.0 MS/s",
+              "value": "1000000"
+            },
+            {
+              "help": "",
+              "label": "1.5 MS/s",
+              "value": "1500000"
+            },
+            {
+              "help": "",
+              "label": "2.0 MS/s",
+              "value": "2000000"
+            },
+            {
+              "help": "",
+              "label": "2.5 MS/s",
+              "value": "2500000"
+            },
+            {
+              "help": "",
+              "label": "3.0 MS/s",
+              "value": "3000000"
+            },
+            {
+              "help": "",
+              "label": "3.5 MS/s",
+              "value": "3500000"
+            },
+            {
+              "help": "",
+              "label": "4.0 MS/s",
+              "value": "4000000"
+            },
+            {
+              "help": "",
+              "label": "4.5 MS/s",
+              "value": "4500000"
+            },
+            {
+              "help": "",
+              "label": "5.0 MS/s",
+              "value": "5000000"
+            },
+            {
+              "help": "",
+              "label": "5.5 MS/s",
+              "value": "5500000"
+            },
+            {
+              "help": "",
+              "label": "6.0 MS/s",
+              "value": "6000000"
+            },
+            {
+              "help": "",
+              "label": "6.5 MS/s",
+              "value": "6500000"
+            },
+            {
+              "help": "",
+              "label": "7.0 MS/s",
+              "value": "7000000"
+            },
+            {
+              "help": "",
+              "label": "7.5 MS/s",
+              "value": "7500000"
+            },
+            {
+              "help": "",
+              "label": "8.0 MS/s",
+              "value": "8000000"
+            },
+            {
+              "help": "",
+              "label": "8.5 MS/s",
+              "value": "8500000"
+            },
+            {
+              "help": "",
+              "label": "9.0 MS/s",
+              "value": "9000000"
+            },
+            {
+              "help": "",
+              "label": "9.5 MS/s",
+              "value": "9500000"
+            },
+            {
+              "help": "",
+              "label": "10.0 MS/s",
+              "value": "10000000"
+            },
+            {
+              "help": "",
+              "label": "15.0 MS/s",
+              "value": "15000000"
+            },
+            {
+              "help": "",
+              "label": "20.0 MS/s",
+              "value": "20000000"
+            },
+            {
+              "help": "",
+              "label": "25.0 MS/s",
+              "value": "25000000"
+            },
+            {
+              "help": "",
+              "label": "30.0 MS/s",
+              "value": "30000000"
+            },
+            {
+              "help": "",
+              "label": "35.0 MS/s",
+              "value": "35000000"
+            },
+            {
+              "help": "",
+              "label": "40.0 MS/s",
+              "value": "40000000"
+            },
+            {
+              "help": "",
+              "label": "45.0 MS/s",
+              "value": "45000000"
+            },
+            {
+              "help": "",
+              "label": "50.0 MS/s",
+              "value": "50000000"
+            },
+            {
+              "help": "",
+              "label": "55.0 MS/s",
+              "value": "55000000"
+            },
+            {
+              "help": "",
+              "label": "60.0 MS/s",
+              "value": "60000000"
+            },
+            {
+              "help": "",
+              "label": "65.0 MS/s",
+              "value": "65000000"
+            },
+            {
+              "help": "",
+              "label": "70.0 MS/s",
+              "value": "70000000"
+            },
+            {
+              "help": "",
+              "label": "75.0 MS/s",
+              "value": "75000000"
+            },
+            {
+              "help": "",
+              "label": "80.0 MS/s",
+              "value": "80000000"
+            },
+            {
+              "help": "",
+              "label": "85.0 MS/s",
+              "value": "85000000"
+            },
+            {
+              "help": "",
+              "label": "90.0 MS/s",
+              "value": "90000000"
+            },
+            {
+              "help": "",
+              "label": "95.0 MS/s",
+              "value": "95000000"
+            },
+            {
+              "help": "",
+              "label": "100.0 MS/s",
+              "value": "100000000"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "mode"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "1000000",
+          "visible": false,
+          "visibleWhen": "mode == 'vfo'"
+        },
+        {
+          "default": "tcpServer",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "TCP delivers every byte in order; UDP never waits for a slow program but can lose packets.",
+            "effect": "Changes how the other program must be set up. It cannot be changed while on.",
+            "short": "Whether programs connect to ZeeSDR, ZeeSDR connects to a program, or ZeeSDR sends packets.",
+            "whenToChange": "Use what the other program expects."
+          },
+          "key": "protocol",
+          "label": "How to send",
+          "max": 0,
+          "min": 0,
+          "options": [
+            {
+              "help": "Up to 4 programs connect to ZeeSDR's port.",
+              "label": "Programs connect (TCP)",
+              "value": "tcpServer"
+            },
+            {
+              "help": "ZeeSDR connects to the address and port below.",
+              "label": "ZeeSDR connects out (TCP)",
+              "value": "tcpClient"
+            },
+            {
+              "help": "ZeeSDR sends packets to the address and port below.",
+              "label": "Send packets (UDP)",
+              "value": "udp"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "host",
+            "port"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "tcpServer",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "127.0.0.1",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "Type an address such as 127.0.0.1 or localhost. Another computer's address only works when Allow other computers is on; broadcast and multicast addresses are refused.",
+            "effect": "The signal goes to this address. It cannot be changed while on.",
+            "short": "The address of the computer running the other program. 127.0.0.1 means this computer.",
+            "whenToChange": "Only when the other program runs on another computer."
+          },
+          "key": "host",
+          "label": "Send to",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "port",
+            "allowLan"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": "127.0.0.1",
+          "visible": false,
+          "visibleWhen": "protocol != 'tcpServer'"
+        },
+        {
+          "default": 1234,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "A port is a number that tells programs on a computer apart. Both programs must use the same port. When programs connect to ZeeSDR it must be 1024 or higher.",
+            "effect": "Changes where the signal goes. It cannot be changed while on.",
+            "short": "The network port of the connection. Usually 1234.",
+            "whenToChange": "Only if the other program uses another port, or 1234 is taken."
+          },
+          "key": "port",
+          "label": "Port",
+          "max": 65535,
+          "min": 1,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "protocol",
+            "enabled"
+          ],
+          "step": 1,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": 1234,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "There is no password: anyone on your network could receive the radio signal. Only turn this on at home or on another network you trust. Windows may ask whether to allow ZeeSDR through the firewall: choose private networks only.",
+            "effect": "Other computers can receive the signal. Turning it off disconnects them at once.",
+            "short": "Lets the signal go to other computers on your network, not just to programs on this computer.",
+            "whenToChange": "Only when the program that takes the signal runs on another computer."
+          },
+          "key": "allowLan",
+          "label": "Allow other computers",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "enabled"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "int16",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "Values are little-endian; I and Q alternate. Integers are scaled so that full scale is the largest value.",
+            "effect": "Larger types send more data. Changing it while on restarts the output for a moment.",
+            "short": "How each I and Q value is written.",
+            "whenToChange": "Pick what the other program expects."
+          },
+          "key": "sampleType",
+          "label": "Sample type",
+          "max": 0,
+          "min": 0,
+          "options": [
+            {
+              "help": "Smallest; enough for an RTL-SDR.",
+              "label": "8-bit integers",
+              "value": "int8"
+            },
+            {
+              "help": "The usual choice.",
+              "label": "16-bit integers",
+              "value": "int16"
+            },
+            {
+              "help": "",
+              "label": "32-bit integers",
+              "value": "int32"
+            },
+            {
+              "help": "What SDR++ uses inside; the largest.",
+              "label": "32-bit floating point",
+              "value": "float32"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "int16",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "1024",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "Small packets lower the delay; large ones lower the overhead. UDP packets above about 1400 bytes may be split by the network.",
+            "effect": "Changing it while on restarts the output for a moment.",
+            "short": "How many bytes are sent at a time (one UDP packet).",
+            "whenToChange": "Only when the other program asks for a particular size."
+          },
+          "key": "packetSize",
+          "label": "Packet size",
+          "max": 0,
+          "min": 0,
+          "options": [
+            {
+              "help": "",
+              "label": "8 bytes",
+              "value": "8"
+            },
+            {
+              "help": "",
+              "label": "16 bytes",
+              "value": "16"
+            },
+            {
+              "help": "",
+              "label": "32 bytes",
+              "value": "32"
+            },
+            {
+              "help": "",
+              "label": "64 bytes",
+              "value": "64"
+            },
+            {
+              "help": "",
+              "label": "128 bytes",
+              "value": "128"
+            },
+            {
+              "help": "",
+              "label": "256 bytes",
+              "value": "256"
+            },
+            {
+              "help": "",
+              "label": "512 bytes",
+              "value": "512"
+            },
+            {
+              "help": "",
+              "label": "1024 bytes",
+              "value": "1024"
+            },
+            {
+              "help": "",
+              "label": "2048 bytes",
+              "value": "2048"
+            },
+            {
+              "help": "",
+              "label": "4096 bytes",
+              "value": "4096"
+            },
+            {
+              "help": "",
+              "label": "8192 bytes",
+              "value": "8192"
+            },
+            {
+              "help": "",
+              "label": "16384 bytes",
+              "value": "16384"
+            },
+            {
+              "help": "",
+              "label": "32768 bytes",
+              "value": "32768"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "1024",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Whether the exporter is on, and where the signal goes.",
+            "whenToChange": ""
+          },
+          "key": "status",
+          "label": "Status",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many programs are connected now.",
+            "whenToChange": ""
+          },
+          "key": "clients",
+          "label": "Programs connected",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The address programs connect to, such as 127.0.0.1:1234.",
+            "whenToChange": ""
+          },
+          "key": "address",
+          "label": "Address",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The last thing that went wrong, such as a program that stopped reading.",
+            "whenToChange": ""
+          },
+          "key": "notice",
+          "label": "Message",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many bytes per second the signal needs at the current settings.",
+            "whenToChange": ""
+          },
+          "key": "bytesPerSecond",
+          "label": "Data rate",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Bytes of signal thrown away because the network or a program was too slow.",
+            "whenToChange": ""
+          },
+          "key": "droppedBytes",
+          "label": "Data dropped",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
     "Pager Decoder": {
       "owner": "Pager Decoder",
       "settings": [
