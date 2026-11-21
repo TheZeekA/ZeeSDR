@@ -36,12 +36,14 @@ public sealed partial class PresetCatalog
 
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
     {
-        "schema", "id", "order", "label", "description", "rangesHz", "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "squelch", "decoder", "note", "infoOnly",
+        "schema", "id", "order", "label", "description", "rangesHz", "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "squelch", "noiseReduction", "decoder", "note", "infoOnly",
     };
 
     private static readonly HashSet<string> Modes = new(StringComparer.Ordinal) { "WFM", "NFM", "AM", "DSB", "USB", "LSB", "CW", "RAW" };
 
     private static readonly HashSet<string> Deemphases = new(StringComparer.Ordinal) { "none", "22us", "50us", "75us" };
+
+    private static readonly HashSet<string> NoiseReductionLevels = new(StringComparer.Ordinal) { "off", "light", "medium", "strong" };
 
     private readonly Dictionary<string, Preset> byId;
 
@@ -371,7 +373,7 @@ public sealed partial class PresetCatalog
 
         if (infoOnly)
         {
-            foreach (string k in new[] { "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "squelch" })
+            foreach (string k in new[] { "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "squelch", "noiseReduction" })
             {
                 if (props.ContainsKey(k))
                 {
@@ -454,6 +456,14 @@ public sealed partial class PresetCatalog
             };
         }
 
+        string? noiseReduction = null;
+        if (props.TryGetValue("noiseReduction", out JsonElement nr))
+        {
+            noiseReduction = nr.ValueKind == JsonValueKind.String && nr.GetString() is { } level && NoiseReductionLevels.Contains(level)
+                ? level
+                : throw new PresetFormatException("noiseReduction must be \"off\", \"light\", \"medium\" or \"strong\"");
+        }
+
         if (tune is not null)
         {
             // Every region either field names, plus the default (an empty region), must tune inside its own ranges (R30).
@@ -492,6 +502,7 @@ public sealed partial class PresetCatalog
         {
             Rds = rds,
             Squelch = squelch,
+            NoiseReduction = noiseReduction,
             Decoder = decoder,
             IgnoredDecoder = ignored,
         };

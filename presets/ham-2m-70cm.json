@@ -9,5 +9,6 @@
   "mode": "NFM",
   "bandwidthHz": 12500,
   "deemphasis": "none",
-  "stepHz": { "default": 12500, "regions": { "US": 5000, "CA": 5000 } }
+  "stepHz": { "default": 12500, "regions": { "US": 5000, "CA": 5000 } },
+  "noiseReduction": "light"
 }

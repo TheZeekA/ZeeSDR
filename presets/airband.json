@@ -8,5 +8,6 @@
   "tuneHz": 125000000,
   "mode": "AM",
   "bandwidthHz": 10000,
-  "stepHz": 25000
+  "stepHz": 25000,
+  "noiseReduction": "light"
 }

@@ -9,5 +9,6 @@
   "mode": "USB",
   "bandwidthHz": 2800,
   "stepHz": 100,
-  "note": "ZeeSDR picks the sideband by the usual rule: LSB below 10 MHz (80 m, 40 m), USB above (20 m). Below 24 MHz an RTL-SDR needs direct sampling (Advanced → Source → Direct sampling) or an RTL-SDR v4, and a long wire antenna."
+  "note": "ZeeSDR picks the sideband by the usual rule: LSB below 10 MHz (80 m, 40 m), USB above (20 m). Below 24 MHz an RTL-SDR needs direct sampling (Advanced → Source → Direct sampling) or an RTL-SDR v4, and a long wire antenna.",
+  "noiseReduction": "medium"
 }

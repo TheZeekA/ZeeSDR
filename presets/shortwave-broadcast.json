@@ -9,5 +9,6 @@
   "mode": "AM",
   "bandwidthHz": 8000,
   "stepHz": 5000,
-  "note": "Below 24 MHz an RTL-SDR needs direct sampling (Advanced → Source → Direct sampling) or an RTL-SDR v4, and a long wire antenna."
+  "note": "Below 24 MHz an RTL-SDR needs direct sampling (Advanced → Source → Direct sampling) or an RTL-SDR v4, and a long wire antenna.",
+  "noiseReduction": "medium"
 }

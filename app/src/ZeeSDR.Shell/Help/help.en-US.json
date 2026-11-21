@@ -576,6 +576,24 @@
       { "below": -50, "text": "mutes only the background hiss" },
       { "below": null, "text": "mutes all but strong signals" }
     ],
+    "Radio/hissReduction": [
+      { "below": 1, "text": "off: the hiss reducer does nothing" },
+      { "below": 25, "text": "light: keeps voices natural" },
+      { "below": 55, "text": "medium: a good start for most voices" },
+      { "below": null, "text": "strong: removes the most hiss, voices can sound thin or watery" }
+    ],
+    "Radio/staticBlanker": [
+      { "below": 1, "text": "off: clicks and crackle are left alone" },
+      { "below": 35, "text": "gentle: removes only the loudest clicks" },
+      { "below": 70, "text": "medium: removes most clicks and pops" },
+      { "below": null, "text": "eager: removes small clicks too, and may clip sharp sounds" }
+    ],
+    "Radio/trebleCutHz": [
+      { "below": 3500, "text": "very dull: the sound of a telephone, speech only" },
+      { "below": 6000, "text": "voice: cuts hiss and keeps speech clear" },
+      { "below": 11000, "text": "keeps most detail: for speech with some music" },
+      { "below": null, "text": "keeps nearly everything: for music and FM stations" }
+    ],
     "source.*/gain": [
       { "below": 15, "text": "low: strong local stations" },
       { "below": 38, "text": "typical" },

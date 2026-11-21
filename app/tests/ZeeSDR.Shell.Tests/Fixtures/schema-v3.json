@@ -305,6 +305,189 @@
           "visibleWhen": "mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='CW'"
         },
         {
+          "default": "off",
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "Quiets steady background hiss between the words or notes, removes short clicks and crackle, and (on voice modes) trims treble that carries only noise. Each mode gets settings that suit it. It works on the sound after it has been tuned, so it never changes what is received.",
+            "effect": "Weak stations sound cleaner and are easier to follow. Too much can make voices sound thin or watery, and it adds a very small delay (about a fiftieth of a second).",
+            "short": "Turns down the hiss and crackle you hear on weak stations.",
+            "whenToChange": "Try Light on a noisy station. Move to Medium or Strong only if you still hear hiss; leave it Off on strong, clear stations."
+          },
+          "key": "noiseReduction",
+          "label": "Reduce hiss & static",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "The sound is left exactly as it is",
+              "label": "Off",
+              "value": "off"
+            },
+            {
+              "help": "A little less hiss and crackle, with the sound kept natural",
+              "label": "Light",
+              "value": "light"
+            },
+            {
+              "help": "Clearly less hiss and crackle; a good start for weak stations",
+              "label": "Medium",
+              "value": "medium"
+            },
+            {
+              "help": "As much as possible; voices can start to sound a little processed",
+              "label": "Strong",
+              "value": "strong"
+            },
+            {
+              "help": "Your own mix of the advanced noise controls below",
+              "label": "Custom",
+              "value": "custom"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "hissReduction",
+            "staticBlanker",
+            "trebleCutEnabled",
+            "autoNotch"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "enum",
+          "unit": "",
+          "value": "off",
+          "visible": true,
+          "visibleWhen": "mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB'"
+        },
+        {
+          "default": 0,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "Learns what the noise between the words sounds like, then turns down the pitches that are only noise. It keeps relearning as the noise changes. 0 switches it off.",
+            "effect": "Higher removes more hiss but can make voices sound thin, watery or slightly robotic.",
+            "short": "How strongly steady background hiss is turned down.",
+            "whenToChange": "Raise it until the hiss fades, then stop; about 30 to 50 suits most voices."
+          },
+          "key": "hissReduction",
+          "label": "Hiss reducer",
+          "max": 100.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "noiseReduction"
+          ],
+          "step": 5.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "%",
+          "value": 0,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": 0,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "Finds very short bursts far louder than the sound around them (a car ignition, an electric fence, lightning) and fills the gap smoothly. 0 switches it off.",
+            "effect": "Higher catches smaller clicks, but may also clip sharp parts of speech.",
+            "short": "How eagerly short clicks, pops and crackle are removed.",
+            "whenToChange": "Raise it if you hear ticking or popping; keep it low for music."
+          },
+          "key": "staticBlanker",
+          "label": "Static and crackle remover",
+          "max": 100.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "noiseReduction"
+          ],
+          "step": 5.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "%",
+          "value": 0,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": false,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "A gentle filter that lets everything below the cut-off pass and turns the pitches above it down.",
+            "effect": "Hissy, harsh sound gets softer; very high sounds, such as cymbals or the 's' of speech, get duller.",
+            "short": "Cuts the highest pitches, where hiss is loudest.",
+            "whenToChange": "Turn it on for voice stations; leave it off for music."
+          },
+          "key": "trebleCutEnabled",
+          "label": "Treble cut",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "trebleCutHz"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": 4000,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "Speech needs about 3,000 Hz; music and FM stations reach 15,000 Hz.",
+            "effect": "Lower is quieter and duller; higher keeps more detail and more hiss.",
+            "short": "The pitch above which sound is turned down.",
+            "whenToChange": "Try 4,500 for voice and 12,000 or more for music."
+          },
+          "key": "trebleCutHz",
+          "label": "Treble cut pitch",
+          "max": 16000.0,
+          "min": 1000.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "trebleCutEnabled"
+          ],
+          "step": 100.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "Hz",
+          "value": 4000,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off' && trebleCutEnabled"
+        },
+        {
+          "default": false,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "Finds a narrow tone that stays put for a fraction of a second (the whistle between two stations, a carrier, a heterodyne) and turns down just that pitch. Voices move around and are left alone.",
+            "effect": "The whistle fades away after about half a second. Holding a note for a very long time can also be mistaken for a whistle.",
+            "short": "Removes a steady whistle or hum that sits on top of the voice.",
+            "whenToChange": "Turn it on when a constant whistle is annoying on AM or voice stations."
+          },
+          "key": "autoNotch",
+          "label": "Remove whistles and steady tones",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": false,
+          "visibleWhen": "(mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
           "default": false,
           "group": "Squelch",
           "help": {
@@ -1244,6 +1427,78 @@
           "value": null,
           "visible": true,
           "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How much quieter the background hiss is right now, on average across the pitches.",
+            "whenToChange": ""
+          },
+          "key": "hissCutDb",
+          "label": "Hiss turned down by",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "dB",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": null,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many clicks and pops were removed in the last second.",
+            "whenToChange": ""
+          },
+          "key": "clicksPerSec",
+          "label": "Clicks removed",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "per second",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": null,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The pitch of the steady whistle that is being turned down; empty while there is none.",
+            "whenToChange": ""
+          },
+          "key": "notchedHz",
+          "label": "Whistle removed at",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "Hz",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
         },
         {
           "default": null,

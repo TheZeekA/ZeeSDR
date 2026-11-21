@@ -17,7 +17,10 @@ public class SettingsPanelViewModelTests
     private static readonly string[] SourceGroups = ["", "Device", "Gain"]; // core iq.* first (group "Source", untitled in the Source section), then RTL-SDR's
 
     private static bool IsCoreIq(SettingId id) => id.Owner == "core" && id.Key.StartsWith("iq.", StringComparison.Ordinal);
-    private static readonly string[] RadioGroups = ["", "Squelch", "Audio", "Noise reduction", "Demodulator", "Signal"];
+    private static readonly string[] NrLevels = ["Off", "Light", "Medium", "Strong", "Custom"];
+    private static readonly string[] NrOnlyLevel = ["noiseReduction"];
+    private static readonly string[] NrDetail = ["noiseReduction", "hissReduction", "staticBlanker", "trebleCutEnabled", "hissCutDb", "clicksPerSec"];
+    private static readonly string[] RadioGroups = ["", "Reduce hiss & static", "Squelch", "Audio", "Noise reduction", "Demodulator", "Signal"];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -310,6 +313,46 @@ public class SettingsPanelViewModelTests
         CollectionAssert.AreEqual(RadioGroups, radio.Groups.Select(g => g.Title).ToArray());
     }
 
+    /// <summary>
+    /// "Reduce hiss &amp; static": one plain choice in Simple, right under the radio's own settings; the detail controls and the
+    /// "what it is doing" readouts appear only in Advanced and only once a level is picked (the engine's visibleWhen).
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ReduceHissAndStaticIsOneChoiceInSimpleAndDetailInAdvanced()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        SectionViewModel radio = Section(p, SectionIds.Radio);
+        SettingGroupViewModel group = radio.Groups.Single(g => g.Title == "Reduce hiss & static");
+        Assert.AreEqual(1, radio.Groups.ToList().FindIndex(g => g == group), "second, straight after the radio's own settings");
+        Assert.AreEqual("", group.Header, "the choice is labelled like its group: no second heading");
+
+        SettingViewModel level = group.Settings[0];
+        Assert.AreEqual("noiseReduction", level.Id.Key);
+        Assert.AreEqual("Reduce hiss & static", level.Label);
+        Assert.AreEqual(ControlKind.Choice, level.Kind);
+        CollectionAssert.AreEqual(NrLevels, level.Options.Select(o => o.Label).ToArray());
+        Assert.IsTrue(level.IsShown, "shown in Simple");
+        Assert.AreEqual("\"off\"", level.EngineValue.GetRawText(), "off by default");
+        CollectionAssert.AreEquivalent(
+            NrOnlyLevel,
+            group.Settings.Where(r => r.IsShown).Select(r => r.Id.Key).ToArray(),
+            "nothing else shows in Simple");
+
+        p.Tier = Tier.Advanced;
+        CollectionAssert.AreEquivalent(
+            NrOnlyLevel,
+            group.Settings.Where(r => r.IsShown).Select(r => r.Id.Key).ToArray(),
+            "the detail waits until a level is chosen");
+
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VisibilityChanged, "Radio",
+            "{\"visible\":{\"hissReduction\":true,\"staticBlanker\":true,\"trebleCutEnabled\":true,\"hissCutDb\":true,\"clicksPerSec\":true}}"));
+        CollectionAssert.AreEquivalent(
+            NrDetail,
+            group.Settings.Where(r => r.IsShown).Select(r => r.Id.Key).ToArray());
+        Assert.AreEqual(ControlKind.Slider, group.Settings.Single(r => r.Id.Key == "hissReduction").Kind);
+        Assert.AreEqual(ControlKind.Readout, group.Settings.Single(r => r.Id.Key == "hissCutDb").Kind);
+    }
     /// <summary>
     /// A group named like its first setting shows no header ("Squelch" above a toggle labelled "Squelch" said it twice).
     /// The group keeps its title (it still names the group); only the header goes, and it comes back when another

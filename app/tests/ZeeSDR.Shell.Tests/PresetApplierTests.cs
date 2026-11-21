@@ -156,6 +156,7 @@ public class PresetApplierTests
             "SetValueAsync(Radio, mode, \"AM\")",
             "SetValueAsync(Radio, bandwidth, 10000)",
             "SetValueAsync(Radio, snapInterval, 25000)",
+            "SetValueAsync(Radio, noiseReduction, \"light\")", // after the mode shows its own settings; Airband asks for Light
             "TuneVfoAsync(Radio, 125000000)"), rig.Sent());
         Assert.AreEqual(125_000_000d, rig.Main.Main.TunedHz);
         Assert.AreEqual(1, rig.Applier.AppliedCount);
@@ -284,6 +285,39 @@ public class PresetApplierTests
         CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, snapInterval, 25000)");
     }
 
+    /// <summary>"Reduce hiss &amp; static": a preset sets its level, and the next preset that names none puts it back to Off.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ApplyingAPresetSetsAndThenResetsTheNoiseReductionLevel()
+    {
+        using var rig = new PresetRig(TestContext);
+        Assert.AreEqual(PresetOutcome.Applied, rig.Apply("airband").Outcome);
+        Assert.AreEqual("\"light\"", rig.ValueOf("Radio", "noiseReduction"), "airband asks for Light: " + string.Join(" | ", rig.Sent()));
+
+        Assert.AreEqual(PresetOutcome.Applied, rig.Apply("shortwave-broadcast").Outcome);
+        Assert.AreEqual("\"medium\"", rig.ValueOf("Radio", "noiseReduction"));
+
+        Assert.AreEqual(PresetOutcome.Applied, rig.Apply("pagers").Outcome);
+        Assert.AreEqual("\"off\"", rig.ValueOf("Radio", "noiseReduction"), "a preset that names no level leaves nothing of the last one behind");
+
+        rig.SetRadio("noiseReduction", "\"strong\"");
+        Assert.AreEqual(PresetOutcome.Applied, rig.Apply("fm-broadcast").Outcome);
+        Assert.AreEqual("\"off\"", rig.ValueOf("Radio", "noiseReduction"), "FM broadcast is Off");
+    }
+
+    /// <summary>The old mode is put back to Off first, so a level chosen there does not wait for the way back.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void TheOldModesLevelIsClearedBeforeTheModeChanges()
+    {
+        using var rig = new PresetRig(TestContext);
+        rig.Apply("airband");
+        rig.SetRadio("noiseReduction", "\"strong\"");
+        rig.Engine.ClearCalls();
+        rig.Apply("pagers");
+        string[] sent = rig.Sent();
+        int off = Array.FindIndex(sent, c => c.Contains("noiseReduction, \"off\"", StringComparison.Ordinal));
+        int mode = Array.FindIndex(sent, c => c.Contains(", mode,", StringComparison.Ordinal));
+        Assert.IsTrue(off >= 0 && mode >= 0 && off < mode, string.Join(" | ", sent));
+    }
     /// <summary>A preset that already matches sends no reset (no needless chatter to the radio).</summary>
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NoResetIsSentWhenTheRadioAlreadyMatches()

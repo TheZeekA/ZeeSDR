@@ -44,7 +44,7 @@ public class SectionMapperTests
         var all = TierFilterTests.Fixture().ToList();
         SectionContext ctx = Ctx("File");
         Dictionary<string, HashSet<string>> s = Sections(all, ctx, Tier.Simple);
-        AssertSet(s, SectionIds.Radio, "bandwidth", "squelchEnabled", "volume");
+        AssertSet(s, SectionIds.Radio, "bandwidth", "squelchEnabled", "volume", "noiseReduction");
         AssertSet(s, SectionIds.Source, "path");
         AssertSet(s, SectionIds.Audio, "core/stream.Radio.muted", "core/stream.Radio.sink", "device", "refresh");
         AssertSet(s, SectionIds.General);
@@ -57,12 +57,12 @@ public class SectionMapperTests
         AssertSet(s, SectionIds.Display, "palette", "autoLevels");
         AssertSet(s, SectionIds.General);
 
-        // 1d: app.help is in General and advanced only, so Simple still shows exactly 10 (R37).
+        // 1d: app.help is in General and advanced only, so Simple still shows exactly 11 (R37; 10 before "Reduce hiss & static").
         (IReadOnlyList<SettingDescriptor> help, _) = AppHelpSchema.Build(new AppSettings());
         all.AddRange(help);
         s = Sections(all, ctx, Tier.Simple);
         AssertSet(s, SectionIds.General);
-        Assert.AreEqual(10, s.Values.Sum(v => v.Count), string.Join(", ", s.Values.SelectMany(v => v)));
+        Assert.AreEqual(11, s.Values.Sum(v => v.Count), string.Join(", ", s.Values.SelectMany(v => v)));
         Assert.IsTrue(Sections(all, ctx, Tier.Advanced)[SectionIds.General].IsSupersetOf(["coaching", "resetTips"]));
 
         Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("core", "ui.tier"), ctx));

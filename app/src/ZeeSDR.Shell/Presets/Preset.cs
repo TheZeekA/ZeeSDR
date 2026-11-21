@@ -22,6 +22,9 @@ public sealed record Preset(string Id, int Order, string Label, string Descripti
     /// <summary>Turns the squelch (<c>Radio/squelchEnabled</c>) on or off; null means off: a preset never inherits the last one's squelch.</summary>
     public bool? Squelch { get; init; }
 
+    /// <summary>"Reduce hiss & static" level (<c>Radio/noiseReduction</c>: off, light, medium or strong); null means off: a preset never inherits the last one's level.</summary>
+    public string? NoiseReduction { get; init; }
+
     /// <summary>The module of a decoder this preset offers (Phase 4a P10; one of <c>DecoderCatalog</c>), or null. Never turned on by the preset.</summary>
     public string? Decoder { get; init; }
 

@@ -9,5 +9,6 @@
   "mode": "NFM",
   "bandwidthHz": 16000,
   "stepHz": 25000,
-  "deemphasis": "none"
+  "deemphasis": "none",
+  "noiseReduction": "light"
 }

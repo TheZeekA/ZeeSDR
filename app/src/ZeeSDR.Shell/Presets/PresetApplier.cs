@@ -98,7 +98,7 @@ public sealed class PresetApplier
         bool modeConfirmed = true;
         if (p.Mode is not null)
         {
-            await ResetLeftoversAsync(p, radio).ConfigureAwait(true); // while the old mode shows the settings only it has (RDS)
+            await ResetLeftoversAsync(p, radio, final: false).ConfigureAwait(true); // while the old mode shows the settings only it has (RDS)
         }
 
         if (EffectiveMode(p) is { } mode)
@@ -194,7 +194,7 @@ public sealed class PresetApplier
         // (once more now the new mode shows its own settings). Left alone when the mode never showed up.
         if (p.Mode is not null && modeConfirmed)
         {
-            await ResetLeftoversAsync(p, radio).ConfigureAwait(true);
+            await ResetLeftoversAsync(p, radio, final: true).ConfigureAwait(true);
         }
 
         string skipNote = skipped.Count == 0
@@ -231,11 +231,14 @@ public sealed class PresetApplier
     /// at the frequency the radio will be on after the apply: where it is now when that is inside the preset, else the tune target.
     /// </summary>
     /// <summary>What a preset doesn't set goes back to neutral: squelch (off unless the preset says on), noise blanker, high-pass, RDS, and an NFM de-emphasis. Refinements: a refusal is logged only.</summary>
-    private async Task ResetLeftoversAsync(Preset p, string radio)
+    private async Task ResetLeftoversAsync(Preset p, string radio, bool final)
     {
         await ResetAsync(p, radio, "squelchEnabled", p.Squelch ?? false).ConfigureAwait(true);
         await ResetAsync(p, radio, "noiseBlankerEnabled", false).ConfigureAwait(true);
         await ResetAsync(p, radio, "highPass", false).ConfigureAwait(true);
+
+        // "Reduce hiss & static": the preset's level in the new mode (off when it names none); the old mode is put back to off.
+        await ResetChoiceAsync(p, radio, "noiseReduction", final ? p.NoiseReduction ?? "off" : "off").ConfigureAwait(true);
         if (p.Rds is null)
         {
             await ResetAsync(p, radio, "rds", false).ConfigureAwait(true);
@@ -280,6 +283,21 @@ public sealed class PresetApplier
         }
 
         EngineResult r = await engine.SetValueAsync(radio, key, target ? "true" : "false").ConfigureAwait(true);
+        if (!r.Ok)
+        {
+            Log?.Invoke($"presets: {p.Id}: couldn't set {key}: {r.Message}");
+        }
+    }
+
+    /// <summary>Sets a choice setting to <paramref name="target"/> when it is visible and not already there. A refusal is logged, never fatal.</summary>
+    private async Task ResetChoiceAsync(Preset p, string radio, string key, string target)
+    {
+        if (!IsVisible(radio, key) || !StringValueIsNot(radio, key, target))
+        {
+            return;
+        }
+
+        EngineResult r = await engine.SetValueAsync(radio, key, MainViewModel.JsonString(target)).ConfigureAwait(true);
         if (!r.Ok)
         {
             Log?.Invoke($"presets: {p.Id}: couldn't set {key}: {r.Message}");

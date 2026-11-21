@@ -251,6 +251,46 @@ public class PresetCatalogTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ParsesOptionalNoiseReduction()
+    {
+        foreach (string level in new[] { "off", "light", "medium", "strong" })
+        {
+            Preset? p = PresetCatalog.Parse(Json($",\"noiseReduction\":\"{level}\""), false, out string? why);
+            Assert.IsNotNull(p, why);
+            Assert.AreEqual(level, p.NoiseReduction);
+        }
+
+        Assert.IsNull(PresetCatalog.Parse(Json(), false, out _)!.NoiseReduction, "absent means null (off)");
+        Refused(Json(",\"noiseReduction\":\"custom\""), "noiseReduction must be");
+        Refused(Json(",\"noiseReduction\":\"loud\""), "noiseReduction must be");
+        Refused(Json(",\"noiseReduction\":true"), "noiseReduction must be");
+        Refused(Json(",\"noiseReduction\":null"), "noiseReduction must be");
+    }
+
+    /// <summary>Owner request: airband Light, shortwave Medium, FM broadcast Off; the data-only presets say nothing.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ShippedPresetsCarryTheirNoiseReductionLevel()
+    {
+        PresetCatalog c = LoadShipped();
+        var expected = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["fm-broadcast"] = "off", ["airband"] = "light", ["shortwave-broadcast"] = "medium", ["hf-ham-ssb"] = "medium",
+            ["marine-vhf"] = "light", ["ham-2m-70cm"] = "light", ["pmr446-frs"] = "light",
+            ["vor-beacons"] = null, ["weather-satellites"] = null, ["pagers"] = null, ["adsb"] = null,
+        };
+        foreach ((string id, string? level) in expected)
+        {
+            Assert.AreEqual(level, c.Get(id)!.NoiseReduction, id);
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AnInfoOnlyPresetCannotSetNoiseReduction()
+    {
+        Refused(Json(",\"infoOnly\":true,\"noiseReduction\":\"light\""), "infoOnly");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void ParsesOptionalRds()
     {
         Preset? on = PresetCatalog.Parse(Json(",\"rds\":true"), false, out string? p1);

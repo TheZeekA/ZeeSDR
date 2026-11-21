@@ -1076,7 +1076,7 @@ internal sealed class FakeEngine : IEngineClient
         return EngineResult.Success;
     }
 
-    /// <summary>A minimal evaluator of the engine's <c>visibleWhen</c> grammar: <c>||</c>, <c>&amp;&amp;</c>, <c>!</c>, parentheses, <c>key=='text'</c> and bare boolean keys.</summary>
+    /// <summary>A minimal evaluator of the engine's <c>visibleWhen</c> grammar: <c>||</c>, <c>&amp;&amp;</c>, <c>!</c>, parentheses, <c>key=='text'</c>, <c>key!='text'</c> and bare boolean keys.</summary>
     internal static class VisibleWhen
     {
         public static bool Evaluate(string expr, Func<string, JsonElement?> value)
@@ -1131,7 +1131,8 @@ internal sealed class FakeEngine : IEngineClient
 
             string key = s[start..i];
             JsonElement? v = value(key);
-            if (Eat(s, ref i, "=="))
+            bool negate = false;
+            if (Eat(s, ref i, "==") || (negate = Eat(s, ref i, "!=")))
             {
                 Skip(s, ref i);
                 if (i >= s.Length || s[i] != '\'')
@@ -1142,7 +1143,7 @@ internal sealed class FakeEngine : IEngineClient
                 int end = s.IndexOf('\'', i + 1);
                 string text = s[(i + 1)..end];
                 i = end + 1;
-                return v is { ValueKind: JsonValueKind.String } str && str.GetString() == text;
+                return (v is { ValueKind: JsonValueKind.String } str && str.GetString() == text) != negate;
             }
 
             return v is { ValueKind: JsonValueKind.True };
