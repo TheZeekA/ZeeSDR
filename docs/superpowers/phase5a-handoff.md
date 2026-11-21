@@ -176,3 +176,8 @@ Built on this branch after the Phase 5a work; rulings, measurements and the owne
   three sliders; the fake engine's `visibleWhen` gained `!=`; the schema fixture gained the nine descriptors.
 - **Tests added:** engine `NoiseReduction.*` (18) and `Radio.NoiseReduction*` (2), Shell preset and panel tests (7), one App UI test
   (`ReduceHissAndStaticChoiceRevealsItsDetail`).
+- **Totals for this work (Debug x64, ZEESDR_TEST_NO_AUDIO=1 and ZEESDR_TEST_NO_RTLSDR=1):** engine CTest 1056 listed, 1049 run,
+  1048 passed on the full `-j 2` run; the one failure, `Recorder.RateChangeRollsOverAtOnce`, is a timing flake under load (passed 3 of 3
+  singly) and not touched by this work. Shell 888 passed, 3 skipped; Native 87/87. App UI 115: the full run had 7 failures: six were
+  foreground and keyboard flakes (the owner was using the PC; every one passed when rerun singly) and one,
+  `SimpleCountUnchanged`, was the Simple row count (8 to 9), fixed in aa95c55f. CPU of the reducer: 0.4 % of one core, optimised build.

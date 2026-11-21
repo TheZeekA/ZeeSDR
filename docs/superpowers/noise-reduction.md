@@ -89,7 +89,19 @@ hard-left stereo keeps a silent right channel; NaN, infinity and 1e30 never reac
 (a counting `operator new`); no denormals after a long silence. Radio-level test (NFM bursts over noise, 60 % hiss
 reducer plus 50 % blanker): hiss band 5.8 dB quieter, the 1 kHz tone unchanged.
 
-CPU: see the table in the handoff (measured with an optimised build).
+CPU (an optimised /O2 build, 20 s of 48 kHz stereo, one core of this PC; the Debug build is about 20 times slower, 7.8 %):
+
+| Stages | Share of one core |
+|---|---|
+| Static blanker only | 0.03 % |
+| Treble cut only | 0.02 % |
+| Hiss reducer only | 0.37 % |
+| Auto-notch only | 0.30 % |
+| Strong, WFM profile | 0.38 % |
+| Strong, SSB profile | 0.41 % |
+| Everything on | 0.41 % |
+
+That is about 245 times faster than real time: the reducer adds nothing the radio will notice. Off adds no block at all.
 
 ## Known limits
 
