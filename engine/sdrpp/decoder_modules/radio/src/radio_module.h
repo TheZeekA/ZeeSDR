@@ -499,7 +499,7 @@ private:
                               { "light", "Light", "A little less hiss and crackle, with the sound kept natural" },
                               { "medium", "Medium", "Clearly less hiss and crackle; a good start for weak stations" },
                               { "strong", "Strong", "As much as possible; voices can start to sound a little processed" },
-                              { "custom", "Custom", "Your own mix of the advanced noise controls below" } };
+                              { "custom", "Custom", "Move the sliders below to taste; it starts from the Medium settings" } };
             nrLvl.defaultValue = "off";
             nrLvl.tier = Tier::Simple;
             nrLvl.visibleWhen = modesExpr(nrModes);
@@ -1528,8 +1528,11 @@ private:
     // Custom keeps what they say; Off keeps them too (for the way back to Custom) but bypasses everything.
     void setNoiseReductionLevel(zeesdr::nr::Level l) {
         nrLevel = l;
-        if (l == zeesdr::nr::Level::Light || l == zeesdr::nr::Level::Medium || l == zeesdr::nr::Level::Strong) {
-            const zeesdr::nr::Settings p = zeesdr::nr::profile(nrFamily, l);
+        // Custom with every control at zero would do nothing until a slider moved (the "Custom does nothing" bug): it
+        // starts from the Medium settings instead. Any other state (a level's values, earlier custom values) is kept.
+        const bool seed = l == zeesdr::nr::Level::Custom && !nrSettingsNow().any();
+        if (seed || l == zeesdr::nr::Level::Light || l == zeesdr::nr::Level::Medium || l == zeesdr::nr::Level::Strong) {
+            const zeesdr::nr::Settings p = zeesdr::nr::profile(nrFamily, seed ? zeesdr::nr::Level::Medium : l);
             nrHiss = p.hissPercent;
             nrBlank = p.blankerPercent;
             nrCutOn = p.trebleCutHz > 0;

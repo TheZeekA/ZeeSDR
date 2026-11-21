@@ -1074,7 +1074,7 @@
               "value": "strong"
             },
             {
-              "help": "Your own mix of the advanced noise controls below",
+              "help": "Move the sliders below to taste; it starts from the Medium settings",
               "label": "Custom",
               "value": "custom"
             }

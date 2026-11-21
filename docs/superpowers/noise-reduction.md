@@ -65,7 +65,7 @@ HF ham SSB Medium, FM broadcast Off (written out), the data presets none (so Off
 - **N3:** squelch hookup is automatic: learning pauses on exact silence. A closed power squelch zeroes the IF, so the audio is
   exact silence, and the learned floor is kept for when it opens.
 - **N4:** presets carry a default level; absent means Off.
-- **N5:** Custom is a user choice and the state after editing a control; it is not a preset value.
+- **N5:** Custom is a user choice and the state after editing a control; it is not a preset value. Picking Custom directly never starts from zeros: if every advanced control is at zero it starts from the Medium settings for the mode (otherwise it keeps the current values, e.g. the level you were on); all advanced controls show at once and every slider change applies live. Hint under the choice: "Move the sliders below to taste; it starts from the Medium settings".
 - **N6:** the three sliders are Float settings (the shell draws a slider for a Float with a range; an Int would be a number box).
 - **N7:** the descriptor text (labels, help, option names) lives in the engine like every other radio setting; the shell
   adds only value hints in the help pack. The engine's own sentences are 5b's job (the known "engine and descriptor sentences" limit).
