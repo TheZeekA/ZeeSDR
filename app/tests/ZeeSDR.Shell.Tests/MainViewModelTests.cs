@@ -1060,6 +1060,8 @@ public class MainViewModelTests
         Assert.IsNull(m.StationName, "a blank name");
         rig.Engine.Emit(Rds("rdsPS", "null"));
         Assert.IsNull(m.StationName, "no name");
+        rig.Engine.Emit(Rds("rdsPS", "\"b       \""));
+        Assert.IsNull(m.StationName, "a one-letter name is noise");
 
         rig.Engine.Emit(Rds("rdsPS", "\"MORE FM\""));
         Assert.AreEqual("MORE FM", m.StationName);
