@@ -160,7 +160,7 @@ public:
             env_ += (a - env_) * (1.0f / 32.0f);
             warm_++;
         } else {
-            bad = a > (run_ > 0 ? 0.5f : 1.0f) * k * std::max(env_, 0.02f);  // inside a click the bar is lower: its tail is part of it
+            bad = a > (run_ > 0 ? 0.5f : 1.0f) * k * (std::max)(env_, 0.02f);  // inside a click the bar is lower: its tail is part of it
         }
         const int pos = w_;
         if (bad) {
@@ -298,7 +298,7 @@ public:
         if (doCut && !wasCut_) { for (auto& b : cutL_) { b = {}; } for (auto& b : cutR_) { b = {}; } }
         wasBlank_ = doBlank; wasSpectral_ = doSpectral; wasCut_ = doCut;
         if (doCut && cutAppliedHz_ != s.trebleCutHz) {
-            const double fc = std::min<double>(s.trebleCutHz, sr_ * 0.45);
+            const double fc = (std::min<double>)(s.trebleCutHz, sr_ * 0.45);
             cutCoef_[0] = detail::lowpass(sr_, fc, 0.5411961);
             cutCoef_[1] = detail::lowpass(sr_, fc, 1.3065630);
             cutAppliedHz_ = s.trebleCutHz;
@@ -400,7 +400,7 @@ private:
             if (k > 0 && k < kFft / 2) { z_[kFft - k] *= gain_[k]; }
         }
         if (!silent) {
-            const float db = -10.0f * std::log10(std::max(red / kBins, 1e-6f));
+            const float db = -10.0f * std::log10((std::max)(red / kBins, 1e-6f));
             reductionAvg_ += 0.1f * (db - reductionAvg_);
         }
         reductionDbX10_.store(static_cast<int>(std::lround(std::clamp(reductionAvg_, 0.0f, 60.0f) * 10.0f)), std::memory_order_relaxed);
@@ -428,7 +428,7 @@ private:
             } else if (s < n) {
                 n = flushNoise(0.5f * n + 0.5f * s);
             } else {
-                n = std::min(n * riseFactor_, s);
+                n = (std::min)(n * riseFactor_, s);
                 if (s > 4.0f * n) { above++; }
             }
         }
@@ -446,8 +446,8 @@ private:
             if (learning) { tmp_[k] = 1.0f; continue; }
             const float nest = noise_[k] * 1.3f * hissOver_;
             const float gamma = pow_[k] / nest;
-            const float xi = 0.92f * cleanPrev_[k] / nest + 0.08f * std::max(gamma - 1.0f, 0.0f);
-            tmp_[k] = std::max(xi / (1.0f + xi), gMin);
+            const float xi = 0.92f * cleanPrev_[k] / nest + 0.08f * (std::max)(gamma - 1.0f, 0.0f);
+            tmp_[k] = (std::max)(xi / (1.0f + xi), gMin);
         }
     }
 
@@ -464,10 +464,10 @@ private:
         prefix_[0] = 0.0f;
         for (int k = 0; k < kBins; k++) { prefix_[k + 1] = prefix_[k] + tonal_[k]; }
         auto sum = [&](int a, int b) {  // bins a..b inclusive, clipped
-            a = std::max(a, 1); b = std::min(b, kBins - 1);
+            a = (std::max)(a, 1); b = (std::min)(b, kBins - 1);
             return a > b ? 0.0f : prefix_[b + 1] - prefix_[a];
         };
-        auto cnt = [&](int a, int b) { a = std::max(a, 1); b = std::min(b, kBins - 1); return a > b ? 0 : b - a + 1; };
+        auto cnt = [&](int a, int b) { a = (std::max)(a, 1); b = (std::min)(b, kBins - 1); return a > b ? 0 : b - a + 1; };
         const float mean = prefix_[kBins] / kBins;  // a tone must matter against the whole spectrum, not stand out of a near-empty corner of it
         for (int k = 3; k < kBins - 1; k++) {
             const int n = cnt(k - kSpan, k - kSkip - 1) + cnt(k + kSkip + 1, k + kSpan);
@@ -485,8 +485,8 @@ private:
             for (int d = -3; d <= 3; d++) {  // the tone and the bins its window leaks into
                 const int b = k + d;
                 if (b < 1 || b >= kBins || tonal_[b] < 2.0f * nbr_[b]) { continue; }
-                const float g = std::max(std::sqrt(std::min(1.0f, 0.4f * nbr_[b] / tonal_[b])), 0.03f);
-                notchG_[b] = std::min(notchG_[b], g);
+                const float g = (std::max)(std::sqrt((std::min)(1.0f, 0.4f * nbr_[b] / tonal_[b])), 0.03f);
+                notchG_[b] = (std::min)(notchG_[b], g);
             }
         }
         notchHz_.store(strongest > 0 ? static_cast<int>(std::lround(strongest * sr_ / kFft)) : 0, std::memory_order_relaxed);
