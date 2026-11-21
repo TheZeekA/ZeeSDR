@@ -969,3 +969,91 @@ TEST(Radio, NoiseReductionQuietsTheHissAndKeepsTheVoice) {
     EXPECT_GT(hissOff - hissOn, 5.0) << "the hiss is turned down";
     EXPECT_GT(toneOn - toneOff, -3.0) << "the voice band is kept";
 }
+
+// Owner bug (beta.10): after picking FM broadcast from another preset no station was heard. Replays the settings the
+// shell's PresetApplier sends (leftover reset, mode, bandwidth, step, de-emphasis, RDS, final reset) from every other
+// mode with the leftovers a previous preset can leave (squelch, noise reduction, high-pass, blanker), then plays a WFM
+// recording and expects the 1 kHz tone.
+TEST(Radio, SwitchingToFmBroadcastFromAnyModeStillPlays) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    for (const char* from : {"AM", "NFM", "USB", "LSB", "DSB", "CW", "RAW", "WFM"}) {
+        SCOPED_TRACE(from);
+        ASSERT_EQ(setRadio("mode", js(from)), ZSE_OK) << zse_last_error();
+        const std::string f = from;
+        if (f != "CW" && f != "RAW") {
+            setRadio("noiseReduction", js("strong"));
+            setRadio("squelchEnabled", "true");
+            setRadio("highPass", "true");
+            setRadio("noiseBlankerEnabled", "true");
+        }
+        // the applier, in its order
+        setRadio("squelchEnabled", "false");
+        setRadio("noiseBlankerEnabled", "false");
+        setRadio("highPass", "false");
+        setRadio("noiseReduction", js("off"));
+        ASSERT_EQ(setRadio("mode", js("WFM")), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(setRadio("bandwidth", "200000"), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(setRadio("snapInterval", "100000"), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(setRadio("deemphasis", js("50us")), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(setRadio("rds", "true"), ZSE_OK) << zse_last_error();
+        setRadio("squelchEnabled", "false");
+        setRadio("noiseBlankerEnabled", "false");
+        setRadio("highPass", "false");
+        setRadio("noiseReduction", js("off"));
+        ASSERT_EQ(setRadio("stereo", "false"), ZSE_OK) << zse_last_error();
+        constexpr uint32_t rate = 2400000;
+        constexpr double carrier = 200e3;
+        auto r = playAndMeasure("fm_switch_" + f, zeesdr::test::makeFmTone(rate, 1000, 75000, 1.0, carrier), rate, [&] {
+            EXPECT_EQ(zse_tune_vfo(kRadio, 100e6 + carrier), ZSE_OK) << zse_last_error();
+        });
+        expectTone1k(r);
+    }
+}
+
+// The same switch WHILE THE RADIO IS RUNNING (the owner's case: the waterfall went flat and nothing played until the
+// app was restarted). Audio must keep flowing, and carry the tone, after every switch.
+TEST(Radio, SwitchingToFmBroadcastWhileRunningKeepsPlaying) {
+    REQUIRE_ENGINE();
+    StopOnExit stop;
+    constexpr uint32_t rate = 2400000;
+    constexpr double carrier = 200e3;
+    ASSERT_EQ(setRadio("mode", js("WFM")), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("bandwidth", "200000"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("stereo", "false"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("squelchEnabled", "false"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setCore("stream.Radio.muted", "false"), ZSE_OK) << zse_last_error();
+    ASSERT_EQ(setRadio("volume", "1.0"), ZSE_OK) << zse_last_error();
+    startPlayback("fm_running", zeesdr::test::makeFmTone(rate, 1000, 75000, 4.0, carrier), rate, [&] {
+        EXPECT_EQ(zse_tune_vfo(kRadio, 100e6 + carrier), ZSE_OK) << zse_last_error();
+    });
+    auto framesIn = [&](std::chrono::milliseconds ms) {
+        zeesdr::test::takeCapturedAudio(kRadio);
+        std::this_thread::sleep_for(ms);
+        return zeesdr::test::takeCapturedAudio(kRadio).size() / 2;
+    };
+    ASSERT_GT(framesIn(1000ms), 20000u) << "baseline audio";
+    for (const char* from : {"AM", "NFM", "USB", "LSB", "DSB", "CW", "RAW", "WFM"}) {
+        SCOPED_TRACE(from);
+        const std::string f = from;
+        ASSERT_EQ(setRadio("mode", js(from)), ZSE_OK) << zse_last_error();
+        if (f != "CW" && f != "RAW") {
+            setRadio("noiseReduction", js("strong"));
+            setRadio("squelchEnabled", "true");
+            setRadio("highPass", "true");
+            setRadio("noiseBlankerEnabled", "true");
+        }
+        std::this_thread::sleep_for(300ms);
+        setRadio("squelchEnabled", "false");
+        setRadio("noiseBlankerEnabled", "false");
+        setRadio("highPass", "false");
+        setRadio("noiseReduction", js("off"));
+        ASSERT_EQ(setRadio("mode", js("WFM")), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(setRadio("bandwidth", "200000"), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(setRadio("snapInterval", "100000"), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(setRadio("deemphasis", js("50us")), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(setRadio("rds", "true"), ZSE_OK) << zse_last_error();
+        setRadio("noiseReduction", js("off"));
+        EXPECT_GT(framesIn(1000ms), 20000u) << "audio stalled after switching from " << f;
+    }
+}
