@@ -12,7 +12,7 @@ add_executable(zeesdr_tests
     test_vfo_registry.cpp test_engine_init.cpp test_fft_ring.cpp test_event_bus.cpp test_config.cpp test_log_forwarder.cpp
     test_tuner.cpp test_telemetry.cpp test_ring_buffer.cpp test_frame_buffer.cpp test_scan_logic.cpp test_recorder_logic.cpp
     test_net_policy.cpp test_net_listener.cpp test_net_send.cpp test_rigctl_proto.cpp test_dsp_guards.cpp
-    test_rds_decoder.cpp test_decoder_output.cpp test_decoders_bundled.cpp test_pocsag_logic.cpp test_signal_detector.cpp
+    test_rds_decoder.cpp test_decoder_output.cpp test_decoders_bundled.cpp test_pocsag_logic.cpp test_signal_detector.cpp test_noise_reduction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src/rds.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/radio/src/rds_region.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/pager_decoder/src/pocsag/pocsag.cpp)
