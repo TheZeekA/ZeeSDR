@@ -24,6 +24,12 @@ How to rebuild it
      engine\vcpkg-ports. The archives in the third-party zip's downloads\ folder are the exact sources it used.
   4. Run scripts\package.ps1 -Version {Version} to build, test and package.
 
+ZeeSDR project page: https://github.com/TheZeekA/ZeeSDR (it may not be reachable until the repository is made public)
+
+Credit
+  ZeeSDR is built on SDR++ by Alexandre Rouma (AlexandreRouma) and its contributors: https://github.com/AlexandreRouma/SDRPlusPlus
+  (SDR++ is GPLv3; its copyright and licence notice are in THIRD-PARTY-NOTICES.txt.)
+
 Licence
   ZeeSDR is licensed under the GNU GPL, version 3 or (at your option) any later version: see LICENSE.txt in the program
   folder (LICENSE in the source zip). An additional permission under GPLv3 section 7, about the Microsoft WinUI, Windows

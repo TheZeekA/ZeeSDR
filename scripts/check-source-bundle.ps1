@@ -45,7 +45,7 @@ try {
     if ($readme) {
         $rd = New-Object IO.StreamReader($readme.Open())
         $text = $rd.ReadToEnd(); $rd.Dispose()
-        foreach ($n in (Split-Path -Leaf $SourceZip), (Split-Path -Leaf $DepsZip), 'teddyjones@outlook.co.nz', 'ADDITIONAL-PERMISSIONS') {
+        foreach ($n in (Split-Path -Leaf $SourceZip), (Split-Path -Leaf $DepsZip), 'teddyjones@outlook.co.nz', 'ADDITIONAL-PERMISSIONS', 'AlexandreRouma/SDRPlusPlus', 'TheZeekA/ZeeSDR') {
             if (-not $text.Contains($n)) { $problems.Add("README-SOURCE.txt does not mention '$n'") }
         }
         if ($text -notmatch '(?m)^\s+[0-9a-f]{40}\s*$') { $problems.Add('README-SOURCE.txt does not state the full commit') }

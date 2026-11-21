@@ -48,12 +48,16 @@ public sealed partial class AboutDialog : ContentDialog
         EmailLink.Content = AboutDetails.ContactEmail;
         EmailLink.NavigateUri = new Uri("mailto:" + AboutDetails.ContactEmail);
         AutomationProperties.SetName(EmailLink, AboutDetails.ContactEmail);
+        ProjectLink.Content = help.Text(HelpKeys.AboutProjectLink);
+        AutomationProperties.SetName(ProjectLink, help.Text(HelpKeys.AboutProjectLink));
         LicenceTitle.Text = help.Text(HelpKeys.AboutLicenceTitle);
         LicenceBody.Text = help.Text(HelpKeys.AboutLicenceBody);
         LicenceLink.Content = help.Text(HelpKeys.AboutLicenceLink);
         CreditTitle.Text = help.Text(HelpKeys.AboutCreditTitle);
         CreditBody.Text = help.Text(HelpKeys.AboutCreditBody);
         CreditLink.Content = help.Text(HelpKeys.AboutCreditLink);
+        AutomationProperties.SetName(CreditLink, help.Text(HelpKeys.AboutCreditLink));
+        AutomationProperties.SetName(CreditTitle, CreditTitle.Text);
         Setup(LicencesButton, HelpKeys.AboutLicences, HelpKeys.AboutLicencesMissing, NoticesFile);
         Setup(SourceButton, HelpKeys.AboutSource, HelpKeys.AboutSourceMissing, SourceFile);
         Setup(LogFolderButton, HelpKeys.AboutLogFolder, null, null);

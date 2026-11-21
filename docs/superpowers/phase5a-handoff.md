@@ -199,3 +199,9 @@ Built on this branch after the Phase 5a work; rulings, measurements and the owne
   README, THIRD-PARTY-NOTICES.txt (so About's "Open source licences"), SOURCE.txt, README-SOURCE.txt and the About licence text.
   It covers ZeeSDR's own code only, not SDR++ or other third-party code. **A lawyer should confirm the wording before wide
   distribution.**
+- **About box links (owner request):** a "ZeeSDR on GitHub" link (https://github.com/TheZeekA/ZeeSDR) sits under the Developed-by line,
+  and the SDR++ credit ("ZeeSDR is built on SDR++ by Alexandre Rouma (AlexandreRouma) and its contributors.", link "SDR++ on GitHub")
+  is near the bottom. Both URLs are in Copy details, README-SOURCE.txt (and the README for the project page); the notices
+  carry SDR++'s copyright line and its GPLv3 text. **The ZeeSDR repository is private for now, so that link 404s for anyone else
+  until it is made public** (nothing to code). "Get the source code" still opens the local `source\` folder (the source that
+  matches the build), falling back to SOURCE.txt.

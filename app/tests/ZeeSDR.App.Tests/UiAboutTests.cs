@@ -60,6 +60,27 @@ public sealed class UiAboutTests
         Assert.DoesNotContain(Environment.UserName, text.Replace("teddyjones@outlook.co.nz", "").Replace("Teddy Jones", ""), "never the user name (the author's own contact line aside)");
     }
 
+    /// <summary>Owner request (0.2.0-beta.10): the SDR++ credit is visible in the About box, with a link.</summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void ShowsTheSdrppCreditAndLink()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiSettingsTests.WaitReady(s);
+        OpenAbout(s);
+
+        AutomationElement credit = s.FindAnywhere(AutomationIds.AboutCredit, FindTimeout);
+        StringAssert.Contains(credit.Name, "Alexandre Rouma");
+        StringAssert.Contains(credit.Name, "SDR++");
+        AutomationElement link = s.FindAnywhere(AutomationIds.AboutCreditLink, FindTimeout);
+        Assert.AreEqual("SDR++ on GitHub", link.Name);
+        Assert.IsTrue(link.IsEnabled);
+        AutomationElement project = s.FindAnywhere(AutomationIds.AboutProjectLink, FindTimeout);
+        Assert.AreEqual("ZeeSDR on GitHub", project.Name);
+        Assert.IsTrue(project.IsEnabled);
+    }
+
     /// <summary>Owner request (0.2.0-beta.7): a visible About button in the main window opens the box with the author and contact.</summary>
     [TestMethod]
     [Timeout(180000, CooperativeCancellation = true)]

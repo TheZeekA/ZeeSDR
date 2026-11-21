@@ -17,6 +17,15 @@ public static class AboutDetails
     /// <summary>The address for questions and bug reports.</summary>
     public const string ContactEmail = "teddyjones@outlook.co.nz";
 
+    /// <summary>The ZeeSDR project page (private until the repository is made public).</summary>
+    public const string ProjectUrl = "https://github.com/TheZeekA/ZeeSDR";
+
+    /// <summary>The credit to SDR++ (also in the About box, the notices and README-SOURCE.txt).</summary>
+    public const string SdrppCredit = "ZeeSDR is built on SDR++ by Alexandre Rouma (AlexandreRouma) and its contributors.";
+
+    /// <summary>SDR++ on GitHub.</summary>
+    public const string SdrppUrl = "https://github.com/AlexandreRouma/SDRPlusPlus";
+
     public static string Text(AppVersion version, string engineAbi, string rendererAbi, Version windows, string architecture,
         CultureInfo uiLanguage, CultureInfo culture, bool selfTest, bool customConfigRoot)
     {
@@ -28,6 +37,8 @@ public static class AboutDetails
         CultureInfo inv = CultureInfo.InvariantCulture;
         sb.Append(inv, $"ZeeSDR {version.SemVer} ({(version.Commit is { } c ? "build " + c : "development build")})").AppendLine();
         sb.Append(inv, $"Developed by {Author}, {ContactEmail}").AppendLine();
+        sb.Append(inv, $"ZeeSDR on GitHub: {ProjectUrl}").AppendLine();
+        sb.Append(inv, $"{SdrppCredit} {SdrppUrl}").AppendLine();
         sb.Append(inv, $"Engine ABI {engineAbi}").AppendLine();
         sb.Append(inv, $"Renderer ABI {rendererAbi}").AppendLine();
         sb.Append(inv, $"Windows {windows.Major}.{windows.Minor}.{windows.Build}").AppendLine();

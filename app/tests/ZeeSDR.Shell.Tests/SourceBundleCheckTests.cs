@@ -19,7 +19,7 @@ public class SourceBundleCheckTests
 
     private static string Iss => Path.Combine(TestPaths.RepoRoot, "installer", "zeesdr.iss");
 
-    private string Readme() => $"source {Src} {Deps}\r\n  {commit}\r\nteddyjones@outlook.co.nz ADDITIONAL-PERMISSIONS\r\n";
+    private string Readme() => $"source {Src} {Deps}\r\n  {commit}\r\nteddyjones@outlook.co.nz ADDITIONAL-PERMISSIONS AlexandreRouma/SDRPlusPlus TheZeekA/ZeeSDR\r\n";
 
     private bool backslashNames;
 

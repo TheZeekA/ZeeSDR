@@ -226,6 +226,7 @@ public static class HelpKeys
     public const string AboutCreditTitle = "about.creditTitle";
     public const string AboutCreditBody = "about.creditBody";
     public const string AboutCreditLink = "about.creditLink";
+    public const string AboutProjectLink = "about.projectLink";
     public const string AboutAuthor = "about.author";
     public const string AboutLicences = "about.licences";
     public const string AboutLicencesMissing = "about.licencesMissing";
