@@ -60,17 +60,15 @@ No real broadcasts and no personal data are in them.*
 
 <table>
 <tr>
-<td width="48%"><img src="docs/images/preset-picker.png" alt="The preset drop-down listing FM broadcast, Airband, Airport beacons, Marine VHF, Ham 2 m and 70 cm, HF ham SSB, Shortwave broadcast, PMR446 and FRS walkie-talkies, Weather satellites, Pagers, ADS-B aircraft positions and Custom"></td>
 <td>
-<b>Eleven task presets</b><br><br>
+<b>Task presets</b><br><br>
 FM broadcast, airband (AM), airport beacons (VOR), marine VHF, ham 2 m / 70 cm, HF ham SSB, shortwave
-broadcast, PMR446 / FRS walkie-talkies, weather satellites (137 MHz), pagers and ADS-B.
+broadcast, PMR446 / FRS walkie-talkies and pagers (POCSAG).
 <br><br>
 A preset changes only the settings it owns, and picking another one puts the leftovers back. Presets are plain JSON
 files in <code>presets\</code>; add your own in <code>%APPDATA%\ZeeSDR\presets</code>.
 <br><br>
-<sub>Two presets are honest about their limits: ADS-B explains what it would need but does not decode aircraft
-positions, and the weather-satellite preset tunes the 137 MHz band but does not make pictures yet (see the
+<sub>The pager preset is honest about its limit: it decodes POCSAG pagers only, not FLEX or encrypted ones (see the
 <a href="#roadmap">roadmap</a>).</sub>
 </td>
 </tr>
@@ -245,7 +243,7 @@ every wait has a deadline, and the DSP thread never waits on the network.
 <sub>These two pictures come from the app's own switches for them (`--text-scale`, `--high-contrast-test`). Real
 Windows high-contrast themes and the Windows text-size setting are checked by hand, not by these screenshots.</sub>
 
-The window also comes in a dark theme (**Display, Theme**), and the default follows Windows:
+ZeeSDR starts in a light theme. A dark theme, or one that follows Windows, is a choice under **Settings, Advanced, Appearance, Theme**:
 
 <p align="center"><img src="docs/images/main-dark.png" width="760" alt="ZeeSDR in the dark theme"></p>
 
@@ -254,8 +252,7 @@ The window also comes in a dark theme (**Display, Theme**), and the default foll
 <p align="center"><img src="docs/images/toolbar-gain.png" alt="The toolbar with the RTL-SDR source selected, showing the Auto gain switch beside the mode and preset pickers"></p>
 
 Start/Stop, source, frequency, mode, a **Record** button, the preset picker, search, and, for a source that has
-gain, an **Auto** switch with a slider when you turn Auto off. As the window narrows, items move into a **More** menu.
-(Squelch lives in the Radio section.)
+gain, a labelled **Gain** control (an Auto switch, plus a slider when you turn Auto off) with a **Squelch** switch and slider beside it. As the window narrows, items move into a **More** menu.
 
 ### Out of the box
 
@@ -334,8 +331,8 @@ What exists is above. Here is what does **not** exist yet.
 
 - **Only the RTL-SDR is supported today.** Support for other radios (the engine inherits SDR++'s source modules) is
   planned but not started; the owner can test an RTL-SDR only. Nothing else is claimed to work.
-- **Meteor weather-satellite pictures** are not decoded yet; the 137 MHz preset tunes the band only.
-- **ADS-B aircraft positions** are not decoded; the preset explains what is needed.
+- **Weather-satellite pictures** (Meteor) are not decoded yet, so there is no weather-satellite preset.
+- **ADS-B aircraft positions** are not decoded. For those, use a dedicated tool such as dump1090 or readsb with your RTL-SDR (close ZeeSDR first).
 - **More decoders** (FLEX pagers, M17, a constellation view, pass prediction) are planned.
 - **A first real translation**, an ARM64 build, a code-signed installer, MSIX and winget packaging are planned.
 - **Other platforms** (Linux, macOS) are not planned.
