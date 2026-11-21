@@ -160,6 +160,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Decoders = new DecodersViewModel(engine, this, catalog, store, waterfall, ui, time);
         Receivers = new ReceiversViewModel(engine, this, catalog);
         Gain = new GainToolbarViewModel(engine, catalog, this, ui, time);
+        Squelch = new SquelchToolbarViewModel(engine, catalog, this, ui, time);
         Signals = new SignalsViewModel(engine, this, catalog, store, ui, time);
         // Enabled exactly when RunState says Start or Stop (CanStartStop), not also by whether a previous click is still
         // executing: SOURCE_STARTED can make the button read "Stop" before zse_start has returned, and a disabled "Stop"
@@ -460,6 +461,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The toolbar's gain control (Auto switch and slider), over the selected source's gain settings.</summary>
     public GainToolbarViewModel Gain { get; }
+
+    /// <summary>The toolbar squelch control (switch and slider), over the selected radio squelch settings.</summary>
+    public SquelchToolbarViewModel Squelch { get; }
 
     /// <summary>Starts the stopped source or stops the running one. Ignored while starting, stopping or switching.</summary>
     public IAsyncRelayCommand StartStopCommand => startStop;
@@ -855,6 +859,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Signals.Dispose();
         Receivers.Dispose();
         Gain.Dispose();
+        Squelch.Dispose();
         Status.Dispose();
     }
 

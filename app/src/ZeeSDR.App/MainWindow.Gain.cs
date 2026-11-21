@@ -11,7 +11,7 @@ namespace ZeeSDR.App;
 /// <summary>
 /// The toolbar's gain control: an Auto switch and, while Auto is off, a slider with the gain in dB. It shows
 /// <see cref="MainViewModel.Gain"/>, which reads and writes the selected source's own gain settings, so it always agrees
-/// with the side panel. At the most compact toolbar step (7) it moves into the "More" menu as Auto, Lower and Higher items;
+/// with the side panel. At the most compact toolbar step (8) it moves into the "More" menu as Auto, Lower and Higher items;
 /// a source with no gain control shows nothing.
 /// </summary>
 public sealed partial class MainWindow
@@ -62,6 +62,7 @@ public sealed partial class MainWindow
             GainSlider.LargeChange = g.Step * 5;
             GainSlider.Value = g.GainDb;
             GainSlider.Width = gainStep >= 6 ? 80 : 112;
+            GainLabel.Visibility = gainStep >= 5 ? Visibility.Collapsed : Visibility.Visible;
             GainSlider.Visibility = g.ShowSlider ? Visibility.Visible : Visibility.Collapsed;
             GainValue.Text = g.ValueText;
             GainValue.Visibility = g.ShowSlider && gainStep < 6 ? Visibility.Visible : Visibility.Collapsed;

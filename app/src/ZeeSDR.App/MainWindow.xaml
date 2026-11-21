@@ -135,13 +135,16 @@
             <!--
               Gain (owner request): an Auto switch and, while Auto is off, a slider with the gain in dB. The state is the
               source's own gain setting (the side panel's rows show the same one); MainWindow.Gain.cs keeps the two in
-              step. It is among the last things to go into the "More" menu (toolbar step 7) and is hidden for a source
+              step. It is among the last things to go into the "More" menu (toolbar step 8) and is hidden for a source
               with no gain control.
             -->
-            <StackPanel x:Name="GainPanel" Grid.Column="7" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,8,0"
+            <StackPanel x:Name="GainSquelchGroup" Grid.Column="7" Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel x:Name="GainPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,8,0"
                         Visibility="Collapsed"
                         AutomationProperties.AutomationId="GainPanel"
                         AutomationProperties.Name="{loc:S Key=gain.name}">
+                <TextBlock x:Name="GainLabel" AutomationProperties.AutomationId="GainLabel" VerticalAlignment="Center" Text="{loc:S Key=gain.label}"
+                           Style="{StaticResource BodyStrongTextBlockStyle}" IsTextScaleFactorEnabled="True" />
                 <ToggleButton x:Name="GainAuto" MinWidth="56" Height="32" Padding="8,0" Content="{loc:S Key=gain.auto}"
                               Click="OnGainAutoClick"
                               AccessKey="{loc:S Key=accessKeys.gain}"
@@ -155,6 +158,34 @@
                 <TextBlock x:Name="GainValue" VerticalAlignment="Center" MinWidth="52" Visibility="Collapsed"
                            Style="{StaticResource BodyTextBlockStyle}" IsTextScaleFactorEnabled="True"
                            AutomationProperties.AutomationId="GainValue" />
+            </StackPanel>
+
+            <!--
+              Squelch (owner request), right after Gain: an On/Off switch and, while it is on, a slider with the level in
+              dB. The state is the radio's own squelch setting (the Radio section shows the same one, and presets switch
+              it); MainWindow.Squelch.cs keeps them in step. Shown only where the Radio section shows the squelch. It goes
+              into the "More" menu (toolbar step 7) before Gain does (step 8); the labels go at step 5.
+            -->
+            <StackPanel x:Name="SquelchPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,8,0"
+                        Visibility="Collapsed"
+                        AutomationProperties.AutomationId="SquelchPanel"
+                        AutomationProperties.Name="{loc:S Key=squelch.name}">
+                <TextBlock x:Name="SquelchLabel" AutomationProperties.AutomationId="SquelchLabel" VerticalAlignment="Center" Text="{loc:S Key=squelch.label}"
+                           Style="{StaticResource BodyStrongTextBlockStyle}" IsTextScaleFactorEnabled="True" />
+                <ToggleButton x:Name="SquelchSwitch" MinWidth="48" Height="32" Padding="8,0"
+                              Click="OnSquelchSwitchClick"
+                              AccessKey="{loc:S Key=accessKeys.squelch}"
+                              AutomationProperties.AutomationId="SquelchSwitch"
+                              AutomationProperties.Name="{loc:S Key=squelch.switchName}" />
+                <Slider x:Name="SquelchSlider" Width="112" VerticalAlignment="Center" Visibility="Collapsed"
+                        ValueChanged="OnSquelchSliderChanged"
+                        IsThumbToolTipEnabled="False"
+                        AutomationProperties.AutomationId="SquelchSlider"
+                        AutomationProperties.Name="{loc:S Key=squelch.sliderName}" />
+                <TextBlock x:Name="SquelchValue" VerticalAlignment="Center" MinWidth="52" Visibility="Collapsed"
+                           Style="{StaticResource BodyTextBlockStyle}" IsTextScaleFactorEnabled="True"
+                           AutomationProperties.AutomationId="SquelchValue" />
+            </StackPanel>
             </StackPanel>
 
             <!--
@@ -239,6 +270,16 @@
                         <MenuFlyoutItem x:Name="OverflowGainHigher" Text="{loc:S Key=gain.higher}" Visibility="Collapsed"
                                         Click="OnOverflowGainStep" Tag="1"
                                         AutomationProperties.AutomationId="OverflowGainHigher" />
+                        <MenuFlyoutSeparator x:Name="OverflowSquelchSeparator" Visibility="Collapsed" />
+                        <ToggleMenuFlyoutItem x:Name="OverflowSquelchOn" Text="{loc:S Key=squelch.overflowOnOff}" Visibility="Collapsed"
+                                              Click="OnOverflowSquelchOn"
+                                              AutomationProperties.AutomationId="OverflowSquelchOn" />
+                        <MenuFlyoutItem x:Name="OverflowSquelchLower" Text="{loc:S Key=squelch.lower}" Visibility="Collapsed"
+                                        Click="OnOverflowSquelchStep" Tag="-1"
+                                        AutomationProperties.AutomationId="OverflowSquelchLower" />
+                        <MenuFlyoutItem x:Name="OverflowSquelchHigher" Text="{loc:S Key=squelch.higher}" Visibility="Collapsed"
+                                        Click="OnOverflowSquelchStep" Tag="1"
+                                        AutomationProperties.AutomationId="OverflowSquelchHigher" />
                         <MenuFlyoutSeparator x:Name="OverflowPresetsSeparator" Visibility="Collapsed" />
                         <MenuFlyoutSubItem x:Name="OverflowPresets" Text="{loc:S Key=preset.placeholder}" Visibility="Collapsed"
                                            AutomationProperties.AutomationId="OverflowPresets" />

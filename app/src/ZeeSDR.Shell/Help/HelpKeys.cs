@@ -309,6 +309,21 @@ public static class HelpKeys
     public const string GainUnavailable = "gain.unavailable";
     public const string GainLower = "gain.lower";
     public const string GainHigher = "gain.higher";
+    public const string GainLabel = "gain.label";
+
+    // Squelch on the toolbar.
+    public const string SquelchName = "squelch.name";
+    public const string SquelchLabel = "squelch.label";
+    public const string SquelchSwitchName = "squelch.switchName";
+    public const string SquelchSliderName = "squelch.sliderName";
+    public const string SquelchOn = "squelch.on";
+    public const string SquelchOff = "squelch.off";
+    public const string SquelchTip = "squelch.tip";
+    public const string SquelchValue = "squelch.value";
+    public const string SquelchUnavailable = "squelch.unavailable";
+    public const string SquelchOverflowOnOff = "squelch.overflowOnOff";
+    public const string SquelchLower = "squelch.lower";
+    public const string SquelchHigher = "squelch.higher";
     public const string ToolbarStationName = "toolbar.stationName";
     public const string ToolbarSource = "toolbar.source";
     public const string ToolbarStart = "toolbar.start";
@@ -569,6 +584,7 @@ public static class HelpKeys
         [FinderFallbackName] = ["freq"],
         [FinderFound] = ["n"],
         [GainValue] = ["db"],
+        [SquelchValue] = ["db"],
         [FinderChecking] = ["freq"],
         [FinderSaved] = ["n"],
         [FinderSummary] = ["n", "named"],

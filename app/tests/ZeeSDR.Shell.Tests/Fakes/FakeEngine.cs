@@ -1046,7 +1046,7 @@ internal sealed class FakeEngine : IEngineClient
                 }
             }
 
-            if (key == "mode")
+            if (key is "mode" or "squelchEnabled" or "squelchMode") // the keys whose change shows or hides other rows
             {
                 // The engine re-evaluates visibleWhen with the value change and sends both events together; they reach
                 // the shell later, through the event pump (R17).
@@ -1054,7 +1054,7 @@ internal sealed class FakeEngine : IEngineClient
                 foreach (KeyValuePair<string, JsonObject> kv in d)
                 {
                     string when = kv.Value["visibleWhen"]?.GetValue<string>() ?? "";
-                    if (when.Contains("mode", StringComparison.Ordinal))
+                    if (when.Contains(key, StringComparison.Ordinal))
                     {
                         flips[kv.Key] = VisibleWhen.Evaluate(when, k => values.TryGetValue((owner, k), out JsonElement x) ? x : null);
                     }
