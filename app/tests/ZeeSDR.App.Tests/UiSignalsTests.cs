@@ -196,7 +196,7 @@ public sealed class UiSignalsTests
         UiSettingsTests.WaitReady(s);
         Expand(s); // the Signals section shows in Simple too, and adds no setting rows there
         HashSet<string> ids = [];
-        s.WaitUntil(() => (ids = UiSettingsTests.RowIds(s)).Count >= 8, FindTimeout, "the Simple rows");
-        Assert.HasCount(8, ids, string.Join(", ", ids));
+        s.WaitUntil(() => (ids = UiSettingsTests.RowIds(s)).Count >= 9, FindTimeout, "the Simple rows");
+        Assert.HasCount(9, ids, string.Join(", ", ids)); // 8 before "Reduce hiss & static"
     }
 }
