@@ -480,6 +480,7 @@ const BundledModule kBundledModules[] = {
     {"rigctl_server.dll", "rigctl_server", "Rigctl Server", true},
     {"pager_decoder.dll", "pager_decoder", "Pager Decoder", false},
     {"vor_receiver.dll", "vor_receiver", "VOR Receiver", false},
+    {"meteor_demodulator.dll", "meteor_demodulator", "Meteor Decoder", false},
     {"network_sink.dll", "network_sink", "Network Sink", true},
     {"signal_finder.dll", "signal_finder", "Signal Finder", false},
     {"iq_exporter.dll", "iq_exporter", "IQ Exporter", true},

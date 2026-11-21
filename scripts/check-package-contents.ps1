@@ -34,7 +34,7 @@ if ($NativeBin) {
         Get-ChildItem $NativeBin -Filter '*.dll' -File | Where-Object { $_.Name -notmatch '^gtest' } | ForEach-Object { Need $_.Name }
     }
 }
-foreach ($m in 'radio', 'file_source', 'rtl_sdr_source', 'audio_sink', 'scanner', 'recorder', 'rigctl_server', 'pager_decoder', 'vor_receiver',
+foreach ($m in 'radio', 'file_source', 'rtl_sdr_source', 'audio_sink', 'scanner', 'recorder', 'rigctl_server', 'pager_decoder', 'vor_receiver', 'meteor_demodulator',
     'network_sink', 'signal_finder', 'iq_exporter') { Need "modules\$m.dll" }
 
 # Licence and notice files, the source offer, and the docs a user reads. Palettes are compiled into zeesdr_render.dll
