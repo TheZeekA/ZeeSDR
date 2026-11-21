@@ -41,6 +41,13 @@ public sealed class ConnectionToolViewModel : ObservableObject
     private string address = "";
     private int clients;
     private int readGeneration;
+    private int estimateGeneration;
+    private string bandwidthText = "";
+    private string dataRateText = "";
+    private string droppedText = "";
+
+    /// <summary>The IQ exporter's owner: the one card that has the data-rate, estimate and dropped lines.</summary>
+    public const string IqOwner = "IQ Exporter";
 
     public ConnectionToolViewModel(string owner, IEngineClient engine, SettingsCatalog catalog, HelpPack help, TimeProvider time)
     {
@@ -58,13 +65,47 @@ public sealed class ConnectionToolViewModel : ObservableObject
                 new HowTo("Gpredict", help.Lines(HelpKeys.ConnectionsRigctlHowToGpredictSteps)),
                 new HowTo("fldigi", help.Lines(HelpKeys.ConnectionsRigctlHowToFldigiSteps)),
             ]
+            : IsIq
+            ?
+            [
+                new HowTo(help.Text(HelpKeys.ConnectionsIqHowToSameComputer), help.Lines(HelpKeys.ConnectionsIqHowToSameComputerSteps)),
+                new HowTo(help.Text(HelpKeys.ConnectionsIqHowToOtherComputer), help.Lines(HelpKeys.ConnectionsIqHowToOtherComputerSteps)),
+            ]
             : [];
         ReadAll();
     }
 
     public string Owner { get; }
 
-    public string Title => Owner;
+    /// <summary>True for the IQ exporter, whose card explains itself and shows the data rate.</summary>
+    public bool IsIq => Owner == IqOwner;
+
+    /// <summary>The card's title: the IQ exporter reads "Send raw signal to another program"; the others use their name.</summary>
+    public string Title => IsIq ? help.Text(HelpKeys.ConnectionsIqTitle) : Owner;
+
+    /// <summary>A plain-language paragraph on what the tool does (IQ exporter only; "" for the others).</summary>
+    public string Explanation => IsIq ? help.Text(HelpKeys.ConnectionsIqExplain) : "";
+
+    /// <summary>"This needs about 4.1 MB/s (33 Mbit/s)." from the engine's <c>estimate</c>; "" until read.</summary>
+    public string BandwidthText
+    {
+        get => bandwidthText;
+        private set => SetProperty(ref bandwidthText, value);
+    }
+
+    /// <summary>"Data rate: 4.1 MB/s" from the live <c>bytesPerSecond</c> readout (IQ exporter, while on); else "".</summary>
+    public string DataRateText
+    {
+        get => dataRateText;
+        private set => SetProperty(ref dataRateText, value);
+    }
+
+    /// <summary>"Nothing dropped." or "1.2 MB dropped: …" from <c>droppedBytes</c> (IQ exporter); else "".</summary>
+    public string DroppedText
+    {
+        get => droppedText;
+        private set => SetProperty(ref droppedText, value);
+    }
 
     /// <summary>The engine's status sentence ("Off.", "Listening on this computer only (127.0.0.1:4532).", …).</summary>
     public string Status
@@ -127,6 +168,9 @@ public sealed class ConnectionToolViewModel : ObservableObject
     /// <summary>Posts a short status message (Copy address's "Copied …"); set by the owner of the card.</summary>
     public Action<string>? Said { get; set; }
 
+    /// <summary>The expander's heading over <see cref="HowToSteps"/>.</summary>
+    public string HowToTitle => help.Text(IsIq ? HelpKeys.ConnectionsIqHowToTitle : HelpKeys.ConnectionsRigctlHowToTitle);
+
     /// <summary>The rigctl server's WSJT-X, Gpredict and fldigi steps; empty for other tools.</summary>
     public IReadOnlyList<HowTo> HowToSteps { get; }
 
@@ -158,6 +202,13 @@ public sealed class ConnectionToolViewModel : ObservableObject
             case "address":
                 Address = Str(v);
                 break;
+            case "bytesPerSecond" when IsIq:
+                ShowRate(v);
+                _ = RefreshEstimateAsync();
+                break;
+            case "droppedBytes" when IsIq:
+                ShowDropped(v);
+                break;
             case "clients":
                 // Every doorbell reads the list (a program replaced by another keeps the count; security review M5).
                 // ReadAll, which also sees the catalog's copy of this readout, never reads, so a doorbell reads once.
@@ -175,6 +226,7 @@ public sealed class ConnectionToolViewModel : ObservableObject
     {
         ReadReadouts();
         _ = ReadConnectionsAsync();
+        _ = RefreshEstimateAsync();
     }
 
     /// <summary>Reads the readouts the catalog holds (its telemetry changed); the doorbell itself reads the list.</summary>
@@ -184,7 +236,65 @@ public sealed class ConnectionToolViewModel : ObservableObject
         Notice = Str(catalog.TelemetryOf(new SettingId(Owner, "notice")));
         Address = Str(catalog.TelemetryOf(new SettingId(Owner, "address")));
         Clients = catalog.TelemetryOf(new SettingId(Owner, "clients")) is { ValueKind: JsonValueKind.Number } c && c.TryGetInt32(out int n) ? Math.Max(0, n) : 0;
+        if (IsIq)
+        {
+            ShowRate(catalog.TelemetryOf(new SettingId(Owner, "bytesPerSecond")));
+            ShowDropped(catalog.TelemetryOf(new SettingId(Owner, "droppedBytes")));
+        }
+
         OnPropertyChanged(nameof(OpenToNetwork));
+    }
+
+    private void ShowRate(JsonElement v)
+    {
+        DataRateText = v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long bps) && bps > 0
+            ? help.Text(HelpKeys.ConnectionsDataRate).Replace("{rate}", Size(bps) + "/s", StringComparison.Ordinal)
+            : "";
+    }
+
+    private void ShowDropped(JsonElement v)
+    {
+        long n = v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long d) ? Math.Max(0, d) : 0;
+        DroppedText = !IsIq ? "" : n == 0
+            ? help.Text(HelpKeys.ConnectionsDroppedNone)
+            : help.Text(HelpKeys.ConnectionsDropped).Replace("{size}", Size(n), StringComparison.Ordinal);
+    }
+
+    /// <summary>"900 B", "12 KB", "4.1 MB", "1.2 GB" (powers of 1000, as network rates are quoted).</summary>
+    public static string Size(double bytes) =>
+        bytes < 1000 ? string.Create(CultureInfo.InvariantCulture, $"{(int)bytes} B")
+        : bytes < 1e6 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / 1e3:0.#} KB")
+        : bytes < 1e9 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / 1e6:0.#} MB")
+        : string.Create(CultureInfo.InvariantCulture, $"{bytes / 1e9:0.#} GB");
+
+    /// <summary>Asks the engine what the current settings need ("about 4.1 MB/s, 33 Mbit/s"); only the newest answer lands.</summary>
+    internal async Task RefreshEstimateAsync()
+    {
+        if (!IsIq)
+        {
+            return;
+        }
+
+        int generation = ++estimateGeneration;
+        EngineResult<string> r = await engine.CallAsync(Owner, "estimate", "{}").ConfigureAwait(true);
+        if (generation != estimateGeneration || !r.Ok)
+        {
+            return;
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(r.Value ?? "");
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("text", out JsonElement text)
+                && text.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(text.GetString()))
+            {
+                BandwidthText = help.Text(HelpKeys.ConnectionsBandwidth).Replace("{text}", text.GetString(), StringComparison.Ordinal);
+            }
+        }
+        catch (JsonException)
+        {
+            // an unreadable answer leaves the last sentence in place
+        }
     }
 
     /// <summary>Reads the connected programs (the <c>connections</c> method); only the newest read lands.</summary>

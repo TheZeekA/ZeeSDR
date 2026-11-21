@@ -63,7 +63,7 @@ public class RecorderViewModelTests
 
         rig.Complete(r.ToggleCommand.ExecuteAsync(null));
         CollectionAssert.AreEqual((string?[])["{\"text\":\"Radio Hauraki\"}"], labels.ToArray(), "the station label names the file");
-        string[] calls = rig.CallsOf("CallAsync", "InvokeActionAsync");
+        string[] calls = rig.CallsOf("CallAsync", "InvokeActionAsync").Where(c => !c.StartsWith("CallAsync(IQ Exporter, estimate", StringComparison.Ordinal)).ToArray();
         CollectionAssert.AreEqual((string[])["CallAsync(Recorder, setLabel, {\"text\":\"Radio Hauraki\"})", "InvokeActionAsync(Recorder, start)"], calls);
 
         Telemetry(rig, "recording", "true");

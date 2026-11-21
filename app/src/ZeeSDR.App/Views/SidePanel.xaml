@@ -124,7 +124,7 @@
                                                            Style="{StaticResource BodyStrongTextBlockStyle}"
                                                            Visibility="{x:Bind views:SidePanel.WhenText(Header), Mode=OneWay}"
                                                            AutomationProperties.HeadingLevel="Level3" />
-                                                <ItemsRepeater ItemsSource="{x:Bind Settings}" VerticalCacheLength="64"
+                                                <ItemsRepeater ItemsSource="{x:Bind Settings}" VerticalCacheLength="256"
                                                                ElementPrepared="OnRowPrepared" ElementClearing="OnRowClearing">
                                                     <ItemsRepeater.ItemTemplate>
                                                         <DataTemplate x:DataType="vm:SettingViewModel">

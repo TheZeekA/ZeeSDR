@@ -138,6 +138,14 @@ public static class AutomationIds
     public static string ConnectionAddress(string owner) => "ConnectionAddress:" + owner;
 
     public static string ConnectionHowTo(string owner) => "ConnectionHowTo:" + owner;
+
+    public static string ConnectionExplain(string owner) => "ConnectionExplain:" + owner;
+
+    public static string ConnectionBandwidth(string owner) => "ConnectionBandwidth:" + owner;
+
+    public static string ConnectionDataRate(string owner) => "ConnectionDataRate:" + owner;
+
+    public static string ConnectionDropped(string owner) => "ConnectionDropped:" + owner;
     // Decoders (Phase 4a Task 9).
     public const string DecodersSection = "DecodersSection";
     public const string DecoderPane = "DecoderPane";

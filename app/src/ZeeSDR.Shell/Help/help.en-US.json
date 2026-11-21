@@ -180,7 +180,7 @@
     "finder.saved": "Saved {n} stations to ‘FM stations’.",
     "bookmarks.paletteFindStations": "Find FM stations…",
     "connections.title": "Connections",
-    "connections.intro": "Let other programs control ZeeSDR, such as WSJT-X, Gpredict or fldigi. Each tool is off until you turn it on, and then only programs on this computer can connect.",
+    "connections.intro": "Let other programs work with ZeeSDR: control it (WSJT-X, Gpredict, fldigi) or receive its raw radio signal. Each tool is off until you turn it on, and then only programs on this computer can connect.",
     "connections.lanWarningTitle": "Allow other computers to connect?",
     "connections.lanWarning": "Other computers on your network will be able to connect to this program and control your radio. There is no password. Only do this on a network you trust, such as your home network. Windows may ask whether to allow this program through the firewall: choose “Private networks” only.",
     "connections.lanWarningTool": "{tool} will listen on port {port}.",
@@ -195,6 +195,14 @@
     "connections.connectedFor": "{peer}, connected {time}",
     "connections.rigctlHowToTitle": "How to connect WSJT-X, Gpredict or fldigi",
     "connections.bandwidth": "This needs {text}.",
+    "connections.iqTitle": "Send raw signal to another program",
+    "connections.iqExplain": "Sends the radio’s raw signal (what the dongle hears before ZeeSDR turns it into sound) to another program, such as GNU Radio or a decoder, as a steady stream of numbers. It is off until you turn it on. Even then only programs on this computer can connect, unless you also allow other computers. The stream is large, so a slow network or program can fall behind: ZeeSDR then throws the oldest data away rather than stopping the radio.",
+    "connections.iqHowToTitle": "How to use the raw signal",
+    "connections.iqHowToSameComputer": "A program on this computer",
+    "connections.iqHowToOtherComputer": "A program on another computer",
+    "connections.dataRate": "Data rate: {rate}",
+    "connections.dropped": "{size} of signal thrown away because a program or the network was too slow.",
+    "connections.droppedNone": "Nothing thrown away.",
     "decoders.view.gap": "Some messages arrived too fast to show.",
     "decoders.view.empty": "Nothing yet.",
     "decoders.title": "Decoders",
@@ -480,6 +488,8 @@
     "decoders.sectionName": "Decoders",
     "decoders.noneInstalled": "No decoders are installed.",
     "connections.programsOf": "{title}: connected programs",
+    "connections.copyAddressOf": "Copy address: {title}",
+    "connections.disconnectAllOf": "Disconnect all: {title}",
     "connections.step": "{n}. {step}",
     "finder.title": "Find FM stations",
     "finder.start": "Start",
@@ -561,6 +571,18 @@
       "In fldigi: Configure → Config Dialog → Rig Control → Hamlib.",
       "Rig: Hamlib NET rigctl. Device: 127.0.0.1:4532 (or the port shown here).",
       "Tick Use Hamlib, then click Initialize."
+    ],
+    "connections.iqHowToSameComputerSteps": [
+      "Leave “Programs connect” and the address 127.0.0.1 as they are, and turn on “Send raw signal to another program” below.",
+      "In the other program, choose a TCP (or UDP) IQ or I/Q source and give it 127.0.0.1 and the port shown here (1234 unless you changed it).",
+      "Set its sample format to the one chosen below (for example “int16”), and its sample rate to the radio’s sample rate.",
+      "If nothing arrives, check that no other program already uses the same port."
+    ],
+    "connections.iqHowToOtherComputerSteps": [
+      "On a network you trust, turn on “Allow other computers” below and confirm the warning. There is no password.",
+      "In the other program, connect to this computer’s address and the port shown here. Windows may ask about the firewall: choose “Private networks” only.",
+      "For UDP, set the host to the other computer’s address instead and start the receiving program first.",
+      "Watch “thrown away” above: if it keeps growing, lower the sample rate or use a faster network."
     ]
   },
   "valueHints": {

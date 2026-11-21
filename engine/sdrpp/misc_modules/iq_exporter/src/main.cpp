@@ -136,8 +136,8 @@ std::vector<SettingDescriptor> makeDescriptors() {
     out.push_back(enabled);
 
     auto mode = base("mode", "What to send", SettingType::Enum);
-    mode.options = { { "baseband", "The whole band (raw radio signal, IQ)", "Everything the radio receives, at its sample rate." },
-                     { "vfo", "One channel, with its own VFO", "A slice of the band around its own tuning marker." } };
+    mode.options = { { "baseband", "Whole band (raw signal)", "Everything the radio receives, at its sample rate." },
+                     { "vfo", "One channel (own VFO)", "A slice of the band around its own tuning marker." } };
     mode.defaultValue = "baseband";
     mode.help = { "Whether to send everything the radio receives, or one channel.",
                   "The whole band is everything shown in the spectrum. One channel gets its own tuning marker (VFO) "
@@ -159,8 +159,8 @@ std::vector<SettingDescriptor> makeDescriptors() {
     out.push_back(vsr);
 
     auto protocol = base("protocol", "How to send", SettingType::Enum);
-    protocol.options = { { "tcpServer", "Programs connect to ZeeSDR (TCP)", "Up to 4 programs connect to ZeeSDR's port." },
-                         { "tcpClient", "ZeeSDR connects to a program (TCP)", "ZeeSDR connects to the address and port below." },
+    protocol.options = { { "tcpServer", "Programs connect (TCP)", "Up to 4 programs connect to ZeeSDR's port." },
+                         { "tcpClient", "ZeeSDR connects out (TCP)", "ZeeSDR connects to the address and port below." },
                          { "udp", "Send packets (UDP)", "ZeeSDR sends packets to the address and port below." } };
     protocol.defaultValue = "tcpServer";
     protocol.help = { "Whether programs connect to ZeeSDR, ZeeSDR connects to a program, or ZeeSDR sends packets.",
