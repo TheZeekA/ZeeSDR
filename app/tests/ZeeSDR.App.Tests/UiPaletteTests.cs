@@ -173,7 +173,7 @@ public sealed class UiPaletteTests
         WaitFirstResult(s, "About ZeeSDR");
         Keyboard.Type(VirtualKeyShort.ENTER);
 
-        const string credit = "Built on SDR++ by Alexandre Rouma and contributors.";
+        const string credit = "ZeeSDR is built on SDR++ by Alexandre Rouma (AlexandreRouma) and its contributors.";
         s.WaitUntil(() => FindAnywhere(s, credit) is not null, ReactTimeout, "the About dialog's credit");
         Assert.IsNotNull(FindAnywhere(s, "Free software under the GNU GPL v3"), "the licence notice");
     }
