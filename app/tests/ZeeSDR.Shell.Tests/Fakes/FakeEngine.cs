@@ -223,18 +223,35 @@ internal sealed class FakeEngine : IEngineClient
         }
     }
 
-    public Task<EngineResult<string>> GetSchemaJsonAsync(string owner)
+    /// <summary>
+    /// When set, <see cref="GetSchemaJsonAsync"/> takes its snapshot at once but hands the answer back only after this task
+    /// completes: a reply that is late through the worker and thread-pool hops while newer events overtake it.
+    /// </summary>
+    public Task? SchemaReplyGate { get; set; }
+
+    public async Task<EngineResult<string>> GetSchemaJsonAsync(string owner)
+    {
+        EngineResult<string> answer = SchemaSnapshot(owner);
+        if (SchemaReplyGate is { } g)
+        {
+            await g.ConfigureAwait(false);
+        }
+
+        return answer;
+    }
+
+    private EngineResult<string> SchemaSnapshot(string owner)
     {
         if (Begin("GetSchemaJsonAsync", owner) is { } f)
         {
-            return Task.FromResult(new EngineResult<string>(f.Status, f.Message, null));
+            return new EngineResult<string>(f.Status, f.Message, null);
         }
 
         lock (gate)
         {
             if (!schemaCache.TryGetValue(owner, out JsonElement s) || !owners.Contains(owner))
             {
-                return Task.FromResult(new EngineResult<string>(EngineStatus.NotFound, "no such owner", null));
+                return new EngineResult<string>(EngineStatus.NotFound, "no such owner", null);
             }
 
             // As the engine: each setting's "value" is its current value, not the dump's.
@@ -250,7 +267,7 @@ internal sealed class FakeEngine : IEngineClient
                 }
             }
 
-            return Task.FromResult(new EngineResult<string>(EngineStatus.Ok, "", node.ToJsonString()));
+            return new EngineResult<string>(EngineStatus.Ok, "", node.ToJsonString());
         }
     }
 
