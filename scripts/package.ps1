@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+﻿# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds a ZeeSDR release: Release build (native + app), a self-contained `dotnet publish` (the .NET runtime, the
 # Windows App SDK runtime and the VC++ runtime all ship app-local), a portable zip and, when Inno Setup 6 is
 # installed, the installer. The published app must pass its own --self-test before anything is zipped.
@@ -150,6 +150,9 @@ if (-not $crtDir) { throw "VC++ CRT redist folder not found under $env:VCToolsRe
 Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stage 'LICENSE.txt') -Force
 # The GPLv3 section 7 additional permission (Microsoft WinUI / Windows App SDK / .NET runtime), read by name from the notices.
 Copy-Item (Join-Path $repo 'docs\ADDITIONAL-PERMISSIONS.md') (Join-Path $stage 'ADDITIONAL-PERMISSIONS.txt') -Force
+# The README and the install guide, as plain text beside the exe (the installer and the portable zip carry them).
+Copy-Item (Join-Path $repo 'README.md') (Join-Path $stage 'README.txt') -Force
+Copy-Item (Join-Path $repo 'docs\INSTALL.md') (Join-Path $stage 'INSTALL.txt') -Force
 
 # 4. Check imports: every DLL a shipped exe/DLL imports must be in the folder (or modules\ for a module) or be a
 # Windows system DLL. VC++ runtime DLLs are never taken from System32: they must ship.
@@ -286,6 +289,12 @@ if (-not $NoSourceZip) {
     if ($readme -match '\{[A-Za-z]+\}') { throw "README-SOURCE.txt still has an unfilled token: $($Matches[0])" }
     [IO.File]::WriteAllText((Join-Path $srcDir 'README-SOURCE.txt'), $readme, (New-Object Text.UTF8Encoding($true)))
 }
+
+# Every runtime resource is in the folder (lists come from the repo and the native build).
+$pc = @{ Stage = $stage; NativeBin = $nativeBin }
+if (-not $NoSourceZip) { $pc.WithSource = $true }
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'check-package-contents.ps1') @pc
+if ($LASTEXITCODE -ne 0) { throw 'check-package-contents.ps1 failed' }
 
 # 6b. Portable zip -----------------------------------------------------------------------------------------------
 Write-Step "Portable zip -> $zip"
