@@ -21,12 +21,16 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <StackPanel x:Name="LabelPanel" Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <TextBlock x:Name="LabelText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center"
+        <Grid x:Name="LabelPanel" Grid.Row="0" Grid.Column="0" ColumnSpacing="4" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="LabelText" HorizontalAlignment="Left" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center"
                        AutomationProperties.AccessibilityView="Raw" />
-            <!-- 1d's help button goes here. -->
-            <ContentPresenter x:Name="HelpSlot" VerticalAlignment="Center" />
-        </StackPanel>
+            <!-- The ⓘ help button (SettingRow.UpdateHelpButton), when the setting has short help. -->
+            <ContentPresenter x:Name="HelpSlot" Grid.Column="1" VerticalAlignment="Center" />
+        </Grid>
 
         <ContentPresenter x:Name="ControlHost" Grid.Row="0" Grid.Column="1" VerticalAlignment="Center"
                           HorizontalContentAlignment="Stretch" />

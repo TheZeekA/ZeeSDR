@@ -1,6 +1,5 @@
 #include "vor_decoder.h"
-
-#define STDDEV_NORM_FACTOR  1.813799364234218f // 2.0f * FL_M_PI / sqrt(12)
+#include <cmath>
 
 namespace vor {
     Decoder::Decoder(dsp::stream<dsp::complex_t>* in, double integrationTime) {
@@ -32,13 +31,19 @@ namespace vor {
     void Decoder::dataHandler(float* data, int count, void* ctx) {
         // Get the instance from context
         Decoder* _this = (Decoder*)ctx;
+        if (count <= 0) { return; }
 
-        // Compute the mean and standard deviation of the 
-        float mean, stddev;
-        volk_32f_stddev_and_mean_32f_x2(&stddev, &mean, data, count);
-        
-        // Compute the signal quality
-        float quality = std::max<float>(1.0f - (stddev / STDDEV_NORM_FACTOR), 0.0f);
+        // ZeeSDR (Phase 4a second review I-4): the phase differences are angles that wrap at +-pi, so upstream's
+        // arithmetic mean (volk_32f_stddev_and_mean_32f_x2) was wrong near the 180 degree radial, where readings
+        // straddle +-pi. The circular mean atan2(sum sin, sum cos) is used instead, and the quality is the mean
+        // resultant length R (1 = every reading agrees, 0 = uniformly spread) instead of 1 - stddev / (2 pi / sqrt 12).
+        double s = 0, c = 0;
+        for (int i = 0; i < count; i++) {
+            s += std::sin((double)data[i]);
+            c += std::cos((double)data[i]);
+        }
+        float mean = (float)std::atan2(s, c);
+        float quality = (float)(std::sqrt(s * s + c * c) / (double)count);
 
         // Convert the phase difference to a compass heading
         mean = -mean;

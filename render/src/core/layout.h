@@ -19,6 +19,7 @@ struct Layout {
 // Rectangles the text layer places each frame; read by Interaction for hit testing.
 struct PlacedRects {
     Rect vfoChip{}, hoverCard{}, tuneButton{};
+    std::vector<Rect> vfoChips;  // ABI v3: every VFO's chip, index-aligned with the VFO list (empty rect = not drawn)
     std::vector<Rect> bookmarkChips;
 };
 
@@ -27,5 +28,19 @@ struct PlacedRects {
 // In a window shorter than axis + strip the axis and strip keep their heights (and may extend past the bottom)
 // and the spectrum and waterfall are 0. splitterHit is +-4 DIP around the spectrum bottom (empty when split == 0).
 Layout computeLayout(int widthPx, int heightPx, float dpiScale, float split, bool bandStrip);
+
+// Bookmark chip placement (renderer ABI v2), pure. Chips are placed by priority (highest first), then by centre x
+// (then index); each is clamped into [left, right] and takes the first of `rows` rows where it is at least `gap` away
+// from every chip already placed in that row; a chip that fits no row, or is wider than right - left, hides (row -1).
+// Returns one slot per chip, index-aligned with `chips`; x is the chip's left edge.
+struct ChipBox {
+    float centerX, width;
+    int priority;
+};
+struct ChipSlot {
+    int row;  // 0 .. rows - 1, or -1 when hidden
+    float x;
+};
+std::vector<ChipSlot> placeChips(const std::vector<ChipBox>& chips, float left, float right, float gap, int rows);
 
 }  // namespace zsr

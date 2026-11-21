@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.App.Views;
@@ -37,7 +38,7 @@ public sealed partial class StartupErrorPage : UserControl
         catch (Exception ex)
 #pragma warning restore CA1031
         {
-            MessageText.Text = Result.Message + Environment.NewLine + Environment.NewLine + $"The logs are in {logsDir} ({ex.Message}).";
+            MessageText.Text = Result.Message + Environment.NewLine + Environment.NewLine + Localization.S.Fill(HelpKeys.StartupErrorLogsIn, ("dir", logsDir), ("reason", ex.Message));
         }
     }
 

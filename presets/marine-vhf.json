@@ -1,0 +1,14 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "marine-vhf",
+  "order": 30,
+  "label": "Marine VHF",
+  "description": "Ships, harbours and coast guards talking on the marine channels.",
+  "rangesHz": [[156000000, 162025000]],
+  "tuneHz": 156800000,
+  "mode": "NFM",
+  "bandwidthHz": 16000,
+  "stepHz": 25000,
+  "deemphasis": "none",
+  "noiseReduction": "light"
+}

@@ -1,0 +1,5238 @@
+{
+  "owners": [
+    "IQ Exporter",
+    "Pager Decoder",
+    "Radio",
+    "Recorder",
+    "Rigctl Server",
+    "Scanner",
+    "VOR Receiver",
+    "core",
+    "sink.Radio.Audio",
+    "source.File",
+    "source.RTL-SDR",
+    "source.RTL-TCP"
+  ],
+  "schemas": {
+    "IQ Exporter": {
+      "owner": "IQ Exporter",
+      "settings": [
+        {
+          "default": false,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "Programs that decode signals themselves can take the radio signal from ZeeSDR this way. With 'Programs connect to ZeeSDR', up to 4 programs connect to the port; with the other choices ZeeSDR sends to the address and port below.",
+            "effect": "The signal is sent while this is on. The whole band can be several megabytes per second.",
+            "short": "Sends the raw radio signal (IQ samples) to another program over the network.",
+            "whenToChange": "Turn it on when the other program is set up to receive the signal."
+          },
+          "key": "enabled",
+          "label": "Turn on",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "protocol",
+            "port",
+            "allowLan"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "baseband",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "The whole band is everything shown in the spectrum. One channel gets its own tuning marker (VFO) that you place on the signal, and is sent at the channel sample rate below.",
+            "effect": "Changes what the other program receives. It cannot be changed while on.",
+            "short": "Whether to send everything the radio receives, or one channel.",
+            "whenToChange": "Use one channel when the other program needs just one signal, to save bandwidth."
+          },
+          "key": "mode",
+          "label": "What to send",
+          "max": 0,
+          "min": 0,
+          "options": [
+            {
+              "help": "Everything the radio receives, at its sample rate.",
+              "label": "Whole band (raw signal)",
+              "value": "baseband"
+            },
+            {
+              "help": "A slice of the band around its own tuning marker.",
+              "label": "One channel (own VFO)",
+              "value": "vfo"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "vfoSampleRate"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "baseband",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "1000000",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "The channel's width equals its sample rate. It must not be higher than the radio's own sample rate.",
+            "effect": "A higher rate sends a wider slice and more data.",
+            "short": "How wide the channel is, as IQ samples per second.",
+            "whenToChange": "Pick what the other program expects."
+          },
+          "key": "vfoSampleRate",
+          "label": "Channel sample rate",
+          "max": 0,
+          "min": 0,
+          "options": [
+            {
+              "help": "",
+              "label": "3.0 kS/s",
+              "value": "3000"
+            },
+            {
+              "help": "",
+              "label": "6.0 kS/s",
+              "value": "6000"
+            },
+            {
+              "help": "",
+              "label": "12.0 kS/s",
+              "value": "12000"
+            },
+            {
+              "help": "",
+              "label": "24.0 kS/s",
+              "value": "24000"
+            },
+            {
+              "help": "",
+              "label": "48.0 kS/s",
+              "value": "48000"
+            },
+            {
+              "help": "",
+              "label": "96.0 kS/s",
+              "value": "96000"
+            },
+            {
+              "help": "",
+              "label": "192.0 kS/s",
+              "value": "192000"
+            },
+            {
+              "help": "",
+              "label": "250.0 kS/s",
+              "value": "250000"
+            },
+            {
+              "help": "",
+              "label": "500.0 kS/s",
+              "value": "500000"
+            },
+            {
+              "help": "",
+              "label": "750.0 kS/s",
+              "value": "750000"
+            },
+            {
+              "help": "",
+              "label": "1.0 MS/s",
+              "value": "1000000"
+            },
+            {
+              "help": "",
+              "label": "1.5 MS/s",
+              "value": "1500000"
+            },
+            {
+              "help": "",
+              "label": "2.0 MS/s",
+              "value": "2000000"
+            },
+            {
+              "help": "",
+              "label": "2.5 MS/s",
+              "value": "2500000"
+            },
+            {
+              "help": "",
+              "label": "3.0 MS/s",
+              "value": "3000000"
+            },
+            {
+              "help": "",
+              "label": "3.5 MS/s",
+              "value": "3500000"
+            },
+            {
+              "help": "",
+              "label": "4.0 MS/s",
+              "value": "4000000"
+            },
+            {
+              "help": "",
+              "label": "4.5 MS/s",
+              "value": "4500000"
+            },
+            {
+              "help": "",
+              "label": "5.0 MS/s",
+              "value": "5000000"
+            },
+            {
+              "help": "",
+              "label": "5.5 MS/s",
+              "value": "5500000"
+            },
+            {
+              "help": "",
+              "label": "6.0 MS/s",
+              "value": "6000000"
+            },
+            {
+              "help": "",
+              "label": "6.5 MS/s",
+              "value": "6500000"
+            },
+            {
+              "help": "",
+              "label": "7.0 MS/s",
+              "value": "7000000"
+            },
+            {
+              "help": "",
+              "label": "7.5 MS/s",
+              "value": "7500000"
+            },
+            {
+              "help": "",
+              "label": "8.0 MS/s",
+              "value": "8000000"
+            },
+            {
+              "help": "",
+              "label": "8.5 MS/s",
+              "value": "8500000"
+            },
+            {
+              "help": "",
+              "label": "9.0 MS/s",
+              "value": "9000000"
+            },
+            {
+              "help": "",
+              "label": "9.5 MS/s",
+              "value": "9500000"
+            },
+            {
+              "help": "",
+              "label": "10.0 MS/s",
+              "value": "10000000"
+            },
+            {
+              "help": "",
+              "label": "15.0 MS/s",
+              "value": "15000000"
+            },
+            {
+              "help": "",
+              "label": "20.0 MS/s",
+              "value": "20000000"
+            },
+            {
+              "help": "",
+              "label": "25.0 MS/s",
+              "value": "25000000"
+            },
+            {
+              "help": "",
+              "label": "30.0 MS/s",
+              "value": "30000000"
+            },
+            {
+              "help": "",
+              "label": "35.0 MS/s",
+              "value": "35000000"
+            },
+            {
+              "help": "",
+              "label": "40.0 MS/s",
+              "value": "40000000"
+            },
+            {
+              "help": "",
+              "label": "45.0 MS/s",
+              "value": "45000000"
+            },
+            {
+              "help": "",
+              "label": "50.0 MS/s",
+              "value": "50000000"
+            },
+            {
+              "help": "",
+              "label": "55.0 MS/s",
+              "value": "55000000"
+            },
+            {
+              "help": "",
+              "label": "60.0 MS/s",
+              "value": "60000000"
+            },
+            {
+              "help": "",
+              "label": "65.0 MS/s",
+              "value": "65000000"
+            },
+            {
+              "help": "",
+              "label": "70.0 MS/s",
+              "value": "70000000"
+            },
+            {
+              "help": "",
+              "label": "75.0 MS/s",
+              "value": "75000000"
+            },
+            {
+              "help": "",
+              "label": "80.0 MS/s",
+              "value": "80000000"
+            },
+            {
+              "help": "",
+              "label": "85.0 MS/s",
+              "value": "85000000"
+            },
+            {
+              "help": "",
+              "label": "90.0 MS/s",
+              "value": "90000000"
+            },
+            {
+              "help": "",
+              "label": "95.0 MS/s",
+              "value": "95000000"
+            },
+            {
+              "help": "",
+              "label": "100.0 MS/s",
+              "value": "100000000"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "mode"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "1000000",
+          "visible": false,
+          "visibleWhen": "mode == 'vfo'"
+        },
+        {
+          "default": "tcpServer",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "TCP delivers every byte in order; UDP never waits for a slow program but can lose packets.",
+            "effect": "Changes how the other program must be set up. It cannot be changed while on.",
+            "short": "Whether programs connect to ZeeSDR, ZeeSDR connects to a program, or ZeeSDR sends packets.",
+            "whenToChange": "Use what the other program expects."
+          },
+          "key": "protocol",
+          "label": "How to send",
+          "max": 0,
+          "min": 0,
+          "options": [
+            {
+              "help": "Up to 4 programs connect to ZeeSDR's port.",
+              "label": "Programs connect (TCP)",
+              "value": "tcpServer"
+            },
+            {
+              "help": "ZeeSDR connects to the address and port below.",
+              "label": "ZeeSDR connects out (TCP)",
+              "value": "tcpClient"
+            },
+            {
+              "help": "ZeeSDR sends packets to the address and port below.",
+              "label": "Send packets (UDP)",
+              "value": "udp"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "host",
+            "port"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "tcpServer",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "127.0.0.1",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "Type an address such as 127.0.0.1 or localhost. Another computer's address only works when Allow other computers is on; broadcast and multicast addresses are refused.",
+            "effect": "The signal goes to this address. It cannot be changed while on.",
+            "short": "The address of the computer running the other program. 127.0.0.1 means this computer.",
+            "whenToChange": "Only when the other program runs on another computer."
+          },
+          "key": "host",
+          "label": "Send to",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "port",
+            "allowLan"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": "127.0.0.1",
+          "visible": false,
+          "visibleWhen": "protocol != 'tcpServer'"
+        },
+        {
+          "default": 1234,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "A port is a number that tells programs on a computer apart. Both programs must use the same port. When programs connect to ZeeSDR it must be 1024 or higher.",
+            "effect": "Changes where the signal goes. It cannot be changed while on.",
+            "short": "The network port of the connection. Usually 1234.",
+            "whenToChange": "Only if the other program uses another port, or 1234 is taken."
+          },
+          "key": "port",
+          "label": "Port",
+          "max": 65535,
+          "min": 1,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "protocol",
+            "enabled"
+          ],
+          "step": 1,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": 1234,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "There is no password: anyone on your network could receive the radio signal. Only turn this on at home or on another network you trust. Windows may ask whether to allow ZeeSDR through the firewall: choose private networks only.",
+            "effect": "Other computers can receive the signal. Turning it off disconnects them at once.",
+            "short": "Lets the signal go to other computers on your network, not just to programs on this computer.",
+            "whenToChange": "Only when the program that takes the signal runs on another computer."
+          },
+          "key": "allowLan",
+          "label": "Allow other computers",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "enabled"
+          ],
+          "step": 0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "int16",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "Values are little-endian; I and Q alternate. Integers are scaled so that full scale is the largest value.",
+            "effect": "Larger types send more data. Changing it while on restarts the output for a moment.",
+            "short": "How each I and Q value is written.",
+            "whenToChange": "Pick what the other program expects."
+          },
+          "key": "sampleType",
+          "label": "Sample type",
+          "max": 0,
+          "min": 0,
+          "options": [
+            {
+              "help": "Smallest; enough for an RTL-SDR.",
+              "label": "8-bit integers",
+              "value": "int8"
+            },
+            {
+              "help": "The usual choice.",
+              "label": "16-bit integers",
+              "value": "int16"
+            },
+            {
+              "help": "",
+              "label": "32-bit integers",
+              "value": "int32"
+            },
+            {
+              "help": "What SDR++ uses inside; the largest.",
+              "label": "32-bit floating point",
+              "value": "float32"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "int16",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "1024",
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "Small packets lower the delay; large ones lower the overhead. UDP packets above about 1400 bytes may be split by the network.",
+            "effect": "Changing it while on restarts the output for a moment.",
+            "short": "How many bytes are sent at a time (one UDP packet).",
+            "whenToChange": "Only when the other program asks for a particular size."
+          },
+          "key": "packetSize",
+          "label": "Packet size",
+          "max": 0,
+          "min": 0,
+          "options": [
+            {
+              "help": "",
+              "label": "8 bytes",
+              "value": "8"
+            },
+            {
+              "help": "",
+              "label": "16 bytes",
+              "value": "16"
+            },
+            {
+              "help": "",
+              "label": "32 bytes",
+              "value": "32"
+            },
+            {
+              "help": "",
+              "label": "64 bytes",
+              "value": "64"
+            },
+            {
+              "help": "",
+              "label": "128 bytes",
+              "value": "128"
+            },
+            {
+              "help": "",
+              "label": "256 bytes",
+              "value": "256"
+            },
+            {
+              "help": "",
+              "label": "512 bytes",
+              "value": "512"
+            },
+            {
+              "help": "",
+              "label": "1024 bytes",
+              "value": "1024"
+            },
+            {
+              "help": "",
+              "label": "2048 bytes",
+              "value": "2048"
+            },
+            {
+              "help": "",
+              "label": "4096 bytes",
+              "value": "4096"
+            },
+            {
+              "help": "",
+              "label": "8192 bytes",
+              "value": "8192"
+            },
+            {
+              "help": "",
+              "label": "16384 bytes",
+              "value": "16384"
+            },
+            {
+              "help": "",
+              "label": "32768 bytes",
+              "value": "32768"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "1024",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Whether the exporter is on, and where the signal goes.",
+            "whenToChange": ""
+          },
+          "key": "status",
+          "label": "Status",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many programs are connected now.",
+            "whenToChange": ""
+          },
+          "key": "clients",
+          "label": "Programs connected",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The address programs connect to, such as 127.0.0.1:1234.",
+            "whenToChange": ""
+          },
+          "key": "address",
+          "label": "Address",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The last thing that went wrong, such as a program that stopped reading.",
+            "whenToChange": ""
+          },
+          "key": "notice",
+          "label": "Message",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many bytes per second the signal needs at the current settings.",
+            "whenToChange": ""
+          },
+          "key": "bytesPerSecond",
+          "label": "Data rate",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Send the radio signal to another program",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Bytes of signal thrown away because the network or a program was too slow.",
+            "whenToChange": ""
+          },
+          "key": "droppedBytes",
+          "label": "Data dropped",
+          "max": 0,
+          "min": 0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "Pager Decoder": {
+      "owner": "Pager Decoder",
+      "settings": [
+        {
+          "default": "auto",
+          "group": "Pager decoder",
+          "help": {
+            "detail": "POCSAG, the pager system most networks use, sends at 512, 1200 or 2400 bits a second. With Find it automatically the decoder listens for all three at once.",
+            "effect": "The decoder only understands messages sent at the speed it listens for.",
+            "short": "How fast the pager network sends its data.",
+            "whenToChange": "Leave it on Find it automatically unless you know your network's speed and want to save a little computer power."
+          },
+          "key": "baud",
+          "label": "Speed",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Listens for all three POCSAG speeds at once.",
+              "label": "Find it automatically",
+              "value": "auto"
+            },
+            {
+              "help": "512 bits a second (older networks).",
+              "label": "512",
+              "value": "512"
+            },
+            {
+              "help": "1200 bits a second (the most common).",
+              "label": "1200",
+              "value": "1200"
+            },
+            {
+              "help": "2400 bits a second.",
+              "label": "2400",
+              "value": "2400"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "auto",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Pager decoder",
+          "help": {
+            "detail": "A pager signal switches between two tones. A few networks send them the other way round.",
+            "effect": "The decoder reads the bits the other way round.",
+            "short": "Swaps the two tones that stand for 0 and 1.",
+            "whenToChange": "Turn it on only if a channel clearly carries pager bursts but nothing is ever decoded."
+          },
+          "key": "invert",
+          "label": "Swap the two tones",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Pager decoder",
+          "help": {
+            "detail": "Some pages carry no text or number: they only tell one pager to beep (a tone-only page).",
+            "effect": "Tone-only pages appear in the table with the kind Tone only.",
+            "short": "Also lists pages that only make the pager beep.",
+            "whenToChange": "Turn it on if you want to see every page, not only those with a message."
+          },
+          "key": "showToneOnly",
+          "label": "Show pages that carry no message",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many messages arrived since the decoder was turned on.",
+            "whenToChange": ""
+          },
+          "key": "messages",
+          "label": "Messages",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "What the decoder is doing: off, waiting, receiving or outOfBand.",
+            "whenToChange": ""
+          },
+          "key": "state",
+          "label": "State",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "What the decoder is doing, in one sentence.",
+            "whenToChange": ""
+          },
+          "key": "status",
+          "label": "Status",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Counts up when the decoder has something new to show.",
+            "whenToChange": ""
+          },
+          "key": "outSeq",
+          "label": "Updates",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "Radio": {
+      "owner": "Radio",
+      "settings": [
+        {
+          "default": "WFM",
+          "group": "Radio",
+          "help": {
+            "detail": "Stations transmit in different ways (modulations). The radio must use the same one to make sense of the signal: WFM for FM music stations, NFM for walkie-talkies and most VHF/UHF voice, AM for aircraft and AM broadcast, USB or LSB for shortwave and amateur voice, CW for Morse code.",
+            "effect": "Changes how the signal is decoded and the default bandwidth. The wrong mode sounds like distorted noise or Donald Duck. Each mode remembers its own bandwidth, squelch and other settings, and some settings only exist in some modes.",
+            "short": "How the radio turns the signal into sound, chosen to match the kind of station.",
+            "whenToChange": "Pick the mode that matches what you are listening to; if a station sounds wrong, try another mode."
+          },
+          "key": "mode",
+          "label": "Mode",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Wide FM: FM broadcast radio (music stations, 88-108 MHz)",
+              "label": "WFM",
+              "value": "WFM"
+            },
+            {
+              "help": "Narrow FM: walkie-talkies, repeaters, most VHF/UHF voice",
+              "label": "NFM",
+              "value": "NFM"
+            },
+            {
+              "help": "AM: aircraft, medium and short wave broadcast",
+              "label": "AM",
+              "value": "AM"
+            },
+            {
+              "help": "Double sideband: AM without the carrier",
+              "label": "DSB",
+              "value": "DSB"
+            },
+            {
+              "help": "Upper sideband: amateur and utility voice, usually above 10 MHz",
+              "label": "USB",
+              "value": "USB"
+            },
+            {
+              "help": "CW: Morse code",
+              "label": "CW",
+              "value": "CW"
+            },
+            {
+              "help": "Lower sideband: amateur voice, usually below 10 MHz",
+              "label": "LSB",
+              "value": "LSB"
+            },
+            {
+              "help": "Raw: the signal itself as stereo audio (I/Q), for other programs",
+              "label": "RAW",
+              "value": "RAW"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "bandwidth"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "enum",
+          "unit": "",
+          "value": "WFM",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 150000,
+          "group": "Radio",
+          "help": {
+            "detail": "It should match the width of the station. Each mode has its own range and remembers its own value: WFM 50-250 kHz, NFM 1-50 kHz, AM 1-15 kHz, USB and LSB 0.5-12 kHz, DSB 1-12 kHz, CW 50-500 Hz. RAW uses a fixed width.",
+            "effect": "Wider lets the whole signal through but also more noise and neighbouring stations; narrower cuts noise and interference but can make voices muffled or distorted. The VFO box on the waterfall changes width too.",
+            "short": "How wide a slice of spectrum around the tuned frequency is listened to.",
+            "whenToChange": "Narrow it when a nearby station bleeds in or the signal is noisy; widen it if the sound is muffled. Values outside the current mode's range are refused."
+          },
+          "key": "bandwidth",
+          "label": "Bandwidth",
+          "max": 250000.0,
+          "min": 50.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "mode",
+            "snapInterval"
+          ],
+          "step": 1.0,
+          "tier": "simple",
+          "type": "frequency",
+          "unit": "Hz",
+          "value": 150000,
+          "visible": true,
+          "visibleWhen": "mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='CW'"
+        },
+        {
+          "default": "off",
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "Quiets steady background hiss between the words or notes, removes short clicks and crackle, and (on voice modes) trims treble that carries only noise. Each mode gets settings that suit it. It works on the sound after it has been tuned, so it never changes what is received.",
+            "effect": "Weak stations sound cleaner and are easier to follow. Too much can make voices sound thin or watery, and it adds a very small delay (about a fiftieth of a second).",
+            "short": "Turns down the hiss and crackle you hear on weak stations.",
+            "whenToChange": "Try Light on a noisy station. Move to Medium or Strong only if you still hear hiss; leave it Off on strong, clear stations."
+          },
+          "key": "noiseReduction",
+          "label": "Reduce hiss & static",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "The sound is left exactly as it is",
+              "label": "Off",
+              "value": "off"
+            },
+            {
+              "help": "A little less hiss and crackle, with the sound kept natural",
+              "label": "Light",
+              "value": "light"
+            },
+            {
+              "help": "Clearly less hiss and crackle; a good start for weak stations",
+              "label": "Medium",
+              "value": "medium"
+            },
+            {
+              "help": "As much as possible; voices can start to sound a little processed",
+              "label": "Strong",
+              "value": "strong"
+            },
+            {
+              "help": "Your own mix of the advanced noise controls below",
+              "label": "Custom",
+              "value": "custom"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "hissReduction",
+            "staticBlanker",
+            "trebleCutEnabled",
+            "autoNotch"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "enum",
+          "unit": "",
+          "value": "off",
+          "visible": true,
+          "visibleWhen": "mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB'"
+        },
+        {
+          "default": 0,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "Learns what the noise between the words sounds like, then turns down the pitches that are only noise. It keeps relearning as the noise changes. 0 switches it off.",
+            "effect": "Higher removes more hiss but can make voices sound thin, watery or slightly robotic.",
+            "short": "How strongly steady background hiss is turned down.",
+            "whenToChange": "Raise it until the hiss fades, then stop; about 30 to 50 suits most voices."
+          },
+          "key": "hissReduction",
+          "label": "Hiss reducer",
+          "max": 100.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "noiseReduction"
+          ],
+          "step": 5.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "%",
+          "value": 0,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": 0,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "Finds very short bursts far louder than the sound around them (a car ignition, an electric fence, lightning) and fills the gap smoothly. 0 switches it off.",
+            "effect": "Higher catches smaller clicks, but may also clip sharp parts of speech.",
+            "short": "How eagerly short clicks, pops and crackle are removed.",
+            "whenToChange": "Raise it if you hear ticking or popping; keep it low for music."
+          },
+          "key": "staticBlanker",
+          "label": "Static and crackle remover",
+          "max": 100.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "noiseReduction"
+          ],
+          "step": 5.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "%",
+          "value": 0,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": false,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "A gentle filter that lets everything below the cut-off pass and turns the pitches above it down.",
+            "effect": "Hissy, harsh sound gets softer; very high sounds, such as cymbals or the 's' of speech, get duller.",
+            "short": "Cuts the highest pitches, where hiss is loudest.",
+            "whenToChange": "Turn it on for voice stations; leave it off for music."
+          },
+          "key": "trebleCutEnabled",
+          "label": "Treble cut",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "trebleCutHz"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": 4000,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "Speech needs about 3,000 Hz; music and FM stations reach 15,000 Hz.",
+            "effect": "Lower is quieter and duller; higher keeps more detail and more hiss.",
+            "short": "The pitch above which sound is turned down.",
+            "whenToChange": "Try 4,500 for voice and 12,000 or more for music."
+          },
+          "key": "trebleCutHz",
+          "label": "Treble cut pitch",
+          "max": 16000.0,
+          "min": 1000.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "trebleCutEnabled"
+          ],
+          "step": 100.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "Hz",
+          "value": 4000,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off' && trebleCutEnabled"
+        },
+        {
+          "default": false,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "Finds a narrow tone that stays put for a fraction of a second (the whistle between two stations, a carrier, a heterodyne) and turns down just that pitch. Voices move around and are left alone.",
+            "effect": "The whistle fades away after about half a second. Holding a note for a very long time can also be mistaken for a whistle.",
+            "short": "Removes a steady whistle or hum that sits on top of the voice.",
+            "whenToChange": "Turn it on when a constant whistle is annoying on AM or voice stations."
+          },
+          "key": "autoNotch",
+          "label": "Remove whistles and steady tones",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": false,
+          "visibleWhen": "(mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": false,
+          "group": "Squelch",
+          "help": {
+            "detail": "Squelch mutes the hiss you hear between transmissions. Normally it opens when the signal is stronger than the squelch level; other kinds (CTCSS tones) are under Squelch type.",
+            "effect": "On: quiet until a station transmits, then the sound comes through. Off: you always hear the receiver, including background noise.",
+            "short": "Silence the audio while no station is transmitting.",
+            "whenToChange": "Turn it on for channels with occasional transmissions (walkie-talkies, aircraft, repeaters). Leave it off for continuous broadcasts or very weak signals that would keep it shut."
+          },
+          "key": "squelchEnabled",
+          "label": "Squelch",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "squelchLevel",
+            "squelchMode"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": "mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB'"
+        },
+        {
+          "default": -100.0,
+          "group": "Squelch",
+          "help": {
+            "detail": "Signal power inside the bandwidth, in decibels (dB): -100 dB lets almost anything through, values closer to 0 need a stronger signal. Each mode remembers its own level.",
+            "effect": "Higher: only stronger stations are heard. Lower: weaker stations, and eventually noise, open the squelch.",
+            "short": "How strong a signal must be before the squelch lets the sound through.",
+            "whenToChange": "While nobody is transmitting, raise it slowly until the hiss just stops. If weak stations get cut off, lower it a little."
+          },
+          "key": "squelchLevel",
+          "label": "Squelch level",
+          "max": 0.0,
+          "min": -100.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "squelchEnabled"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "float",
+          "unit": "dB",
+          "value": -100.0,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB') && squelchEnabled && squelchMode=='power'"
+        },
+        {
+          "default": 1.0,
+          "group": "Radio",
+          "help": {
+            "detail": "The volume of this radio's audio stream; it is the same value as the stream volume in the audio settings.",
+            "effect": "0 is silent, 1 is full level. Only the loudness changes, not what is received.",
+            "short": "How loud this radio plays.",
+            "whenToChange": "Turn it down if the sound is too loud or distorts, up if it is too quiet."
+          },
+          "key": "volume",
+          "label": "Volume",
+          "max": 1.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.01,
+          "tier": "simple",
+          "type": "float",
+          "unit": "",
+          "value": 1.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 100000,
+          "group": "Radio",
+          "help": {
+            "detail": "Stations usually sit on a channel grid (100 kHz for FM broadcast, 12.5 or 25 kHz for walkie-talkies). Each mode remembers its own step.",
+            "effect": "Clicking near a station lands exactly on the nearest multiple of this step.",
+            "short": "Step the tuning snaps to when you click or drag on the waterfall.",
+            "whenToChange": "Set it to the channel spacing of the band you are exploring; 1 Hz turns snapping off."
+          },
+          "key": "snapInterval",
+          "label": "Snap interval",
+          "max": 1000000000.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "bandwidth"
+          ],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "Hz",
+          "value": 100000,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "50us",
+          "group": "Audio",
+          "help": {
+            "detail": "FM transmitters boost the treble before sending; de-emphasis turns it back down by the same amount. WFM defaults to 50 µs, NFM to none. Each mode remembers its own value.",
+            "effect": "The wrong value makes the sound too sharp and hissy (too little) or dull (too much).",
+            "short": "Restore the natural tone of FM audio and reduce hiss.",
+            "whenToChange": "Use 75 µs for FM broadcast in the Americas, 50 µs elsewhere; leave NFM on none unless voices sound harsh."
+          },
+          "key": "deemphasis",
+          "label": "De-emphasis",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "No correction",
+              "label": "None",
+              "value": "none"
+            },
+            {
+              "help": "Light correction",
+              "label": "22 µs",
+              "value": "22us"
+            },
+            {
+              "help": "Europe and most of the world",
+              "label": "50 µs",
+              "value": "50us"
+            },
+            {
+              "help": "The Americas and South Korea",
+              "label": "75 µs",
+              "value": "75us"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "50us",
+          "visible": true,
+          "visibleWhen": "mode=='WFM' || mode=='NFM'"
+        },
+        {
+          "default": "power",
+          "group": "Squelch",
+          "help": {
+            "detail": "Many walkie-talkies and repeaters send a low tone (CTCSS) you cannot hear, so receivers can ignore other users on the same channel.",
+            "effect": "Power listens to everything above the level. CTCSS (mute) plays only transmissions with the chosen tone. CTCSS (decode only) plays everything and only detects the tone.",
+            "short": "What opens the squelch: signal strength, or a hidden CTCSS tone.",
+            "whenToChange": "Leave it on Power unless you want to follow one group on a busy shared channel."
+          },
+          "key": "squelchMode",
+          "label": "Squelch type",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Opens when the signal is stronger than the squelch level",
+              "label": "Power",
+              "value": "power"
+            },
+            {
+              "help": "Opens only for transmissions carrying the chosen CTCSS tone",
+              "label": "CTCSS (mute)",
+              "value": "ctcss_mute"
+            },
+            {
+              "help": "Never mutes; detects which CTCSS tone is sent",
+              "label": "CTCSS (decode only)",
+              "value": "ctcss_decode"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "squelchEnabled",
+            "squelchLevel",
+            "ctcssTone"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "power",
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB') && squelchEnabled"
+        },
+        {
+          "default": "67.0",
+          "group": "Squelch",
+          "help": {
+            "detail": "CTCSS tones are standard frequencies between 67 and 254.1 Hz, sent below the voice.",
+            "effect": "Only transmissions with this tone open the squelch; 'Any' accepts every tone.",
+            "short": "The hidden tone a transmission must carry to be heard (CTCSS mute).",
+            "whenToChange": "Set it to the tone your group or repeater uses (often printed in repeater lists)."
+          },
+          "key": "ctcssTone",
+          "label": "CTCSS tone",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "",
+              "label": "67.0 Hz",
+              "value": "67.0"
+            },
+            {
+              "help": "",
+              "label": "69.3 Hz",
+              "value": "69.3"
+            },
+            {
+              "help": "",
+              "label": "71.9 Hz",
+              "value": "71.9"
+            },
+            {
+              "help": "",
+              "label": "74.4 Hz",
+              "value": "74.4"
+            },
+            {
+              "help": "",
+              "label": "77.0 Hz",
+              "value": "77.0"
+            },
+            {
+              "help": "",
+              "label": "79.7 Hz",
+              "value": "79.7"
+            },
+            {
+              "help": "",
+              "label": "82.5 Hz",
+              "value": "82.5"
+            },
+            {
+              "help": "",
+              "label": "85.4 Hz",
+              "value": "85.4"
+            },
+            {
+              "help": "",
+              "label": "88.5 Hz",
+              "value": "88.5"
+            },
+            {
+              "help": "",
+              "label": "91.5 Hz",
+              "value": "91.5"
+            },
+            {
+              "help": "",
+              "label": "94.8 Hz",
+              "value": "94.8"
+            },
+            {
+              "help": "",
+              "label": "97.4 Hz",
+              "value": "97.4"
+            },
+            {
+              "help": "",
+              "label": "100.0 Hz",
+              "value": "100.0"
+            },
+            {
+              "help": "",
+              "label": "103.5 Hz",
+              "value": "103.5"
+            },
+            {
+              "help": "",
+              "label": "107.2 Hz",
+              "value": "107.2"
+            },
+            {
+              "help": "",
+              "label": "110.9 Hz",
+              "value": "110.9"
+            },
+            {
+              "help": "",
+              "label": "114.8 Hz",
+              "value": "114.8"
+            },
+            {
+              "help": "",
+              "label": "118.8 Hz",
+              "value": "118.8"
+            },
+            {
+              "help": "",
+              "label": "123.0 Hz",
+              "value": "123.0"
+            },
+            {
+              "help": "",
+              "label": "127.3 Hz",
+              "value": "127.3"
+            },
+            {
+              "help": "",
+              "label": "131.8 Hz",
+              "value": "131.8"
+            },
+            {
+              "help": "",
+              "label": "136.5 Hz",
+              "value": "136.5"
+            },
+            {
+              "help": "",
+              "label": "141.3 Hz",
+              "value": "141.3"
+            },
+            {
+              "help": "",
+              "label": "146.2 Hz",
+              "value": "146.2"
+            },
+            {
+              "help": "",
+              "label": "150.0 Hz",
+              "value": "150.0"
+            },
+            {
+              "help": "",
+              "label": "151.4 Hz",
+              "value": "151.4"
+            },
+            {
+              "help": "",
+              "label": "156.7 Hz",
+              "value": "156.7"
+            },
+            {
+              "help": "",
+              "label": "159.8 Hz",
+              "value": "159.8"
+            },
+            {
+              "help": "",
+              "label": "162.2 Hz",
+              "value": "162.2"
+            },
+            {
+              "help": "",
+              "label": "165.5 Hz",
+              "value": "165.5"
+            },
+            {
+              "help": "",
+              "label": "167.9 Hz",
+              "value": "167.9"
+            },
+            {
+              "help": "",
+              "label": "171.3 Hz",
+              "value": "171.3"
+            },
+            {
+              "help": "",
+              "label": "173.8 Hz",
+              "value": "173.8"
+            },
+            {
+              "help": "",
+              "label": "177.3 Hz",
+              "value": "177.3"
+            },
+            {
+              "help": "",
+              "label": "179.9 Hz",
+              "value": "179.9"
+            },
+            {
+              "help": "",
+              "label": "183.5 Hz",
+              "value": "183.5"
+            },
+            {
+              "help": "",
+              "label": "186.2 Hz",
+              "value": "186.2"
+            },
+            {
+              "help": "",
+              "label": "189.9 Hz",
+              "value": "189.9"
+            },
+            {
+              "help": "",
+              "label": "192.8 Hz",
+              "value": "192.8"
+            },
+            {
+              "help": "",
+              "label": "196.6 Hz",
+              "value": "196.6"
+            },
+            {
+              "help": "",
+              "label": "199.5 Hz",
+              "value": "199.5"
+            },
+            {
+              "help": "",
+              "label": "203.5 Hz",
+              "value": "203.5"
+            },
+            {
+              "help": "",
+              "label": "206.5 Hz",
+              "value": "206.5"
+            },
+            {
+              "help": "",
+              "label": "210.7 Hz",
+              "value": "210.7"
+            },
+            {
+              "help": "",
+              "label": "218.1 Hz",
+              "value": "218.1"
+            },
+            {
+              "help": "",
+              "label": "225.7 Hz",
+              "value": "225.7"
+            },
+            {
+              "help": "",
+              "label": "229.1 Hz",
+              "value": "229.1"
+            },
+            {
+              "help": "",
+              "label": "233.6 Hz",
+              "value": "233.6"
+            },
+            {
+              "help": "",
+              "label": "241.8 Hz",
+              "value": "241.8"
+            },
+            {
+              "help": "",
+              "label": "250.3 Hz",
+              "value": "250.3"
+            },
+            {
+              "help": "",
+              "label": "254.1 Hz",
+              "value": "254.1"
+            },
+            {
+              "help": "Any CTCSS tone opens the squelch",
+              "label": "Any",
+              "value": "any"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "squelchMode"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "Hz",
+          "value": "67.0",
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB') && squelchEnabled && squelchMode=='ctcss_mute'"
+        },
+        {
+          "default": false,
+          "group": "Noise reduction",
+          "help": {
+            "detail": "Blanks out very short, strong pulses (car ignitions, electric fences, switching power supplies). Marked work in progress in SDR++.",
+            "effect": "Clicks and crackles get quieter; set too aggressively it can distort strong signals.",
+            "short": "Remove short clicks and pops caused by electrical interference.",
+            "whenToChange": "Turn it on if you hear regular ticking or popping; leave it off otherwise."
+          },
+          "key": "noiseBlankerEnabled",
+          "label": "Noise blanker",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "noiseBlankerLevel"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": false,
+          "visibleWhen": "mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='RAW'"
+        },
+        {
+          "default": 1.0,
+          "group": "Noise reduction",
+          "help": {
+            "detail": "In decibels above the average signal level.",
+            "effect": "Lower values remove more pulses but can also cut into the wanted signal.",
+            "short": "How far a pulse must stand above the signal before the noise blanker removes it.",
+            "whenToChange": "Start high and lower it until the clicks go away."
+          },
+          "key": "noiseBlankerLevel",
+          "label": "Noise blanker level",
+          "max": 10.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "noiseBlankerEnabled"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "dB",
+          "value": 1.0,
+          "visible": false,
+          "visibleWhen": "(mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='RAW') && noiseBlankerEnabled"
+        },
+        {
+          "default": false,
+          "group": "Noise reduction",
+          "help": {
+            "detail": "Removes noise around the FM signal using a spectral filter (FM IF noise reduction).",
+            "effect": "Weak FM stations sound cleaner; it uses more CPU and can add a slightly watery sound.",
+            "short": "Reduce background noise on FM signals before they are decoded.",
+            "whenToChange": "Try it on weak FM signals; leave it off for strong ones."
+          },
+          "key": "ifNoiseReduction",
+          "label": "IF noise reduction",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "ifNoiseReductionPreset"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": "mode=='WFM' || mode=='NFM'"
+        },
+        {
+          "default": "voice",
+          "group": "Noise reduction",
+          "help": {
+            "detail": "Each preset uses a filter resolution suited to that signal.",
+            "effect": "Changes how strongly noise is removed and how much of the signal is kept.",
+            "short": "What kind of narrow FM signal the IF noise reduction is tuned for.",
+            "whenToChange": "Pick the preset that matches what you are receiving; Voice suits most NFM listening."
+          },
+          "key": "ifNoiseReductionPreset",
+          "label": "IF noise reduction preset",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "NOAA weather satellite pictures (APT)",
+              "label": "NOAA APT",
+              "value": "noaa_apt"
+            },
+            {
+              "help": "Speech (walkie-talkies, repeaters)",
+              "label": "Voice",
+              "value": "voice"
+            },
+            {
+              "help": "Very narrow signals",
+              "label": "Narrow band",
+              "value": "narrow_band"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "ifNoiseReduction"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "voice",
+          "visible": false,
+          "visibleWhen": "mode=='NFM' && ifNoiseReduction"
+        },
+        {
+          "default": false,
+          "group": "Audio",
+          "help": {
+            "detail": "Removes low audio frequencies, including the hidden CTCSS tones some transmitters send.",
+            "effect": "Voices sound thinner but clearer; music loses its bass.",
+            "short": "Cut deep rumble and hum below about 300 Hz from the audio.",
+            "whenToChange": "Turn it on for voice channels with a humming or buzzing background."
+          },
+          "key": "highPass",
+          "label": "High pass",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": "mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB'"
+        },
+        {
+          "default": true,
+          "group": "Demodulator",
+          "help": {
+            "detail": "Removes audio frequencies above what the station transmits (about 15 kHz for broadcast FM, less for narrow FM).",
+            "effect": "Sounds less hissy; turning it off can let high-pitched noise through.",
+            "short": "Filter out hiss above the range of speech and music.",
+            "whenToChange": "Leave it on unless you are listening to data signals that need the full audio range."
+          },
+          "key": "lowPass",
+          "label": "Low pass",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": true,
+          "visible": true,
+          "visibleWhen": "mode=='WFM' || mode=='NFM'"
+        },
+        {
+          "default": false,
+          "group": "Demodulator",
+          "help": {
+            "detail": "Broadcast FM stations send stereo as an extra signal above the normal audio.",
+            "effect": "On: stereo sound when the station sends it. Weak stations get noticeably more hiss in stereo than in mono.",
+            "short": "Play FM broadcasts in stereo (separate left and right channels).",
+            "whenToChange": "Turn it off if a weak station sounds hissy; turn it on for strong music stations."
+          },
+          "key": "stereo",
+          "label": "Stereo",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": "mode=='WFM'"
+        },
+        {
+          "default": false,
+          "group": "Demodulator",
+          "help": {
+            "detail": "RDS (Radio Data System) is a slow digital signal sent alongside the audio.",
+            "effect": "Adds a little CPU load. The sound is not affected.",
+            "short": "Decode RDS, the station name and text that many FM broadcast stations send.",
+            "whenToChange": "Turn it on to see station names and song titles from FM broadcast stations."
+          },
+          "key": "rds",
+          "label": "Decode RDS",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "rdsIncremental",
+            "rdsAdvanced",
+            "rdsRegion"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": "mode=='WFM'"
+        },
+        {
+          "default": true,
+          "group": "Demodulator",
+          "help": {
+            "detail": "RDS text arrives a few characters at a time.",
+            "effect": "On: text appears sooner but can be briefly mixed up while it changes. Off: text changes only once a whole message has been received.",
+            "short": "Show RDS text piece by piece as it arrives, instead of only complete messages.",
+            "whenToChange": "Turn it off if the station name or text flickers."
+          },
+          "key": "rdsIncremental",
+          "label": "RDS incremental update",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "rds"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": true,
+          "visible": false,
+          "visibleWhen": "mode=='WFM' && rds"
+        },
+        {
+          "default": false,
+          "group": "Demodulator",
+          "help": {
+            "detail": "Besides the station name and text, RDS can tell you the kind of programme (news, pop music, sports, ...), whether the station is local, regional, national or international, and in North America the station's call sign. These details only come through from a strong, clear station; a weak or noisy one may show nothing.",
+            "effect": "Adds Programme type, Coverage area and (with the North America region) Call sign to the station readouts while the station sends them. Uses a little more processing power; the sound is not affected.",
+            "short": "Show extra RDS details: the kind of programme, the station's coverage area and its call sign.",
+            "whenToChange": "Turn it on when you want to know more about the station you are hearing; leave it off otherwise."
+          },
+          "key": "rdsAdvanced",
+          "label": "Advanced RDS info",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "rds",
+            "rdsRegion"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": false,
+          "visibleWhen": "mode=='WFM' && rds"
+        },
+        {
+          "default": "eu",
+          "group": "Demodulator",
+          "help": {
+            "detail": "North America uses a variant of RDS (RBDS) with different programme type names and station call signs.",
+            "effect": "Changes how programme types and station codes are named; reception is not affected.",
+            "short": "Where you are, so RDS codes are shown with the right meaning.",
+            "whenToChange": "Set it to North America in the USA, Canada or Mexico; Europe everywhere else."
+          },
+          "key": "rdsRegion",
+          "label": "RDS region",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "RDS as used in Europe and most of the world",
+              "label": "Europe",
+              "value": "eu"
+            },
+            {
+              "help": "RBDS: North American programme types and call signs",
+              "label": "North America",
+              "value": "na"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "rds",
+            "rdsAdvanced"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "eu",
+          "visible": false,
+          "visibleWhen": "mode=='WFM' && rds"
+        },
+        {
+          "default": false,
+          "group": "Demodulator",
+          "help": {
+            "detail": "An AM station sends a steady carrier under the audio. Following the carrier keeps the volume natural: quiet passages stay quiet.",
+            "effect": "On: loud and quiet parts of the programme keep their difference, fading is still evened out. Off: everything is brought to a similar loudness.",
+            "short": "Set the automatic volume from the station's carrier instead of from the sound.",
+            "whenToChange": "Turn it on for broadcast stations with a strong carrier; leave it off for weak or fading signals."
+          },
+          "key": "carrierAgc",
+          "label": "Carrier AGC",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "agcAttack",
+            "agcDecay"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": false,
+          "visibleWhen": "mode=='AM'"
+        },
+        {
+          "default": 50.0,
+          "group": "Demodulator",
+          "help": {
+            "detail": "AGC (automatic gain control) keeps the audio at a steady level while signals fade in and out. Each mode remembers its own value. Starting values: AM, USB, LSB and DSB use attack 50 and decay 5; CW uses attack 100 and decay 5.",
+            "effect": "Higher values react faster to sudden loud signals, so they do not blast you; very high values can make the sound pump. Lower values react more slowly.",
+            "short": "How fast the automatic volume control turns the sound down when the signal gets louder.",
+            "whenToChange": "Leave it alone unless loud bursts are too loud (raise it) or the volume jumps around (lower it)."
+          },
+          "key": "agcAttack",
+          "label": "AGC attack",
+          "max": 200.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "agcDecay"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "",
+          "value": 50.0,
+          "visible": false,
+          "visibleWhen": "mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='CW'"
+        },
+        {
+          "default": 5.0,
+          "group": "Demodulator",
+          "help": {
+            "detail": "Part of the automatic gain control (AGC). Each mode remembers its own value. Starting values: AM, USB, LSB and DSB use attack 50 and decay 5; CW uses attack 100 and decay 5.",
+            "effect": "Higher values bring quiet signals and background noise back up quickly; lower values keep the level steady through short pauses in speech.",
+            "short": "How fast the automatic volume control turns the sound back up after the signal gets quieter.",
+            "whenToChange": "Lower it if noise rushes up between words; raise it if weak signals stay too quiet after a loud one."
+          },
+          "key": "agcDecay",
+          "label": "AGC decay",
+          "max": 20.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "agcAttack"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "",
+          "value": 5.0,
+          "visible": false,
+          "visibleWhen": "mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB' || mode=='CW'"
+        },
+        {
+          "default": 800,
+          "group": "Demodulator",
+          "help": {
+            "detail": "A Morse signal is a carrier switched on and off; the receiver turns it into a beep of this pitch.",
+            "effect": "Higher values give a higher beep. The signal itself is not changed.",
+            "short": "Pitch of the beep you hear for a Morse code (CW) signal.",
+            "whenToChange": "Pick the pitch you find easiest to listen to; many operators like 600 to 800 Hz."
+          },
+          "key": "cwTone",
+          "label": "Tone frequency",
+          "max": 1250.0,
+          "min": 250.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 10.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "Hz",
+          "value": 800,
+          "visible": false,
+          "visibleWhen": "mode=='CW'"
+        },
+        {
+          "default": null,
+          "group": "Signal",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How strong the signal inside the tuned bandwidth is; 0 dBFS is the strongest the receiver can handle.",
+            "whenToChange": ""
+          },
+          "key": "signalDbfs",
+          "label": "Signal level",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "float",
+          "unit": "dBFS",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Signal",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How far the signal stands above the background noise; higher means clearer reception.",
+            "whenToChange": ""
+          },
+          "key": "snrDb",
+          "label": "Signal to noise",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "float",
+          "unit": "dB",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How much quieter the background hiss is right now, on average across the pitches.",
+            "whenToChange": ""
+          },
+          "key": "hissCutDb",
+          "label": "Hiss turned down by",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "dB",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": null,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many clicks and pops were removed in the last second.",
+            "whenToChange": ""
+          },
+          "key": "clicksPerSec",
+          "label": "Clicks removed",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "per second",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": null,
+          "group": "Reduce hiss & static",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The pitch of the steady whistle that is being turned down; empty while there is none.",
+            "whenToChange": ""
+          },
+          "key": "notchedHz",
+          "label": "Whistle removed at",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "Hz",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB') && noiseReduction!='off'"
+        },
+        {
+          "default": null,
+          "group": "Signal",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Whether the squelch is letting the sound through right now (a station is transmitting).",
+            "whenToChange": ""
+          },
+          "key": "squelchOpen",
+          "label": "Squelch open",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "bool",
+          "unit": "",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB') && squelchEnabled"
+        },
+        {
+          "default": null,
+          "group": "Signal",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The hidden CTCSS tone the current transmission carries, in Hz; empty while none is detected.",
+            "whenToChange": ""
+          },
+          "key": "ctcssDetected",
+          "label": "Detected CTCSS tone",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "Hz",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "(mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='USB' || mode=='LSB' || mode=='DSB') && squelchEnabled && (squelchMode=='ctcss_mute' || squelchMode=='ctcss_decode')"
+        },
+        {
+          "default": null,
+          "group": "Signal",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The station's RDS identification code (PI), four hexadecimal digits.",
+            "whenToChange": ""
+          },
+          "key": "rdsPI",
+          "label": "RDS station code",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "mode=='WFM' && rds"
+        },
+        {
+          "default": null,
+          "group": "Signal",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The station name sent by RDS, up to 8 characters.",
+            "whenToChange": ""
+          },
+          "key": "rdsPS",
+          "label": "RDS station name",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "mode=='WFM' && rds"
+        },
+        {
+          "default": null,
+          "group": "Signal",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The text the station sends by RDS, such as the song title or programme.",
+            "whenToChange": ""
+          },
+          "key": "rdsRT",
+          "label": "RDS radio text",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "mode=='WFM' && rds"
+        },
+        {
+          "default": null,
+          "group": "Signal",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The kind of programme the station says it is playing, such as News, Pop Music or Sports.",
+            "whenToChange": ""
+          },
+          "key": "rdsProgramType",
+          "label": "Programme type",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "mode=='WFM' && rds && rdsAdvanced"
+        },
+        {
+          "default": null,
+          "group": "Signal",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How far the station reaches, as it announces it: Local, Regional, National or International.",
+            "whenToChange": ""
+          },
+          "key": "rdsCoverage",
+          "label": "Coverage area",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "mode=='WFM' && rds && rdsAdvanced"
+        },
+        {
+          "default": null,
+          "group": "Signal",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The station's call sign (such as KABC), worked out from its RDS code; North America only.",
+            "whenToChange": ""
+          },
+          "key": "rdsCallsign",
+          "label": "Call sign",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": false,
+          "visibleWhen": "mode=='WFM' && rds && rdsAdvanced && rdsRegion=='na'"
+        }
+      ]
+    },
+    "Recorder": {
+      "owner": "Recorder",
+      "settings": [
+        {
+          "default": "audio",
+          "group": "Recorder",
+          "help": {
+            "detail": "The sound you hear is a normal audio file any player opens. The raw radio signal (IQ) keeps the whole band the radio receives, so you can tune around in it later with ZeeSDR's File source; it is large, about 35 GB per hour at the usual rate.",
+            "effect": "Decides what the next recording contains. It cannot change while recording.",
+            "short": "Whether to record the sound you hear or the raw radio signal (IQ).",
+            "whenToChange": "Leave it on the sound you hear unless you want to explore a recording later."
+          },
+          "key": "mode",
+          "label": "What to record",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Records what the receiver plays, as an audio file.",
+              "label": "The sound you hear",
+              "value": "audio"
+            },
+            {
+              "help": "Records everything the radio receives, to play back in ZeeSDR later.",
+              "label": "The raw radio signal (IQ)",
+              "value": "baseband"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "audio",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "",
+          "group": "Recorder",
+          "help": {
+            "detail": "Empty means the ZeeSDR Recordings folder in your user folder. It is created the first time you record. Recordings never leave your PC.",
+            "effect": "New recordings go into this folder. It cannot change while recording.",
+            "short": "The folder where recordings are saved.",
+            "whenToChange": "When you want recordings on another drive, for example one with more free space."
+          },
+          "key": "folder",
+          "label": "Recordings folder",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "folder",
+          "unit": "",
+          "value": "",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "",
+          "group": "Recorder",
+          "help": {
+            "detail": "With more than one receiver, each plays its own sound; this picks the one to record.",
+            "effect": "The next recording takes its sound from this receiver.",
+            "short": "Which receiver's sound is recorded.",
+            "whenToChange": "Leave it on The selected receiver unless you use more than one receiver."
+          },
+          "key": "audioStream",
+          "label": "Receiver",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Records whichever receiver is selected when recording starts.",
+              "label": "The selected receiver",
+              "value": ""
+            },
+            {
+              "help": "",
+              "label": "Radio",
+              "value": "Radio"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "",
+          "visible": true,
+          "visibleWhen": "mode=='audio'"
+        },
+        {
+          "default": true,
+          "group": "Recorder",
+          "help": {
+            "detail": "FM broadcast can be stereo; most other signals are the same on both channels, so mono halves the size.",
+            "effect": "Stereo files are twice as large as mono ones.",
+            "short": "Records two channels (stereo) instead of one (mono).",
+            "whenToChange": "Turn it off to save space when you record voice channels."
+          },
+          "key": "stereo",
+          "label": "Stereo",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": true,
+          "visible": true,
+          "visibleWhen": "mode=='audio'"
+        },
+        {
+          "default": "int16",
+          "group": "Recorder",
+          "help": {
+            "detail": "16-bit is what audio players expect and is plenty for an RTL-SDR, whose own samples are 8-bit. 32-bit float keeps more detail but doubles the size.",
+            "effect": "Changes the size and precision of the next recording.",
+            "short": "How each sample is stored in the file.",
+            "whenToChange": "Leave it on 16-bit."
+          },
+          "key": "sampleType",
+          "label": "Sample format",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Compact; fine for listening and for IQ from an RTL-SDR.",
+              "label": "16-bit",
+              "value": "int16"
+            },
+            {
+              "help": "Twice the size; keeps every detail of the signal.",
+              "label": "32-bit float",
+              "value": "float32"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "int16",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Recorder",
+          "help": {
+            "detail": "While the squelch (the level that mutes noise) keeps the sound off, nothing is written, so a long recording of a quiet channel keeps only the talk.",
+            "effect": "The file is shorter than the time spent recording.",
+            "short": "Leaves silent stretches out of an audio recording.",
+            "whenToChange": "Turn it on for channels that are silent most of the time, with the squelch on."
+          },
+          "key": "skipSilence",
+          "label": "Skip silence",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": "mode=='audio'"
+        },
+        {
+          "default": "$t_$y-$M-$d_$h-$m-$s_$f_$n",
+          "group": "Recorder",
+          "help": {
+            "detail": "Codes are replaced: $t the kind (audio or baseband), $f the frequency in Hz, $y $M $d the date, $h $m $s the time, $n the station name. Raw radio signal (IQ) files always contain the frequency, so ZeeSDR can play them back at the right place.",
+            "effect": "Names the next recording. An existing file is never replaced: a number is added instead.",
+            "short": "How recording files are named.",
+            "whenToChange": "Only if you want a different naming scheme."
+          },
+          "key": "nameTemplate",
+          "label": "File name",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": "$t_$y-$M-$d_$h-$m-$s_$f_$n",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "local",
+          "group": "Recorder",
+          "help": {
+            "detail": "Radio logs are often kept in UTC, which does not change with daylight saving.",
+            "effect": "Changes the date and time written into file names.",
+            "short": "Whether the time in file names is your local time or UTC.",
+            "whenToChange": "Choose UTC if you log what you hear for others."
+          },
+          "key": "timezone",
+          "label": "Time in names",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Your PC's clock.",
+              "label": "Local time",
+              "value": "local"
+            },
+            {
+              "help": "Coordinated Universal Time.",
+              "label": "UTC",
+              "value": "utc"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "local",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "A new file is created in the recordings folder.",
+            "effect": "Everything from now on is saved.",
+            "short": "Starts recording.",
+            "whenToChange": "When you hear something you want to keep."
+          },
+          "key": "start",
+          "label": "Record",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "The file can be played as soon as it is stopped.",
+            "effect": "Nothing more is saved.",
+            "short": "Stops recording and finishes the file.",
+            "whenToChange": "When you have what you wanted."
+          },
+          "key": "stop",
+          "label": "Stop recording",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "On while a recording is running.",
+            "whenToChange": ""
+          },
+          "key": "recording",
+          "label": "Recording",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How long the current recording is.",
+            "whenToChange": ""
+          },
+          "key": "elapsedSec",
+          "label": "Recorded",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "s",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How large the current recording is, in bytes.",
+            "whenToChange": ""
+          },
+          "key": "fileBytes",
+          "label": "File size",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "B",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Free space on the drive with the recordings folder.",
+            "whenToChange": ""
+          },
+          "key": "freeBytes",
+          "label": "Free space",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "B",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The file being recorded.",
+            "whenToChange": ""
+          },
+          "key": "filePath",
+          "label": "File",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How loud the recorded sound is (signal level).",
+            "whenToChange": ""
+          },
+          "key": "levelDb",
+          "label": "Level",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "dBFS",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Recorder",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Why the last recording ended, if it was not you who stopped it.",
+            "whenToChange": ""
+          },
+          "key": "lastStop",
+          "label": "Last stop",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "Rigctl Server": {
+      "owner": "Rigctl Server",
+      "settings": [
+        {
+          "default": false,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "When on, ZeeSDR listens for those programs on the port below, on this computer only (127.0.0.1) unless you also allow other computers. In the program, choose the rig “Hamlib NET rigctl” and the address 127.0.0.1 with this port.",
+            "effect": "Programs can read and set the frequency and mode of the receiver while it is on.",
+            "short": "Lets programs control ZeeSDR through rigctl (the radio-control protocol used by WSJT-X, Gpredict and fldigi).",
+            "whenToChange": "Turn it on when you use WSJT-X, Gpredict, fldigi or another program that talks rigctl."
+          },
+          "key": "enabled",
+          "label": "Turn on",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "port",
+            "allowLan"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 4532,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "A port is a number that tells programs on a computer apart. rigctl programs use 4532 unless you change it in both places.",
+            "effect": "Programs must use the same port. It cannot be changed while the server is on.",
+            "short": "The network port programs connect to. Usually 4532.",
+            "whenToChange": "Only if another program already uses 4532."
+          },
+          "key": "port",
+          "label": "Port",
+          "max": 65535.0,
+          "min": 1024.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "enabled"
+          ],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": 4532,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "There is no password: anyone on your network could tune your radio. Only turn this on at home or on another network you trust. Windows may ask whether to allow ZeeSDR through the firewall: choose private networks only.",
+            "effect": "The server listens for other computers too. Turning it off disconnects them at once.",
+            "short": "Lets programs on other computers on your network connect, not just programs on this computer.",
+            "whenToChange": "Only when the program that controls ZeeSDR runs on another computer."
+          },
+          "key": "allowLan",
+          "label": "Allow other computers",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "enabled"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "",
+          "group": "Rigctl server",
+          "help": {
+            "detail": "With several receivers, pick the one the program should follow.",
+            "effect": "Frequency and mode commands go to this receiver.",
+            "short": "Which receiver the programs tune.",
+            "whenToChange": "Leave it on The selected receiver unless you use more than one receiver."
+          },
+          "key": "vfo",
+          "label": "Receiver",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Programs control whichever receiver is selected.",
+              "label": "The selected receiver",
+              "value": ""
+            },
+            {
+              "help": "",
+              "label": "Radio",
+              "value": "Radio"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": true,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "When off, programs can still read the frequency and mode, but changes they ask for are ignored.",
+            "effect": "Programs can change what you hear.",
+            "short": "Lets programs change the frequency and the mode, and start or stop the radio.",
+            "whenToChange": "Turn it off if you only want a program to follow what you tune."
+          },
+          "key": "control",
+          "label": "Let programs tune and change the mode",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": true,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "Gpredict can record each satellite pass automatically when this is on.",
+            "effect": "Programs can start and stop the Recorder.",
+            "short": "Lets programs start and stop recording (the AOS and LOS commands Gpredict sends when a satellite rises and sets).",
+            "whenToChange": "Turn it on to record satellite passes from Gpredict."
+          },
+          "key": "recorderControl",
+          "label": "Let programs start and stop the recorder",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Whether the server is on, and where programs can reach it.",
+            "whenToChange": ""
+          },
+          "key": "status",
+          "label": "Status",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many programs are connected now.",
+            "whenToChange": ""
+          },
+          "key": "clients",
+          "label": "Programs connected",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The address programs connect to, such as 127.0.0.1:4532.",
+            "whenToChange": ""
+          },
+          "key": "address",
+          "label": "Address",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Rigctl server",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The last thing that went wrong, such as a refused connection.",
+            "whenToChange": ""
+          },
+          "key": "notice",
+          "label": "Message",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "Scanner": {
+      "owner": "Scanner",
+      "settings": [
+        {
+          "default": "range",
+          "group": "Scanner",
+          "help": {
+            "detail": "The scanner moves a receiver through the frequencies you choose and stops where it hears something: either every step of a frequency range, or the channels of a list (the Scanner section fills it from one of your bookmark lists, each channel with its own mode).",
+            "effect": "Decides which frequencies the scan visits.",
+            "short": "What the scanner steps through.",
+            "whenToChange": "Choose Channels from a list to scan your bookmarks; A frequency range to search a whole band."
+          },
+          "key": "target",
+          "label": "What to scan",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Visits each channel of a list, such as one of your bookmark lists.",
+              "label": "Channels from a list",
+              "value": "list"
+            },
+            {
+              "help": "Steps through every frequency between Start and End.",
+              "label": "A frequency range",
+              "value": "range"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "range",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 88000000.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "The scan begins here, climbs in steps of Step up to End, then starts again from here.",
+            "effect": "The scan never goes below this frequency.",
+            "short": "The lowest frequency of the range to scan.",
+            "whenToChange": "Set it to the bottom of the band you want to search, for example 118 MHz for airband."
+          },
+          "key": "startHz",
+          "label": "Start",
+          "max": 1000000000000.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "stopHz",
+            "stepHz"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "frequency",
+          "unit": "Hz",
+          "value": 88000000.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 108000000.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "When the scan passes this frequency it goes back to Start and begins a new pass.",
+            "effect": "The scan never goes above this frequency.",
+            "short": "The highest frequency of the range to scan.",
+            "whenToChange": "Set it to the top of the band you want to search. It must be above Start."
+          },
+          "key": "stopHz",
+          "label": "End",
+          "max": 1000000000000.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "startHz",
+            "stepHz"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "frequency",
+          "unit": "Hz",
+          "value": 108000000.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 100000.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "Stations in a band sit on a grid: FM broadcast every 100 kHz (200 kHz in the Americas), airband every 25 kHz or 8.33 kHz, marine VHF every 25 kHz. Use the band's spacing so every station is checked.",
+            "effect": "A smaller step checks more frequencies and a pass takes longer.",
+            "short": "How far apart the frequencies the scanner checks are.",
+            "whenToChange": "Match it to the channel spacing of the band you scan."
+          },
+          "key": "stepHz",
+          "label": "Step",
+          "max": 10000000.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "startHz",
+            "stopHz"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "Hz",
+          "value": 100000.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "",
+          "group": "Scanner",
+          "help": {
+            "detail": "The scanner moves one receiver's frequency and listens with it. With several receivers you can keep one on a favourite station and let another scan.",
+            "effect": "That receiver follows the scan; you hear what it stops on.",
+            "short": "Which receiver the scanner tunes.",
+            "whenToChange": "Leave it on The selected receiver unless you use more than one receiver."
+          },
+          "key": "vfo",
+          "label": "Receiver",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Scans with whichever receiver is selected when the scan starts.",
+              "label": "The selected receiver",
+              "value": ""
+            },
+            {
+              "help": "",
+              "label": "Radio",
+              "value": "Radio"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "auto",
+          "group": "Scanner",
+          "help": {
+            "detail": "Automatic measures the background noise in view and stops on anything Margin above it. The squelch choice uses the level that mutes noise on the receiver (when its squelch is off it works like automatic). The last choice uses a fixed signal level you set.",
+            "effect": "Changes which signals make the scan stop. Takes effect at once, also while scanning.",
+            "short": "How the scanner decides that a frequency has a signal on it.",
+            "whenToChange": "Leave it on automatic. If the scan stops on noise or on strong neighbouring stations, raise Margin."
+          },
+          "key": "levelMode",
+          "label": "Stop when",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Stops when a signal is Margin above the noise.",
+              "label": "Above the noise (automatic)",
+              "value": "auto"
+            },
+            {
+              "help": "Uses the receiver's squelch level while its squelch is on.",
+              "label": "The squelch opens",
+              "value": "squelch"
+            },
+            {
+              "help": "Stops when a signal is stronger than Level.",
+              "label": "Above a level I set",
+              "value": "manual"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "marginDb",
+            "level"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "auto",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 10.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "Measured in decibels (dB) above the noise floor, the level of the hiss between stations. Because plain noise has random peaks, the automatic level also adds 11 to 15 dB on top of floor and margin.",
+            "effect": "A larger margin stops only on strong signals; a smaller one also on faint ones, and sometimes on noise.",
+            "short": "How much stronger than the background noise a signal must be to stop the scan.",
+            "whenToChange": "Raise it when the scan stops on empty frequencies; lower it when it skips stations you can hear."
+          },
+          "key": "marginDb",
+          "label": "Margin",
+          "max": 30.0,
+          "min": 3.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "levelMode"
+          ],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "dB",
+          "value": 10.0,
+          "visible": true,
+          "visibleWhen": "levelMode!='manual'"
+        },
+        {
+          "default": -50.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "0 dBFS is the loudest signal the radio can measure; real signals are far below, around -20 to -100.",
+            "effect": "Any frequency whose signal level reaches this value stops the scan.",
+            "short": "The signal level that stops the scan, in dBFS (signal level relative to the strongest the radio can take).",
+            "whenToChange": "Watch the signal level of a station you want and set Level a little below it."
+          },
+          "key": "level",
+          "label": "Level",
+          "max": 0.0,
+          "min": -150.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "levelMode"
+          ],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "dBFS",
+          "value": -50.0,
+          "visible": false,
+          "visibleWhen": "levelMode=='manual'"
+        },
+        {
+          "default": 250,
+          "group": "Scanner",
+          "help": {
+            "detail": "After a retune the radio needs a moment before the spectrum shows the new frequencies.",
+            "effect": "Longer is slower but avoids reacting to stale measurements.",
+            "short": "How long the scanner waits after tuning before it measures.",
+            "whenToChange": "Raise it if the scan misses signals right after it jumps; otherwise leave it."
+          },
+          "key": "dwellMs",
+          "label": "Settle time",
+          "max": 2000.0,
+          "min": 50.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 10.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "ms",
+          "value": 250,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 2000,
+          "group": "Scanner",
+          "help": {
+            "detail": "Voice channels pause between sentences; lingering keeps you on the conversation instead of moving on at the first pause.",
+            "effect": "The scan resumes this long after the signal falls below the level.",
+            "short": "How long the scanner stays on a frequency after its signal ends.",
+            "whenToChange": "Raise it for slow conversations; lower it to move on faster."
+          },
+          "key": "lingerMs",
+          "label": "Linger time",
+          "max": 10000.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 100.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "ms",
+          "value": 2000,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 10.0,
+          "group": "Scanner",
+          "help": {
+            "detail": "The scanner looks for the strongest point in the middle part of the receiver's bandwidth. A small share keeps a strong station next door from stopping the scan.",
+            "effect": "A larger share stops on signals that are slightly off the step; a smaller share is pickier.",
+            "short": "How much of the receiver's bandwidth is checked for a signal, in percent.",
+            "whenToChange": "Leave it at 10 % unless stations are missed because they sit between steps."
+          },
+          "key": "passbandRatio",
+          "label": "Measured width",
+          "max": 100.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "%",
+          "value": 10.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "The receiver jumps through the range and stops where it hears a signal.",
+            "effect": "The receiver's frequency starts changing on its own.",
+            "short": "Starts scanning.",
+            "whenToChange": "When the radio is running and you want to find what is on the air."
+          },
+          "key": "start",
+          "label": "Start scan",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "The receiver stays on the frequency it is on.",
+            "effect": "The receiver stops changing frequency.",
+            "short": "Stops scanning.",
+            "whenToChange": "When you have found what you want to hear."
+          },
+          "key": "stop",
+          "label": "Stop scan",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "The scan continues with the next frequency.",
+            "effect": "The receiver jumps on at once.",
+            "short": "Moves on from the frequency the scan stopped on.",
+            "whenToChange": "When the scan stopped on something you do not want to hear."
+          },
+          "key": "skip",
+          "label": "Skip",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "Useful for a frequency that is always busy, such as a data signal or interference. The frequency itself is locked out: a list channel on the same frequency with another mode is skipped too.",
+            "effect": "The scan moves on and never stops here again during this scan.",
+            "short": "Skips this frequency until the scan stops.",
+            "whenToChange": "When the same unwanted frequency keeps stopping the scan."
+          },
+          "key": "lockout",
+          "label": "Lock out",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "What the scanner is doing: idle, scanning or listening.",
+            "whenToChange": ""
+          },
+          "key": "state",
+          "label": "Status",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "The frequency the scanner is on.",
+            "whenToChange": ""
+          },
+          "key": "currentHz",
+          "label": "Now checking",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "frequency",
+          "unit": "Hz",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Counts up each time the scan stops on a signal.",
+            "whenToChange": ""
+          },
+          "key": "hitSeq",
+          "label": "Signals found",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How many times the scan has gone through the whole range.",
+            "whenToChange": ""
+          },
+          "key": "passes",
+          "label": "Passes",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Scanner",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Why the scan stopped, or advice such as raising the level.",
+            "whenToChange": ""
+          },
+          "key": "notice",
+          "label": "Message",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "VOR Receiver": {
+      "owner": "VOR Receiver",
+      "settings": [
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Your direction from the beacon (the radial), in degrees from north. VOR is an aircraft navigation beacon.",
+            "whenToChange": ""
+          },
+          "key": "bearingDeg",
+          "label": "Radial",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "°",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How steady the direction reading is; above 50 % it can be trusted.",
+            "whenToChange": ""
+          },
+          "key": "qualityPct",
+          "label": "Signal quality",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "%",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "What the receiver is doing: off, waiting, receiving or outOfBand.",
+            "whenToChange": ""
+          },
+          "key": "state",
+          "label": "State",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "What the receiver is doing, in one sentence.",
+            "whenToChange": ""
+          },
+          "key": "status",
+          "label": "Status",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "string",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Status",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "Counts up when the receiver has something new to show.",
+            "whenToChange": ""
+          },
+          "key": "outSeq",
+          "label": "Updates",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "core": {
+      "owner": "core",
+      "settings": [
+        {
+          "default": "65536",
+          "group": "Spectrum",
+          "help": {
+            "detail": "The spectrum is computed with an FFT that splits the received bandwidth into this many slices (bins). Each bin is the sample rate divided by the FFT size wide.",
+            "effect": "Larger sizes show narrower signals as separate lines but update more slowly and use more CPU; smaller sizes are smoother and lighter but blur close signals together.",
+            "short": "How finely the spectrum and waterfall are divided into frequency slices",
+            "whenToChange": "Raise it to pick out narrow signals close together; lower it if the display stutters or the computer struggles."
+          },
+          "key": "fft.size",
+          "label": "FFT size",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Coarse detail, lightest on the computer",
+              "label": "1024",
+              "value": "1024"
+            },
+            {
+              "help": "",
+              "label": "2048",
+              "value": "2048"
+            },
+            {
+              "help": "",
+              "label": "4096",
+              "value": "4096"
+            },
+            {
+              "help": "",
+              "label": "8192",
+              "value": "8192"
+            },
+            {
+              "help": "",
+              "label": "16384",
+              "value": "16384"
+            },
+            {
+              "help": "",
+              "label": "32768",
+              "value": "32768"
+            },
+            {
+              "help": "",
+              "label": "65536",
+              "value": "65536"
+            },
+            {
+              "help": "",
+              "label": "131072",
+              "value": "131072"
+            },
+            {
+              "help": "",
+              "label": "262144",
+              "value": "262144"
+            },
+            {
+              "help": "Finest detail, heaviest on the computer",
+              "label": "524288",
+              "value": "524288"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "fft.rate",
+            "fft.window"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "bins",
+          "value": "65536",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 20.0,
+          "group": "Spectrum",
+          "help": {
+            "detail": "Each refresh computes one new spectrum line from the incoming signal.",
+            "effect": "Higher rates make the waterfall scroll faster and react quicker, at the cost of more CPU.",
+            "short": "How many times per second the spectrum and waterfall refresh",
+            "whenToChange": "Lower it on a slow computer or to make the waterfall scroll slower; raise it to catch short bursts."
+          },
+          "key": "fft.rate",
+          "label": "Spectrum update rate",
+          "max": 200.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "fft.size"
+          ],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "float",
+          "unit": "fps",
+          "value": 20.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "nuttall",
+          "group": "Spectrum",
+          "help": {
+            "detail": "A window function reduces 'leakage', where a strong signal smears into nearby frequencies on the display.",
+            "effect": "It changes how sharp peaks look and how much a strong signal hides weak ones next to it; it does not change what you hear.",
+            "short": "Shaping applied to the signal before the spectrum is computed",
+            "whenToChange": "Leave it on Nuttall unless you have a specific reason; try Rectangular to see peaks as narrow as possible."
+          },
+          "key": "fft.window",
+          "label": "FFT window",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Sharpest peaks, but strong signals leak into their neighbours",
+              "label": "Rectangular",
+              "value": "rectangular"
+            },
+            {
+              "help": "Good balance between sharpness and leakage",
+              "label": "Blackman",
+              "value": "blackman"
+            },
+            {
+              "help": "Least leakage around strong signals (default)",
+              "label": "Nuttall",
+              "value": "nuttall"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "fft.size"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "nuttall",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Source",
+          "help": {
+            "detail": "Many receivers, RTL-SDR sticks among them, add a small constant offset to the signal. It shows up as a sharp line exactly in the middle of the spectrum that is not a real station. This setting filters that offset out. It is the setting SDR++ calls \"IQ correction\".",
+            "effect": "When on, the spike in the middle of the spectrum disappears. A real signal sitting exactly on the centre frequency is weakened too.",
+            "short": "Hide the steady spike many receivers show in the middle of the band",
+            "whenToChange": "Turn it on if a line in the very middle of the waterfall gets in the way. Leave it off for recordings or if you listen to a signal right at the centre."
+          },
+          "key": "iq.dcBlock",
+          "label": "Remove the centre spike",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Source",
+          "help": {
+            "detail": "The receiver delivers the signal as two parts, called I and Q. If a device or recording has them the wrong way round, every station appears on the mirror side of the centre frequency.",
+            "effect": "When on, the spectrum is mirrored around its centre: a station shown above the centre moves the same distance below it, and upper and lower sideband swap.",
+            "short": "Flip the spectrum left to right",
+            "whenToChange": "Turn it on only if stations show up at the wrong frequencies, mirrored around the centre (for example a recording made with I and Q swapped). Leave it off otherwise."
+          },
+          "key": "iq.invert",
+          "label": "Swap I and Q (mirror the spectrum)",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "1",
+          "group": "Source",
+          "help": {
+            "detail": "Decimation keeps only the middle part of the band the source delivers and lowers the sample rate to match. 2× keeps half of it, 4× a quarter, and so on.",
+            "effect": "Each step halves the visible width and lowers the CPU load. The spectrum shows finer detail with the same FFT size. Markers that fall outside the narrower band are moved back inside it.",
+            "short": "Narrow the band you see, to lower the CPU load and see more detail",
+            "whenToChange": "Use it when the computer struggles with a high sample rate, or to look closely at a narrow part of the band. Leave it Off to see everything the source receives."
+          },
+          "key": "iq.decimation",
+          "label": "Decimation",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "The full width the source delivers, the most CPU load (default)",
+              "label": "Off",
+              "value": "1"
+            },
+            {
+              "help": "Shows 1/2 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "2×",
+              "value": "2"
+            },
+            {
+              "help": "Shows 1/4 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "4×",
+              "value": "4"
+            },
+            {
+              "help": "Shows 1/8 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "8×",
+              "value": "8"
+            },
+            {
+              "help": "Shows 1/16 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "16×",
+              "value": "16"
+            },
+            {
+              "help": "Shows 1/32 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "32×",
+              "value": "32"
+            },
+            {
+              "help": "Shows 1/64 of the full width. Each step halves the visible width and lowers the CPU load",
+              "label": "64×",
+              "value": "64"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "fft.size"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "1",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "normal",
+          "group": "Tuning",
+          "help": {
+            "detail": "The receiver shows a band of frequencies around a centre. Tuning puts the selected marker (VFO) on the frequency you chose.",
+            "effect": "Normal moves only the marker while the frequency is inside the band, and retunes the centre when it is not. Center always retunes so the chosen frequency sits in the middle of the band.",
+            "short": "What moves when you click or type a frequency: the tuning marker, or the whole band",
+            "whenToChange": "Leave it on Normal. Choose Center if you prefer the waterfall to stay centred on what you listen to. Recordings cannot be retuned: there the marker always moves."
+          },
+          "key": "tuning.mode",
+          "label": "Tuning mode",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "The marker moves across the band; the band follows only at its edges (default)",
+              "label": "Normal",
+              "value": "normal"
+            },
+            {
+              "help": "The band is recentred on every frequency you tune to",
+              "label": "Center",
+              "value": "center"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "normal",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "simple",
+          "group": "Interface",
+          "help": {
+            "detail": "Every setting is marked as simple or advanced. Simple covers what you need to listen to a station: the source, frequency, mode, volume and a few more. Advanced adds the fine-tuning controls of the receiver, the display and the decoders.",
+            "effect": "Advanced shows more settings and more choices in each panel. Nothing about reception changes: hidden settings keep their values either way.",
+            "short": "Show only the essential settings, or all of them",
+            "whenToChange": "Stay on Simple while you are getting started. Switch to Advanced when you want to adjust something Simple does not show; you can switch back at any time."
+          },
+          "key": "ui.tier",
+          "label": "Settings shown",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Only the settings most people need (default)",
+              "label": "Simple",
+              "value": "simple"
+            },
+            {
+              "help": "Every setting, including the ones for experienced users",
+              "label": "Advanced",
+              "value": "advanced"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "enum",
+          "unit": "",
+          "value": "simple",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 1.0,
+          "group": "Audio",
+          "help": {
+            "detail": "Scales the audio of this stream before it reaches the selected audio output.",
+            "effect": "0 is silent, 1 is full level. It does not change what is received, only how loud it sounds.",
+            "short": "How loud this audio stream plays",
+            "whenToChange": "Turn it down if the audio is too loud or distorts; turn it up if it is too quiet."
+          },
+          "key": "stream.Radio.volume",
+          "label": "Radio volume",
+          "max": 1.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "stream.Radio.muted",
+            "stream.Radio.sink"
+          ],
+          "step": 0.01,
+          "tier": "simple",
+          "type": "float",
+          "unit": "",
+          "value": 1.0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Audio",
+          "help": {
+            "detail": "Mutes the stream's audio without changing its volume setting.",
+            "effect": "When on, nothing from this stream is played; reception keeps running.",
+            "short": "Silence this audio stream",
+            "whenToChange": "Use it to quickly silence a station without losing your volume level."
+          },
+          "key": "stream.Radio.muted",
+          "label": "Radio muted",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "stream.Radio.volume",
+            "stream.Radio.sink"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "Audio",
+          "group": "Audio",
+          "help": {
+            "detail": "Each audio stream is sent to one output. The list shows every output that is available right now; modules can add more (for example a network or virtual audio cable output).",
+            "effect": "The stream's sound switches to the chosen output straight away. 'None' keeps receiving but plays nothing.",
+            "short": "Where this audio goes: your speakers, or another program.",
+            "whenToChange": "Change it when you want to hear this stream on a different device, or feed it to another program such as a decoder. Leave it on your speakers otherwise."
+          },
+          "key": "stream.Radio.sink",
+          "label": "Radio output",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Discard the audio (nothing is played)",
+              "label": "None",
+              "value": "None"
+            },
+            {
+              "help": "Play through the computer's speakers or headphones",
+              "label": "Audio",
+              "value": "Audio"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "stream.Radio.volume",
+            "stream.Radio.muted"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "enum",
+          "unit": "",
+          "value": "Audio",
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "sink.Radio.Audio": {
+      "owner": "sink.Radio.Audio",
+      "settings": [
+        {
+          "default": "default",
+          "group": "Audio output",
+          "help": {
+            "detail": "The list shows the sound outputs Windows reports. 'System default' follows the output chosen in the Windows sound settings; 'No sound output' keeps the radio running without playing anything (also used when no sound device is present). The list is read again when playback starts or when you press Refresh devices.",
+            "effect": "The demodulated radio audio comes out of the chosen device. While playing, switching devices restarts the audio output for a moment.",
+            "short": "Which speakers or headphones play the sound.",
+            "whenToChange": "When the sound comes out of the wrong place, or after plugging in headphones or a USB sound card (press Refresh devices first). Leave it on System default otherwise."
+          },
+          "key": "device",
+          "label": "Output device",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Whatever the computer currently uses for sound.",
+              "label": "System default",
+              "value": "default"
+            },
+            {
+              "help": "A speaker or headphone output found on this computer.",
+              "label": "Speakers (Test)",
+              "value": "Speakers (Test)"
+            },
+            {
+              "help": "Nothing is played; the radio keeps running silently.",
+              "label": "No sound output",
+              "value": "none"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "sampleRate",
+            "refresh"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "enum",
+          "unit": "",
+          "value": "default",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "192000",
+          "group": "Audio output",
+          "help": {
+            "detail": "The rates the chosen device supports; its preferred rate is the default. It is remembered per device.",
+            "effect": "A higher rate does not make speech clearer; a rate the device handles badly can crackle. Changing it restarts the audio output for a moment.",
+            "short": "How many audio samples per second are sent to the output device.",
+            "whenToChange": "Only if the sound crackles or the device works best at another rate. Leave it alone otherwise."
+          },
+          "key": "sampleRate",
+          "label": "Sample rate",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "",
+              "label": "4000 Hz",
+              "value": "4000"
+            },
+            {
+              "help": "",
+              "label": "5512 Hz",
+              "value": "5512"
+            },
+            {
+              "help": "",
+              "label": "8000 Hz",
+              "value": "8000"
+            },
+            {
+              "help": "",
+              "label": "9600 Hz",
+              "value": "9600"
+            },
+            {
+              "help": "",
+              "label": "11025 Hz",
+              "value": "11025"
+            },
+            {
+              "help": "",
+              "label": "16000 Hz",
+              "value": "16000"
+            },
+            {
+              "help": "",
+              "label": "22050 Hz",
+              "value": "22050"
+            },
+            {
+              "help": "",
+              "label": "32000 Hz",
+              "value": "32000"
+            },
+            {
+              "help": "",
+              "label": "44100 Hz",
+              "value": "44100"
+            },
+            {
+              "help": "",
+              "label": "48000 Hz",
+              "value": "48000"
+            },
+            {
+              "help": "",
+              "label": "88200 Hz",
+              "value": "88200"
+            },
+            {
+              "help": "",
+              "label": "96000 Hz",
+              "value": "96000"
+            },
+            {
+              "help": "",
+              "label": "176400 Hz",
+              "value": "176400"
+            },
+            {
+              "help": "",
+              "label": "192000 Hz",
+              "value": "192000"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "device"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "Hz",
+          "value": "192000",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Audio output",
+          "help": {
+            "detail": "Windows only tells programs about sound devices when they ask. The list is also refreshed every time playback starts.",
+            "effect": "The list of output devices is updated. The current device stays selected if it is still there.",
+            "short": "Look for speakers and headphones again.",
+            "whenToChange": "After plugging in or removing headphones, a USB sound card or a Bluetooth speaker."
+          },
+          "key": "refresh",
+          "label": "Refresh devices",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "device"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "source.File": {
+      "owner": "source.File",
+      "settings": [
+        {
+          "default": "",
+          "fileExtensions": [
+            ".wav"
+          ],
+          "group": "Recording",
+          "help": {
+            "detail": "Pick a .wav IQ recording, for example one saved by SDR++ or ZeeSDR. The frequency it was recorded at is read from the file name: a name containing 100000000Hz plays as if the radio were tuned to 100 MHz. The sample rate is read from the file itself. The file is checked when you press play: if it is missing or not a usable IQ recording, playback does not start and you are told why.",
+            "effect": "The spectrum, waterfall and audio play the recording instead of live signals, starting over when it reaches the end. The centre frequency is fixed to the recording's and cannot be tuned.",
+            "short": "A recording of radio signals to play back instead of a live device.",
+            "whenToChange": "When you want to replay a recording, or try ZeeSDR without a radio plugged in. Stop playback first: the file cannot be changed while it plays."
+          },
+          "key": "path",
+          "label": "Recording file",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "float32"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "file",
+          "unit": "",
+          "value": "",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Recording",
+          "help": {
+            "detail": "IQ recordings store each sample either as 16-bit integers (the usual format) or as 32-bit floating-point numbers. This must match how the file was saved.",
+            "effect": "If it does not match the file, playback is loud noise instead of signals. A change takes effect the next time playback starts.",
+            "short": "Read the recording as 32-bit decimal (floating-point) samples instead of 16-bit whole numbers.",
+            "whenToChange": "Turn it on only if a recording plays as pure noise and you know it was saved as 32-bit float."
+          },
+          "key": "float32",
+          "label": "32-bit float samples",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "path"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "source.RTL-SDR": {
+      "owner": "source.RTL-SDR",
+      "settings": [
+        {
+          "default": "",
+          "group": "Device",
+          "help": {
+            "detail": "Each dongle is identified by its serial number, so ZeeSDR remembers the settings of every dongle even if you move it to another USB port. A dongle without a serial number is listed as index:N (its position in the list of connected dongles), which can change when other dongles are plugged in or removed. Dongles that share a serial number are told apart by adding #N.",
+            "effect": "Choosing a dongle loads that dongle's saved sample rate, gain and options and updates the gain range to what its tuner supports. It cannot be changed while receiving: stop first.",
+            "short": "Which RTL-SDR USB dongle to listen with.",
+            "whenToChange": "Only when you have more than one dongle. If your dongle is not listed, plug it in and use Refresh devices."
+          },
+          "key": "device",
+          "label": "RTL-SDR dongle",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "",
+              "label": "No RTL-SDR found. Plug one in and use Refresh devices.",
+              "value": ""
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "refresh"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "enum",
+          "unit": "",
+          "value": "",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Device",
+          "help": {
+            "detail": "ZeeSDR only scans the USB ports when it starts, when you press this and when you press play. Use it after plugging a dongle in or out.",
+            "effect": "The list of dongles is updated, and the selection stays on the same dongle if it is still connected. It cannot run while receiving.",
+            "short": "Look for connected RTL-SDR dongles again.",
+            "whenToChange": "After plugging in or removing a dongle. If nothing is found on Windows, the dongle may still need the WinUSB driver (install it with Zadig)."
+          },
+          "key": "refresh",
+          "label": "Refresh devices",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "device"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "action",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "auto",
+          "group": "Gain",
+          "help": {
+            "detail": "Gain is amplification applied before the signal is digitised. Too little and weak stations vanish into the noise, too much and strong stations overload the receiver and produce false signals. Automatic mode is the same as the Tuner AGC option in the advanced settings.",
+            "effect": "In manual mode the Gain setting appears. In automatic mode the noise floor in the waterfall may rise and fall as the tuner adapts.",
+            "short": "Let the dongle choose how much to amplify the signal (automatic) or set it yourself (manual).",
+            "whenToChange": "Leave on Automatic to start with. Switch to Manual when strong signals (FM broadcast, pagers) cause ghost signals, or when you want a steady noise floor."
+          },
+          "key": "gainMode",
+          "label": "Gain mode",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "The tuner adjusts its own gain.",
+              "label": "Automatic",
+              "value": "auto"
+            },
+            {
+              "help": "You choose the gain yourself.",
+              "label": "Manual",
+              "value": "manual"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "gain",
+            "tunerAgc"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "enum",
+          "unit": "",
+          "value": "auto",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 29.7,
+          "group": "Gain",
+          "help": {
+            "detail": "The tuner can only use certain gain steps (listed by the dongle itself), so the value you enter is moved to the nearest step it supports. The range shown is what your dongle's tuner offers.",
+            "effect": "Higher gain makes weak signals louder and the noise floor higher; too high and strong signals overload the receiver (you get an overload warning and ghost signals).",
+            "short": "How much the dongle amplifies the signal, in decibels (dB).",
+            "whenToChange": "Raise it until the signal you want stands clearly above the noise, and lower it if you see overload warnings or the same signal appearing in several places."
+          },
+          "key": "gain",
+          "label": "Gain",
+          "max": 49.6,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "gainMode"
+          ],
+          "step": 0.1,
+          "tier": "simple",
+          "type": "float",
+          "unit": "dB",
+          "value": 29.7,
+          "visible": false,
+          "visibleWhen": "gainMode=='manual'"
+        },
+        {
+          "default": "2400000",
+          "group": "Device",
+          "help": {
+            "detail": "The visible bandwidth is about equal to the sample rate. Higher rates show more spectrum but use more USB and CPU capacity; rates above about 2.4 MHz may drop samples on slow computers or USB ports.",
+            "effect": "Changing it rescales the spectrum and waterfall. It cannot be changed while receiving.",
+            "short": "How many samples per second the dongle sends: this is the width of spectrum you see.",
+            "whenToChange": "Leave at 2.4 MHz unless you need a wider view, or the computer struggles to keep up."
+          },
+          "key": "sampleRate",
+          "label": "Sample rate",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "",
+              "label": "250KHz",
+              "value": "250000"
+            },
+            {
+              "help": "",
+              "label": "1.024MHz",
+              "value": "1024000"
+            },
+            {
+              "help": "",
+              "label": "1.536MHz",
+              "value": "1536000"
+            },
+            {
+              "help": "",
+              "label": "1.792MHz",
+              "value": "1792000"
+            },
+            {
+              "help": "",
+              "label": "1.92MHz",
+              "value": "1920000"
+            },
+            {
+              "help": "",
+              "label": "2.048MHz",
+              "value": "2048000"
+            },
+            {
+              "help": "",
+              "label": "2.16MHz",
+              "value": "2160000"
+            },
+            {
+              "help": "",
+              "label": "2.4MHz",
+              "value": "2400000"
+            },
+            {
+              "help": "",
+              "label": "2.56MHz",
+              "value": "2560000"
+            },
+            {
+              "help": "",
+              "label": "2.88MHz",
+              "value": "2880000"
+            },
+            {
+              "help": "",
+              "label": "3.2MHz",
+              "value": "3200000"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "device"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "S/s",
+          "value": "2400000",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "off",
+          "group": "Device",
+          "help": {
+            "detail": "Most RTL-SDR dongles cannot tune below 24 MHz. Direct sampling feeds the signal straight to the converter. It needs a dongle modified for it (or one made for it, such as the RTL-SDR Blog V3 with the Q branch) and usually a good antenna for HF.",
+            "effect": "Shortwave and AM signals appear when tuned below 24 MHz; reception above that is poor. Takes effect immediately.",
+            "short": "Listen to the lowest frequencies (below about 24 MHz) by bypassing the tuner.",
+            "whenToChange": "Only for HF and shortwave listening with a suitable dongle. Leave Disabled otherwise."
+          },
+          "key": "directSampling",
+          "label": "Direct sampling",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Normal reception through the tuner.",
+              "label": "Disabled",
+              "value": "off"
+            },
+            {
+              "help": "Bypass the tuner using the I input.",
+              "label": "I branch",
+              "value": "I"
+            },
+            {
+              "help": "Bypass the tuner using the Q input.",
+              "label": "Q branch",
+              "value": "Q"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "off",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 0,
+          "group": "Device",
+          "help": {
+            "detail": "The cheap crystal inside a dongle runs a little fast or slow, so every signal appears slightly away from its real frequency. The error scales with frequency: 50 ppm is 5 kHz at 100 MHz.",
+            "effect": "Shifts every signal sideways by the same proportion. Takes effect immediately.",
+            "short": "Corrects the dongle's clock error, in parts per million.",
+            "whenToChange": "When a signal of known frequency (a broadcast station or a time signal) appears off by a fixed amount. Leave at 0 otherwise."
+          },
+          "key": "ppm",
+          "label": "Frequency correction",
+          "max": 1000000.0,
+          "min": -1000000.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "ppm",
+          "value": 0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Device",
+          "help": {
+            "detail": "A bias tee puts 4.5 V on the antenna connector so an active antenna or low noise amplifier (LNA) can be powered through the same cable. Only dongles with the feature, such as the RTL-SDR Blog V3 and V4, support it.",
+            "effect": "Sends power up the antenna cable — only enable for powered antennas/LNAs. Connecting an antenna that does not expect power (a passive antenna with a DC path to ground, or another receiver) can damage it or the dongle. Takes effect immediately.",
+            "short": "Powers an antenna amplifier through the antenna cable.",
+            "whenToChange": "Only for antennas/LNAs that are designed to take power from the cable. Leave off otherwise."
+          },
+          "key": "biasT",
+          "label": "Bias T",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Device",
+          "help": {
+            "detail": "Many dongles show a spike in the middle of the spectrum (the DC spike). Offset tuning tunes slightly off and corrects for it digitally. It works with R820T and R828D tuners only.",
+            "effect": "The central spike gets smaller. Takes effect immediately.",
+            "short": "Moves the dongle's own interference spike away from the centre of the spectrum.",
+            "whenToChange": "If the spike in the middle of the spectrum bothers you. Leave off otherwise."
+          },
+          "key": "offsetTuning",
+          "label": "Offset tuning",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Gain",
+          "help": {
+            "detail": "This is a second, separate automatic gain stage after the tuner. It is crude and can make signal levels pump up and down.",
+            "effect": "Signal levels are adjusted automatically. Takes effect immediately.",
+            "short": "Turns on the digital automatic gain control inside the dongle's RTL2832U chip.",
+            "whenToChange": "Leave off. Only turn on when experimenting, or in direct sampling mode where the tuner gain does not apply."
+          },
+          "key": "rtlAgc",
+          "label": "RTL AGC",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "gainMode",
+            "tunerAgc"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": true,
+          "group": "Gain",
+          "help": {
+            "detail": "On: automatic gain, the Gain setting is ignored. Off: manual gain, set by the Gain setting. Turning one of Gain mode and Tuner AGC on or off changes the other.",
+            "effect": "See Gain mode. Takes effect immediately.",
+            "short": "Lets the tuner choose its own gain. The same switch as Gain mode = Automatic.",
+            "whenToChange": "Use Gain mode instead; this is the same switch as it appears in SDR++."
+          },
+          "key": "tunerAgc",
+          "label": "Tuner AGC",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "gainMode",
+            "gain"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": true,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Signal level",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How much of the signal is clipping in the receiver. Above 0.01 means the gain is too high.",
+            "whenToChange": ""
+          },
+          "key": "overloadFraction",
+          "label": "Overload",
+          "max": 1.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [
+            "gain",
+            "gainMode"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "float",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    },
+    "source.RTL-TCP": {
+      "owner": "source.RTL-TCP",
+      "settings": [
+        {
+          "default": "localhost",
+          "group": "Server",
+          "help": {
+            "detail": "rtl_tcp is a small program that shares an RTL-SDR over the network. Run it on the computer the dongle is plugged into (for example a Raspberry Pi) with: rtl_tcp -a 0.0.0.0. Then type that computer's name (raspberrypi.local) or IP address (192.168.1.20) here. You can add the port after a colon (192.168.1.20:1234); Port is then set too.",
+            "effect": "ZeeSDR connects to this computer the next time you press Start. It cannot be changed while receiving: stop first.",
+            "short": "The computer that shares its RTL-SDR with rtl_tcp: its name or IP address.",
+            "whenToChange": "When your RTL-SDR is plugged into another computer. Use localhost when rtl_tcp runs on this computer."
+          },
+          "key": "host",
+          "label": "Server",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "port"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "string",
+          "unit": "",
+          "value": "localhost",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 1234,
+          "group": "Server",
+          "help": {
+            "detail": "rtl_tcp listens on port 1234 unless it was started with -p and another number. The port here must match it.",
+            "effect": "ZeeSDR connects to this port the next time you press Start. It cannot be changed while receiving: stop first.",
+            "short": "The network port rtl_tcp listens on. Usually 1234.",
+            "whenToChange": "Only when rtl_tcp was started with a different port (rtl_tcp -p 5555)."
+          },
+          "key": "port",
+          "label": "Port",
+          "max": 65535.0,
+          "min": 1.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "host"
+          ],
+          "step": 1.0,
+          "tier": "simple",
+          "type": "int",
+          "unit": "",
+          "value": 1234,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "auto",
+          "group": "Gain",
+          "help": {
+            "detail": "Gain is amplification applied before the signal is digitised. Too little and weak stations vanish into the noise, too much and strong stations overload the receiver and produce false signals. Automatic mode is the same as the Tuner AGC option in SDR++.",
+            "effect": "In manual mode the Gain setting appears. In automatic mode the noise floor in the waterfall may rise and fall as the tuner adapts. Takes effect immediately.",
+            "short": "Let the dongle choose how much to amplify the signal (automatic) or set it yourself (manual).",
+            "whenToChange": "Leave on Automatic to start with. Switch to Manual when strong signals (FM broadcast, pagers) cause ghost signals, or when you want a steady noise floor."
+          },
+          "key": "gainMode",
+          "label": "Gain mode",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "The tuner adjusts its own gain.",
+              "label": "Automatic",
+              "value": "auto"
+            },
+            {
+              "help": "You choose the gain yourself.",
+              "label": "Manual",
+              "value": "manual"
+            }
+          ],
+          "readOnly": false,
+          "related": [
+            "gain"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "enum",
+          "unit": "",
+          "value": "auto",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 29.7,
+          "group": "Gain",
+          "help": {
+            "detail": "The tuner can only use certain gain steps. The rtl_tcp server says which tuner the dongle has when ZeeSDR connects, and the value you enter is sent as the nearest step that tuner supports.",
+            "effect": "Higher gain makes weak signals louder and the noise floor higher; too high and strong signals overload the receiver (you get an overload warning and ghost signals).",
+            "short": "How much the dongle amplifies the signal, in decibels (dB).",
+            "whenToChange": "Raise it until the signal you want stands clearly above the noise, and lower it if you see overload warnings or the same signal appearing in several places."
+          },
+          "key": "gain",
+          "label": "Gain",
+          "max": 49.6,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "gainMode"
+          ],
+          "step": 0.1,
+          "tier": "simple",
+          "type": "float",
+          "unit": "dB",
+          "value": 29.7,
+          "visible": false,
+          "visibleWhen": "gainMode=='manual'"
+        },
+        {
+          "default": "1024000",
+          "group": "Device",
+          "help": {
+            "detail": "The visible bandwidth is about equal to the sample rate. Over the network every sample costs 2 bytes, so 1.024 MHz needs about 2 MB/s and 2.4 MHz about 5 MB/s; Wi-Fi may drop samples at the higher rates.",
+            "effect": "Changing it rescales the spectrum and waterfall. It cannot be changed while receiving.",
+            "short": "How many samples per second the dongle sends: this is the width of spectrum you see.",
+            "whenToChange": "Leave at 1.024 MHz unless you need a wider view and your network keeps up."
+          },
+          "key": "sampleRate",
+          "label": "Sample rate",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "",
+              "label": "250KHz",
+              "value": "250000"
+            },
+            {
+              "help": "",
+              "label": "1.024MHz",
+              "value": "1024000"
+            },
+            {
+              "help": "",
+              "label": "1.536MHz",
+              "value": "1536000"
+            },
+            {
+              "help": "",
+              "label": "1.792MHz",
+              "value": "1792000"
+            },
+            {
+              "help": "",
+              "label": "1.92MHz",
+              "value": "1920000"
+            },
+            {
+              "help": "",
+              "label": "2.048MHz",
+              "value": "2048000"
+            },
+            {
+              "help": "",
+              "label": "2.16MHz",
+              "value": "2160000"
+            },
+            {
+              "help": "",
+              "label": "2.4MHz",
+              "value": "2400000"
+            },
+            {
+              "help": "",
+              "label": "2.56MHz",
+              "value": "2560000"
+            },
+            {
+              "help": "",
+              "label": "2.88MHz",
+              "value": "2880000"
+            },
+            {
+              "help": "",
+              "label": "3.2MHz",
+              "value": "3200000"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "S/s",
+          "value": "1024000",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": "off",
+          "group": "Device",
+          "help": {
+            "detail": "Most RTL-SDR dongles cannot tune below 24 MHz. Direct sampling feeds the signal straight to the converter. It needs a dongle modified for it (or one made for it, such as the RTL-SDR Blog V3 with the Q branch) and usually a good antenna for HF.",
+            "effect": "Shortwave and AM signals appear when tuned below 24 MHz; reception above that is poor. Takes effect immediately.",
+            "short": "Listen to the lowest frequencies (below about 24 MHz) by bypassing the tuner.",
+            "whenToChange": "Only for HF and shortwave listening with a suitable dongle. Leave Disabled otherwise."
+          },
+          "key": "directSampling",
+          "label": "Direct sampling",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [
+            {
+              "help": "Normal reception through the tuner.",
+              "label": "Disabled",
+              "value": "off"
+            },
+            {
+              "help": "Bypass the tuner using the I input.",
+              "label": "I branch",
+              "value": "I"
+            },
+            {
+              "help": "Bypass the tuner using the Q input.",
+              "label": "Q branch",
+              "value": "Q"
+            }
+          ],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "enum",
+          "unit": "",
+          "value": "off",
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": 0,
+          "group": "Device",
+          "help": {
+            "detail": "The cheap crystal inside a dongle runs a little fast or slow, so every signal appears slightly away from its real frequency. The error scales with frequency: 50 ppm is 5 kHz at 100 MHz.",
+            "effect": "Shifts every signal sideways by the same proportion. Takes effect immediately.",
+            "short": "Corrects the dongle's clock error, in parts per million.",
+            "whenToChange": "When a signal of known frequency (a broadcast station or a time signal) appears off by a fixed amount. Leave at 0 otherwise."
+          },
+          "key": "ppm",
+          "label": "Frequency correction",
+          "max": 1000000.0,
+          "min": -1000000.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 1.0,
+          "tier": "advanced",
+          "type": "int",
+          "unit": "ppm",
+          "value": 0,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Device",
+          "help": {
+            "detail": "A bias tee puts 4.5 V on the antenna connector so an active antenna or low noise amplifier (LNA) can be powered through the same cable. Only dongles with the feature, such as the RTL-SDR Blog V3 and V4, support it, and only rtl_tcp versions that know the command.",
+            "effect": "Sends power up the antenna cable — only enable for powered antennas/LNAs. Connecting an antenna that does not expect power (a passive antenna with a DC path to ground, or another receiver) can damage it or the dongle. Takes effect immediately.",
+            "short": "Powers an antenna amplifier through the antenna cable.",
+            "whenToChange": "Only for antennas/LNAs that are designed to take power from the cable. Leave off otherwise."
+          },
+          "key": "biasT",
+          "label": "Bias T",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Device",
+          "help": {
+            "detail": "Many dongles show a spike in the middle of the spectrum (the DC spike). Offset tuning tunes slightly off and corrects for it digitally. It works with R820T and R828D tuners only.",
+            "effect": "The central spike gets smaller. Takes effect immediately.",
+            "short": "Moves the dongle's own interference spike away from the centre of the spectrum.",
+            "whenToChange": "If the spike in the middle of the spectrum bothers you. Leave off otherwise."
+          },
+          "key": "offsetTuning",
+          "label": "Offset tuning",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": false,
+          "group": "Gain",
+          "help": {
+            "detail": "This is a second, separate automatic gain stage after the tuner. It is crude and can make signal levels pump up and down.",
+            "effect": "Signal levels are adjusted automatically. Takes effect immediately.",
+            "short": "Turns on the digital automatic gain control inside the dongle's RTL2832U chip.",
+            "whenToChange": "Leave off. Only turn on when experimenting, or in direct sampling mode where the tuner gain does not apply."
+          },
+          "key": "rtlAgc",
+          "label": "RTL AGC",
+          "max": 0.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": false,
+          "related": [
+            "gainMode"
+          ],
+          "step": 0.0,
+          "tier": "advanced",
+          "type": "bool",
+          "unit": "",
+          "value": false,
+          "visible": true,
+          "visibleWhen": ""
+        },
+        {
+          "default": null,
+          "group": "Signal level",
+          "help": {
+            "detail": "",
+            "effect": "",
+            "short": "How much of the signal is clipping in the receiver. Above 0.01 means the gain is too high.",
+            "whenToChange": ""
+          },
+          "key": "overloadFraction",
+          "label": "Overload",
+          "max": 1.0,
+          "min": 0.0,
+          "options": [],
+          "readOnly": true,
+          "related": [
+            "gain",
+            "gainMode"
+          ],
+          "step": 0.0,
+          "tier": "simple",
+          "type": "float",
+          "unit": "",
+          "value": null,
+          "visible": true,
+          "visibleWhen": ""
+        }
+      ]
+    }
+  }
+}

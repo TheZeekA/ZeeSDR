@@ -118,4 +118,28 @@ public class FrequencyTextTests
             CultureInfo.CurrentCulture = old;
         }
     }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CommaCultureRoundTrip()
+    {
+        var de = CultureInfo.GetCultureInfo("de-DE");
+        Assert.AreEqual("100,300 000 MHz", FrequencyText.Toolbar(100.3e6, de));
+        Assert.IsTrue(FrequencyText.TryParse("100,300 000 MHz", out double hz));
+        Assert.AreEqual(100.3e6, hz);
+        Assert.AreEqual("12,5 kHz", FrequencyText.Short(12500, de));
+        Assert.AreEqual("100,3 MHz", FrequencyText.Short(100.3e6, de));
+        Assert.AreEqual("100.300 000 MHz", FrequencyText.Toolbar(100.3e6), "the invariant overloads are unchanged");
+        Assert.AreEqual("12.5 kHz", FrequencyText.Short(12500));
+        Assert.AreEqual("100.300 000 MHz", FrequencyText.Toolbar(100.3e6, CultureInfo.InvariantCulture));
+        Assert.AreEqual("12,5 kHz", CultureSafetyTests.Under("fr-FR", () => FrequencyText.Short(12500, UiFormat.Culture)));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OddSeparatorCultureFallsBackToDot()
+    {
+        var odd = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        odd.NumberFormat.NumberDecimalSeparator = "٫";
+        Assert.AreEqual("100.300 000 MHz", FrequencyText.Toolbar(100.3e6, odd));
+        Assert.AreEqual("12.5 kHz", FrequencyText.Short(12500, odd));
+    }
 }

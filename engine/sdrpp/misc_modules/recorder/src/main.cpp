@@ -1,643 +1,801 @@
-#include <imgui.h>
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ZeeSDR: SDR++'s recorder ported to the headless engine (Phase 3a Task 9). The ImGui menu, folder picker and meter go;
+// the settings are descriptors (owner = the instance name, bundled instance "Recorder"). Audio records a radio's stream,
+// baseband the IQ at the effective rate (after decimation), both as int16 or float32 WAV (ruling I4) through
+// wav_file.h, which creates files from UTF-8 paths and never overwrites (ruling I2) and has its sizes rewritten every
+// 2 s (ruling I1). The folder is created only at Start and must be a local drive path (ruling I3; "" = the default
+// "%USERPROFILE%\ZeeSDR Recordings"). Automatic stops (disk almost full, write failure, source stopped) run as engine
+// tasks (ruling B1); the monitor thread only posts them. A part rolls over before the WAV size limit and when the sample
+// rate changes. Upstream's module interface (modComManager) and RF64 container are not ported. See
+// docs/module-porting.md and docs/upstream-sync.md.
+//
+// Ruling (review of Task 9, I1; it overrides the pre-flight wording that every rate-change rollover is an engine
+// task): the rate-change rollover runs on the DSP thread, in writeBlock, under the writer mutex, the moment a block
+// arrives at a new rate (the audio stream's srChange, or the IQ front end's effective rate), so no sample lands in a part
+// labelled with the wrong rate. It is allowed there because it only closes one file and opens the next: it touches no
+// API state, no DSP topology and no other module.
+#define NOMINMAX
 #include <module.h>
+#include <config.h>
+#include <core.h>
 #include <dsp/types.h>
 #include <dsp/stream.h>
-#include <dsp/bench/peak_level_meter.h>
 #include <dsp/sink/handler_sink.h>
-#include <dsp/routing/splitter.h>
-#include <dsp/audio/volume.h>
-#include <dsp/convert/stereo_to_mono.h>
-#include <thread>
-#include <ctime>
-#include <gui/gui.h>
-#include <filesystem>
 #include <signal_path/signal_path.h>
-#include <config.h>
-#include <gui/style.h>
-#include <gui/widgets/volume_meter.h>
-#include <regex>
-#include <gui/widgets/folder_select.h>
-#include <recorder_interface.h>
-#include <core.h>
-#include <utils/optionlist.h>
-#include <utils/wav.h>
-#include <radio_interface.h>
-
-#define CONCAT(a, b) ((std::string(a) + b).c_str())
-
-#define SILENCE_LVL 10e-6
+#include <utils/flog.h>
+#include <windows.h>
+#include <shlobj.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <ctime>
+#include <filesystem>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+#include <zeesdr/engine.h>
+#include <zeesdr/methods/method_registry.h>
+#include <zeesdr/settings/registry.h>
+#include <zeesdr/telemetry/telemetry.h>
+#include <zeesdr/view/vfo_registry.h>
+#include "recorder_logic.h"
+#include "wav_file.h"
 
 SDRPP_MOD_INFO{
     /* Name:            */ "recorder",
     /* Description:     */ "Recorder module for SDR++",
     /* Author:          */ "Ryzerth",
-    /* Version:         */ 0, 3, 0,
-    /* Max instances    */ -1
+    /* Version:         */ 0, 4, 0,  // ZeeSDR: 0.4 (headless)
+    /* Max instances    */ 1         // ZeeSDR: one recorder (upstream: any number)
 };
 
 ConfigManager config;
 
-enum TimeZone {
-    TIME_ZONE_LOCAL,
-    TIME_ZONE_UTC
-};
+namespace {
+
+namespace fs = std::filesystem;
+namespace rec = zeesdr::rec;
+using zeesdr::SettingDescriptor;
+using zeesdr::SettingType;
+using zeesdr::Tier;
+using nlohmann::json;
+
+constexpr const char* kGroup = "Recorder";
+constexpr float kSilence = 10e-6f;  // upstream SILENCE_LVL
+
+// Sentences (Shared contracts of the plan; {folder} and {file} substituted).
+constexpr const char* kRefuseSource = "Press Start first: there's nothing to record while the radio is stopped.";
+constexpr const char* kRefuseFolder = "ZeeSDR can't save recordings in \xE2\x80\x9C{folder}\xE2\x80\x9D. Pick another folder in the Recorder settings.";
+constexpr const char* kRefuseSpace = "There's less than 200 MB free on the drive with \xE2\x80\x9C{folder}\xE2\x80\x9D. Free up space or pick another folder.";
+constexpr const char* kRefuseNoAudio = "Add a receiver first: there is no sound to record.";
+constexpr const char* kRefuseDisabled = "The recorder is turned off. Turn it on first.";
+constexpr const char* kRefuseRate = "ZeeSDR can't record right now: the radio reports no sample rate. Press Stop, then Start, and try again.";
+constexpr int kMaxNameAttempts = 100;
+constexpr const char* kRefuseNames = "There are already 100 recordings with this name in \xE2\x80\x9C{folder}\xE2\x80\x9D. Change the File name setting or pick another folder.";
+constexpr const char* kStopFirst = "Stop the recording before changing this.";
+constexpr const char* kBadTemplate = "File names can't contain \\ / : * ? \" < > | and are at most 200 characters.";
+constexpr const char* kStopDiskFull = "Recording stopped: the drive is almost full. What was recorded is saved in {file}.";
+constexpr const char* kStopWriteFailed = "Recording stopped: ZeeSDR couldn't write to {file}. Was the drive removed?";
+constexpr const char* kStopSource = "Recording stopped because the radio stopped. What was recorded is saved in {file}.";
+constexpr const char* kStopReceiver = "Recording stopped because its receiver was removed. What was recorded is saved in {file}.";
+
+std::string replaceAll(std::string s, const std::string& from, const std::string& to) {
+    for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size())) s.replace(at, from.size(), to);
+    return s;
+}
+
+std::string u8(const fs::path& p) {
+    const std::u8string s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+fs::path fromU8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+
+// %USERPROFILE%\ZeeSDR Recordings (P8: not Documents/Music, which OneDrive may redirect). Empty if unknown.
+fs::path defaultFolder() {
+    PWSTR p = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &p)) && p) out = fs::path(p) / L"ZeeSDR Recordings";
+    CoTaskMemFree(p);
+    return out;
+}
+
+// Free bytes on the drive holding `folder` (its nearest existing ancestor). -1 if unknown.
+int64_t freeBytesAt(const fs::path& folder) {
+    fs::path p = folder;
+    std::error_code ec;
+    while (!p.empty() && !fs::exists(p, ec)) {
+        if (p == p.parent_path()) break;
+        p = p.parent_path();
+    }
+    ULARGE_INTEGER avail{};
+    if (!GetDiskFreeSpaceExW(p.c_str(), &avail, nullptr, nullptr)) return -1;
+    return static_cast<int64_t>(avail.QuadPart);
+}
+
+SettingDescriptor base(const char* key, const char* label, SettingType type) {
+    SettingDescriptor d;
+    d.key = key;
+    d.group = kGroup;
+    d.label = label;
+    d.type = type;
+    d.tier = Tier::Advanced;
+    return d;
+}
+
+std::vector<SettingDescriptor> makeDescriptors(const std::vector<std::string>& streams) {
+    std::vector<SettingDescriptor> out;
+    auto mode = base("mode", "What to record", SettingType::Enum);
+    mode.options = { { "audio", "The sound you hear", "Records what the receiver plays, as an audio file." },
+                     { "baseband", "The raw radio signal (IQ)", "Records everything the radio receives, to play back in ZeeSDR later." } };
+    mode.defaultValue = "audio";
+    mode.help = { "Whether to record the sound you hear or the raw radio signal (IQ).",
+                  "The sound you hear is a normal audio file any player opens. The raw radio signal (IQ) keeps the whole "
+                  "band the radio receives, so you can tune around in it later with ZeeSDR's File source; it is large, "
+                  "about 35 GB per hour at the usual rate.",
+                  "Decides what the next recording contains. It cannot change while recording.",
+                  "Leave it on the sound you hear unless you want to explore a recording later." };
+    out.push_back(mode);
+
+    auto folder = base("folder", "Recordings folder", SettingType::Folder);
+    folder.defaultValue = "";
+    folder.help = { "The folder where recordings are saved.",
+                    "Empty means the ZeeSDR Recordings folder in your user folder. It is created the first time you record. "
+                    "Recordings never leave your PC.",
+                    "New recordings go into this folder. It cannot change while recording.",
+                    "When you want recordings on another drive, for example one with more free space." };
+    out.push_back(folder);
+
+    auto stream = base("audioStream", "Receiver", SettingType::Enum);
+    stream.options = { { "", "The selected receiver", "Records whichever receiver is selected when recording starts." } };
+    for (const auto& s : streams) stream.options.push_back({ s, s, "" });
+    stream.defaultValue = "";
+    stream.visibleWhen = "mode=='audio'";
+    stream.help = { "Which receiver's sound is recorded.",
+                    "With more than one receiver, each plays its own sound; this picks the one to record.",
+                    "The next recording takes its sound from this receiver.",
+                    "Leave it on The selected receiver unless you use more than one receiver." };
+    out.push_back(stream);
+
+    auto stereo = base("stereo", "Stereo", SettingType::Bool);
+    stereo.defaultValue = true;
+    stereo.visibleWhen = "mode=='audio'";
+    stereo.help = { "Records two channels (stereo) instead of one (mono).",
+                    "FM broadcast can be stereo; most other signals are the same on both channels, so mono halves the size.",
+                    "Stereo files are twice as large as mono ones.",
+                    "Turn it off to save space when you record voice channels." };
+    out.push_back(stereo);
+
+    auto type = base("sampleType", "Sample format", SettingType::Enum);
+    type.options = { { "int16", "16-bit", "Compact; fine for listening and for IQ from an RTL-SDR." },
+                     { "float32", "32-bit float", "Twice the size; keeps every detail of the signal." } };
+    type.defaultValue = "int16";
+    type.help = { "How each sample is stored in the file.",
+                  "16-bit is what audio players expect and is plenty for an RTL-SDR, whose own samples are 8-bit. "
+                  "32-bit float keeps more detail but doubles the size.",
+                  "Changes the size and precision of the next recording.",
+                  "Leave it on 16-bit." };
+    out.push_back(type);
+
+    auto silence = base("skipSilence", "Skip silence", SettingType::Bool);
+    silence.defaultValue = false;
+    silence.visibleWhen = "mode=='audio'";
+    silence.help = { "Leaves silent stretches out of an audio recording.",
+                     "While the squelch (the level that mutes noise) keeps the sound off, nothing is written, so a long "
+                     "recording of a quiet channel keeps only the talk.",
+                     "The file is shorter than the time spent recording.",
+                     "Turn it on for channels that are silent most of the time, with the squelch on." };
+    out.push_back(silence);
+
+    auto templ = base("nameTemplate", "File name", SettingType::String);
+    templ.defaultValue = rec::kDefaultTemplate;
+    templ.help = { "How recording files are named.",
+                   "Codes are replaced: $t the kind (audio or baseband), $f the frequency in Hz, $y $M $d the date, $h $m $s "
+                   "the time, $n the station name. Raw radio signal (IQ) files always contain the frequency, so ZeeSDR can "
+                   "play them back at the right place.",
+                   "Names the next recording. An existing file is never replaced: a number is added instead.",
+                   "Only if you want a different naming scheme." };
+    out.push_back(templ);
+
+    auto tz = base("timezone", "Time in names", SettingType::Enum);
+    tz.options = { { "local", "Local time", "Your PC's clock." }, { "utc", "UTC", "Coordinated Universal Time." } };
+    tz.defaultValue = "local";
+    tz.help = { "Whether the time in file names is your local time or UTC.",
+                "Radio logs are often kept in UTC, which does not change with daylight saving.",
+                "Changes the date and time written into file names.",
+                "Choose UTC if you log what you hear for others." };
+    out.push_back(tz);
+
+    auto start = base("start", "Record", SettingType::Action);
+    start.help = { "Starts recording.", "A new file is created in the recordings folder.", "Everything from now on is saved.",
+                   "When you hear something you want to keep." };
+    out.push_back(start);
+    auto stop = base("stop", "Stop recording", SettingType::Action);
+    stop.help = { "Stops recording and finishes the file.", "The file can be played as soon as it is stopped.",
+                  "Nothing more is saved.", "When you have what you wanted." };
+    out.push_back(stop);
+
+    auto readout = [&](const char* key, const char* label, SettingType t, const char* unit, const char* shortHelp) {
+        auto r = base(key, label, t);
+        r.unit = unit;
+        r.readOnly = true;
+        r.help.shortText = shortHelp;
+        out.push_back(r);
+    };
+    readout("recording", "Recording", SettingType::Bool, "", "On while a recording is running.");
+    readout("elapsedSec", "Recorded", SettingType::Float, "s", "How long the current recording is.");
+    readout("fileBytes", "File size", SettingType::Int, "B", "How large the current recording is, in bytes.");
+    readout("freeBytes", "Free space", SettingType::Int, "B", "Free space on the drive with the recordings folder.");
+    readout("filePath", "File", SettingType::String, "", "The file being recorded.");
+    readout("levelDb", "Level", SettingType::Float, "dBFS", "How loud the recorded sound is (signal level).");
+    readout("lastStop", "Last stop", SettingType::String, "", "Why the last recording ended, if it was not you who stopped it.");
+    return out;
+}
+
+}  // namespace
 
 class RecorderModule : public ModuleManager::Instance {
 public:
-    RecorderModule(std::string name) : folderSelect("%ROOT%/recordings") {
-        this->name = name;
-        root = (std::string)core::args["root"];
-        strcpy(nameTemplate, "$t_$f_$h-$m-$s_$d-$M-$y");
-
-        // Define the time zones
-        timezones.define("local", "Local", TIME_ZONE_LOCAL);
-        timezones.define("utc", "UTC", TIME_ZONE_UTC);
-
-        // Define option lists
-        containers.define("WAV", wav::FORMAT_WAV);
-        // containers.define("RF64", wav::FORMAT_RF64); // Disabled for now
-        sampleTypes.define(wav::SAMP_TYPE_UINT8, "Uint8", wav::SAMP_TYPE_UINT8);
-        sampleTypes.define(wav::SAMP_TYPE_INT16, "Int16", wav::SAMP_TYPE_INT16);
-        sampleTypes.define(wav::SAMP_TYPE_INT32, "Int32", wav::SAMP_TYPE_INT32);
-        sampleTypes.define(wav::SAMP_TYPE_FLOAT32, "Float32", wav::SAMP_TYPE_FLOAT32);
-
-        // Load default config for option lists
-        timezoneId = timezones.valueId(TIME_ZONE_LOCAL);
-        containerId = containers.valueId(wav::FORMAT_WAV);
-        sampleTypeId = sampleTypes.valueId(wav::SAMP_TYPE_INT16);
-
-        // Load config
+    RecorderModule(std::string instanceName) : name(std::move(instanceName)) {
         config.acquire();
-        if (config.conf[name].contains("mode")) {
-            recMode = config.conf[name]["mode"];
-        }
-        if (config.conf[name].contains("recPath")) {
-            folderSelect.setPath(config.conf[name]["recPath"]);
-        }
-        if (config.conf[name].contains("timezone") && timezones.keyExists(config.conf[name]["timezone"])) {
-            timezoneId = timezones.keyId(config.conf[name]["timezone"]);
-        }
-        if (config.conf[name].contains("container") && containers.keyExists(config.conf[name]["container"])) {
-            containerId = containers.keyId(config.conf[name]["container"]);
-        }
-        if (config.conf[name].contains("sampleType") && sampleTypes.keyExists(config.conf[name]["sampleType"])) {
-            sampleTypeId = sampleTypes.keyId(config.conf[name]["sampleType"]);
-        }
-        if (config.conf[name].contains("audioStream")) {
-            selectedStreamName = config.conf[name]["audioStream"];
-        }
-        if (config.conf[name].contains("audioVolume")) {
-            audioVolume = config.conf[name]["audioVolume"];
-        }
-        if (config.conf[name].contains("stereo")) {
-            stereo = config.conf[name]["stereo"];
-        }
-        if (config.conf[name].contains("ignoreSilence")) {
-            ignoreSilence = config.conf[name]["ignoreSilence"];
-        }
-        if (config.conf[name].contains("nameTemplate")) {
-            std::string _nameTemplate = config.conf[name]["nameTemplate"];
-            if (_nameTemplate.length() > sizeof(nameTemplate)-1) {
-                _nameTemplate = _nameTemplate.substr(0, sizeof(nameTemplate)-1);
-            }
-            strcpy(nameTemplate, _nameTemplate.c_str());
-        }
-        config.release();
+        loadConfigLocked(config.conf);
+        config.release(true);
 
-        // Init audio path
-        volume.init(NULL, audioVolume, false);
-        splitter.init(&volume.out);
-        splitter.bindStream(&meterStream);
-        meter.init(&meterStream);
-        s2m.init(&stereoStream);
+        audioSink.init(nullptr, audioHandler, this);
+        iqSink.init(nullptr, iqHandler, this);
 
-        // Init sinks
-        basebandSink.init(NULL, complexHandler, this);
-        stereoSink.init(&stereoStream, stereoHandler, this);
-        monoSink.init(&s2m.out, monoHandler, this);
+        streams = sigpath::sinkManager.getStreamNames();
+        ownerRegistered = zeesdr::settings().registerOwner(name, makeDescriptors(streams),
+                                                           [this](const std::string& k, json& v) { return onSetting(k, v); });
+        if (!ownerRegistered) return;
+        pushValues();
+        zeesdr::methods().registerMethod(name, "setLabel", [this](const json& p, json&) {
+            if (!p.is_object() || !p.contains("text") || !p["text"].is_string()) return ZSE_ERR_TYPE_MISMATCH;
+            std::lock_guard<std::recursive_mutex> lk(recMtx);
+            label = rec::sanitizeLabel(p["text"].get<std::string>());
+            return ZSE_OK;
+        });
+        zeesdr::methods().registerMethod(name, "estimate", [this](const json&, json& r) {
+            std::lock_guard<std::recursive_mutex> lk(recMtx);
+            r = { { "bytesPerSecond", estimateBytesPerSecond() } };
+            return ZSE_OK;
+        });
+        // Test-only hooks, registered only when the test harness sets ZEESDR_RECORDER_TEST_HOOKS=1 before zse_init.
+#ifdef ZEESDR_TESTING  // test hooks exist only in Debug builds (security review of 3b)
+        char flag[4] = {};
+        if (GetEnvironmentVariableA("ZEESDR_RECORDER_TEST_HOOKS", flag, sizeof flag) == 1 && flag[0] == '1') {
+            zeesdr::methods().registerMethod(name, "_test", [this](const json& p, json&) {
+                if (!p.is_object()) return ZSE_ERR_TYPE_MISMATCH;
+                if (p.contains("maxDataBytes") && p["maxDataBytes"].is_number()) maxDataBytes = p["maxDataBytes"].get<uint64_t>();
+                if (p.contains("freeBytes")) freeOverride = p["freeBytes"].is_number() ? p["freeBytes"].get<int64_t>() : -1;
+                if (p.contains("failWrites") && p["failWrites"].is_boolean()) {
+                    std::lock_guard<std::mutex> lk(writerMtx);
+                    failWrites = p["failWrites"].get<bool>();
+                    file.failWrites(failWrites);
+                }
+                return ZSE_OK;
+            });
+        }
+#endif
+        publishIdle("");
 
-        gui::menu.registerEntry(name, menuHandler, this);
-        core::modComManager.registerInterface("recorder", name, moduleInterfaceHandler, this);
+        srHandler.ctx = this;
+        srHandler.handler = [](float sr, void* ctx) { static_cast<RecorderModule*>(ctx)->audioRate = sr; };
+        regHandler.ctx = this;
+        regHandler.handler = [](std::string, void* ctx) { static_cast<RecorderModule*>(ctx)->refreshStreams(); };
+        unregHandler.ctx = this;
+        unregHandler.handler = [](std::string s, void* ctx) { static_cast<RecorderModule*>(ctx)->streamGoing(s); };
+        unregdHandler.ctx = this;
+        unregdHandler.handler = [](std::string, void* ctx) { static_cast<RecorderModule*>(ctx)->refreshStreams(); };
+        sigpath::sinkManager.onStreamRegistered.bindHandler(&regHandler);
+        sigpath::sinkManager.onStreamUnregister.bindHandler(&unregHandler);
+        sigpath::sinkManager.onStreamUnregistered.bindHandler(&unregdHandler);
     }
 
     ~RecorderModule() {
-        std::lock_guard<std::recursive_mutex> lck(recMtx);
-        core::modComManager.unregisterInterface(name);
-        gui::menu.removeEntry(name);
-        stop();
-        deselectStream();
-        sigpath::sinkManager.onStreamRegistered.unbindHandler(&onStreamRegisteredHandler);
-        sigpath::sinkManager.onStreamUnregister.unbindHandler(&onStreamUnregisterHandler);
-        meter.stop();
-    }
-
-    void postInit() {
-        // Enumerate streams
-        audioStreams.clear();
-        auto names = sigpath::sinkManager.getStreamNames();
-        for (const auto& name : names) {
-            audioStreams.define(name, name, name);
+        // Hard rule (engine.h): stopRecording joins the DSP handler and the monitor (the threads that post tasks), then
+        // cancels; the cancel below is the backstop. Stopping here finalises the file (engine shutdown included).
+        stopRecording("");
+        if (ownerRegistered) {
+            sigpath::sinkManager.onStreamRegistered.unbindHandler(&regHandler);
+            sigpath::sinkManager.onStreamUnregister.unbindHandler(&unregHandler);
+            sigpath::sinkManager.onStreamUnregistered.unbindHandler(&unregdHandler);
+            zeesdr::methods().unregisterOwner(name);
+            zeesdr::cancelEngineTasks(name);
+            zeesdr::telemetry().clearOwner(name);
+            zeesdr::settings().unregisterOwner(name);
         }
-
-        // Bind stream register/unregister handlers
-        onStreamRegisteredHandler.ctx = this;
-        onStreamRegisteredHandler.handler = streamRegisteredHandler;
-        sigpath::sinkManager.onStreamRegistered.bindHandler(&onStreamRegisteredHandler);
-        onStreamUnregisterHandler.ctx = this;
-        onStreamUnregisterHandler.handler = streamUnregisterHandler;
-        sigpath::sinkManager.onStreamUnregister.bindHandler(&onStreamUnregisterHandler);
-
-        // Select the stream
-        selectStream(selectedStreamName);
     }
 
-    void enable() {
-        enabled = true;
-    }
-
+    void postInit() { refreshStreams(); }
+    void enable() { enabled = true; }
     void disable() {
+        stopRecording("");
         enabled = false;
     }
-
-    bool isEnabled() {
-        return enabled;
-    }
-
-    void start() {
-        std::lock_guard<std::recursive_mutex> lck(recMtx);
-        if (recording) { return; }
-
-        // Configure the wav writer
-        if (recMode == RECORDER_MODE_AUDIO) {
-            if (selectedStreamName.empty()) { return; }
-            samplerate = sigpath::sinkManager.getStreamSampleRate(selectedStreamName);
-        }
-        else {
-            samplerate = sigpath::iqFrontEnd.getSampleRate();
-        }
-        writer.setFormat(containers[containerId]);
-        writer.setChannels((recMode == RECORDER_MODE_AUDIO && !stereo) ? 1 : 2);
-        writer.setSampleType(sampleTypes[sampleTypeId]);
-        writer.setSamplerate(samplerate);
-
-        // Open file
-        std::string vfoName = (recMode == RECORDER_MODE_AUDIO) ? selectedStreamName : "";
-        std::string extension = ".wav";
-        std::string expandedPath = expandString(folderSelect.path + "/" + genFileName(nameTemplate, recMode, vfoName) + extension);
-        if (!writer.open(expandedPath)) {
-            flog::error("Failed to open file for recording: {0}", expandedPath);
-            return;
-        }
-
-        // Open audio stream or baseband
-        if (recMode == RECORDER_MODE_AUDIO) {
-            // Start correct path depending on 
-            if (stereo) {
-                stereoSink.start();
-            }
-            else {
-                s2m.start();
-                monoSink.start();
-            }
-            splitter.bindStream(&stereoStream);
-        }
-        else {
-            // Create and bind IQ stream
-            basebandStream = new dsp::stream<dsp::complex_t>();
-            basebandSink.setInput(basebandStream);
-            basebandSink.start();
-            sigpath::iqFrontEnd.bindIQStream(basebandStream);
-        }
-
-        recording = true;
-    }
-
-    void stop() {
-        std::lock_guard<std::recursive_mutex> lck(recMtx);
-        if (!recording) { return; }
-
-        // Close audio stream or baseband
-        if (recMode == RECORDER_MODE_AUDIO) {
-            splitter.unbindStream(&stereoStream);
-            monoSink.stop();
-            stereoSink.stop();
-            s2m.stop();
-            
-        }
-        else {
-            // Unbind and destroy IQ stream
-            sigpath::iqFrontEnd.unbindIQStream(basebandStream);
-            basebandSink.stop();
-            delete basebandStream;
-        }
-
-        // Close file
-        writer.close();
-        
-        recording = false;
-    }
+    bool isEnabled() { return enabled; }
 
 private:
-    static void menuHandler(void* ctx) {
-        RecorderModule* _this = (RecorderModule*)ctx;
-        float menuWidth = ImGui::GetContentRegionAvail().x;
-
-        // Recording mode
-        if (_this->recording) { style::beginDisabled(); }
-        ImGui::BeginGroup();
-        ImGui::Columns(2, CONCAT("RecorderModeColumns##_", _this->name), false);
-        if (ImGui::RadioButton(CONCAT("Baseband##_recorder_mode_", _this->name), _this->recMode == RECORDER_MODE_BASEBAND)) {
-            _this->recMode = RECORDER_MODE_BASEBAND;
-            config.acquire();
-            config.conf[_this->name]["mode"] = _this->recMode;
-            config.release(true);
+    // ---- config: per instance, as upstream (config.conf[name]); upstream's "recPath" is never read (security, P14) ----
+    void loadConfigLocked(json& all) {
+        if (!all.is_object()) all = json::object();
+        json& c = all[name];
+        if (!c.is_object()) c = json::object();
+        auto str = [&](const char* k, const char* def) { return c.contains(k) && c[k].is_string() ? c[k].get<std::string>() : std::string(def); };
+        auto flag = [&](const char* k, bool def) { return c.contains(k) && c[k].is_boolean() ? c[k].get<bool>() : def; };
+        // Upstream stored the mode as a number (RECORDER_MODE_BASEBAND 0, RECORDER_MODE_AUDIO 1)
+        if (c.contains("mode") && c["mode"].is_number_integer()) baseband = c["mode"].get<int>() == 0;
+        else baseband = str("mode", "audio") == "baseband";
+        folder = str("folder", "");
+        if (!zeesdr::folderPathProblem(folder).empty()) folder.clear();
+        audioStream = str("audioStream", "");
+        stereo = flag("stereo", true);
+        const std::string t = str("sampleType", "int16");
+        float32 = t == "float32" || t == "Float32";
+        skipSilence = flag("ignoreSilence", false);
+        nameTemplate = str("nameTemplate", rec::kDefaultTemplate);
+        if (!rec::templateValid(nameTemplate)) nameTemplate = rec::kDefaultTemplate;
+        utc = str("timezone", "local") == "utc";
+        writeConfigLocked(c);
+        c.erase("recPath");
+        c.erase("container");
+        c.erase("audioVolume");
+    }
+    void writeConfigLocked(json& c) {
+        c["mode"] = baseband ? "baseband" : "audio";
+        c["folder"] = folder;
+        c["audioStream"] = audioStream;
+        c["stereo"] = stereo.load();
+        c["sampleType"] = float32 ? "float32" : "int16";
+        c["ignoreSilence"] = skipSilence.load();
+        c["nameTemplate"] = nameTemplate;
+        c["timezone"] = utc ? "utc" : "local";
+    }
+    void saveConfig() {
+        config.acquire();
+        {
+            std::lock_guard<std::recursive_mutex> lk(recMtx);
+            writeConfigLocked(config.conf[name]);
         }
-        ImGui::NextColumn();
-        if (ImGui::RadioButton(CONCAT("Audio##_recorder_mode_", _this->name), _this->recMode == RECORDER_MODE_AUDIO)) {
-            _this->recMode = RECORDER_MODE_AUDIO;
-            config.acquire();
-            config.conf[_this->name]["mode"] = _this->recMode;
-            config.release(true);
+        config.release(true);
+    }
+    void pushValues() {
+        std::vector<std::pair<const char*, json>> v;
+        {
+            std::lock_guard<std::recursive_mutex> lk(recMtx);
+            v = { { "mode", baseband ? "baseband" : "audio" }, { "folder", folder }, { "stereo", stereo.load() },
+                  { "sampleType", float32 ? "float32" : "int16" }, { "skipSilence", skipSilence.load() },
+                  { "nameTemplate", nameTemplate }, { "timezone", utc ? "utc" : "local" } };
         }
-        ImGui::Columns(1, CONCAT("EndRecorderModeColumns##_", _this->name), false);
-        ImGui::EndGroup();
+        for (auto& [k, val] : v) zeesdr::settings().setFromModule(name, k, val);
+        refreshStreams();
+    }
 
-        // Recording path
-        if (_this->folderSelect.render("##_recorder_fold_" + _this->name)) {
-            if (_this->folderSelect.pathIsValid()) {
-                config.acquire();
-                config.conf[_this->name]["recPath"] = _this->folderSelect.path;
-                config.release(true);
+    void refreshStreams() {
+        if (!ownerRegistered) return;
+        // One lock across reading the names and pushing the options (Phase 3c review); only radios register audio
+        // streams, so no decoder ever appears here
+        std::lock_guard<std::mutex> ol(streamsOptMtx);
+        std::vector<std::string> now = sigpath::sinkManager.getStreamNames();
+        std::string chosen;
+        {
+            std::lock_guard<std::recursive_mutex> lk(recMtx);
+            if (now == streams && streamsPushed) return;
+            streams = now;
+            streamsPushed = true;
+            chosen = audioStream;
+        }
+        const bool exists = chosen.empty() || std::find(now.begin(), now.end(), chosen) != now.end();
+        zeesdr::settings().replaceDescriptors(name, makeDescriptors(now), { { "audioStream", exists ? chosen : std::string() } });
+    }
+
+    // sinkManager.onStreamUnregister (API thread, while a radio instance is deleted): stop before the stream goes.
+    void streamGoing(const std::string& s) {
+        bool mine;
+        {
+            std::lock_guard<std::recursive_mutex> lk(recMtx);
+            mine = recording && !recBaseband && recStream == s;
+        }
+        if (mine) stopRecording(kStopReceiver);
+    }
+
+    void publish(const char* key, json v, bool now = true) {
+        if (now) zeesdr::telemetry().publishNow(name, key, std::move(v));
+        else zeesdr::telemetry().publish(name, key, std::move(v));
+    }
+    void publishIdle(const std::string& lastStop) {
+        publish("recording", false);
+        publish("lastStop", lastStop);
+    }
+
+    // ---- settings ----
+    bool onSetting(const std::string& key, json& v) {
+        if (key == "start") return startRecording();
+        if (key == "stop") {
+            stopRecording("");
+            return true;
+        }
+        const bool locked = key == "mode" || key == "folder" || key == "audioStream" || key == "stereo" || key == "sampleType";
+        if (locked && recording) {
+            zeesdr::SettingsRegistry::rejectReason(kStopFirst);
+            return false;
+        }
+        if (key == "nameTemplate" && !rec::templateValid(v.get<std::string>())) {
+            zeesdr::SettingsRegistry::rejectReason(kBadTemplate);
+            return false;
+        }
+        {
+            std::lock_guard<std::recursive_mutex> lk(recMtx);
+            if (key == "mode") baseband = v.get<std::string>() == "baseband";
+            else if (key == "folder") folder = v.get<std::string>();  // validated by the registry (folder rules)
+            else if (key == "audioStream") audioStream = v.get<std::string>();
+            else if (key == "stereo") stereo = v.get<bool>();
+            else if (key == "sampleType") float32 = v.get<std::string>() == "float32";
+            else if (key == "skipSilence") skipSilence = v.get<bool>();
+            else if (key == "nameTemplate") nameTemplate = v.get<std::string>();
+            else if (key == "timezone") utc = v.get<std::string>() == "utc";
+        }
+        saveConfig();
+        return true;
+    }
+
+    uint64_t estimateBytesPerSecond() {
+        const rec::SampleType t = float32 ? rec::SampleType::Float32 : rec::SampleType::Int16;
+        if (baseband) return rec::bytesPerSecond(sigpath::iqFrontEnd.getSampleRate(), 2, t);
+        const std::string s = resolveStream();
+        if (s.empty()) return 0;
+        return rec::bytesPerSecond(sigpath::sinkManager.getStreamSampleRate(s), stereo ? 2 : 1, t);
+    }
+
+    std::string resolveStream() {
+        std::string s = audioStream;
+        if (s.empty()) {
+            auto sel = zeesdr::vfos().selected();
+            if (sel) s = *sel;
+        }
+        auto names = sigpath::sinkManager.getStreamNames();
+        return std::find(names.begin(), names.end(), s) != names.end() ? s : std::string();
+    }
+
+    fs::path folderPath() const { return folder.empty() ? defaultFolder() : fromU8(folder); }
+
+    int64_t probeFree(const fs::path& f) const {
+        const int64_t o = freeOverride.load();
+        return o >= 0 ? o : freeBytesAt(f);
+    }
+
+    // Creates the next file <name><suffix>.wav, never replacing one (" (2)", " (3)" ... up to kMaxNameAttempts). On Ok,
+    // sets partPath and `used` (the name taken, without ".wav"); Exists means every attempt was taken. Caller holds
+    // writerMtx.
+    rec::WavFile::OpenResult openPart(const std::string& baseName, uint32_t rate, std::string& used) {
+        for (int attempt = 1; attempt <= kMaxNameAttempts; attempt++) {
+            const std::string n = rec::uniqueName(baseName, attempt);
+            const fs::path p = partFolder / fromU8(n + ".wav");
+            const auto r = file.open(p, rate, partChannels, partType);
+            if (r == rec::WavFile::OpenResult::Exists) continue;
+            if (r == rec::WavFile::OpenResult::Ok) {
+                partPath = u8(p);
+                used = n;
             }
+            return r;
         }
+        return rec::WavFile::OpenResult::Exists;
+    }
 
-        ImGui::LeftLabel("Name template");
-        ImGui::FillWidth();
-        if (ImGui::InputText(CONCAT("##_recorder_name_template_", _this->name), _this->nameTemplate, 1023)) {
-            config.acquire();
-            config.conf[_this->name]["nameTemplate"] = _this->nameTemplate;
-            config.release(true);
+    bool refuse(const char* sentence, const fs::path& f) {
+        zeesdr::SettingsRegistry::rejectReason(replaceAll(sentence, "{folder}", u8(f)));
+        return false;
+    }
+
+    bool startRecording() {
+        std::lock_guard<std::recursive_mutex> lk(recMtx);
+        if (recording) return true;
+        if (!enabled) {
+            zeesdr::SettingsRegistry::rejectReason(kRefuseDisabled);
+            return false;
         }
-
-        ImGui::LeftLabel("Time zone");
-        ImGui::FillWidth();
-        if (ImGui::Combo(CONCAT("##_recorder_timezone_", _this->name), &_this->timezoneId, _this->timezones.txt)) {
-            config.acquire();
-            config.conf[_this->name]["timezone"] = _this->timezones.key(_this->timezoneId);
-            config.release(true);
+        if (!zeesdr::Engine::isSourceRunning()) {
+            zeesdr::SettingsRegistry::rejectReason(kRefuseSource);
+            return false;
         }
-
-        ImGui::LeftLabel("Container");
-        ImGui::FillWidth();
-        if (ImGui::Combo(CONCAT("##_recorder_container_", _this->name), &_this->containerId, _this->containers.txt)) {
-            config.acquire();
-            config.conf[_this->name]["container"] = _this->containers.key(_this->containerId);
-            config.release(true);
-        }
-
-        ImGui::LeftLabel("Sample type");
-        ImGui::FillWidth();
-        if (ImGui::Combo(CONCAT("##_recorder_st_", _this->name), &_this->sampleTypeId, _this->sampleTypes.txt)) {
-            config.acquire();
-            config.conf[_this->name]["sampleType"] = _this->sampleTypes.key(_this->sampleTypeId);
-            config.release(true);
-        }
-
-        if (_this->recording) { style::endDisabled(); }
-
-        // Show additional audio options
-        if (_this->recMode == RECORDER_MODE_AUDIO) {
-            if (_this->recording) { style::beginDisabled(); }
-            ImGui::LeftLabel("Stream");
-            ImGui::FillWidth();
-            if (ImGui::Combo(CONCAT("##_recorder_stream_", _this->name), &_this->streamId, _this->audioStreams.txt)) {
-                _this->selectStream(_this->audioStreams.value(_this->streamId));
-                config.acquire();
-                config.conf[_this->name]["audioStream"] = _this->audioStreams.key(_this->streamId);
-                config.release(true);
+        const bool bb = baseband;
+        std::string stream;
+        double rate;
+        if (bb) rate = sigpath::iqFrontEnd.getSampleRate();
+        else {
+            stream = resolveStream();
+            if (stream.empty()) {
+                zeesdr::SettingsRegistry::rejectReason(kRefuseNoAudio);
+                return false;
             }
-            if (_this->recording) { style::endDisabled(); }
+            rate = sigpath::sinkManager.getStreamSampleRate(stream);
+        }
+        // The rate before the folder (review M5): nothing is created for a recording that cannot start
+        if (!(rate > 0) || !std::isfinite(rate) || rate > 1e9) {
+            zeesdr::SettingsRegistry::rejectReason(kRefuseRate);
+            return false;
+        }
+        const fs::path dir = folderPath();
+        if (dir.empty() || !zeesdr::folderPathProblem(u8(dir)).empty()) return refuse(kRefuseFolder, dir);
+        std::error_code ec;
+        const fs::path longDir = rec::WavFile::longPath(dir);  // review I2: deep folders pass MAX_PATH
+        fs::create_directories(longDir, ec);                    // only here, never in the constructor (ruling I3)
+        if (!fs::is_directory(longDir, ec)) return refuse(kRefuseFolder, dir);
+        const int64_t free = probeFree(dir);
+        if (free >= 0 && static_cast<uint64_t>(free) < rec::kMinFreeBytes) return refuse(kRefuseSpace, dir);
 
-            _this->updateAudioMeter(_this->audioLvl);
-            ImGui::FillWidth();
-            ImGui::VolumeMeter(_this->audioLvl.l, _this->audioLvl.l, -60, 10);
-            ImGui::FillWidth();
-            ImGui::VolumeMeter(_this->audioLvl.r, _this->audioLvl.r, -60, 10);
+        // Name: the VFO's frequency for audio, the centre for baseband (which always carries $f)
+        double hz = zeesdr::vfos().viewCenterHz.load();
+        if (!bb) {
+            if (auto v = zeesdr::vfos().get(stream)) hz += v->offsetHz;
+        }
+        const std::time_t now = std::time(nullptr);
+        std::tm when{};
+        if (utc) gmtime_s(&when, &now);
+        else localtime_s(&when, &now);
+        const std::string templ = bb ? rec::ensureFrequencyToken(nameTemplate) : nameTemplate;
+        const std::string baseName = rec::expandName(templ, rec::NameFields{ bb ? "baseband" : "audio", hz, when, label });
 
-            ImGui::FillWidth();
-            if (ImGui::SliderFloat(CONCAT("##_recorder_vol_", _this->name), &_this->audioVolume, 0, 1, "")) {
-                _this->volume.setVolume(_this->audioVolume);
-                config.acquire();
-                config.conf[_this->name]["audioVolume"] = _this->audioVolume;
-                config.release(true);
-            }
-
-            if (_this->recording) { style::beginDisabled(); }
-            if (ImGui::Checkbox(CONCAT("Stereo##_recorder_stereo_", _this->name), &_this->stereo)) {
-                config.acquire();
-                config.conf[_this->name]["stereo"] = _this->stereo;
-                config.release(true);
-            }
-            if (_this->recording) { style::endDisabled(); }
-
-            if (ImGui::Checkbox(CONCAT("Ignore silence##_recorder_ignore_silence_", _this->name), &_this->ignoreSilence)) {
-                config.acquire();
-                config.conf[_this->name]["ignoreSilence"] = _this->ignoreSilence;
-                config.release(true);
-            }
+        {
+            std::lock_guard<std::mutex> wl(writerMtx);
+            partFolder = dir;
+            partNumber = 1;
+            partChannels = bb || stereo ? 2 : 1;
+            partType = float32 ? rec::SampleType::Float32 : rec::SampleType::Int16;
+            partRate = static_cast<uint32_t>(std::llround(rate));
+            secondsBefore = 0;
+            writeFailed = false;
+            file.failWrites(failWrites);
+            std::string used;
+            const auto r = openPart(baseName, partRate, used);
+            if (r == rec::WavFile::OpenResult::Exists) return refuse(kRefuseNames, dir);
+            if (r != rec::WavFile::OpenResult::Ok) return refuse(kRefuseFolder, dir);
+            partBase = used;  // later parts are named after part 1's actual name (review M2)
         }
 
-        // Record button
-        bool canRecord = _this->folderSelect.pathIsValid();
-        if (_this->recMode == RECORDER_MODE_AUDIO) { canRecord &= !_this->selectedStreamName.empty(); }
-        if (!_this->recording) {
-            if (ImGui::Button(CONCAT("Record##_recorder_rec_", _this->name), ImVec2(menuWidth, 0))) {
-                _this->start();
-            }
-            ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_Text), "Idle --:--:--");
+        const uint64_t id = ++session;
+        recording = true;
+        recBaseband = bb;
+        recStream = stream;
+        recSkipSilence = skipSilence.load();
+        recStereo = stereo.load();
+        peak = 0;
+        if (bb) {
+            iqStream = new dsp::stream<dsp::complex_t>();
+            iqSink.setInput(iqStream);
+            iqSink.start();
+            sigpath::iqFrontEnd.bindIQStream(iqStream);
         }
         else {
-            if (ImGui::Button(CONCAT("Stop##_recorder_rec_", _this->name), ImVec2(menuWidth, 0))) {
-                _this->stop();
-            }
-            uint64_t seconds = _this->writer.getSamplesWritten() / _this->samplerate;
-            time_t diff = seconds;
-            tm* dtm = gmtime(&diff);
-
-            if (_this->ignoreSilence && _this->ignoringSilence) {
-                ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Paused %02d:%02d:%02d", dtm->tm_hour, dtm->tm_min, dtm->tm_sec);
-            }
-            else {
-                ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Recording %02d:%02d:%02d", dtm->tm_hour, dtm->tm_min, dtm->tm_sec);
-            }
+            audioRate = rate;
+            srBound = sigpath::sinkManager.bindStreamSrChange(stream, &srHandler);
+            audioStreamPtr = sigpath::sinkManager.bindStream(stream);
+            audioSink.setInput(audioStreamPtr);
+            audioSink.start();
         }
-    }
-
-    void selectStream(std::string name) {
-        std::lock_guard<std::recursive_mutex> lck(recMtx);
-        deselectStream();
-
-        if (audioStreams.empty()) {
-            selectedStreamName.clear();
-            return;
+        if (monitor.joinable()) monitor.join();  // review M10: never reassign a joinable thread
+        {
+            std::lock_guard<std::mutex> ml(monitorMtx);
+            monitorStop = false;
         }
-        else if (!audioStreams.keyExists(name)) {
-            selectStream(audioStreams.key(0));
-            return;
-        }
-
-        audioStream = sigpath::sinkManager.bindStream(name);
-        if (!audioStream) { return; }
-        selectedStreamName = name;
-        streamId = audioStreams.keyId(name);
-        volume.setInput(audioStream);
-        startAudioPath();
+        monitor = std::thread([this, id] { monitorLoop(id); });
+        publish("lastStop", "");
+        publish("filePath", partPath);
+        publish("recording", true);
+        publish("elapsedSec", 0.0);
+        publish("fileBytes", 44);
+        if (free >= 0) publish("freeBytes", free);
+        return true;
     }
 
-    void deselectStream() {
-        std::lock_guard<std::recursive_mutex> lck(recMtx);
-        if (selectedStreamName.empty() || !audioStream) {
-            selectedStreamName.clear();
-            return;
-        }
-        if (recording && recMode == RECORDER_MODE_AUDIO) { stop(); }
-        stopAudioPath();
-        sigpath::sinkManager.unbindStream(selectedStreamName, audioStream);
-        selectedStreamName.clear();
-        audioStream = NULL;
-    }
-
-    void startAudioPath() {
-        volume.start();
-        splitter.start();
-        meter.start();
-    }
-
-    void stopAudioPath() {
-        volume.stop();
-        splitter.stop();
-        meter.stop();
-    }
-
-    static void streamRegisteredHandler(std::string name, void* ctx) {
-        RecorderModule* _this = (RecorderModule*)ctx;
-
-        // Add new stream to the list
-        _this->audioStreams.define(name, name, name);
-
-        // If no stream is selected, select new stream. If not, update the menu ID. 
-        if (_this->selectedStreamName.empty()) {
-            _this->selectStream(name);
+    // Ends the recording (idempotent). Runs on the API thread or an engine task (both hold the API mutex). The DSP
+    // handler and the monitor are joined before the owner's tasks are cancelled (hard rule, engine.h).
+    void stopRecording(const char* reason) {
+        std::lock_guard<std::recursive_mutex> lk(recMtx);
+        if (!recording) return;
+        recording = false;
+        ++session;  // tasks still queued for this recording become no-ops
+        if (recBaseband) {
+            sigpath::iqFrontEnd.unbindIQStream(iqStream);
+            iqSink.stop();
+            delete iqStream;
+            iqStream = nullptr;
         }
         else {
-            _this->streamId = _this->audioStreams.keyId(_this->selectedStreamName);
+            audioSink.stop();
+            if (audioStreamPtr) sigpath::sinkManager.unbindStream(recStream, audioStreamPtr);
+            audioStreamPtr = nullptr;
+            if (srBound) sigpath::sinkManager.unbindStreamSrChange(recStream, &srHandler);
+            srBound = false;
         }
-    }
-
-    static void streamUnregisterHandler(std::string name, void* ctx) {
-        RecorderModule* _this = (RecorderModule*)ctx;
-
-        // Remove stream from list
-        _this->audioStreams.undefineKey(name);
-
-        // If the stream is in used, deselect it and reselect default. Otherwise, update ID.
-        if (_this->selectedStreamName == name) {
-            _this->selectStream("");
+        {
+            std::lock_guard<std::mutex> ml(monitorMtx);
+            monitorStop = true;
         }
-        else {
-            _this->streamId = _this->audioStreams.keyId(_this->selectedStreamName);
+        monitorCv.notify_all();
+        if (monitor.joinable()) monitor.join();  // the monitor never calls this, so it is never the current thread
+        // recMtx is held here, but every caller holds the API mutex or is a task of this owner on the task thread, so
+        // the cancel never waits (no task of ours can be running elsewhere) and cannot deadlock (review M4).
+        zeesdr::cancelEngineTasks(name);
+        std::string path;
+        double secs;
+        uint64_t bytes;
+        {
+            std::lock_guard<std::mutex> wl(writerMtx);
+            secs = secondsBefore + file.seconds();
+            bytes = file.dataBytes() + 44;
+            file.close();
+            path = partPath;
         }
+        publish("elapsedSec", secs);
+        publish("fileBytes", bytes);
+        publishIdle(reason && *reason ? replaceAll(reason, "{file}", path) : std::string());
     }
 
-    void updateAudioMeter(dsp::stereo_t& lvl) {
-        // Note: Yes, using the natural log is on purpose, it just gives a more beautiful result.
-        double frameTime = 1.0 / ImGui::GetIO().Framerate;
-        lvl.l = std::clamp<float>(lvl.l - (frameTime * 50.0), -90.0f, 10.0f);
-        lvl.r = std::clamp<float>(lvl.r - (frameTime * 50.0), -90.0f, 10.0f);
-        dsp::stereo_t rawLvl = meter.getLevel();
-        meter.resetLevel();
-        dsp::stereo_t dbLvl = { 10.0f * logf(rawLvl.l), 10.0f * logf(rawLvl.r) };
-        if (dbLvl.l > lvl.l) { lvl.l = dbLvl.l; }
-        if (dbLvl.r > lvl.r) { lvl.r = dbLvl.r; }
-    }
-
-    std::map<int, const char*> radioModeToString = {
-        { RADIO_IFACE_MODE_NFM, "NFM" },
-        { RADIO_IFACE_MODE_WFM, "WFM" },
-        { RADIO_IFACE_MODE_AM,  "AM"  },
-        { RADIO_IFACE_MODE_DSB, "DSB" },
-        { RADIO_IFACE_MODE_USB, "USB" },
-        { RADIO_IFACE_MODE_CW,  "CW"  },
-        { RADIO_IFACE_MODE_LSB, "LSB" },
-        { RADIO_IFACE_MODE_RAW, "RAW" }
-    };
-
-    std::string genFileName(std::string templ, int mode, std::string name) {
-        // Get data
-        time_t now = time(0);
-        tm* ltm = (timezones[timezoneId] == TIME_ZONE_UTC) ? gmtime(&now) : localtime(&now);
-        char buf[1024];
-        double freq = gui::waterfall.getCenterFrequency();
-        if (gui::waterfall.vfos.find(name) != gui::waterfall.vfos.end()) {
-            freq += gui::waterfall.vfos[name]->generalOffset;
-        }
-
-        // Select the recording type string
-        std::string type = (recMode == RECORDER_MODE_AUDIO) ? "audio" : "baseband";
-
-        // Format to string
-        char freqStr[128];
-        char hourStr[128];
-        char minStr[128];
-        char secStr[128];
-        char dayStr[128];
-        char monStr[128];
-        char yearStr[128];
-        const char* modeStr = (recMode == RECORDER_MODE_AUDIO) ? "Unknown" : "IQ";
-        sprintf(freqStr, "%.0lfHz", freq);
-        sprintf(hourStr, "%02d", ltm->tm_hour);
-        sprintf(minStr, "%02d", ltm->tm_min);
-        sprintf(secStr, "%02d", ltm->tm_sec);
-        sprintf(dayStr, "%02d", ltm->tm_mday);
-        sprintf(monStr, "%02d", ltm->tm_mon + 1);
-        sprintf(yearStr, "%02d", ltm->tm_year + 1900);
-        if (core::modComManager.getModuleName(name) == "radio") {
-            int mode = -1;
-            core::modComManager.callInterface(name, RADIO_IFACE_CMD_GET_MODE, NULL, &mode);
-            if (mode >= 0) { modeStr = radioModeToString[mode]; };
-        }
-
-        // Replace in template
-        templ = std::regex_replace(templ, std::regex("\\$t"), type);
-        templ = std::regex_replace(templ, std::regex("\\$f"), freqStr);
-        templ = std::regex_replace(templ, std::regex("\\$h"), hourStr);
-        templ = std::regex_replace(templ, std::regex("\\$m"), minStr);
-        templ = std::regex_replace(templ, std::regex("\\$s"), secStr);
-        templ = std::regex_replace(templ, std::regex("\\$d"), dayStr);
-        templ = std::regex_replace(templ, std::regex("\\$M"), monStr);
-        templ = std::regex_replace(templ, std::regex("\\$y"), yearStr);
-        templ = std::regex_replace(templ, std::regex("\\$r"), modeStr);
-        return templ;
-    }
-
-    std::string expandString(std::string input) {
-        input = std::regex_replace(input, std::regex("%ROOT%"), root);
-        return std::regex_replace(input, std::regex("//"), "/");
-    }
-
-    static void complexHandler(dsp::complex_t* data, int count, void* ctx) {
-        RecorderModule* _this = (RecorderModule*)ctx;
-        _this->writer.write((float*)data, count);
-    }
-
-    static void stereoHandler(dsp::stereo_t* data, int count, void* ctx) {
-        RecorderModule* _this = (RecorderModule*)ctx;
-        if (_this->ignoreSilence) {
-            float absMax = 0.0f;
-            float* _data = (float*)data;
-            int _count = count * 2;
-            for (int i = 0; i < _count; i++) {
-                float val = fabsf(_data[i]);
-                if (val > absMax) { absMax = val; }
+    // ---- threads ----
+    // The monitor only sleeps and posts the tick (ruling B1); the tick does the work under the API mutex.
+    void monitorLoop(uint64_t id) {
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> ml(monitorMtx);
+                if (monitorCv.wait_for(ml, std::chrono::seconds(2), [&] { return monitorStop; })) return;
             }
-            _this->ignoringSilence = (absMax < SILENCE_LVL);
-            if (_this->ignoringSilence) { return; }
+            zeesdr::postEngineTask(name, [this, id] { tick(id); });
         }
-        _this->writer.write((float*)data, count);
     }
 
-    static void monoHandler(float* data, int count, void* ctx) {
-        RecorderModule* _this = (RecorderModule*)ctx;
-        if (_this->ignoreSilence) {
-            float absMax = 0.0f;
-            for (int i = 0; i < count; i++) {
-                float val = fabsf(data[i]);
-                if (val > absMax) { absMax = val; }
-            }
-            _this->ignoringSilence = (absMax < SILENCE_LVL);
-            if (_this->ignoringSilence) { return; }
+    // Every 2 s while recording (engine task): stop reasons, header patch, telemetry. (Rate changes roll over at once
+    // in writeBlock.)
+    void tick(uint64_t id) {
+        std::lock_guard<std::recursive_mutex> lk(recMtx);
+        if (!recording || session != id) return;
+        if (!zeesdr::Engine::isSourceRunning()) return stopRecording(kStopSource);
+        const int64_t free = probeFree(partFolder);
+        if (free >= 0) publish("freeBytes", free, false);
+        if (free >= 0 && static_cast<uint64_t>(free) < rec::kMinFreeBytes) return stopRecording(kStopDiskFull);
+        double secs;
+        uint64_t bytes;
+        std::string path;
+        bool failed, full = false;
+        {
+            std::lock_guard<std::mutex> wl(writerMtx);
+            if (!writeFailed && !file.patchHeader()) writeFailed = true;  // ruling I1: sizes valid every 2 s
+            failed = writeFailed;
+            full = file.diskFull();
+            secs = secondsBefore + file.seconds();
+            bytes = file.dataBytes() + 44;
+            path = partPath;
         }
-        _this->writer.write(data, count);
+        if (failed) return stopRecording(full ? kStopDiskFull : kStopWriteFailed);
+        publish("elapsedSec", std::round(secs * 10) / 10, false);
+        publish("fileBytes", bytes, false);
+        publish("filePath", path, false);
+        const float p = peak.exchange(0);
+        publish("levelDb", p > 0 ? std::round(20 * std::log10(p) * 10) / 10 : -150.0, false);
     }
 
-    static void moduleInterfaceHandler(int code, void* in, void* out, void* ctx) {
-        RecorderModule* _this = (RecorderModule*)ctx;
-        std::lock_guard lck(_this->recMtx);
-        if (code == RECORDER_IFACE_CMD_GET_MODE) {
-            int* _out = (int*)out;
-            *_out = _this->recMode;
+    // Closes the current part and opens the next at partRate. Caller holds writerMtx.
+    bool nextPartLocked() {
+        secondsBefore += file.seconds();
+        file.close();
+        partNumber++;
+        std::string used;
+        return openPart(rec::partName(partBase, partNumber), partRate, used) == rec::WavFile::OpenResult::Ok;
+    }
+
+    // DSP threads. Rolls a part over when the rate differs from the part's (review I1, ruling recorded at the top:
+    // a file-only rollover on the DSP thread), and before a block would take the part past the size limit; posts a
+    // stop when a write fails.
+    void writeBlock(const float* data, size_t frames, double rateNow) {
+        std::lock_guard<std::mutex> wl(writerMtx);
+        if (writeFailed || !file.isOpen()) return;
+        bool ok = true;
+        if (rateNow > 0 && std::isfinite(rateNow) && rateNow <= 1e9 && static_cast<uint32_t>(std::llround(rateNow)) != partRate) {
+            partRate = static_cast<uint32_t>(std::llround(rateNow));
+            ok = nextPartLocked();
         }
-        else if (code == RECORDER_IFACE_CMD_SET_MODE) {
-            if (_this->recording) { return; }
-            int* _in = (int*)in;
-            _this->recMode = std::clamp<int>(*_in, 0, 1);
+        const uint64_t bytes = frames * static_cast<uint64_t>(partChannels) * (partType == rec::SampleType::Float32 ? 4u : 2u);
+        if (ok && file.dataBytes() > 0 && file.dataBytes() + bytes > maxDataBytes.load()) ok = nextPartLocked();
+        if (ok) ok = file.write(data, frames);
+        if (!ok) {
+            writeFailed = true;
+            const char* reason = file.diskFull() ? kStopDiskFull : kStopWriteFailed;  // review M1
+            const uint64_t id = session.load();
+            zeesdr::postEngineTask(name, [this, id, reason] {
+                std::lock_guard<std::recursive_mutex> lk(recMtx);
+                if (recording && session == id) stopRecording(reason);
+            });
         }
-        else if (code == RECORDER_IFACE_CMD_START) {
-            if (!_this->recording) { _this->start(); }
-        }
-        else if (code == RECORDER_IFACE_CMD_STOP) {
-            if (_this->recording) { _this->stop(); }
-        }
+    }
+
+    void notePeak(float m) {
+        float prev = peak.load();
+        while (m > prev && !peak.compare_exchange_weak(prev, m)) {}
+    }
+
+    static void audioHandler(dsp::stereo_t* data, int count, void* ctx) {
+        auto* self = static_cast<RecorderModule*>(ctx);
+        float m = 0;
+        for (int i = 0; i < count; i++) m = std::max({ m, std::fabs(data[i].l), std::fabs(data[i].r) });
+        self->notePeak(m);
+        if (self->recSkipSilence && m < kSilence) return;
+        const double rate = self->audioRate.load();
+        if (self->recStereo) return self->writeBlock(reinterpret_cast<const float*>(data), static_cast<size_t>(count), rate);
+        self->mono.resize(static_cast<size_t>(count));
+        for (int i = 0; i < count; i++) self->mono[static_cast<size_t>(i)] = (data[i].l + data[i].r) * 0.5f;
+        self->writeBlock(self->mono.data(), static_cast<size_t>(count), rate);
+    }
+
+    static void iqHandler(dsp::complex_t* data, int count, void* ctx) {
+        auto* self = static_cast<RecorderModule*>(ctx);
+        float m = 0;  // review M8: the level of the raw signal too
+        for (int i = 0; i < count; i++) m = std::max({ m, std::fabs(data[i].re), std::fabs(data[i].im) });
+        self->notePeak(m);
+        self->writeBlock(reinterpret_cast<const float*>(data), static_cast<size_t>(count), sigpath::iqFrontEnd.getSampleRate());
     }
 
     std::string name;
     bool enabled = true;
-    std::string root;
-    char nameTemplate[1024];
+    bool ownerRegistered = false;
 
-    OptionList<std::string, TimeZone> timezones;
-    OptionList<std::string, wav::Format> containers;
-    OptionList<int, wav::SampleType> sampleTypes;
-    FolderSelect folderSelect;
+    // Settings (recMtx)
+    std::recursive_mutex recMtx;  // settings and the recording's state; held by the API thread and the tick task
+    bool baseband = false;
+    std::mutex streamsOptMtx;  // refreshStreams: reading the stream names and pushing the options (Phase 3c review)
+    std::string folder, audioStream, nameTemplate = rec::kDefaultTemplate, label;
+    std::atomic<bool> stereo{ true }, skipSilence{ false };
+    bool float32 = false, utc = false;
+    std::vector<std::string> streams;
+    bool streamsPushed = false;
 
-    int recMode = RECORDER_MODE_AUDIO;
-    int timezoneId;
-    int containerId;
-    int sampleTypeId;
-    bool stereo = true;
-    std::string selectedStreamName = "";
-    float audioVolume = 1.0f;
-    bool ignoreSilence = false;
-    dsp::stereo_t audioLvl = { -100.0f, -100.0f };
+    // The running recording (recMtx)
+    std::atomic<bool> recording{ false };
+    std::atomic<uint64_t> session{ 0 };
+    bool recBaseband = false;
+    std::string recStream;
+    std::atomic<bool> recSkipSilence{ false }, recStereo{ true };
+    std::atomic<float> peak{ 0 };
+    dsp::stream<dsp::stereo_t>* audioStreamPtr = nullptr;
+    dsp::stream<dsp::complex_t>* iqStream = nullptr;
+    dsp::sink::Handler<dsp::stereo_t> audioSink;
+    dsp::sink::Handler<dsp::complex_t> iqSink;
+    std::vector<float> mono;  // audio DSP thread only
 
-    bool recording = false;
-    bool ignoringSilence = false;
-    wav::Writer writer;
-    std::recursive_mutex recMtx;
-    dsp::stream<dsp::complex_t>* basebandStream;
-    dsp::stream<dsp::stereo_t> stereoStream;
-    dsp::sink::Handler<dsp::complex_t> basebandSink;
-    dsp::sink::Handler<dsp::stereo_t> stereoSink;
-    dsp::sink::Handler<float> monoSink;
+    // The file (writerMtx)
+    std::mutex writerMtx;
+    rec::WavFile file;
+    fs::path partFolder;
+    std::string partBase, partPath;
+    int partNumber = 1, partChannels = 2;
+    rec::SampleType partType = rec::SampleType::Int16;
+    uint32_t partRate = 0;
+    double secondsBefore = 0;
+    bool writeFailed = false, failWrites = false;
 
-    OptionList<std::string, std::string> audioStreams;
-    int streamId = 0;
-    dsp::stream<dsp::stereo_t>* audioStream = NULL;
-    dsp::audio::Volume volume;
-    dsp::routing::Splitter<dsp::stereo_t> splitter;
-    dsp::stream<dsp::stereo_t> meterStream;
-    dsp::bench::PeakLevelMeter<dsp::stereo_t> meter;
-    dsp::convert::StereoToMono s2m;
+    // Monitor thread
+    std::thread monitor;
+    std::mutex monitorMtx;
+    std::condition_variable monitorCv;
+    bool monitorStop = false;
 
-    uint64_t samplerate = 48000;
+    // Test hooks ("_test" method)
+    std::atomic<uint64_t> maxDataBytes{ rec::kMaxWavDataBytes };
+    std::atomic<int64_t> freeOverride{ -1 };
 
-    EventHandler<std::string> onStreamRegisteredHandler;
-    EventHandler<std::string> onStreamUnregisterHandler;
+    // The audio stream's rate (its srChange, bound while recording) for the rollover check in writeBlock
+    std::atomic<double> audioRate{ 0 };
+    EventHandler<float> srHandler;
+    bool srBound = false;
 
+    EventHandler<std::string> regHandler, unregHandler, unregdHandler;
 };
 
 MOD_EXPORT void _INIT_() {
-    // Create default recording directory
-    std::string root = (std::string)core::args["root"];
-    if (!std::filesystem::exists(root + "/recordings")) {
-        flog::warn("Recordings directory does not exist, creating it");
-        if (!std::filesystem::create_directory(root + "/recordings")) {
-            flog::error("Could not create recordings directory");
-        }
-    }
-    json def = json({});
-    config.setPath(root + "/recorder_config.json");
-    config.load(def);
+    config.setPath(core::args["root"].s() + "/recorder_config.json");
+    config.load(json::object());
     config.enableAutoSave();
 }
 
@@ -645,8 +803,8 @@ MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
     return new RecorderModule(name);
 }
 
-MOD_EXPORT void _DELETE_INSTANCE_(ModuleManager::Instance* inst) {
-    delete (RecorderModule*)inst;
+MOD_EXPORT void _DELETE_INSTANCE_(void* instance) {
+    delete (RecorderModule*)instance;
 }
 
 MOD_EXPORT void _END_() {

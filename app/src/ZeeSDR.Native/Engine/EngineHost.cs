@@ -272,11 +272,115 @@ public sealed unsafe class EngineHost : IEngineClient
     /// <inheritdoc/>
     public Task<EngineResult> TuneVfoAsync(string? vfo, double hz) => Run(() => ZseApi.zse_tune_vfo(vfo, hz));
 
+    /// <summary>As <see cref="TuneVfoAsync"/> without snapping to the VFO's step (<c>zse_tune_vfo_exact</c>, engine ABI 3): a double-click lands where it was made.</summary>
+    public Task<EngineResult> TuneVfoExactAsync(string? vfo, double hz) => Run(() => ZseApi.zse_tune_vfo_exact(vfo, hz));
+
+    /// <inheritdoc/>
+    public Task<EngineResult> SetVfoOffsetAsync(string vfo, double offsetHz)
+    {
+        ArgumentNullException.ThrowIfNull(vfo);
+        return Run(() => ZseApi.zse_vfo_set_offset(vfo, offsetHz));
+    }
+
+    /// <inheritdoc/>
+    public Task<EngineResult> CreateInstanceAsync(string moduleName, string instance)
+    {
+        ArgumentNullException.ThrowIfNull(moduleName);
+        ArgumentNullException.ThrowIfNull(instance);
+        return Run(() => ZseApi.zse_create_instance(moduleName, instance));
+    }
+
+    /// <inheritdoc/>
+    public Task<EngineResult> DeleteInstanceAsync(string instance)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        return Run(() => ZseApi.zse_delete_instance(instance));
+    }
+
+    /// <inheritdoc/>
+    public Task<EngineResult> SelectVfoAsync(string vfo)
+    {
+        ArgumentNullException.ThrowIfNull(vfo);
+        return Run(() => ZseApi.zse_select_vfo(vfo));
+    }
+
+    /// <inheritdoc/>
+    public Task<EngineResult> EnableInstanceAsync(string instance, bool enabled)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        return Run(() => ZseApi.zse_enable_instance(instance, enabled ? 1 : 0));
+    }
+
+    /// <inheritdoc/>
+    public Task<EngineResult<IReadOnlyList<ModuleInstanceInfo>>> ListInstancesAsync() =>
+        ListModulesJsonAsync().ContinueWith(
+            t =>
+            {
+                EngineResult<string> json = t.Result;
+                if (!json.Ok)
+                {
+                    return new EngineResult<IReadOnlyList<ModuleInstanceInfo>>(json.Status, json.Message, null);
+                }
+
+                return ModuleInstanceInfo.Parse(json.Value, out string? problem) is { } list
+                    ? new EngineResult<IReadOnlyList<ModuleInstanceInfo>>(EngineStatus.Ok, "", list)
+                    : new EngineResult<IReadOnlyList<ModuleInstanceInfo>>(EngineStatus.Internal, problem ?? "", null);
+            },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
     /// <inheritdoc/>
     public Task<EngineResult<string>> GetTelemetryJsonAsync(string owner)
     {
         ArgumentNullException.ThrowIfNull(owner);
         return RunJson((byte* b, nuint c, out nuint n) => (int)ZseApi.zse_get_telemetry(owner, b, c, out n), s => s);
+    }
+
+    /// <summary>The first result buffer of <see cref="CallAsync"/> (tests shrink it to reach the BUFFER_TOO_SMALL path).</summary>
+    internal static int CallInitialCapacity { get; set; } = 4096;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Not the generic <see cref="NativeJson.Fetch"/> retry: zse_call runs the method before it reports
+    /// BUFFER_TOO_SMALL, so it is called once and the kept result is read with zse_last_call_result (the usual buffer
+    /// protocol, on the same worker thread, before any other zse_call).
+    /// </remarks>
+    public Task<EngineResult<string>> CallAsync(string owner, string method, string? paramsJson)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(method);
+        return Run(() => CallOnce(ZseApi.zse_call, (byte* b, nuint c, out nuint n) => (int)ZseApi.zse_last_call_result(b, c, out n),
+            owner, method, paramsJson, CallInitialCapacity));
+    }
+
+    /// <summary>The shape of <c>zse_call</c> (a seam: the tests count how often the method runs).</summary>
+    internal delegate ZseStatus CallFn(string owner, string method, string? paramsJson, byte* buf, nuint cap, out nuint needed);
+
+    /// <summary>
+    /// Runs <paramref name="call"/> exactly once; on BUFFER_TOO_SMALL reads the kept result with
+    /// <paramref name="lastResult"/> (the usual buffer protocol). Engine worker thread.
+    /// </summary>
+    internal static (ZseStatus Status, string Value) CallOnce(CallFn call, FetchFn lastResult, string owner, string method, string? paramsJson, int capacity)
+    {
+        byte[] buffer = new byte[Math.Max(1, capacity)];
+        ZseStatus st;
+        fixed (byte* p = buffer)
+        {
+            st = call(owner, method, paramsJson, p, (nuint)buffer.Length, out _);
+        }
+
+        if (st == ZseStatus.Ok)
+        {
+            int len = Array.IndexOf(buffer, (byte)0);
+            return (st, System.Text.Encoding.UTF8.GetString(buffer, 0, len < 0 ? buffer.Length : len));
+        }
+
+        if (st != ZseStatus.BufferTooSmall)
+        {
+            return (st, "");
+        }
+
+        int kept = NativeJson.Fetch(lastResult, out string json);
+        return ((ZseStatus)kept, json);
     }
 
     // Engine dispatcher thread (EngineCallbacks.OnEvent).

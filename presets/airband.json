@@ -1,0 +1,13 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "airband",
+  "order": 20,
+  "label": "Airband (AM)",
+  "description": "Pilots talking to air traffic control and airport towers.",
+  "rangesHz": [[118000000, 137000000]],
+  "tuneHz": 125000000,
+  "mode": "AM",
+  "bandwidthHz": 10000,
+  "stepHz": 25000,
+  "noiseReduction": "light"
+}

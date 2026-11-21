@@ -296,3 +296,31 @@ TEST(AudioSink, RecreateKeepsVolumeWithoutDefaultGlitch) {
     EXPECT_TRUE(near04(nlohmann::json::parse(moduletest::value("core", kVolKey), nullptr, false))) << moduletest::value("core", kVolKey);
     EXPECT_TRUE(near04(nlohmann::json::parse(moduletest::value("Radio", "volume"), nullptr, false))) << moduletest::value("Radio", "volume");
 }
+
+// Tests never make a sound on the speakers: with ZEESDR_TEST_NO_AUDIO=1 (support/no_audio.cpp) the Audio provider
+// keeps its null device even while a radio plays into it. Checked with the Debug-build "_test" hook (no RtAudio stream
+// is open); a Release build skips.
+TEST(AudioSink, TestsNeverOpenTheDevice) {
+    REQUIRE_ENGINE();
+    {
+        char v[4] = {};
+        ASSERT_EQ(GetEnvironmentVariableA("ZEESDR_TEST_NO_AUDIO", v, sizeof v), 1u) << "every test executable sets it";
+        if (GetEnvironmentVariableA("ZEESDR_ALLOW_AUDIO", v, sizeof v) == 1 && v[0] == '1') GTEST_SKIP() << "ZEESDR_ALLOW_AUDIO=1";
+    }
+    RestoreSink restore;
+    ASSERT_EQ(selectProvider("Audio"), ZSE_OK) << zse_last_error();
+    const fs::path wav = moduletest::root() / "silence_check_100000000Hz.wav";
+    zeesdr::test::writeIqWav(wav, zeesdr::test::makeFmTone(250000, 1000, 75000, 1.0, 0), 250000, true);
+    ASSERT_EQ(zse_select_source("File"), ZSE_OK);
+    ASSERT_EQ(zse_set_value("source.File", "float32", "true"), ZSE_OK);
+    ASSERT_EQ(zse_set_value("source.File", "path", nlohmann::json(abitest::u8(wav)).dump().c_str()), ZSE_OK);
+    ASSERT_EQ(zse_start(), ZSE_OK) << zse_last_error();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    std::string buf(128, '\0');
+    size_t needed = 0;
+    const zse_status s = zse_call(kOwner, "_test", "{}", buf.data(), buf.size(), &needed);
+    if (s == ZSE_ERR_NOT_FOUND) GTEST_SKIP() << "no audio test hook in this build";
+    ASSERT_EQ(s, ZSE_OK) << zse_last_error();
+    const auto st = nlohmann::json::parse(buf.c_str());
+    EXPECT_EQ(st.value("open", true), false) << "the real audio device was opened during a test: " << st.dump();
+}

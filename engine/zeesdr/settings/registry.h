@@ -87,6 +87,14 @@ public:
     void setFromModule(const std::string& owner, const std::string& key, const nlohmann::json& value);  // no handler call
     std::vector<std::string> owners() const;
 
+    // ZeeSDR 1d: a ChangeHandler that returns false may first call rejectReason() with a plain-language sentence
+    // saying why ("Stop the radio before changing the server."). The set() that called the handler then returns
+    // Rejected, and lastRejectReason() on the same thread returns that sentence until the next set() on this thread
+    // ("" when the handler gave none, or set() did not end in the handler's rejection). Thread-local; nested set()
+    // calls made by a handler keep their reasons apart. The C ABI uses it as zse_last_error's text.
+    static void rejectReason(std::string message);
+    static std::string lastRejectReason();
+
     void setContext(const std::string& var, nlohmann::json value);  // "@source" | "@tier"; re-evaluates every owner
     std::optional<bool> visible(const std::string& owner, const std::string& key) const;  // nullopt: unknown owner/key
 
@@ -121,5 +129,12 @@ private:
 };
 
 ZEESDR_API SettingsRegistry& settings();  // process-wide instance
+
+// ABI v3, SettingType::Folder: why `path` is not an acceptable folder value, or "" if it is. The full rule list is in
+// docs/module-porting.md ("Folder settings"); the shell mirrors it. "" is accepted and means "unset" (the module uses
+// its default folder). The registry refuses any other failing string with SetResult::OutOfRange, and lint checks a
+// folder setting's default with it. Pure; does not touch the file system.
+inline constexpr size_t kMaxFolderPathBytes = 1024;
+ZEESDR_API std::string folderPathProblem(const std::string& path);
 
 } // namespace zeesdr

@@ -33,6 +33,8 @@ public static class ControlKindMapper
                 return ControlKind.Frequency;
             case SettingType.String:
                 return ControlKind.Text;
+            case SettingType.Folder:
+                return ControlKind.Folder;
             case SettingType.File:
                 return ControlKind.File;
             case SettingType.Color:

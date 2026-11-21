@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
+using ZeeSDR.Shell.Connections;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
@@ -43,9 +44,16 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, SectionViewModel> sections = new(StringComparer.Ordinal);
     private readonly Dictionary<SettingId, Row> rows = [];
     private HashSet<string> radioInstances;
+    private string? selectedRadio;
     private Tier tier;
     private string? selectedSource;
     private bool disposed;
+
+    /// <summary>The LAN guard in front of the engine backend; the app sets its <see cref="LanGuardBackend.Confirm"/>.</summary>
+    public LanGuardBackend Lan { get; }
+
+    /// <summary>The Scanner's guard in front of the LAN guard; the app sets its preset band and range-by-hand hooks.</summary>
+    public Scanning.ScannerStartGuard Scanner { get; }
 
     public SettingsPanelViewModel(SettingsCatalog c, SettingsSync s, AppSettingsStore store, IEngineClient e, ISettingBackend engineBackend,
         ISettingBackend appBackend, IFilePicker picker, IUiDispatcher ui, TimeProvider time)
@@ -54,7 +62,9 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         sync = s ?? throw new ArgumentNullException(nameof(s));
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         ArgumentNullException.ThrowIfNull(e);
-        this.engineBackend = engineBackend ?? throw new ArgumentNullException(nameof(engineBackend));
+        Lan = new LanGuardBackend(engineBackend ?? throw new ArgumentNullException(nameof(engineBackend)), c);
+        Scanner = new Scanning.ScannerStartGuard(Lan, c);
+        this.engineBackend = Scanner; // ruling I2: every row's change passes the LAN guard; a scan never uses a decoder's VFO
         this.appBackend = appBackend ?? throw new ArgumentNullException(nameof(appBackend));
         this.picker = picker ?? throw new ArgumentNullException(nameof(picker));
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
@@ -100,6 +110,24 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref tier, value))
             {
+                RecomputeShown();
+            }
+        }
+    }
+
+    /// <summary>The selected receiver (3c): only its settings are in the Radio section. Changing it sends nothing.</summary>
+    public string? SelectedRadio
+    {
+        get => selectedRadio;
+        set
+        {
+            if (SetProperty(ref selectedRadio, value))
+            {
+                foreach (string owner in catalog.Owners.Where(o => radioInstances.Contains(o)))
+                {
+                    RebuildOwner(owner);
+                }
+
                 RecomputeShown();
             }
         }
@@ -218,7 +246,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         return order;
     }
 
-    private SectionContext Context() => new(selectedSource, radioInstances);
+    private SectionContext Context() => new(selectedSource, radioInstances, selectedRadio);
 
     private void OnResynced()
     {
@@ -366,11 +394,12 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
 
     private void AddRow(SettingDescriptor d, string sectionId, string groupTitle, bool hasRefresh)
     {
+        d = Scanning.ScannerStartGuard.Offered(d); // never a decoder's receiver in the Scanner's list
         ISettingBackend backend = d.Id.Owner.StartsWith(AppOwnerPrefix, StringComparison.Ordinal) ? appBackend : engineBackend;
         var vm = new SettingViewModel(d, catalog.ValueOf(d.Id), backend, picker, ui, time)
         {
             OwnerHasRefresh = hasRefresh,
-            IsPinned = store.IsPinned(d.Id),
+            IsPinned = store.IsPinned(d.Id) && TierFilter.CanPin(d), // a stored pin of a setting that can't be pinned (allowLan) is ignored
         };
         vm.OnTelemetry(catalog.TelemetryOf(d.Id));
         vm.PinToggled += OnPinToggled;
@@ -474,8 +503,8 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
     {
         var section = new SectionViewModel(id, SectionMapper.TitleOf(id), SectionViewModel.GlyphOf(id))
         {
-            IsExpanded = !store.Current.SectionExpanded.TryGetValue(id, out bool expanded) || expanded,
-            IsShown = id == SectionIds.Bookmarks,
+            IsExpanded = store.Current.SectionExpanded.TryGetValue(id, out bool expanded) ? expanded : id is not (SectionIds.Decoders or SectionIds.Signals), // Decoders (4a P8) and Signals (off until asked for) start collapsed
+            IsShown = SectionIds.AlwaysShown(id),
         };
         section.PropertyChanged += OnSectionPropertyChanged;
         sections[id] = section;
@@ -558,7 +587,7 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         IEnumerable<SectionViewModel> sectionsToCheck = all ? sections.Values : touched;
         foreach (SectionViewModel s in sectionsToCheck)
         {
-            s.IsShown = s.Id == SectionIds.Bookmarks || s.Groups.Any(g => g.IsShown);
+            s.IsShown = SectionIds.AlwaysShown(s.Id) || s.Groups.Any(g => g.IsShown);
         }
     }
 

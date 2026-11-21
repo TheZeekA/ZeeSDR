@@ -528,3 +528,95 @@ TEST(SettingsRegistry, ConcurrentFlipsEndConsistent) {
     EXPECT_EQ(reg.visible("t", "b"), std::optional<bool>(reg.get("t", "a")->get<bool>()));
     EXPECT_GT(events.load(), 0);
 }
+
+// ZeeSDR 1d: a handler's plain-language reason reaches the caller of set(), and does not leak into later calls or
+// into an enclosing handler's set().
+TEST(SettingsRegistry, RejectReasonReachesCaller) {
+    SettingsRegistry reg;
+    bool reject = true;
+    reg.registerOwner("t", {gainDesc(), modeDesc()}, [&](const std::string& k, nlohmann::json&) {
+        if (k == "mode") {
+            EXPECT_EQ(reg.set("t", "gain", 5), SetResult::Rejected);  // nested: rejected with its own reason
+            EXPECT_EQ(SettingsRegistry::lastRejectReason(), "Stop first.");
+            SettingsRegistry::rejectReason("Mode is busy.");
+            return false;
+        }
+        if (reject) SettingsRegistry::rejectReason("Stop first.");
+        return !reject;
+    });
+    EXPECT_EQ(reg.set("t", "gain", 12), SetResult::Rejected);
+    EXPECT_EQ(SettingsRegistry::lastRejectReason(), "Stop first.");
+    EXPECT_EQ(reg.set("t", "gain", 1000), SetResult::OutOfRange);
+    EXPECT_EQ(SettingsRegistry::lastRejectReason(), "") << "a later set() clears it";
+    EXPECT_EQ(reg.set("t", "mode", "NFM"), SetResult::Rejected);
+    EXPECT_EQ(SettingsRegistry::lastRejectReason(), "Mode is busy.");
+    reject = false;
+    EXPECT_EQ(reg.set("t", "gain", 12), SetResult::Ok);
+    EXPECT_EQ(SettingsRegistry::lastRejectReason(), "");
+}
+
+// ABI v3 / ruling I3: a "folder" setting holds an absolute local drive path (no UNC, no \\?\), at most 1024 bytes of
+// valid UTF-8, no NUL and no ".." segment. Anything else that is a string is out of range; a non-string is a type
+// mismatch.
+TEST(Registry, FolderValidation) {
+    SettingsRegistry reg;
+    SettingDescriptor d;
+    d.key = "folder";
+    d.label = "Folder";
+    d.type = SettingType::Folder;
+    d.defaultValue = "C:\\Rec";
+    d.help.shortText = "Where recordings go";
+    reg.registerOwner("t", {d}, [](const std::string&, nlohmann::json&) { return true; });
+    EXPECT_EQ(reg.set("t", "folder", "C:\\Rec"), SetResult::Ok);
+    EXPECT_EQ(reg.set("t", "folder", "d:\\Recordings\\Radio 1"), SetResult::Ok);
+    EXPECT_EQ(reg.set("t", "folder", "C:\\"), SetResult::Ok);
+    EXPECT_EQ(reg.set("t", "folder", "C:\\Users\\T\xC3\xABst\\\xE7\x94\xA8"), SetResult::Ok);  // non-ASCII
+    EXPECT_EQ(reg.set("t", "folder", "C:\\a..b\\c"), SetResult::Ok);  // ".." inside a name is not a segment
+
+    EXPECT_EQ(reg.set("t", "folder", "rec"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", ""), SetResult::Ok) << "\"\" means unset (the module's default folder)";
+    EXPECT_EQ(reg.set("t", "folder", "C:rec"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "\\\\nas\\share\\rec"), SetResult::OutOfRange);  // UNC: not in 3a (I3)
+    EXPECT_EQ(reg.set("t", "folder", "\\\\?\\C:\\rec"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "C:\\a\\..\\b"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "C:\\a\\.."), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "C:/a/../b"), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", std::string("C:\\a\0b", 7)), SetResult::OutOfRange);
+    EXPECT_EQ(reg.set("t", "folder", "C:\\" + std::string(1022, 'a')), SetResult::OutOfRange);  // 1025 bytes
+    EXPECT_EQ(reg.set("t", "folder", "C:\\" + std::string(1021, 'a')), SetResult::Ok);          // 1024 bytes
+    EXPECT_EQ(reg.set("t", "folder", "C:\\\xFF"), SetResult::OutOfRange);                        // not UTF-8
+    EXPECT_EQ(reg.set("t", "folder", 5), SetResult::TypeMismatch);
+    EXPECT_EQ(reg.schema("t")["settings"][0]["type"], "folder");
+    EXPECT_FALSE(reg.schema("t")["settings"][0].contains("fileExtensions"));
+
+    EXPECT_EQ(folderPathProblem("C:\\Rec"), "");
+    EXPECT_NE(folderPathProblem("\\\\nas\\share"), "");
+    EXPECT_EQ(folderPathProblem(""), "");
+
+    // Review M4: the full Windows rule list (docs/module-porting.md, "Folder settings")
+    for (const char* bad : {"C:\\a:b", "C:\\a<b", "C:\\a>b", "C:\\a\"b", "C:\\a|b", "C:\\a?b", "C:\\a*b", "C:\\a\x01" "b",
+                            "C:\\a\tb", "C:\\a\\b ", "C:\\a\\b.", "C:\\a. \\b", "C:\\CON", "C:\\con", "C:\\x\\nul.txt",
+                            "C:\\PRN", "C:\\aux.log", "C:\\COM1", "C:\\lpt9", "C:\\LPT1.wav\\x", "C:\\..", "C:\\/..", "C:\\.",
+                            "1:\\a", "C:\\\xC3\xA9:x"})
+        EXPECT_EQ(reg.set("t", "folder", bad), SetResult::OutOfRange) << bad;
+    for (const char* good : {"C:\\COM10", "C:\\console", "C:\\LPT0", "C:\\a\\\\b", "C:\\Rec\\", "C:\\.hidden",
+                             "C:\\my.recordings", "C:\\a b\\c"})
+        EXPECT_EQ(reg.set("t", "folder", good), SetResult::Ok) << good;
+
+    // Shell parity: Windows trims spaces before the extension ("NUL .txt" is NUL), and CONIN$ / CONOUT$ are devices
+    for (const char* bad : {"C:\\NUL .txt", "C:\\con  .log\\x", "C:\\COM3 .wav", "C:\\CONIN$", "C:\\conout$", "C:\\CONIN$.txt",
+                            "C:\\x\\CONOUT$ .log"})
+        EXPECT_EQ(reg.set("t", "folder", bad), SetResult::OutOfRange) << bad;
+    for (const char* good : {"C:\\NULL .txt", "C:\\CONIN", "C:\\CONIN$x", "C:\\my NUL.txt"})
+        EXPECT_EQ(reg.set("t", "folder", good), SetResult::Ok) << good;
+
+    // Review M6: the superscript digits Windows reserves too (COM1/2/3 and LPT1/2/3 written as superscripts), case folded
+    // for ASCII only
+    for (const char* bad : {"C:\\COM\xC2\xB9", "C:\\com\xC2\xB2.txt", "C:\\LPT\xC2\xB3", "C:\\x\\lpt\xC2\xB9 .log"})
+        EXPECT_EQ(reg.set("t", "folder", bad), SetResult::OutOfRange) << bad;
+    for (const char* good : {"C:\\COM\xC2\xB9" "0", "C:\\COM\xC2\xBC", "C:\\LPT\xE2\x81\xB4", "C:\\CON\xC4\xB1N$"})
+        EXPECT_EQ(reg.set("t", "folder", good), SetResult::Ok) << good;
+    // The message names the trimmed base name as typed
+    EXPECT_EQ(zeesdr::folderPathProblem("C:\\x\\nul  .txt"), "it contains the reserved Windows name nul");
+    EXPECT_EQ(zeesdr::folderPathProblem("C:\\COM\xC2\xB2.wav"), "it contains the reserved Windows name COM\xC2\xB2");
+}

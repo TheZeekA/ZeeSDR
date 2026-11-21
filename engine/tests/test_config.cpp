@@ -46,16 +46,14 @@ std::string u8(const fs::path& p) {
 
 }  // namespace
 
-TEST(ConfigRepair, DefaultsOnlyGetLegacyInstancesConverted) {
+// Phase 4a M1: the defaults are built from the bundled module list, every instance as {"module", "enabled"} (upstream's
+// legacy string form is gone from the defaults), so repair has nothing to change in them.
+TEST(ConfigRepair, DefaultsNeedNoRepair) {
     json conf = defaultConfig();
-    // Legacy string module instances are converted (as upstream sdrpp_main does), so the defaults change once
-    EXPECT_TRUE(repair(conf, defaultConfig()));
-    json expected = defaultConfig();
-    expected["moduleInstances"]["Radio"] = {{"module", "radio"}, {"enabled", true}};
-    expected["moduleInstances"]["Audio Sink"] = {{"module", "audio_sink"}, {"enabled", true}};
-    EXPECT_EQ(conf, expected);
-    EXPECT_FALSE(repair(conf, defaultConfig()));  // idempotent
-    EXPECT_EQ(conf, expected);
+    EXPECT_FALSE(repair(conf, defaultConfig()));
+    EXPECT_EQ(conf, defaultConfig());
+    EXPECT_EQ(conf["moduleInstances"]["Radio"], (json{{"module", "radio"}, {"enabled", true}}));
+    EXPECT_EQ(conf["moduleInstances"]["Audio Sink"], (json{{"module", "audio_sink"}, {"enabled", true}}));
 }
 
 TEST(ConfigRepair, WrongTypedTopLevelValuesGetDefaults) {
@@ -421,4 +419,157 @@ TEST(ConfigManagerLoad, OnlyStampedBackupsArePruned) {
     EXPECT_TRUE(fs::exists(dir / "config.json.corrupt-20200101-00000x"));
     std::error_code ec;
     fs::remove_all(dir, ec);
+}
+
+// ---- Core IQ front end settings (pure config load; the live settings are in test_core_iq.cpp) ----
+
+TEST(CoreIqConfig, LoadsSdrppValues) {
+    const zeesdr::config::IqConfig c =
+        zeesdr::config::loadIqConfig({{"decimation", 8}, {"invertIQ", true}, {"iqCorrection", true}});
+    EXPECT_TRUE(c.dcBlock);
+    EXPECT_TRUE(c.invert);
+    EXPECT_EQ(c.decimation, 8);
+    EXPECT_TRUE(c.warnings.empty()) << c.warnings.front();
+
+    const zeesdr::config::IqConfig d = zeesdr::config::loadIqConfig(defaultConfig());
+    EXPECT_FALSE(d.dcBlock);
+    EXPECT_FALSE(d.invert);
+    EXPECT_EQ(d.decimation, 1);
+    EXPECT_TRUE(d.warnings.empty());
+}
+
+TEST(CoreIqConfig, BadDecimationRepaired) {
+    const zeesdr::config::IqConfig c = zeesdr::config::loadIqConfig({{"decimation", 3}});
+    EXPECT_EQ(c.decimation, 1);
+    ASSERT_EQ(c.warnings.size(), 1u);
+    EXPECT_NE(c.warnings.front().find("decimation"), std::string::npos) << c.warnings.front();
+
+    for (const json& bad : {json{{"decimation", "x"}}, json::object(), json{{"decimation", 128}}, json{{"decimation", 0}},
+                            json{{"decimation", -4}}, json{{"decimation", 4.5}}}) {
+        EXPECT_EQ(zeesdr::config::loadIqConfig(bad).decimation, 1) << bad.dump();
+    }
+    // Every power of two SDR++ offers is kept
+    for (int d : {1, 2, 4, 8, 16, 32, 64}) {
+        const zeesdr::config::IqConfig ok = zeesdr::config::loadIqConfig({{"decimation", d}});
+        EXPECT_EQ(ok.decimation, d);
+        EXPECT_TRUE(ok.warnings.empty()) << d;
+    }
+    // Wrong-typed flags are off (config::repair has normally replaced them already)
+    const zeesdr::config::IqConfig flags = zeesdr::config::loadIqConfig({{"invertIQ", 1}, {"iqCorrection", "yes"}});
+    EXPECT_FALSE(flags.invert);
+    EXPECT_FALSE(flags.dcBlock);
+}
+
+// ---- Bundled modules (P16): a config written by an older version gains the modules bundled since ----
+
+namespace {
+// A 1c-style config: everything but rtl_tcp_source, repaired as Engine::init does.
+json config1c() {
+    json c = repaired(json::object());
+    c["modules"] = json::array({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll"});
+    c["moduleInstances"].erase("RTL-TCP Source");
+    return c;
+}
+size_t countModule(const json& modules, const std::string& file) {
+    return static_cast<size_t>(std::count(modules.begin(), modules.end(), json(file)));
+}
+}  // namespace
+
+TEST(Config, AddsMissingBundledModules) {
+    json c = config1c();
+    ASSERT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 0u);
+    EXPECT_TRUE(zeesdr::config::ensureBundledModules(c));
+    EXPECT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 1u);
+    // Appended after the user's own list, in bundling order: rtl_tcp_source (1d), recorder and scanner (3a), then the
+    // rigctl server (3b; its instance exists, but it listens only once the user turns it on), then the pager decoder
+    // and the VOR receiver (4a; their instances are added turned off), then the network sink (3c; it only offers the
+    // "Network" sound output, which sends nothing until the user turns it on), then the Signal Finder (5a; turned off), then the IQ exporter (3c; sends nothing until the user turns it on)
+    ASSERT_GE(c["modules"].size(), 9u);
+    EXPECT_EQ(c["modules"][c["modules"].size() - 9], "rtl_tcp_source.dll") << "appended after the user's own list";
+    EXPECT_EQ(c["modules"][c["modules"].size() - 8], "recorder.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 7], "scanner.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 6], "rigctl_server.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 5], "pager_decoder.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 4], "vor_receiver.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "network_sink.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "signal_finder.dll");  // Phase 5a: ZeeSDR own module, added turned off
+    EXPECT_EQ(c["modules"].back(), "iq_exporter.dll");
+    EXPECT_EQ(c["moduleInstances"]["IQ Exporter"], (json{{"module", "iq_exporter"}, {"enabled", true}}));
+    EXPECT_EQ(c["moduleInstances"]["Signal Finder"], (json{{"module", "signal_finder"}, {"enabled", false}}));
+    EXPECT_EQ(c["moduleInstances"]["Network Sink"], (json{{"module", "network_sink"}, {"enabled", true}}));
+    EXPECT_EQ(c["moduleInstances"]["Pager Decoder"], (json{{"module", "pager_decoder"}, {"enabled", false}}));
+    EXPECT_EQ(c["moduleInstances"]["VOR Receiver"], (json{{"module", "vor_receiver"}, {"enabled", false}}));
+    EXPECT_EQ(c["moduleInstances"]["Rigctl Server"], (json{{"module", "rigctl_server"}, {"enabled", true}}));
+    EXPECT_EQ(c["moduleInstances"]["Recorder"], (json{{"module", "recorder"}, {"enabled", true}}));
+    EXPECT_EQ(c["moduleInstances"]["Scanner"], (json{{"module", "scanner"}, {"enabled", true}}));
+    ASSERT_TRUE(c["moduleInstances"].contains("RTL-TCP Source")) << c["moduleInstances"].dump();
+    EXPECT_EQ(c["moduleInstances"]["RTL-TCP Source"], (json{{"module", "rtl_tcp_source"}, {"enabled", true}}));
+    // The modules that were listed keep their order and their instances
+    EXPECT_EQ(c["modules"][0], "file_source.dll");
+    EXPECT_EQ(c["moduleInstances"]["Radio"]["module"], "radio");
+}
+
+TEST(Config, KeepsDisabledBundledInstance) {
+    json c = config1c();
+    c["moduleInstances"]["RTL-TCP Source"] = {{"module", "rtl_tcp_source"}, {"enabled", false}};
+    zeesdr::config::ensureBundledModules(c);
+    EXPECT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 1u);
+    EXPECT_EQ(c["moduleInstances"]["RTL-TCP Source"]["enabled"], false);
+    size_t tcpInstances = 0;
+    for (const auto& [name, inst] : c["moduleInstances"].items())
+        if (inst["module"] == "rtl_tcp_source") tcpInstances++;
+    EXPECT_EQ(tcpInstances, 1u);
+}
+
+TEST(Config, DoesNotClobberTakenName) {
+    json c = config1c();
+    c["moduleInstances"]["RTL-TCP Source"] = {{"module", "radio"}, {"enabled", true}};
+    const json before = c["moduleInstances"];
+    zeesdr::config::ensureBundledModules(c);
+    EXPECT_EQ(countModule(c["modules"], "rtl_tcp_source.dll"), 1u);
+    EXPECT_EQ(c["moduleInstances"], before) << "the user's instance stays, and no second instance is added";
+}
+
+TEST(Config, EnsureBundledIsIdempotent) {
+    json c = config1c();
+    EXPECT_TRUE(zeesdr::config::ensureBundledModules(c));
+    const json once = c;
+    EXPECT_FALSE(zeesdr::config::ensureBundledModules(c));
+    EXPECT_EQ(c, once);
+    // A fresh default config already has everything
+    json d = repaired(json::object());
+    EXPECT_FALSE(zeesdr::config::ensureBundledModules(d));
+    EXPECT_EQ(countModule(d["modules"], "rtl_tcp_source.dll"), 1u);
+    EXPECT_EQ(d["moduleInstances"]["RTL-TCP Source"]["module"], "rtl_tcp_source");
+}
+
+TEST(Config, DeletedInstanceOfListedModuleStaysDeleted) {
+    json c = repaired(json::object());
+    c["moduleInstances"].erase("RTL-TCP Source");  // the user deleted it; the module is still listed
+    EXPECT_FALSE(zeesdr::config::ensureBundledModules(c));
+    EXPECT_FALSE(c["moduleInstances"].contains("RTL-TCP Source"));
+}
+
+// ABI v3: zse_select_vfo saves "selectedVfo"; zse_init selects it again when that VFO exists.
+TEST(AbiV3, SelectedVfoRestoredAtInit) {
+    using zeesdr::config::selectedVfoToRestore;
+    json conf = defaultConfig();
+    ASSERT_TRUE(conf.contains("selectedVfo"));
+    EXPECT_EQ(conf["selectedVfo"], "");
+    conf["selectedVfo"] = "Radio 2";
+    repair(conf, defaultConfig());
+    EXPECT_EQ(conf["selectedVfo"], "Radio 2") << "repair must keep selectedVfo (a known config key)";
+
+    const std::vector<std::string> vfos = {"Radio", "Radio 2"};
+    conf["selectedVfo"] = "Radio 2";
+    EXPECT_EQ(selectedVfoToRestore(conf, vfos), std::optional<std::string>("Radio 2"));
+    conf["selectedVfo"] = "Gone";
+    EXPECT_EQ(selectedVfoToRestore(conf, vfos), std::nullopt);  // an absent VFO leaves the default
+    conf["selectedVfo"] = "";
+    EXPECT_EQ(selectedVfoToRestore(conf, vfos), std::nullopt);
+    conf["selectedVfo"] = 5;
+    EXPECT_EQ(selectedVfoToRestore(conf, vfos), std::nullopt);
+    conf.erase("selectedVfo");
+    EXPECT_EQ(selectedVfoToRestore(conf, vfos), std::nullopt);
+    EXPECT_EQ(selectedVfoToRestore(json::array(), vfos), std::nullopt);
 }

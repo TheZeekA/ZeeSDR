@@ -44,6 +44,7 @@ public static class SchemaParser
         ["frequency"] = SettingType.Frequency,
         ["string"] = SettingType.String,
         ["file"] = SettingType.File,
+        ["folder"] = SettingType.Folder, // ABI 3: an absolute folder path (the Recorder's folder)
         ["action"] = SettingType.Action,
         ["color"] = SettingType.Color,
     };

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  The driver page (plan P8): what installing WinUSB does, in plain words, then Install driver (one UAC prompt, only on
+  this click), "Show me how to do it myself" (the Zadig steps) and Not now. The result shows below. Shown inside the
+  first-run wizard's radio page and in the driver dialog; both use the same DriverSetupViewModel.
+-->
+<UserControl x:Class="ZeeSDR.App.Views.DriverSetupView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization">
+    <StackPanel Spacing="12">
+        <TextBlock x:Name="Explanation" TextWrapping="Wrap"
+                   AutomationProperties.AutomationId="DriverExplanation" />
+
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="InstallButton" Style="{StaticResource AccentButtonStyle}"
+                    AutomationProperties.AutomationId="DriverInstallButton"
+                    AutomationProperties.Name="{loc:S Key=driver.installDriver}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ProgressRing x:Name="InstallRing" Width="14" Height="14" IsActive="False" Visibility="Collapsed" />
+                    <TextBlock Text="{loc:S Key=driver.installDriver}" />
+                </StackPanel>
+            </Button>
+            <Button x:Name="GuidanceButton" Content="{loc:S Key=driver.showMeHowToDo}" Click="OnGuidance"
+                    AutomationProperties.AutomationId="DriverGuidanceButton" />
+            <Button x:Name="NotNowButton" Content="{loc:S Key=bookmarks.notNow}" Click="OnNotNow" />
+        </StackPanel>
+
+        <InfoBar x:Name="Result" IsOpen="False" IsClosable="False"
+                 AutomationProperties.AutomationId="DriverResult" />
+
+        <StackPanel x:Name="GuidancePanel" Spacing="8" Visibility="Collapsed">
+            <TextBlock x:Name="Guidance" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                       AutomationProperties.AutomationId="DriverGuidance" />
+            <HyperlinkButton Content="{loc:S Key=driver.openTheZadigWebsite}" NavigateUri="https://zadig.akeo.ie" Padding="0" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

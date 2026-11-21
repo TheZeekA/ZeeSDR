@@ -37,6 +37,8 @@ public sealed partial class SettingTemplateSelector : DataTemplateSelector
 
     public DataTemplate? File { get; set; }
 
+    public DataTemplate? Folder { get; set; }
+
     public DataTemplate? Action { get; set; }
 
     public DataTemplate? Color { get; set; }
@@ -60,6 +62,7 @@ public sealed partial class SettingTemplateSelector : DataTemplateSelector
             ControlKind.Frequency => Frequency,
             ControlKind.Text => Text,
             ControlKind.File => File,
+            ControlKind.Folder => Folder,
             ControlKind.Action => Action,
             ControlKind.Color => Color,
             ControlKind.Readout => Readout,

@@ -282,6 +282,9 @@ namespace {
 // C ABI. The mutex is taken by polling try_lock every 10 ms until it is acquired or `stop_` is set: zse_shutdown holds
 // apiMutex while it calls Engine::shutdown, which then joins this thread. The wait never touches engineMtx (P2).
 // Leaked on purpose: a joinable std::thread destroyed at DLL unload (process exit without shutdown) would terminate.
+// Phase 3a (ruling B1): tasks carry an owner (postEngineTask / cancelEngineTasks). The task taken from the queue is
+// "current" from then until it has run or been dropped: cancel() drops it while it waits for apiMutex, and (unless called
+// from the task thread) waits until it is gone, its function destroyed, before returning.
 class TaskThread {
 public:
     void start() {
@@ -292,15 +295,48 @@ public:
         }
         if (!th_.joinable()) { th_ = std::thread([this] { run(); }); }
     }
-    void post(std::function<void()> fn) {
+    void post(std::string owner, std::function<void()> fn) {
         {
             std::lock_guard<std::mutex> lk(m_);
             if (stop_) { return; }
-            q_.push_back(std::move(fn));
+            q_.push_back({std::move(owner), std::move(fn)});
         }
-        cv_.notify_one();
+        cv_.notify_all();
     }
-    // Pending and in-wait tasks are dropped. Idempotent; safe to call when never started.
+    // Drops the pending tasks of `owner` and the taken one if it has not started. Off the task thread it then waits until
+    // that owner's taken task is gone (dropped, or run to the end) and its function destroyed, so nothing of the owner's
+    // runs or is destroyed after this returns. That wait never needs apiMutex: a taken task that has not started gives
+    // up as soon as it sees the cancel flag (the task thread waits for apiMutex on cv_, which this notifies), and a
+    // running one already holds apiMutex, which the caller then cannot hold. On the task thread itself (a task
+    // cancelling its own owner) it does not wait. The dropped functions are destroyed after m_ is released. "" (the
+    // engine's own tasks) is ignored.
+    void cancel(const std::string& owner) {
+        if (owner.empty()) { return; }
+        std::deque<Task> dropped;
+        {
+            std::unique_lock<std::mutex> lk(m_);
+            for (auto it = q_.begin(); it != q_.end();) {
+                if (it->owner == owner) {
+                    dropped.push_back(std::move(*it));
+                    it = q_.erase(it);
+                }
+                else { ++it; }
+            }
+            if (hasCurrent_ && currentOwner_ == owner) {
+                if (!running_) { currentCancelled_ = true; }
+                cv_.notify_all();
+                if (std::this_thread::get_id() != taskThreadId_) {
+                    // Wait for THIS taken task only (review of Task 10, I5): the owner may post more meanwhile, and the
+                    // task thread may take the next one at once; that one is not waited for.
+                    const uint64_t waitId = currentId_;
+                    cv_.wait(lk, [&] { return !(hasCurrent_ && currentId_ == waitId); });
+                }
+            }
+        }
+        dropped.clear();  // outside m_: a destructor may post or cancel
+    }
+    // Pending and in-wait tasks are dropped (destroyed after m_ is released). Idempotent; safe to call when never
+    // started.
     void stopAndJoin() {
         std::lock_guard<std::mutex> jl(joinMtx_);
         {
@@ -309,20 +345,47 @@ public:
         }
         cv_.notify_all();
         if (th_.joinable()) { th_.join(); }
-        std::lock_guard<std::mutex> lk(m_);
-        q_.clear();
+        std::deque<Task> dropped;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            dropped.swap(q_);
+            hasCurrent_ = running_ = false;
+        }
+        cv_.notify_all();
     }
 
 private:
+    struct Task {
+        std::string owner;
+        std::function<void()> fn;
+    };
+
+    void finishCurrent() {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            hasCurrent_ = running_ = currentCancelled_ = false;
+            currentOwner_.clear();
+        }
+        cv_.notify_all();  // a cancel() waiting for this task
+    }
+
     void run() {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            taskThreadId_ = std::this_thread::get_id();
+        }
         for (;;) {
             std::function<void()> fn;
             {
                 std::unique_lock<std::mutex> lk(m_);
                 cv_.wait(lk, [&] { return stop_.load() || !q_.empty(); });
                 if (stop_) { return; }
-                fn = std::move(q_.front());
+                fn = std::move(q_.front().fn);
+                currentOwner_ = std::move(q_.front().owner);
                 q_.pop_front();
+                hasCurrent_ = true;
+                currentId_ = ++nextId_;
+                currentCancelled_ = false;
             }
             bool locked = false;
             while (!stop_) {
@@ -330,28 +393,51 @@ private:
                     locked = true;
                     break;
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                // Woken early by cancel() and stopAndJoin()
+                std::unique_lock<std::mutex> lk(m_);
+                if (cv_.wait_for(lk, std::chrono::milliseconds(10), [&] { return currentCancelled_ || stop_.load(); })) { break; }
             }
-            if (!locked) { return; }  // shutdown: the source is stopped there anyway
+            if (!locked) {
+                fn = nullptr;  // destroyed before a waiting cancel() returns
+                finishCurrent();
+                if (stop_) { return; }  // shutdown: the source is stopped there anyway
+                continue;               // cancelled while it waited
+            }
             std::lock_guard<std::recursive_mutex> api(Engine::apiMutex(), std::adopt_lock);
-            try {
-                fn();
+            {
+                // Under m_ with cancel(): it either dropped the task before this point, or it sees running_ and waits
+                std::lock_guard<std::mutex> lk(m_);
+                if (currentCancelled_) { fn = nullptr; }
+                else { running_ = true; }
             }
-            catch (const std::exception& e) {
-                flog::error("Engine task failed: {0}", e.what());
+            if (fn) {
+                try {
+                    fn();
+                }
+                catch (const std::exception& e) {
+                    flog::error("Engine task failed: {0}", e.what());
+                }
+                catch (...) {
+                    flog::error("Engine task failed");
+                }
             }
-            catch (...) {
-                flog::error("Engine task failed");
-            }
+            fn = nullptr;  // destroy its captures while apiMutex is still held
+            finishCurrent();
         }
     }
 
     std::mutex joinMtx_;  // serialises start/stopAndJoin (std::thread::join from two threads is undefined)
-    std::mutex m_;        // guards q_; stop_ is written under it so the condition variable cannot miss it
+    std::mutex m_;        // guards q_ and the current-task fields; stop_ is written under it so the cv cannot miss it
     std::condition_variable cv_;
-    std::deque<std::function<void()>> q_;
+    std::deque<Task> q_;
     std::atomic<bool> stop_{false};
     std::thread th_;
+    bool hasCurrent_ = false;        // a task was taken from q_ and has not finished or been dropped
+    bool running_ = false;           // ... and it is running now
+    bool currentCancelled_ = false;  // ... and cancel() dropped it before it started
+    std::string currentOwner_;
+    uint64_t currentId_ = 0, nextId_ = 0;  // id of the taken task (guarded by m_)
+    std::thread::id taskThreadId_;   // set by run() under m_
 };
 TaskThread& tasks() {
     static TaskThread* t = new TaskThread;
@@ -379,9 +465,85 @@ void handleSourceLost(const std::string& name, uint64_t run) {
 
 bool isValidFFTSize(long long s) { return s >= 1024 && s <= 524288 && (s & (s - 1)) == 0; }
 
-const char* const kDefaultModules[] = {"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll"};
 
-json defaultConfig() {
+// The default instance of each bundled module (defaultConfig's moduleInstances; ensureBundledModules). Decoders are
+// bundled with enabledByDefault = false (Phase 4a: a decoder that is off costs nothing).
+using config::BundledModule;
+const BundledModule kBundledModules[] = {
+    {"file_source.dll", "file_source", "File Source", true},
+    {"rtl_sdr_source.dll", "rtl_sdr_source", "RTL-SDR Source", true},
+    {"radio.dll", "radio", "Radio", true},
+    {"audio_sink.dll", "audio_sink", "Audio Sink", true},
+    {"rtl_tcp_source.dll", "rtl_tcp_source", "RTL-TCP Source", true},
+    {"recorder.dll", "recorder", "Recorder", true},
+    {"scanner.dll", "scanner", "Scanner", true},
+    {"rigctl_server.dll", "rigctl_server", "Rigctl Server", true},
+    {"pager_decoder.dll", "pager_decoder", "Pager Decoder", false},
+    {"vor_receiver.dll", "vor_receiver", "VOR Receiver", false},
+    {"network_sink.dll", "network_sink", "Network Sink", true},
+    {"signal_finder.dll", "signal_finder", "Signal Finder", false},
+    {"iq_exporter.dll", "iq_exporter", "IQ Exporter", true},
+};
+
+// Modules whose instances always start off at launch (Phase 4a ruling B2): Engine::init rewrites their "enabled" to
+// false, so a decoder left on last time never starts by itself.
+const char* const kDecoderModules[] = {"pager_decoder", "meteor_demodulator", "vor_receiver"};
+
+// Config "modules" entries name files case-insensitively (Windows).
+bool sameFileName(const std::string& a, const std::string& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
+               return std::tolower(x) == std::tolower(y);
+           });
+}
+
+bool ensureBundledModulesImpl(json& conf, const std::vector<BundledModule>& bundled) {
+    if (!conf.is_object()) { return false; }
+    if (!conf.contains("modules") || !conf["modules"].is_array()) { return false; }  // repair() makes it an array
+    if (!conf.contains("moduleInstances") || !conf["moduleInstances"].is_object()) { conf["moduleInstances"] = json::object(); }
+    json& modules = conf["modules"];
+    json& instances = conf["moduleInstances"];
+    bool changed = false;
+    for (const BundledModule& b : bundled) {
+        const bool listed = std::any_of(modules.begin(), modules.end(), [&](const json& m) {
+            return m.is_string() && sameFileName(m.get<std::string>(), b.file);
+        });
+        if (listed) { continue; }
+        modules.push_back(b.file);
+        changed = true;
+        flog::info("Config: adding the bundled module {0}", b.file);
+        const bool hasInstance = std::any_of(instances.begin(), instances.end(), [&](const json& inst) {
+            return inst.is_object() && inst.contains("module") && inst["module"].is_string() && inst["module"].get<std::string>() == b.module;
+        });
+        if (hasInstance) { continue; }
+        if (instances.contains(b.instance)) {
+            flog::warn("Config: module instance name '{0}' is taken by another module; {1} gets no instance", b.instance, b.module);
+            continue;
+        }
+        instances[b.instance] = {{"module", b.module}, {"enabled", b.enabledByDefault}};
+    }
+    return changed;
+}
+
+std::vector<BundledModule> bundledList() { return std::vector<BundledModule>(std::begin(kBundledModules), std::end(kBundledModules)); }
+
+// Ruling B2: every instance of a decoder module starts off. Returns true if anything changed.
+bool decodersStartOffImpl(json& conf) {
+    if (!conf.is_object() || !conf.contains("moduleInstances") || !conf["moduleInstances"].is_object()) { return false; }
+    bool changed = false;
+    for (auto& [name, inst] : conf["moduleInstances"].items()) {
+        if (!inst.is_object() || !inst.contains("module") || !inst["module"].is_string()) { continue; }
+        const std::string module = inst["module"].get<std::string>();
+        const bool decoder = std::any_of(std::begin(kDecoderModules), std::end(kDecoderModules), [&](const char* d) { return module == d; });
+        if (!decoder) { continue; }
+        if (!inst.contains("enabled") || !inst["enabled"].is_boolean() || inst["enabled"].get<bool>()) {
+            inst["enabled"] = false;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+json defaultConfigImpl(const std::vector<BundledModule>& bundled) {
     json defConfig;
     defConfig["bandColors"]["amateur"] = "#FF0000FF";
     defConfig["bandColors"]["aviation"] = "#00FF00FF";
@@ -420,13 +582,8 @@ json defaultConfig() {
     defConfig["menuWidth"] = 300;
     defConfig["min"] = -120.0;
 
-    // Module instances: the Phase 0 modules only
-    defConfig["moduleInstances"]["File Source"]["module"] = "file_source";
-    defConfig["moduleInstances"]["File Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["RTL-SDR Source"]["module"] = "rtl_sdr_source";
-    defConfig["moduleInstances"]["RTL-SDR Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["Audio Sink"] = "audio_sink";
-    defConfig["moduleInstances"]["Radio"] = "radio";
+    // Module instances: the bundled modules (kBundledModules)
+    for (const BundledModule& b : bundled) { defConfig["moduleInstances"][b.instance] = {{"module", b.module}, {"enabled", b.enabledByDefault}}; }
 
     defConfig["theme"] = "Dark";
     defConfig["uiScale"] = 1.0f;
@@ -434,7 +591,7 @@ json defaultConfig() {
 
     // Module files to load: bare file names inside Engine::init's modulesDir (moduleFileNameProblem)
     defConfig["modules"] = json::array();
-    for (const char* m : kDefaultModules) { defConfig["modules"].push_back(m); }
+    for (const BundledModule& b : bundled) { defConfig["modules"].push_back(b.file); }
 
     defConfig["offsets"]["SpyVerter"] = 120000000.0;
     defConfig["offsets"]["Ham-It-Up"] = 125000000.0;
@@ -460,6 +617,7 @@ json defaultConfig() {
     defConfig["windowSize"]["w"] = 1280;
 
     defConfig["vfoOffsets"] = json::object();
+    defConfig["selectedVfo"] = "";  // ABI v3 zse_select_vfo; "" = the engine's default (the first VFO)
     defConfig["vfoColors"]["Radio"] = "#FFFFFF";
     defConfig["lockMenuOrder"] = false;
 
@@ -660,6 +818,12 @@ void loadModules(const std::filesystem::path& modulesDir) {
             flog::warn("Module instance '{0}' from the config was not created: module '{1}' is not loaded", name, mod);
             continue;
         }
+        // Phase 3c review: the receiver limit, in a plain sentence (the radio module's maxInstances would refuse it too,
+        // with an upstream message)
+        if (mod == "radio" && core::moduleManager.countModuleInstances(mod) >= Engine::kMaxReceivers) {
+            flog::warn("Up to {0} receivers at once: \xE2\x80\x9C{1}\xE2\x80\x9D in config.json was not loaded.", Engine::kMaxReceivers, name);
+            continue;
+        }
         flog::info("Initializing {0} ({1})", name, mod);
         if (core::moduleManager.createInstance(name, mod) == 0 && !enabled) {
             core::moduleManager.disableInstance(name);
@@ -667,6 +831,8 @@ void loadModules(const std::filesystem::path& modulesDir) {
     }
     core::moduleManager.doPostInitAll();
 }
+
+json defaultConfig() { return defaultConfigImpl(bundledList()); }
 
 // Engine::init after the config directory checks, with engineMtx held. `irreversible` is set before the first step
 // that cannot be undone (binding SDR++ handlers, starting the IQ front end, loading modules). Returns the FFT ring
@@ -690,6 +856,8 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
     {
         ConfigLock cfg;
         config::repair(cfg.conf(), defConfig);
+        config::ensureBundledModules(cfg.conf());  // a config from an older version gains the modules bundled since
+        config::decodersStartOff(cfg.conf());      // ruling B2: decoders never start by themselves
         cfg.conf()["modulesDirectory"] = u8str(absModules);
         cfg.modified = true;
         fftSize = validFFTSize(cfg.conf()["fftSize"]);
@@ -739,16 +907,14 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
 
     // Sinks (upstream sinkmenu::init)
     std::string selectedSource;
-    bool iqCorrection, invertIQ;
-    int decimation;
+    config::IqConfig iq;
     {
         ConfigLock cfg;
         sigpath::sinkManager.loadSinksFromConfig();
         selectedSource = cfg.conf()["source"].get<std::string>();  // types guaranteed by config::repair
-        iqCorrection = cfg.conf()["iqCorrection"].get<bool>();
-        invertIQ = cfg.conf()["invertIQ"].get<bool>();
-        decimation = validDecimation(cfg.conf()["decimation"]);
+        iq = config::loadIqConfig(cfg.conf());
     }
+    for (const std::string& w : iq.warnings) { flog::warn("{0}", w); }  // LOG events (logForwarder)
 
     // Source and front end settings (upstream sourcemenu::init; frequency offsets are not ported yet)
     std::vector<std::string> sources = sigpath::sourceManager.getSourceNames();
@@ -771,11 +937,24 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
         std::lock_guard<std::recursive_mutex> slk(sourceMtx);
         syncSourceContextLocked();  // "" when no source is registered
     }
-    sigpath::iqFrontEnd.setDCBlocking(iqCorrection);
-    sigpath::iqFrontEnd.setInvertIQ(invertIQ);
-    sigpath::iqFrontEnd.setDecimation(decimation);
+    sigpath::iqFrontEnd.setDCBlocking(iq.dcBlock);
+    sigpath::iqFrontEnd.setInvertIQ(iq.invert);
+    sigpath::iqFrontEnd.setDecimation(iq.decimation);
+    core_settings::iqChanged(iq.dcBlock, iq.invert, iq.decimation);  // core iq.* reflect the loaded values
     // A source with a fixed centre (file source) has tuned itself on selection; retuning would mislabel the view
     if (!vfos().centerFrequencyLocked.load()) { sigpath::sourceManager.tune(frequency); }
+
+    // ABI v3: the VFO selected last time (zse_select_vfo), if it was created again
+    std::optional<std::string> selectVfo;
+    {
+        std::vector<std::string> names;
+        for (const VfoState& v : vfos().list()) {
+            if (v.selectable) { names.push_back(v.name); }  // never a decoder VFO (ruling I3)
+        }
+        ConfigLock cfg;
+        selectVfo = config::selectedVfoToRestore(cfg.conf(), names);
+    }
+    if (selectVfo) { vfos().select(*selectVfo); }
     return ringGen;
 }
 
@@ -784,6 +963,36 @@ uint32_t initLocked(const std::filesystem::path& absConfig, const std::filesyste
 namespace config {
 json defaultConfig() { return ::zeesdr::defaultConfig(); }
 bool repair(json& conf, const json& defConfig) { return repairConfigImpl(conf, defConfig); }
+bool ensureBundledModules(json& conf) { return ensureBundledModulesImpl(conf, bundledList()); }
+std::vector<BundledModule> bundledModules() { return bundledList(); }
+json defaultConfigWith(const std::vector<BundledModule>& bundled) { return defaultConfigImpl(bundled); }
+bool ensureBundledModulesWith(json& conf, const std::vector<BundledModule>& bundled) { return ensureBundledModulesImpl(conf, bundled); }
+bool decodersStartOff(json& conf) { return decodersStartOffImpl(conf); }
+std::optional<std::string> selectedVfoToRestore(const json& conf, const std::vector<std::string>& vfoNames) {
+    if (!conf.is_object()) { return std::nullopt; }
+    auto it = conf.find("selectedVfo");
+    if (it == conf.end() || !it->is_string()) { return std::nullopt; }
+    const std::string name = it->get<std::string>();
+    if (name.empty() || std::find(vfoNames.begin(), vfoNames.end(), name) == vfoNames.end()) { return std::nullopt; }
+    return name;
+}
+IqConfig loadIqConfig(const json& conf) {
+    IqConfig c;
+    if (!conf.is_object()) { return c; }
+    auto flag = [&](const char* key) {
+        auto it = conf.find(key);
+        return it != conf.end() && it->is_boolean() && it->get<bool>();
+    };
+    c.dcBlock = flag("iqCorrection");
+    c.invert = flag("invertIQ");
+    auto it = conf.find("decimation");
+    if (it != conf.end()) {
+        c.decimation = validDecimation(*it);
+        const bool kept = it->is_number_integer() && it->get<long long>() == c.decimation;
+        if (!kept) { c.warnings.push_back("Invalid decimation " + it->dump() + " in config, using 1 (off)"); }
+    }
+    return c;
+}
 }  // namespace config
 
 std::string instanceNameProblem(const std::string& name) {
@@ -895,6 +1104,31 @@ int Engine::setFFTWindow(int window) {
     return OK;
 }
 
+int Engine::setIqDcBlocking(bool enabled) {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
+    sigpath::iqFrontEnd.setDCBlocking(enabled);
+    return OK;
+}
+
+int Engine::setIqInvert(bool enabled) {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
+    sigpath::iqFrontEnd.setInvertIQ(enabled);
+    return OK;
+}
+
+int Engine::setDecimation(int ratio) {
+    std::lock_guard<std::mutex> lk(engineMtx);
+    if (engineState != EngineState::Running) { return ERR_NOT_RUNNING; }
+    if (validDecimation(ratio) != ratio) { return ERR_INVALID_ARG; }
+    // Nothing else to do: upstream setDecimation ends with core::setInputSampleRate, which announces the new
+    // effective rate (SAMPLE_RATE_CHANGED) and re-clamps the VFOs / resets the view (detail::onSampleRateChanged, which
+    // takes neither engineMtx nor the API mutex; Engine::init runs the same call with engineMtx held).
+    sigpath::iqFrontEnd.setDecimation(ratio);
+    return OK;
+}
+
 int Engine::selectSource(const std::string& name) {
     if (!engineRunning()) { return ERR_NOT_RUNNING; }
     std::vector<std::string> sources = sigpath::sourceManager.getSourceNames();
@@ -982,7 +1216,7 @@ int Engine::startSource(std::string& error) {
         return ERR_SOURCE_FAILED;
     }
     // The stop runs on the engine task thread (it needs Engine::apiMutex, which the caller holds), as for any loss
-    if (lostWhileStarting) { tasks().post([name, run] { handleSourceLost(name, run); }); }
+    if (lostWhileStarting) { tasks().post("", [name, run] { handleSourceLost(name, run); }); }
     return OK;
 }
 
@@ -1090,7 +1324,27 @@ void reportSourceLost(const std::string& source, const std::string& message, con
     }
     flog::info("Source '{0}' lost its device: {1}", source, message);
     events().emit(ZSE_EVT_DEVICE_LOST, source, payload);
-    tasks().post([source, run] { handleSourceLost(source, run); });
+    tasks().post("", [source, run] { handleSourceLost(source, run); });
+}
+
+void postEngineTask(const std::string& owner, std::function<void()> fn) {
+    if (!fn) { return; }
+    tasks().post(owner, std::move(fn));
+}
+
+void cancelEngineTasks(const std::string& owner) { tasks().cancel(owner); }
+
+int Engine::selectVfo(const std::string& vfo) {
+    if (!engineRunning()) { return ERR_NOT_RUNNING; }
+    const auto st = vfos().get(vfo);
+    if (!st) { return ERR_UNKNOWN_VFO; }
+    if (!st->selectable) { return ERR_NOT_SELECTABLE; }  // a decoder's VFO (Phase 3c review)
+    if (vfos().selected() == vfo) { return OK; }
+    vfos().select(vfo);  // VFO_CHANGED for the old selection, then the new
+    ConfigLock cfg;
+    cfg.conf()["selectedVfo"] = vfo;
+    cfg.modified = true;
+    return OK;
 }
 
 void reportSourceAvailability(const std::string& source, bool hasDevice) {

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <zeesdr/settings/lint.h>
 
+#include <algorithm>
 #include <set>
 #include <variant>
+#include <zeesdr/settings/registry.h>
 #include <zeesdr/settings/visible_when.h>
 
 namespace zeesdr {
@@ -16,6 +18,19 @@ std::vector<LintError> lintOwner(const std::string& owner, const std::vector<Set
         if (!keys.insert(d.key).second) add(d.key, "duplicate key '" + d.key + "'");
     }
 
+    // Phase 3b (Lint.NetworkOwnersHaveAllowLan): a network tool is off by default and has the "allowLan" bool, also off
+    // by default, so the shell's LAN guard (which keys on that name) protects it.
+    const bool networkOwner = owner == "Rigctl Server" || owner == "Rigctl Client" || owner == "IQ Exporter" ||
+                              (owner.rfind("sink.", 0) == 0 && owner.size() > 8 && owner.compare(owner.size() - 8, 8, ".Network") == 0);
+    if (networkOwner) {
+        for (const char* k : {"enabled", "allowLan"}) {
+            const auto it = std::find_if(descs.begin(), descs.end(), [&](const SettingDescriptor& d) { return d.key == k; });
+            if (it == descs.end()) add(k, std::string("a network owner needs a bool '") + k + "'");
+            else if (it->type != SettingType::Bool || it->defaultValue != false || it->readOnly)
+                add(k, std::string("'") + k + "' must be a bool that defaults to false");
+        }
+    }
+
     for (const auto& d : descs) {
         if (d.help.shortText.empty()) add(d.key, "missing help.shortText");
         if (d.tier == Tier::Simple && !d.readOnly) {  // a read-only readout needs only help.shortText
@@ -25,6 +40,13 @@ std::vector<LintError> lintOwner(const std::string& owner, const std::vector<Set
         }
 
         if (d.readOnly && d.type == SettingType::Action) add(d.key, "an action cannot be read-only");
+        if (d.readOnly && d.type == SettingType::Folder) add(d.key, "a folder setting cannot be read-only");
+        if (d.type == SettingType::Folder) {
+            // "" (unset: the module's default folder) is allowed, as in the setter
+            if (!d.defaultValue.is_string()) add(d.key, "a folder default must be a string (\"\" for unset)");
+            else if (const std::string p = folderPathProblem(d.defaultValue.get<std::string>()); !p.empty())
+                add(d.key, "folder default is not a valid folder path: " + p);
+        }
         if (!d.fileExtensions.empty() && d.type != SettingType::File)
             add(d.key, "fileExtensions is only allowed on File settings");
         for (const auto& ext : d.fileExtensions) {

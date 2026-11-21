@@ -19,7 +19,7 @@ public class SdrppImporterTests
 
     internal static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 
-    /// <summary>The targets of the fake engine's schema (<c>Fixtures/schema-v2.json</c>): sources File and RTL-SDR, General shipped, the 7 built-in palettes.</summary>
+    /// <summary>The targets of the fake engine's schema (<c>Fixtures/schema-v3.json</c>): sources File and RTL-SDR, General shipped, the 7 built-in palettes.</summary>
     internal static ImportTargets Targets()
     {
         var engine = new FakeEngine();
@@ -126,6 +126,32 @@ public class SdrppImporterTests
         }
     }
 
+    /// <summary>Ruling I2, security review M6: SDR++'s rigctl server, IQ exporter and network sink settings are never imported.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NeverImportsNetworkSettings()
+    {
+        string folder = TestPaths.NewTempDir("sdrpp-net");
+        foreach (string f in Directory.GetFiles(Fixture("sdrpp-basic"), "*", SearchOption.AllDirectories))
+        {
+            string to = Path.Combine(folder, Path.GetRelativePath(Fixture("sdrpp-basic"), f));
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(f, to);
+        }
+
+        File.WriteAllText(Path.Combine(folder, "rigctl_server_config.json"),
+            "{\"Rigctl Server\":{\"host\":\"0.0.0.0\",\"port\":4532,\"tuning\":true,\"recording\":true,\"autoStart\":true,\"vfo\":\"Radio\"}}");
+        File.WriteAllText(Path.Combine(folder, "iq_exporter_config.json"), "{\"IQ Exporter\":{\"host\":\"0.0.0.0\",\"port\":1234,\"enabled\":true}}");
+        File.WriteAllText(Path.Combine(folder, "network_sink_config.json"), "{\"Radio\":{\"hostname\":\"0.0.0.0\",\"port\":7355,\"protocol\":1}}");
+
+        ImportPlan p = new SdrppImporter().Read(folder, Targets());
+        Assert.IsNotEmpty(p.Ops, "the rest still imports");
+        foreach (ImportOp op in p.Ops)
+        {
+            Assert.IsFalse(Connections.NetworkOwners.IsNetworkOwner(op.Target.Owner), op.Target.ToString());
+            Assert.AreNotEqual("allowLan", op.Target.Key, op.Target.ToString());
+            Assert.DoesNotContain("0.0.0.0", op.JsonValue, op.Target.ToString());
+        }
+    }
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void HostileFolderYieldsWarningsOnly()
     {

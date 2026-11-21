@@ -32,6 +32,7 @@
 #include <zeesdr/engine_internal.h>
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/fft/fft_ring.h>
+#include <zeesdr/methods/method_registry.h>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/telemetry/telemetry.h>
 #include <zeesdr/tuning/tuner.h>
@@ -49,6 +50,9 @@ std::recursive_mutex& apiMutex() { return Engine::apiMutex(); }
 std::mutex shutdownMtx;
 std::atomic<AbiState> abiState{AbiState::Never};
 thread_local std::string lastError;
+// ABI v3: the JSON result of this thread's last zse_call ("null" when none or it failed); zse_last_call_result.
+thread_local std::string lastCallResult = "null";
+constexpr size_t kMaxCallParamsBytes = size_t{1} << 20;
 
 struct Subscriptions {
     uint64_t value = 0, schema = 0, visibility = 0, vfo = 0, fft = 0;
@@ -175,7 +179,8 @@ bool argBad(const char* s) { return s == nullptr || !validUtf8(s); }
 json vfoJson(const zeesdr::VfoState& v, bool selected) {
     return {{"name", v.name},       {"offsetHz", v.offsetHz},         {"bandwidthHz", v.bandwidthHz},
             {"minBw", v.minBw},     {"maxBw", v.maxBw},               {"snapInterval", v.snapInterval},
-            {"reference", v.reference}, {"bandwidthLocked", v.bandwidthLocked}, {"selected", selected}};
+            {"reference", v.reference}, {"bandwidthLocked", v.bandwidthLocked}, {"selected", selected},
+            {"selectable", v.selectable}};  // Phase 4a ruling I3 (additive field; false for decoder VFOs)
 }
 
 // ---- Engine signals -> EventBus (handlers run on whatever thread emits; emit only queues) ----
@@ -261,7 +266,11 @@ zse_status mapSet(zeesdr::SetResult r, const std::string& owner, const std::stri
         case zeesdr::SetResult::UnknownKey: return fail(ZSE_ERR_NOT_FOUND, "owner " + quoted(owner) + " has no setting " + quoted(key));
         case zeesdr::SetResult::TypeMismatch: return fail(ZSE_ERR_TYPE_MISMATCH, "value " + value + " has the wrong type for " + where);
         case zeesdr::SetResult::OutOfRange: return fail(ZSE_ERR_OUT_OF_RANGE, "value " + value + " is out of range for " + where);
-        case zeesdr::SetResult::Rejected: return fail(ZSE_ERR_REJECTED, where + " rejected the value " + value);
+        case zeesdr::SetResult::Rejected: {
+            // The module's own sentence when it gave one (SettingsRegistry::rejectReason)
+            const std::string reason = zeesdr::SettingsRegistry::lastRejectReason();
+            return fail(ZSE_ERR_REJECTED, reason.empty() ? where + " rejected the value " + value : reason);
+        }
         case zeesdr::SetResult::ReadOnly: return fail(ZSE_ERR_REJECTED, where + " is read-only");
     }
     return fail(ZSE_ERR_INTERNAL, "unexpected SetResult");
@@ -399,6 +408,9 @@ zse_status zse_create_instance(const char* module, const char* instance) {
         if (mit == core::moduleManager.modules.end()) return fail(ZSE_ERR_NOT_FOUND, "module " + quoted(module) + " is not loaded");
         if (core::moduleManager.instances.count(instance))
             return fail(ZSE_ERR_INVALID_ARG, "an instance named " + quoted(instance) + " already exists");
+        // Phase 3c: receivers are limited (disabled ones count: they can be turned back on)
+        if (std::string(module) == "radio" && core::moduleManager.countModuleInstances(module) >= Engine::kMaxReceivers)
+            return fail(ZSE_ERR_REJECTED, "Up to " + std::to_string(Engine::kMaxReceivers) + " receivers at once. Remove one first.");
         int maxCount = mit->second.info->maxInstances;
         if (maxCount > 0 && core::moduleManager.countModuleInstances(module) >= maxCount)
             return fail(ZSE_ERR_REJECTED, "module " + quoted(module) + " allows at most " + std::to_string(maxCount) + " instance(s)");
@@ -575,11 +587,13 @@ zse_status zse_get_center_frequency(double* hz, int* locked) {
     });
 }
 
-zse_status zse_tune_vfo(const char* vfo, double hz) {
-    return call("zse_tune_vfo", [&] {
+namespace {
+// zse_tune_vfo and (beta.6) zse_tune_vfo_exact: the same checks and messages; exact skips the snap
+zse_status tuneVfoAbi(const char* vfo, double hz, bool exact) {
+    return call(exact ? "zse_tune_vfo_exact" : "zse_tune_vfo", [&] {
         if (vfo != nullptr && !validUtf8(vfo)) return fail(ZSE_ERR_INVALID_ARG, "zse_tune_vfo: vfo must be a UTF-8 string or NULL");
         const std::string name = vfo ? vfo : "";
-        switch (Engine::tuneVfo(name, hz)) {
+        switch (exact ? Engine::tuneVfoExact(name, hz) : Engine::tuneVfo(name, hz)) {
             case Engine::OK: return ok();
             case Engine::ERR_INVALID_ARG:
                 return fail(ZSE_ERR_INVALID_ARG, std::isfinite(hz) && hz >= 0 && hz <= Engine::kMaxFrequencyHz
@@ -595,6 +609,11 @@ zse_status zse_tune_vfo(const char* vfo, double hz) {
         }
     });
 }
+}  // namespace
+
+zse_status zse_tune_vfo(const char* vfo, double hz) { return tuneVfoAbi(vfo, hz, false); }
+
+zse_status zse_tune_vfo_exact(const char* vfo, double hz) { return tuneVfoAbi(vfo, hz, true); }
 
 zse_status zse_set_view(double offset_hz, double span_hz) {
     return call("zse_set_view", [&] {
@@ -631,6 +650,52 @@ zse_status zse_fft_attach(const zse_fft_ring** out) {
         if (abiState.load() != AbiState::Running) return fail(ZSE_ERR_NOT_INITIALIZED, "zse_fft_attach: the engine is not running");
         *out = zeesdr::fftRing().header();
         return ok();
+    });
+}
+
+zse_status zse_call(const char* owner, const char* method, const char* params_json, char* buf, size_t cap, size_t* needed) {
+    lastCallResult = "null";  // also when the call fails before running
+    return call("zse_call", [&] {
+        if (needed == nullptr) return fail(ZSE_ERR_INVALID_ARG, "needed must not be NULL");
+        if (argBad(owner) || argBad(method)) return fail(ZSE_ERR_INVALID_ARG, "zse_call: owner and method must be UTF-8 strings");
+        json params;  // NULL params_json = null
+        if (params_json != nullptr) {
+            const size_t len = std::strlen(params_json);
+            if (len > kMaxCallParamsBytes)
+                return fail(ZSE_ERR_INVALID_ARG, "zse_call: params_json is larger than 1 MiB (" + std::to_string(len) + " bytes)");
+            if (!validUtf8(params_json)) return fail(ZSE_ERR_INVALID_ARG, "zse_call: params_json must be UTF-8 text");
+            if (nestsDeeperThan(params_json, kMaxJsonDepth))
+                return fail(ZSE_ERR_INVALID_ARG, "zse_call: params_json nests deeper than " + std::to_string(kMaxJsonDepth) + " levels");
+            params = json::parse(params_json, nullptr, false);
+            if (params.is_discarded()) return fail(ZSE_ERR_INVALID_ARG, "zse_call: params_json is not valid JSON: " + truncated(params_json));
+        }
+        json result;
+        const zse_status s = zeesdr::methods().call(owner, method, params, result);
+        if (s != ZSE_OK) {
+            const std::string reason = zeesdr::MethodRegistry::lastRejectReason();
+            if (!reason.empty()) return fail(s, reason);
+            return fail(s, quoted(owner) + "/" + quoted(method) + " failed (status " + std::to_string(static_cast<int>(s)) + ")");
+        }
+        lastCallResult = dumpSafe(result);
+        return writeOut(lastCallResult, buf, cap, needed);  // BUFFER_TOO_SMALL: it ran; the result stays kept
+    });
+}
+
+zse_status zse_last_call_result(char* buf, size_t cap, size_t* needed) {
+    return call("zse_last_call_result", [&] { return writeOut(lastCallResult, buf, cap, needed); });
+}
+
+zse_status zse_select_vfo(const char* vfo) {
+    return call("zse_select_vfo", [&] {
+        if (argBad(vfo)) return fail(ZSE_ERR_INVALID_ARG, "zse_select_vfo: vfo must be a UTF-8 string");
+        switch (Engine::selectVfo(vfo)) {
+            case Engine::OK: return ok();
+            case Engine::ERR_UNKNOWN_VFO: return fail(ZSE_ERR_NOT_FOUND, "no VFO named " + quoted(vfo));
+            case Engine::ERR_NOT_SELECTABLE:
+                return fail(ZSE_ERR_REJECTED, quoted(vfo) + " belongs to a decoder, not a receiver, so it can't be selected.");
+            case Engine::ERR_NOT_RUNNING: return fail(ZSE_ERR_NOT_INITIALIZED, "zse_select_vfo: the engine is not running");
+        }
+        return fail(ZSE_ERR_INTERNAL, "zse_select_vfo: unexpected result");
     });
 }
 

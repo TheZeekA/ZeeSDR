@@ -241,51 +241,19 @@ public sealed class SettingsSync : IDisposable
 
     private void ReadModules(string json)
     {
-        if (json.Length > SchemaParser.MaxBytes)
+        // The same instanceInfo reading as IEngineClient.ListInstancesAsync (4a M2).
+        if (Engine.ModuleInstanceInfo.Parse(json, out string? problem) is not { } instances)
         {
-            Log?.Invoke("settings: module list is too large");
-            return;
-        }
-
-        List<ModuleDto>? modules;
-        try
-        {
-            modules = JsonSerializer.Deserialize(json, ShellJsonContext.Bounded.ListModuleDto);
-        }
-        catch (JsonException ex)
-        {
-            Log?.Invoke($"settings: module list is not valid: {ex.Message}");
+            Log?.Invoke("settings: " + problem);
             return;
         }
 
         var found = new HashSet<string>(StringComparer.Ordinal);
-        foreach (ModuleDto m in modules ?? [])
+        foreach (Engine.ModuleInstanceInfo i in instances)
         {
-            if (!string.Equals(m?.Name, RadioModule, StringComparison.OrdinalIgnoreCase))
+            if (i.Enabled && string.Equals(i.Module, RadioModule, StringComparison.OrdinalIgnoreCase))
             {
-                continue;
-            }
-
-            if (m!.InstanceInfo is { } info)
-            {
-                foreach (InstanceInfoDto? i in info)
-                {
-                    if (i is { Name: { Length: > 0 } name, Enabled: true })
-                    {
-                        found.Add(name);
-                    }
-                }
-            }
-            else
-            {
-                // No instanceInfo (ABI v1 shape): every listed instance is enabled.
-                foreach (string? name in m.Instances ?? [])
-                {
-                    if (!string.IsNullOrEmpty(name))
-                    {
-                        found.Add(name);
-                    }
-                }
+                found.Add(i.Instance);
             }
         }
 

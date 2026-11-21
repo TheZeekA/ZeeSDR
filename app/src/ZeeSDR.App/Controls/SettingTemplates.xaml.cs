@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
+using ZeeSDR.Shell.Help;
 using Windows.UI;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Text;
@@ -40,20 +41,25 @@ public sealed partial class SettingTemplates : ResourceDictionary
     /// <summary>A Number box's placeholder: its range (<c>1–1000000000</c>), or nothing without one.</summary>
     public static string RangeText(double min, double max) =>
         double.IsFinite(min) && double.IsFinite(max) && min < max
-            ? min.ToString("0.#########", CultureInfo.InvariantCulture) + "–" + max.ToString("0.#########", CultureInfo.InvariantCulture)
+            ? min.ToString("0.#########", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator) + "–" + max.ToString("0.#########", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator)
             : "";
 
     /// <summary>Visible when <paramref name="text"/> is empty (or, with <paramref name="whenText"/>, when it is not).</summary>
     public static Visibility WhenEmpty(string? text, bool whenText) =>
         string.IsNullOrEmpty(text) != whenText ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>One column per segment.</summary>
-    public static int Columns(IReadOnlyList<OptionViewModel>? options) => Math.Max(1, options?.Count ?? 1);
+    /// <summary>
+    /// Segments side by side, two to a row at most (three or four labels do not fit the 320 DIP panel in one row), and one to a
+    /// row at large text.
+    /// </summary>
+    public static int Columns(IReadOnlyList<OptionViewModel>? options) =>
+        Services.TextScale.IsLarge ? 1 : Math.Clamp(options?.Count ?? 1, 1, 2);
 
     /// <summary>A Frequency row's Up/Down step: the descriptor's step, else 1 kHz.</summary>
     public static double FrequencyStep(SettingDescriptor? d) => d is { Step: > 0 } ? d.Step : DefaultFrequencyStep;
 
-    public static string BrowseName(string? label) => "Browse for " + (label ?? "a file");
+    public static string BrowseName(string? label) =>
+        label is null ? Localization.S.Text(HelpKeys.SettingsBrowseForFile) : Localization.S.Fill(HelpKeys.SettingsBrowseFor, ("label", label));
 
     public static object? NullIfEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;
 
@@ -141,9 +147,12 @@ public sealed partial class SettingTemplates : ResourceDictionary
     /// </summary>
     private void OnControlLoaded(object sender, RoutedEventArgs e)
     {
-        if (sender is NumberBox box && Vm(sender) is { } vm && ValueText.IsHz(vm.Descriptor) && box.NumberFormatter is not HzNumberFormatter)
+        if (sender is NumberBox box && Vm(sender) is { } vm && box.NumberFormatter is not IReadBackFormatter)
         {
-            box.NumberFormatter = HzNumberFormatter.Instance;
+            // Hz boxes read as frequencies; every other number box shows and reads the user's decimal separator (5a P7).
+            box.NumberFormatter = ValueText.IsHz(vm.Descriptor)
+                ? HzNumberFormatter.Instance
+                : new CultureNumberFormatter(vm.Descriptor.Type == SettingType.Int ? 0 : ValueText.Decimals(vm.Descriptor));
         }
 
         SettingRow.Of(sender as DependencyObject)?.ScheduleResync(force: false);
@@ -168,9 +177,7 @@ public sealed partial class SettingTemplates : ResourceDictionary
             // 1 000 500 Hz reads back as 1 001 000 although the user typed nothing (P21). Only the text tells the two
             // apart: the unchanged display text is a read-back, while a typed "1001000" (other text, same number) is a
             // real edit and is sent.
-            if (sender.NumberFormatter is HzNumberFormatter hz && !vm.NumberValue.Equals(v) && double.IsFinite(vm.NumberValue)
-                && string.Equals(sender.Text, hz.FormatDouble(vm.NumberValue), StringComparison.Ordinal)
-                && hz.ParseDouble(sender.Text) is double shown && shown.Equals(v))
+            if (sender.NumberFormatter is IReadBackFormatter formatter && ReadBackGuard.IsReadBack(formatter, sender.Text, vm.NumberValue, v))
             {
                 return;
             }
@@ -260,6 +267,36 @@ public sealed partial class SettingTemplates : ResourceDictionary
                 box.Text = text;
             }
         }
+    }
+
+    /// <summary>
+    /// Whatever set the text of an unfocused File box (the template's one-time binding when a row is created or reused, a
+    /// resync that measured a box not yet laid out at its final width), the path is fitted to the box as it is now, so a
+    /// path trimmed for a wider box never stays clipped. Setting the fitted text raises this again, which then changes
+    /// nothing.
+    /// </summary>
+    private void OnFileTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (sender is not TextBox { FocusState: FocusState.Unfocused } box)
+        {
+            return;
+        }
+
+        // Not now: the text may have been set while the panel is being laid out or its rows replaced, and measuring
+        // (or setting the text) inside that fails. A low-priority turn later the layout has settled.
+        box.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (Services.UiLifetime.IsClosed || !box.IsLoaded || box.FocusState != FocusState.Unfocused || Vm(box) is not { } vm || PathArea(box) <= 0)
+            {
+                return;
+            }
+
+            string text = FitPath(box, vm.TextValue);
+            if (box.Text != text)
+            {
+                box.Text = text;
+            }
+        });
     }
 
     /// <summary>A File row shows the whole path while it is being edited.</summary>

@@ -4,8 +4,9 @@
 <UserControl x:Class="ZeeSDR.App.Views.StartupErrorPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
              AutomationProperties.AutomationId="StartupError"
-             AutomationProperties.Name="ZeeSDR couldn't start">
+             AutomationProperties.Name="{loc:S Key=startupError.zeeSDRCouldnTStart}">
     <Grid Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
         <StackPanel MaxWidth="560" Margin="32" Spacing="16" HorizontalAlignment="Center" VerticalAlignment="Center">
             <FontIcon Glyph="&#xE783;" FontSize="48" HorizontalAlignment="Center"
@@ -15,8 +16,8 @@
             <TextBlock x:Name="MessageText" IsTextSelectionEnabled="True" TextWrapping="Wrap" TextAlignment="Center"
                        HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                <Button x:Name="OpenLogsButton" Content="Open log folder" Click="OnOpenLogs" />
-                <Button x:Name="QuitButton" Content="Quit" Style="{StaticResource AccentButtonStyle}" Click="OnQuit" />
+                <Button x:Name="OpenLogsButton" Content="{loc:S Key=about.logFolder}" Click="OnOpenLogs" />
+                <Button x:Name="QuitButton" Content="{loc:S Key=startupError.quit}" Style="{StaticResource AccentButtonStyle}" Click="OnQuit" />
             </StackPanel>
         </StackPanel>
     </Grid>

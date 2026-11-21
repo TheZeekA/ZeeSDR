@@ -55,6 +55,22 @@ public class PaletteProviderTests
         public void Dispose() => Main.Dispose();
     }
 
+    /// <summary>Ruling I2, security review M6: "Allow other computers" is never offered, in either tier.</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NeverOffersAllowLan()
+    {
+        using var rig = new PaletteRig(TestContext);
+        foreach (Tier tier in new[] { Tier.Simple, Tier.Advanced })
+        {
+            rig.Main.Complete(rig.Main.Main.SetTierAsync(tier));
+            foreach (string q in new[] { "Allow other computers", "allow", "lan", "other computers", "rigctl" })
+            {
+                Assert.IsFalse(rig.Provider.Search(q).Any(i => i.Setting is { } s && s.Key == "allowLan"), $"{tier}: '{q}'");
+            }
+        }
+
+        Assert.IsTrue(rig.Provider.Search("rigctl").Any(i => i.Setting is { } s && s.Owner == "Rigctl Server"), "other Rigctl Server rows still are");
+    }
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void FrequencyFirst()
     {
@@ -63,6 +79,28 @@ public class PaletteProviderTests
         Assert.AreEqual(PaletteItemKind.Frequency, r[0].Kind);
         Assert.AreEqual("Tune to 100.300 000 MHz", r[0].Title);
         Assert.AreEqual(0, r[0].KindRank);
+    }
+
+    /// <summary>
+    /// "Show the tips again" is both the app.help action setting and a palette action: it is listed once, as the action,
+    /// so choosing it resets the tips instead of only showing the row (Task 15).
+    /// </summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ActionSettingWithSameNamedActionListedOnce()
+    {
+        int ran = 0;
+        using var rig = new PaletteRig(TestContext, [new("Show the tips again", "tips", () => { ran++; return Task.CompletedTask; })]);
+        Assert.IsNotNull(rig.Main.Panel.Find(new SettingId("app.help", "resetTips")), "the action setting exists");
+
+        PaletteItem[] r = [.. rig.Provider.Search("Show the tips again").Where(i => i.Title == "Show the tips again")];
+        Assert.HasCount(1, r, string.Join(", ", r.Select(i => i.Kind)));
+        Assert.AreEqual(PaletteItemKind.Action, r[0].Kind);
+        r[0].Execute().GetAwaiter().GetResult();
+        Assert.AreEqual(1, ran);
+
+        using var without = new PaletteRig(TestContext, []);
+        Assert.IsTrue(without.Provider.Search("Show the tips again").Any(i => i.Kind == PaletteItemKind.Setting && i.Title == "Show the tips again"),
+            "with no such action the setting is still found");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
@@ -89,7 +127,9 @@ public class PaletteProviderTests
     public void GainFollowsSourceAndVisibility()
     {
         using var rig = new PaletteRig(TestContext);
-        Assert.IsFalse(rig.Provider.Search("gain").Any(i => i.Kind == PaletteItemKind.Setting), "File selected: no RTL-SDR settings");
+        // Only source settings count: 1d's "Show the tips again" (app.help) matches "gain" too.
+        Assert.IsFalse(rig.Provider.Search("gain").Any(i => i.Kind == PaletteItemKind.Setting && i.Setting is { } s &&
+            s.Owner.StartsWith("source.", StringComparison.Ordinal)), "File selected: no RTL-SDR settings");
 
         rig.Main.Panel.SelectedSource = "RTL-SDR";
         PaletteItem first = rig.Provider.Search("gain")[0];
@@ -223,6 +263,32 @@ public class PaletteProviderTests
         PaletteItem? b = rig.Provider.Search("tower").FirstOrDefault(i => i.Kind == PaletteItemKind.Bookmark);
         Assert.IsNotNull(b, "a list hidden on the waterfall is still searchable, as in the side panel");
         Assert.AreEqual("Tune to Tower", b.Title);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ListsAndBookmarkActionsSearchable()
+    {
+        using var rig = new PaletteRig(TestContext);
+        rig.Main.Bookmarks.MergeImported([new BookmarkList("Airband", false, [new Bookmark("Tower", 118_300_000, 8_330, "AM", "Airband")])]);
+        var seen = new List<string>();
+        rig.Main.Main.Bookmarks.ImportRequested += () => seen.Add("import");
+        rig.Main.Main.Bookmarks.ExportRequested += () => seen.Add("export");
+        rig.Main.Main.Bookmarks.StarterListsRequested += () => seen.Add("starter");
+
+        rig.Main.Complete(rig.Provider.Search("import a bookmark").First(i => i.Title == "Import a bookmark list…").Execute());
+        rig.Main.Complete(rig.Provider.Search("export bookmarks").First(i => i.Title == "Export bookmarks…").Execute());
+        rig.Main.Complete(rig.Provider.Search("starter").First(i => i.Title == "Add a starter list…").Execute());
+        CollectionAssert.AreEqual((string[])["import", "export", "starter"], seen);
+        bool find = false;
+        rig.Main.Main.Bookmarks.FindStationsRequested += () => find = true;
+        rig.Main.Complete(rig.Provider.Search("find fm").First(i => i.Title == "Find FM stations…").Execute());
+        Assert.IsTrue(find, "Find FM stations opens the dialog");
+
+        PaletteItem show = rig.Provider.Search("airband").First(i => i.Kind == PaletteItemKind.Action);
+        Assert.AreEqual("Show list ‘Airband’ on the waterfall", show.Title);
+        rig.Main.Complete(show.Execute());
+        Assert.IsTrue(rig.Main.Bookmarks.GetList("Airband")!.Shown);
+        Assert.AreEqual("Hide list ‘Airband’ on the waterfall", rig.Provider.Search("airband").First(i => i.Kind == PaletteItemKind.Action).Title);
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

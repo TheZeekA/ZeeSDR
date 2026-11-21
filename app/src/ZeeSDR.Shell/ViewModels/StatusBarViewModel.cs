@@ -3,7 +3,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Text;
 
 namespace ZeeSDR.Shell.ViewModels;
 
@@ -17,7 +19,8 @@ public enum StatusPriority { Tip, Info, Coaching, Warning }
 /// </summary>
 public sealed class StatusBarViewModel : ObservableObject, IDisposable
 {
-    public const string DefaultTip = "Tip: scroll on the waterfall to zoom";
+    /// <summary>The tip shown when nothing else is: <c>Tip: scroll on the waterfall to zoom</c> in the app's language.</summary>
+    public static string DefaultTip => HelpPack.Current.Text(HelpKeys.StatusDefaultTip);
 
     /// <summary>How often process CPU is sampled.</summary>
     public static readonly TimeSpan CpuInterval = TimeSpan.FromSeconds(2);
@@ -28,6 +31,9 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
     private const string SnrKey = "snrDb";
     private const double OverloadThreshold = 0.01;
     private const char Minus = '\u2212';
+    private const string ScannerOwner = "Scanner";
+    private const string ActivityKey = "activity";
+    private const string StateKey = "state";
 
     private readonly IUiDispatcher ui;
     private readonly TimeProvider time;
@@ -42,16 +48,17 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
 
     private string? message = DefaultTip;
     private StatusPriority messagePriority = StatusPriority.Tip;
-    private string signalText = "Signal —";
+    private string signalText = HelpPack.Current.Text(HelpKeys.StatusSignalNone);
     private bool overloadVisible;
     private string sourceText = "";
-    private string cpuText = "CPU —";
+    private string cpuText = HelpPack.Current.Text(HelpKeys.StatusCpuNone);
     private string? selectedVfo;
     private string? source;
     private double? sampleRateHz;
     private bool running;
     private string? sticky;
     private StatusPriority stickyPriority;
+    private string? scanActivity; // the scanner's "activity" readout while a scan runs
 
     public StatusBarViewModel(IUiDispatcher ui, TimeProvider time)
     {
@@ -184,6 +191,20 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
             overloaded[owner[SourcePrefix.Length..]] = number > OverloadThreshold;
             UpdateOverload();
         }
+        else if (owner == ScannerOwner && key == ActivityKey)
+        {
+            OnScanActivity(value.ValueKind == JsonValueKind.String ? value.GetString() : null);
+        }
+        else if (owner == ScannerOwner && key == StateKey)
+        {
+            // Owner bug (0.2.0-beta.6): the sentence outlived a stop. The scanner's state is the truth: anything but
+            // scanning or listening (idle, a missing value) means the scan is over, whatever the activity readout says.
+            string? state = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            if (state is not ("scanning" or "listening"))
+            {
+                OnScanActivity(null);
+            }
+        }
         else if (key is SignalKey or SnrKey)
         {
             if (number is { } n)
@@ -249,6 +270,25 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         return s + " dB";
     }
 
+    /// <summary>
+    /// The scanner's own sentence while a scan runs ("Checking 74.000–76.000 MHz for signals…", "Listening to 74.300
+    /// MHz."): shown at Info, and it comes back after other messages until the scan ends (empty), like a sticky note
+    /// below a warning. Owner bug (0.2.0-beta.4): "Now checking" alone made a working scan look stuck.
+    /// </summary>
+    private void OnScanActivity(string? text)
+    {
+        string? old = scanActivity;
+        scanActivity = string.IsNullOrWhiteSpace(text) ? null : text;
+        if (scanActivity is { } now)
+        {
+            PostMessage(now, StatusPriority.Info, null);
+        }
+        else if (old is not null && string.Equals(Message, old, StringComparison.Ordinal))
+        {
+            ShowTip();
+        }
+    }
+
     /// <summary>UI thread (posted by the expiry timer).</summary>
     private void Expire(int generation)
     {
@@ -263,8 +303,8 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         ++messageGeneration;
         expiryTimer?.Dispose();
         expiryTimer = null;
-        Message = sticky ?? DefaultTip;
-        MessagePriority = sticky is null ? StatusPriority.Tip : stickyPriority;
+        Message = sticky ?? scanActivity ?? DefaultTip;
+        MessagePriority = sticky is not null ? stickyPriority : scanActivity is not null ? StatusPriority.Info : StatusPriority.Tip;
     }
 
     /// <summary>UI thread (posted by the CPU timer).</summary>
@@ -282,7 +322,7 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         {
             double share = (cpu - lastCpu).TotalSeconds / (wall.TotalSeconds * Environment.ProcessorCount) * 100;
             int pct = (int)Math.Round(Math.Clamp(double.IsFinite(share) ? share : 0, 0, 100), MidpointRounding.AwayFromZero);
-            CpuText = "CPU " + pct.ToString(CultureInfo.InvariantCulture) + " %";
+            CpuText = TextTemplate.Fill(HelpPack.Current.Text(HelpKeys.StatusCpu), ("pct", pct.ToString(CultureInfo.InvariantCulture)));
         }
 
         lastCpu = cpu;
@@ -293,15 +333,13 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
     {
         if (selectedVfo is null || !signal.TryGetValue((selectedVfo, SignalKey), out double level))
         {
-            SignalText = "Signal —";
+            SignalText = HelpPack.Current.Text(HelpKeys.StatusSignalNone);
             return;
         }
 
-        string text = "Signal " + Db(level);
-        if (signal.TryGetValue((selectedVfo, SnrKey), out double snr))
-        {
-            text += " · SNR " + Db(snr);
-        }
+        string text = signal.TryGetValue((selectedVfo, SnrKey), out double snr)
+            ? TextTemplate.Fill(HelpPack.Current.Text(HelpKeys.StatusSignalSnr), ("level", Db(level)), ("snr", Db(snr)))
+            : TextTemplate.Fill(HelpPack.Current.Text(HelpKeys.StatusSignal), ("level", Db(level)));
 
         SignalText = text;
     }
@@ -320,13 +358,12 @@ public sealed class StatusBarViewModel : ObservableObject, IDisposable
         string text = source;
         if (sampleRateHz is { } r)
         {
-            string rate = Math.Round(r / 1e6, 3, MidpointRounding.AwayFromZero).ToString("0.###", CultureInfo.InvariantCulture);
-            text += " · " + rate + " MS/s";
+            string rate = Math.Round(r / 1e6, 3, MidpointRounding.AwayFromZero).ToString("0.###", CultureInfo.InvariantCulture).Replace('.', UiFormat.DecimalSeparator);
+            text = TextTemplate.Fill(HelpPack.Current.Text(running ? HelpKeys.StatusSourceRate : HelpKeys.StatusSourceRateStopped), ("source", source), ("rate", rate));
         }
-
-        if (!running)
+        else if (!running)
         {
-            text += " · stopped";
+            text = TextTemplate.Fill(HelpPack.Current.Text(HelpKeys.StatusSourceStopped), ("source", source));
         }
 
         SourceText = text;

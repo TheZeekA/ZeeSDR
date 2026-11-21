@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  The first-run wizard (plan P7, §6.6): a 560 DIP card on a Night smoke layer over the whole window. Welcome, Your radio
+  (the probe result; the driver page inline when a driver is needed; the rtl_tcp link), What are you listening to?
+  (the presets and "Just explore"), Ready (a summary and Start listening). Each page's body scrolls inside the card, so
+  the buttons stay visible on a short window. Enter = Next/Finish, Esc = Skip (asks first).
+-->
+<UserControl x:Class="ZeeSDR.App.Views.FirstRunWizard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
+             xmlns:views="using:ZeeSDR.App.Views"
+             xmlns:presets="using:ZeeSDR.Shell.Presets">
+    <Grid x:Name="Smoke"
+          AutomationProperties.AutomationId="WizardOverlay"
+          AutomationProperties.Name="{loc:S Key=wizard.setUpZeeSDR}">
+        <Grid.Background>
+            <SolidColorBrush Color="{StaticResource ZsNight}" Opacity="0.6" />
+        </Grid.Background>
+
+        <Border x:Name="Card" Width="560" HorizontalAlignment="Center" VerticalAlignment="Center"
+                Padding="28,24" CornerRadius="8" BorderThickness="1"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}">
+            <!-- Tab stays inside the card while the wizard shows (Cycle): the window behind it is not reachable. -->
+            <Grid RowSpacing="16" TabFocusNavigation="Cycle">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBlock x:Name="PageTitle" Grid.Row="0" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
+
+                <ScrollViewer x:Name="Body" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
+                    <Grid>
+                        <!-- Welcome -->
+                        <StackPanel x:Name="WelcomePage" Spacing="12">
+                            <TextBlock x:Name="WelcomeText" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <!-- Your radio -->
+                        <StackPanel x:Name="RadioPage" Spacing="12" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <ProgressRing x:Name="LookingRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed" />
+                                <TextBlock x:Name="FindingText" TextWrapping="Wrap" MaxWidth="480"
+                                           Style="{StaticResource BodyStrongTextBlockStyle}"
+                                           AutomationProperties.AutomationId="WizardFinding" />
+                            </StackPanel>
+                            <views:DriverSetupView x:Name="DriverPage" Visibility="Collapsed" />
+                            <HyperlinkButton x:Name="NetworkLink" Padding="0" Click="OnNetwork"
+                                             AutomationProperties.AutomationId="WizardNetwork" />
+                        </StackPanel>
+
+                        <!-- What are you listening to? -->
+                        <ListView x:Name="Choices" Visibility="Collapsed" SelectionMode="Single"
+                                  SelectionChanged="OnChoiceChanged"
+                                  ContainerContentChanging="OnChoiceContainer"
+                                  AutomationProperties.AutomationId="WizardChoices"
+                                  AutomationProperties.Name="{loc:S Key=preset.placeholder}">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="presets:PresetItem">
+                                    <StackPanel Padding="0,6" AutomationProperties.Name="{x:Bind Label}">
+                                        <TextBlock Text="{x:Bind Label}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind Description}" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+
+                        <!-- Ready -->
+                        <StackPanel x:Name="ReadyPage" Spacing="12" Visibility="Collapsed">
+                            <TextBlock x:Name="SummaryText" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+
+                <Grid Grid.Row="2" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="SkipButton" Grid.Column="0" Content="{loc:S Key=wizard.skipSetup}" Click="OnSkip"
+                            AutomationProperties.AutomationId="WizardSkip" />
+                    <Button x:Name="BackButton" Grid.Column="2" Content="{loc:S Key=wizard.back}"
+                            AutomationProperties.AutomationId="WizardBack" />
+                    <Button x:Name="NextButton" Grid.Column="3" Style="{StaticResource AccentButtonStyle}"
+                            AutomationProperties.AutomationId="WizardNext" />
+                    <Button x:Name="FinishButton" Grid.Column="3" Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed"
+                            AutomationProperties.AutomationId="WizardFinish" />
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

@@ -1578,6 +1578,8 @@ bool Renderer::runInteraction(int64_t nowNs) {
                 } else if (e.p.kind == ZSR_PTR_LEAVE) {
                     cursorIn_ = false;
                 }
+                interaction_.setWheelMode(wheelMode_.load());  // ABI v3 (zsr_set_wheel_mode)
+                interaction_.setWheelStep(wheelStepHz_.load());  // zsr_set_wheel_step
                 interaction_.pointer(e.p, c, requests_);
                 break;
             case InputEvent::Kind::Manipulation:
@@ -1822,7 +1824,19 @@ void Renderer::drawTextLayer(const View& view, double centerHz, float minDb, flo
         f.bookmarkChips.reserve(cur_.bookmarks->size());
         for (const Bookmark& b : *cur_.bookmarks) {
             const bool inView = b.hz >= low && b.hz <= low + view.spanHz;
-            f.bookmarkChips.push_back({inView ? xOf(b.hz) : kNaN, inView ? std::string_view(b.name) : std::string_view(), b.rgba});
+            f.bookmarkChips.push_back({inView ? xOf(b.hz) : kNaN, inView ? std::string_view(b.name) : std::string_view(), b.rgba, b.priority});
+        }
+        // ABI v3: the card of the chip the pointer rested on (Interaction decides), while that bookmark is unchanged
+        const Interaction::Hover hv = interaction_.hover();
+        if (hv.region == 2 && hv.chipIndex >= 0 && static_cast<size_t>(hv.chipIndex) < cur_.bookmarks->size()) {
+            const Bookmark& b = (*cur_.bookmarks)[static_cast<size_t>(hv.chipIndex)];
+            if (b.hz == hv.chipHz && b.name == hv.chipName) {
+                f.hoverCard = true;
+                f.cardTitle = b.name;
+                f.cardHint = b.hint;
+                f.cardX = hv.x;
+                f.cardChip = hv.chipRect;
+            }
         }
     }
     // Band names (drawn only where they fit) and the hover card of the band under the cursor.

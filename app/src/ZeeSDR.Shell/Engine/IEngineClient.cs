@@ -50,5 +50,34 @@ public interface IEngineClient
 
     Task<EngineResult> TuneVfoAsync(string? vfo, double hz);
 
+    /// <summary>
+    /// Phase 4a (ruling I1): moves <paramref name="vfo"/> to <paramref name="offsetHz"/> from the centre frequency
+    /// (<c>zse_vfo_set_offset</c>). Never retunes the centre, unlike <see cref="TuneVfoAsync"/>.
+    /// </summary>
+    Task<EngineResult> SetVfoOffsetAsync(string vfo, double offsetHz);
+
+    /// <summary>Creates an instance of <paramref name="moduleName"/> named <paramref name="instance"/> (<c>zse_create_instance</c>; a receiver is module <c>radio</c>).</summary>
+    Task<EngineResult> CreateInstanceAsync(string moduleName, string instance);
+
+    /// <summary>Deletes a module instance (<c>zse_delete_instance</c>).</summary>
+    Task<EngineResult> DeleteInstanceAsync(string instance);
+
+    /// <summary>Selects a VFO (<c>zse_select_vfo</c>, ABI 3): the engine flags it <c>selected</c> in VFO_CHANGED.</summary>
+    Task<EngineResult> SelectVfoAsync(string vfo);
+
+    /// <summary>Turns a module instance on or off (<c>zse_enable_instance</c>).</summary>
+    Task<EngineResult> EnableInstanceAsync(string instance, bool enabled);
+
+    /// <summary>Every module instance with its on/off state (the <c>instanceInfo</c> of <c>zse_list_modules</c>).</summary>
+    Task<EngineResult<IReadOnlyList<ModuleInstanceInfo>>> ListInstancesAsync();
+
     Task<EngineResult<string>> GetTelemetryJsonAsync(string owner);
+
+    /// <summary>
+    /// ABI 3: runs <paramref name="method"/> on a settings owner (for example <c>Scanner</c> / <c>hits</c>) with
+    /// <paramref name="paramsJson"/> (null is JSON null) and returns its JSON result. The method runs exactly once:
+    /// <see cref="EngineStatus.NotFound"/> for an unknown owner or method, <see cref="EngineStatus.InvalidArg"/> for bad
+    /// parameters, and the method's own errors (<see cref="EngineStatus.Rejected"/> with a sentence) otherwise.
+    /// </summary>
+    Task<EngineResult<string>> CallAsync(string owner, string method, string? paramsJson);
 }

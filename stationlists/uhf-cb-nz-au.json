@@ -1,0 +1,530 @@
+{
+    "schema":  "zeesdr-bookmarks/1",
+    "lists":  [
+                  {
+                      "name":  "UHF CB (NZ and Australia)",
+                      "description":  "The 80 licence-free UHF CB channels used in New Zealand and Australia (Radio Spectrum Management NZ, ACMA). Busy near roads, farms and boats.",
+                      "regions":  [
+                                      "NZ",
+                                      "AU"
+                                  ],
+                      "color":  "#22C55E",
+                      "bookmarks":  [
+                                        {
+                                            "name":  "Ch 1",
+                                            "frequency":  476425000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 2",
+                                            "frequency":  476450000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 3",
+                                            "frequency":  476475000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 4",
+                                            "frequency":  476500000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 5",
+                                            "frequency":  476525000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Emergency channel (through a repeater; channel 35 is its input)"
+                                        },
+                                        {
+                                            "name":  "Ch 6",
+                                            "frequency":  476550000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 7",
+                                            "frequency":  476575000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 8",
+                                            "frequency":  476600000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 9",
+                                            "frequency":  476625000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 10",
+                                            "frequency":  476650000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 11",
+                                            "frequency":  476675000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 12",
+                                            "frequency":  476700000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 13",
+                                            "frequency":  476725000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 14",
+                                            "frequency":  476750000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 15",
+                                            "frequency":  476775000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 16",
+                                            "frequency":  476800000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 17",
+                                            "frequency":  476825000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 18",
+                                            "frequency":  476850000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 19",
+                                            "frequency":  476875000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 20",
+                                            "frequency":  476900000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 21",
+                                            "frequency":  476925000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 22",
+                                            "frequency":  476950000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Telemetry and data only, no voice"
+                                        },
+                                        {
+                                            "name":  "Ch 23",
+                                            "frequency":  476975000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Telemetry and data only, no voice"
+                                        },
+                                        {
+                                            "name":  "Ch 24",
+                                            "frequency":  477000000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 25",
+                                            "frequency":  477025000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 26",
+                                            "frequency":  477050000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 27",
+                                            "frequency":  477075000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 28",
+                                            "frequency":  477100000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 29",
+                                            "frequency":  477125000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 30",
+                                            "frequency":  477150000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 31",
+                                            "frequency":  477175000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 32",
+                                            "frequency":  477200000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 33",
+                                            "frequency":  477225000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 34",
+                                            "frequency":  477250000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 35",
+                                            "frequency":  477275000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Emergency repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 36",
+                                            "frequency":  477300000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 37",
+                                            "frequency":  477325000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 38",
+                                            "frequency":  477350000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 39",
+                                            "frequency":  477375000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 40",
+                                            "frequency":  477400000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 41",
+                                            "frequency":  476437500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 42",
+                                            "frequency":  476462500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 43",
+                                            "frequency":  476487500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 44",
+                                            "frequency":  476512500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 45",
+                                            "frequency":  476537500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 46",
+                                            "frequency":  476562500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 47",
+                                            "frequency":  476587500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 48",
+                                            "frequency":  476612500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater output (you hear the repeater, which retransmits its input 30 channels up)"
+                                        },
+                                        {
+                                            "name":  "Ch 49",
+                                            "frequency":  476637500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 50",
+                                            "frequency":  476662500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 51",
+                                            "frequency":  476687500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 52",
+                                            "frequency":  476712500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 53",
+                                            "frequency":  476737500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 54",
+                                            "frequency":  476762500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 55",
+                                            "frequency":  476787500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 56",
+                                            "frequency":  476812500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 57",
+                                            "frequency":  476837500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 58",
+                                            "frequency":  476862500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 59",
+                                            "frequency":  476887500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 60",
+                                            "frequency":  476912500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 61",
+                                            "frequency":  476937500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 62",
+                                            "frequency":  476962500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 63",
+                                            "frequency":  476987500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 64",
+                                            "frequency":  477012500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 65",
+                                            "frequency":  477037500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 66",
+                                            "frequency":  477062500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 67",
+                                            "frequency":  477087500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 68",
+                                            "frequency":  477112500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 69",
+                                            "frequency":  477137500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 70",
+                                            "frequency":  477162500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 71",
+                                            "frequency":  477187500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 72",
+                                            "frequency":  477212500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 73",
+                                            "frequency":  477237500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 74",
+                                            "frequency":  477262500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 75",
+                                            "frequency":  477287500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 76",
+                                            "frequency":  477312500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 77",
+                                            "frequency":  477337500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 78",
+                                            "frequency":  477362500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Repeater input (you hear the caller, not the repeater)"
+                                        },
+                                        {
+                                            "name":  "Ch 79",
+                                            "frequency":  477387500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 80",
+                                            "frequency":  477412500,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        }
+                                    ]
+                  }
+              ]
+}

@@ -83,6 +83,55 @@ public class RendererHostTests
         }
     }
 
+    /// <summary>Beta.6: a double-click (TUNE with b = 1) lands exactly where it was made, not on the step's grid.</summary>
+    [TestMethod, Timeout(60000, CooperativeCancellation = true)]
+    public void DoubleClickTuneIsExact()
+    {
+        RendererHost r = Create();
+        try
+        {
+            Await(EngineFixture.ResetVfoAsync(Ct), TimeSpan.FromSeconds(20), "ResetVfoAsync");
+            int mark = EngineFixture.Events.Mark;
+            r.InjectRequestForTest(Request(ZsrConst.ReqTune, 100_212_345, 1, "Radio"));
+            EngineFixture.Events.WaitFor(e => e.Type == EngineEventType.VfoChanged && e.Owner == "Radio"
+                && Offset(e.PayloadJson) is double off && Math.Abs(off - 212_345) <= 1, Wait, mark, Ct);
+
+            mark = EngineFixture.Events.Mark;
+            r.InjectRequestForTest(Request(ZsrConst.ReqTune, 100_312_345, 0, "Radio")); // b = 0: snapped as before
+            EngineFixture.Events.WaitFor(e => e.Type == EngineEventType.VfoChanged && e.Owner == "Radio"
+                && Offset(e.PayloadJson) is double off && Math.Abs(off - 312_345) > 1, Wait, mark, Ct);
+        }
+        finally
+        {
+            r.Dispose();
+        }
+    }
+
+    [TestMethod, Timeout(60000, CooperativeCancellation = true)]
+    public void SelectVfoRequestSelectsTheReceiver()
+    {
+        // Renderer ABI 3: a click on a receiver that isn't the selected one asks for zse_select_vfo.
+        RendererHost r = Create();
+        try
+        {
+            EngineFixture.Expect(Await(Host.CreateInstanceAsync("radio", "Radio 2"), TimeSpan.FromSeconds(20), "create Radio 2"), "create Radio 2");
+            int mark = EngineFixture.Events.Mark;
+            r.InjectRequestForTest(Request(ZsrConst.ReqSelectVfo, 0, 0, "Radio 2"));
+            EngineFixture.Events.WaitFor(e => e.Type == EngineEventType.VfoChanged && e.Owner == "Radio 2"
+                && e.PayloadJson.Contains("\"selected\":true", StringComparison.Ordinal), Wait, mark, Ct);
+
+            mark = EngineFixture.Events.Mark;
+            r.InjectRequestForTest(Request(ZsrConst.ReqSelectVfo, 0, 0, "Radio"));
+            EngineFixture.Events.WaitFor(e => e.Type == EngineEventType.VfoChanged && e.Owner == "Radio"
+                && e.PayloadJson.Contains("\"selected\":true", StringComparison.Ordinal), Wait, mark, Ct);
+        }
+        finally
+        {
+            Await(Host.DeleteInstanceAsync("Radio 2"), TimeSpan.FromSeconds(20), "delete Radio 2");
+            r.Dispose();
+        }
+    }
+
     [TestMethod, Timeout(60000, CooperativeCancellation = true)]
     public void ViewRequestsCoalesce()
     {
@@ -168,14 +217,14 @@ public class RendererHostTests
         Assert.AreEqual(before, Host.TapCountForTest);
     }
 
-    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void DisposeFromOtherThreadThrows()
     {
         RendererHost r = Create();
         try
         {
             Task other = Task.Run(r.Dispose, Ct);
-            Bounded.Wait(() => other.IsCompleted, Wait, "Dispose on another thread", Ct);
+            Bounded.Wait(() => other.IsCompleted, Bounded.Io, "Dispose on another thread", Ct); // a hosted runner can stall for seconds
             var ex = Assert.ThrowsExactly<InvalidOperationException>(() => other.GetAwaiter().GetResult());
             Assert.AreEqual("RendererHost must be disposed on the thread that created it", ex.Message);
             Assert.AreEqual((uint)Marshal.SizeOf<ZsrStats>(), r.Stats().StructSize, "still usable");
@@ -297,6 +346,31 @@ public class RendererHostTests
     }
 
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void TuneStepRequestReachesTheUi()
+    {
+        // Renderer ABI 3: the wheel asks to tune by signed notches; "" is the selected receiver; 0 and NaN are dropped.
+        var ui = new PumpDispatcher();
+        RendererHost r = RendererHost.CreateOffscreen(Host, ui, Width, Height, ZsrConst.AdapterWarp);
+        var seen = new List<(string? Vfo, int Notches)>();
+        r.TuneStepRequested += (v, n) => seen.Add((v, n));
+        try
+        {
+            r.InjectRequestForTest(Request(ZsrConst.ReqTuneStep, 2, 0, ""));
+            r.InjectRequestForTest(Request(ZsrConst.ReqTuneStep, -1, 0, "Radio 2"));
+            r.InjectRequestForTest(Request(ZsrConst.ReqTuneStep, 0, 0, ""));
+            r.InjectRequestForTest(Request(ZsrConst.ReqTuneStep, double.NaN, 0, ""));
+            ui.RunAll();
+            CollectionAssert.AreEqual(new (string?, int)[] { (null, 2), ("Radio 2", -1) }, seen);
+            r.SetWheelZoom(true); // the renderer takes either mode
+            r.SetWheelZoom(false);
+        }
+        finally
+        {
+            r.Dispose();
+        }
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
     public void StopRequestsRoutesNothingMore()
     {
         var ui = new PumpDispatcher();
@@ -406,7 +480,7 @@ public class RendererHostTests
         {
             r.SetBandPlan("{\"name\":\"Test\",\"bands\":[{\"name\":\"FM\",\"type\":\"broadcast\",\"start\":88000000,\"end\":108000000}]}");
             r.SetBandPlan(null);
-            r.SetBookmarks([new Bookmark("Föö", 100_100_000, null, null, "General")]);
+            r.SetBookmarks([new WaterfallBookmark("Föö", 100_100_000, "#F59E0B", 9, "a hint the v1 renderer ignores"), new WaterfallBookmark("Bar", 100_200_000, null, 0, null)]);
             lock (log)
             {
                 Assert.IsEmpty(log, string.Join(" | ", log));
@@ -694,7 +768,7 @@ public class RendererHostTests
             : null;
     }
 
-    private static RendererHost Create() =>
+    internal static RendererHost Create() =>
         RendererHost.CreateOffscreen(Host, new ImmediateDispatcher(), Width, Height, ZsrConst.AdapterWarp);
 
     // FFT frames a test waits to see ingested: a drawn spectrum and several waterfall rows (one frame ingests every ring
@@ -761,7 +835,7 @@ public class RendererHostTests
         task.GetAwaiter().GetResult();
     }
 
-    private static unsafe ZsrRequest Request(int kind, double a, double b, string vfo)
+    internal static unsafe ZsrRequest Request(int kind, double a, double b, string vfo)
     {
         var req = new ZsrRequest { StructSize = (uint)sizeof(ZsrRequest), Kind = kind, A = a, B = b };
         byte[] name = Encoding.UTF8.GetBytes(vfo);
@@ -774,7 +848,7 @@ public class RendererHostTests
         return req;
     }
 
-    private static double? Offset(string payload)
+    internal static double? Offset(string payload)
     {
         using var doc = JsonDocument.Parse(payload);
         return doc.RootElement.TryGetProperty("offsetHz", out JsonElement o) && o.ValueKind == JsonValueKind.Number

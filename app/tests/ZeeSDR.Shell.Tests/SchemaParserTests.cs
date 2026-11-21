@@ -7,7 +7,7 @@ namespace ZeeSDR.Shell.Tests;
 [TestClass]
 public class SchemaParserTests
 {
-    internal static string FixturePath => Path.Combine(AppContext.BaseDirectory, "Fixtures", "schema-v2.json");
+    internal static string FixturePath => Path.Combine(AppContext.BaseDirectory, "Fixtures", "schema-v3.json");
 
     internal static (IReadOnlyList<string> Owners, Dictionary<string, string> Schemas) LoadFixture()
     {
@@ -28,7 +28,9 @@ public class SchemaParserTests
     public void ParsesEveryOwnerOfTheRealDump()
     {
         (IReadOnlyList<string> owners, Dictionary<string, string> schemas) = LoadFixture();
-        Assert.HasCount(5, owners);
+        Assert.HasCount(12, owners);
+        CollectionAssert.IsSubsetOf((string[])["Recorder", "Scanner"], owners.ToList());
+        CollectionAssert.Contains(owners.ToList(), "source.RTL-TCP");
         var parsed = owners.ToDictionary(o => o, o => SchemaParser.Parse(schemas[o]));
         foreach (KeyValuePair<string, ParsedSchema> kv in parsed)
         {
@@ -60,7 +62,41 @@ public class SchemaParserTests
         SettingDescriptor path = Find(parsed["source.File"], "path");
         Assert.AreEqual(SettingType.File, path.Type);
         CollectionAssert.AreEqual(new List<string> { ".wav" }, path.FileExtensions.ToArray());
-        Assert.IsEmpty(Find(parsed["source.RTL-SDR"], "device").Options);
+        Assert.AreEqual("", Find(parsed["source.RTL-SDR"], "device").Options.Single().Value, "no dongle: the engine's one placeholder choice");
+        Assert.AreEqual(SettingType.Folder, Find(parsed["Recorder"], "folder").Type);
+
+        SettingDescriptor host = Find(parsed["source.RTL-TCP"], "host");
+        Assert.AreEqual(SettingType.String, host.Type);
+        Assert.AreEqual(Tier.Simple, host.Tier);
+        Assert.AreEqual("localhost", parsed["source.RTL-TCP"].Values["host"].GetString());
+    }
+
+    // R6: every row a user can change has the full help, so a help gap (RTL-TCP in 1d) is caught here, not in the help pack.
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void FixtureHasFullHelpOnEveryRowSetting()
+    {
+        (IReadOnlyList<string> owners, Dictionary<string, string> schemas) = LoadFixture();
+        var gaps = new List<string>();
+        int checkedRows = 0;
+        foreach (string owner in owners)
+        {
+            foreach (SettingDescriptor d in SchemaParser.Parse(schemas[owner]).Settings)
+            {
+                if (d.ReadOnly || d.Type == SettingType.Action)
+                {
+                    continue;
+                }
+
+                checkedRows++;
+                if (string.IsNullOrWhiteSpace(d.Help.Detail) || string.IsNullOrWhiteSpace(d.Help.Effect) || string.IsNullOrWhiteSpace(d.Help.WhenToChange))
+                {
+                    gaps.Add(d.Id.ToString());
+                }
+            }
+        }
+
+        Assert.IsGreaterThan(40, checkedRows);
+        Assert.IsEmpty(gaps, "missing detail, effect or whenToChange: " + string.Join(", ", gaps));
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

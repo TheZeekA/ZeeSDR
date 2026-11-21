@@ -16,7 +16,13 @@ public class AppDisplaySchemaTests
     {
         (IReadOnlyList<SettingDescriptor> settings, IReadOnlyDictionary<string, JsonElement> values) = AppDisplaySchema.Build(Palettes, Plans, DisplayPrefs.Default);
         Assert.IsEmpty(SchemaLint.Check(settings), string.Join("; ", SchemaLint.Check(settings)));
-        Assert.HasCount(22, settings);
+        Assert.HasCount(24, settings);
+        SettingDescriptor names = settings.Single(s => s.Id.Key == "stationNames");
+        Assert.AreEqual(Tier.Advanced, names.Tier);
+        Assert.AreEqual("Labels", names.Group);
+        Assert.AreEqual(SettingType.Bool, names.Type);
+        Assert.IsTrue(values["stationNames"].GetBoolean(), "on by default");
+        Assert.IsFalse(AppDisplaySchema.Build(Palettes, Plans, DisplayPrefs.Default with { StationNames = false }).Values["stationNames"].GetBoolean());
         Assert.IsTrue(settings.All(s => s.Id.Owner == "app.display"));
         Assert.AreEqual("Aurora", values["palette"].GetString());
         Assert.IsTrue(values["autoLevels"].GetBoolean());
@@ -24,6 +30,23 @@ public class AppDisplaySchemaTests
         Assert.AreEqual(Tier.Advanced, settings.Single(s => s.Id.Key == "theme").Tier);
         Assert.AreEqual("None,General,Amateur", string.Join(",", settings.Single(s => s.Id.Key == "bandPlan").Options.Select(o => o.Value)));
         Assert.AreEqual("Match the display", settings.Single(s => s.Id.Key == "maxFps").Options[0].Label);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void WheelModeTuneByDefault()
+    {
+        // The owner: the mouse wheel over the waterfall tunes; Ctrl+wheel zooms. The setting swaps them.
+        (IReadOnlyList<SettingDescriptor> settings, IReadOnlyDictionary<string, JsonElement> values) = AppDisplaySchema.Build(Palettes, Plans, DisplayPrefs.Default);
+        SettingDescriptor w = settings.Single(s => s.Id.Key == "wheelMode");
+        Assert.AreEqual(SettingType.Enum, w.Type);
+        Assert.AreEqual(Tier.Advanced, w.Tier);
+        Assert.AreEqual("Mouse wheel on the waterfall", w.Label);
+        CollectionAssert.AreEqual((string[])["tune", "zoom"], w.Options.Select(o => o.Value).ToArray());
+        CollectionAssert.AreEqual((string[])["Tune", "Zoom"], w.Options.Select(o => o.Label).ToArray());
+        Assert.AreEqual("tune", values["wheelMode"].GetString());
+        Assert.AreEqual("tune", w.Default.GetString());
+        Assert.AreEqual("zoom", (DisplayPrefs.Default with { WheelMode = "zoom" }).Clamped().WheelMode);
+        Assert.AreEqual("tune", (DisplayPrefs.Default with { WheelMode = "sideways" }).Clamped().WheelMode, "an unknown choice is reset");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

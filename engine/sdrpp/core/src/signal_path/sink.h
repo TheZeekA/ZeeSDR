@@ -99,6 +99,11 @@ public:
 
     float getStreamSampleRate(std::string name);
 
+    // ZeeSDR: (un)subscribe to a stream's sample-rate changes (its srChange event), for the recorder (Phase 3a). False
+    // when there is no such stream. Call on the API thread, like every other stream operation.
+    bool bindStreamSrChange(std::string name, EventHandler<float>* handler);
+    void unbindStreamSrChange(std::string name, EventHandler<float>* handler);
+
     void setStreamSink(std::string name, std::string providerName);
 
     // ZeeSDR: set a stream's volume from a module control; saved and mirrored to core setting stream.<name>.volume.

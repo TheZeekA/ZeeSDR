@@ -16,14 +16,14 @@ static_assert(ZSE_EVT_SETTING_CHANGED == 1 && ZSE_EVT_SCHEMA_CHANGED == 2 && ZSE
 static_assert(ZSE_EVT_TELEMETRY == 12 && ZSE_EVT_VISIBILITY_CHANGED == 13 && ZSE_EVT_FREQUENCY_CHANGED == 14 &&
               ZSE_EVT_VIEW_CHANGED == 15 && ZSE_EVT_MODULES_CHANGED == 16);
 
-TEST(AbiV2, VersionIs2) {
+TEST(AbiV2, VersionQueryKeepsLastError) {
     REQUIRE_ABI_ENGINE();
     // A failing call leaves a last error; zse_abi_version must not touch it.
     EXPECT_EQ(zse_select_source("no such source"), ZSE_ERR_NOT_FOUND);
     const std::string before = zse_last_error();
     ASSERT_FALSE(before.empty());
-    EXPECT_EQ(zse_abi_version(), 2u);
-    EXPECT_EQ(ZSE_ABI_VERSION, 2u);
+    EXPECT_EQ(zse_abi_version(), 3u);  // ABI v3 (Phase 3a)
+    EXPECT_EQ(ZSE_ABI_VERSION, 3u);
     EXPECT_EQ(std::string(zse_last_error()), before);
 }
 

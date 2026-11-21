@@ -8,6 +8,7 @@
 #endif
 
 #include <cctype>
+#include <cstring>
 #include <utils/flog.h>
 #include <cmath>
 #include <map>
@@ -29,8 +30,39 @@ const char* typeName(SettingType t) {
         case SettingType::File: return "file";
         case SettingType::Action: return "action";
         case SettingType::Color: return "color";
+        case SettingType::Folder: return "folder";
     }
     return "unknown";
+}
+
+// Strict UTF-8 (RFC 3629), as the C ABI checks its string arguments.
+bool validUtf8(const std::string& s) {
+    size_t i = 0;
+    while (i < s.size()) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t len;
+        unsigned char lo = 0x80, hi = 0xBF;
+        if (c < 0x80) len = 1;
+        else if (c >= 0xC2 && c <= 0xDF) len = 2;
+        else if (c >= 0xE0 && c <= 0xEF) {
+            len = 3;
+            if (c == 0xE0) lo = 0xA0;
+            if (c == 0xED) hi = 0x9F;
+        }
+        else if (c >= 0xF0 && c <= 0xF4) {
+            len = 4;
+            if (c == 0xF0) lo = 0x90;
+            if (c == 0xF4) hi = 0x8F;
+        }
+        else return false;
+        if (i + len > s.size()) return false;
+        for (size_t k = 1; k < len; k++) {
+            const unsigned char b = static_cast<unsigned char>(s[i + k]);
+            if (k == 1 ? (b < lo || b > hi) : (b >> 6) != 0x2) return false;
+        }
+        i += len;
+    }
+    return true;
 }
 
 bool isIntegral(const nlohmann::json& v) {
@@ -76,6 +108,9 @@ SetResult validate(const SettingDescriptor& d, const nlohmann::json& v) {
         case SettingType::Color:
             if (!v.is_string()) return SetResult::TypeMismatch;
             return isHexColor(v.get<std::string>()) ? SetResult::Ok : SetResult::OutOfRange;
+        case SettingType::Folder:
+            if (!v.is_string()) return SetResult::TypeMismatch;
+            return folderPathProblem(v.get<std::string>()).empty() ? SetResult::Ok : SetResult::OutOfRange;
         case SettingType::Action:
             return SetResult::Ok;
     }
@@ -118,7 +153,57 @@ struct DeferredVisibility {
 };
 thread_local std::map<const SettingsRegistry*, DeferredVisibility> tlsDeferred;
 
+// rejectReason(): the reason given by the handler running on this thread, and the reason of this thread's last set().
+thread_local std::string tlsHandlerReason;
+thread_local std::string tlsLastReject;
+
 }  // namespace
+
+std::string folderPathProblem(const std::string& path) {
+    if (path.empty()) return "";  // unset: the module uses its default folder
+    if (path.size() > kMaxFolderPathBytes) return "it is longer than 1024 bytes";
+    if (!validUtf8(path)) return "it is not valid UTF-8";
+    for (size_t i = 0; i < path.size(); i++) {
+        const unsigned char c = static_cast<unsigned char>(path[i]);
+        if (c < 0x20) return c == 0 ? "it contains a NUL character" : "it contains a control character";
+        if (std::strchr("<>\"|?*", static_cast<int>(c)) != nullptr) return std::string("it contains the character ") + path[i];
+        if (c == ':' && i != 1) return "it contains ':' after the drive letter";
+    }
+    // ^[A-Za-z]:\ -- a local drive path. UNC (\\server\share) and \\?\ paths are refused in 3a (ruling I3).
+    if (path.size() < 3 || !std::isalpha(static_cast<unsigned char>(path[0])) || static_cast<unsigned char>(path[0]) > 0x7F ||
+        path[1] != ':' || path[2] != '\\')
+        return "it is not a full path on a drive, such as C:\\Recordings";
+    size_t start = 3;
+    while (start < path.size()) {
+        size_t end = path.find_first_of("\\/", start);
+        if (end == std::string::npos) end = path.size();
+        const std::string seg = path.substr(start, end - start);
+        start = end + 1;
+        if (seg.empty()) continue;  // "C:\a\\b" and a trailing separator: Windows ignores them
+        if (seg == "..") return "it contains a \"..\" segment";
+        if (seg.back() == ' ' || seg.back() == '.') return "a folder name in it ends with a space or a dot";
+        // Reserved device names, also with an extension ("NUL.txt"), compared without case
+        std::string base = seg.substr(0, seg.find('.'));
+        // Windows trims spaces before the extension, so "NUL .txt" is NUL too (shell review)
+        while (!base.empty() && base.back() == ' ') base.pop_back();
+        // Case folded for ASCII letters only, as the shell does (review M6)
+        std::string upper = base;
+        for (char& ch : upper)
+            if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+        // COM1-9 / LPT1-9, and with the superscript digits Windows also reserves: U+00B9, U+00B2, U+00B3 (review M6)
+        const bool comLpt = upper.compare(0, 3, "COM") == 0 || upper.compare(0, 3, "LPT") == 0;
+        const std::string digit = upper.size() > 3 ? upper.substr(3) : std::string();
+        const bool numbered = comLpt && ((digit.size() == 1 && digit[0] >= '1' && digit[0] <= '9') || digit == "\xC2\xB9" ||
+                                         digit == "\xC2\xB2" || digit == "\xC2\xB3");
+        if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || upper == "CONIN$" || upper == "CONOUT$" ||
+            numbered)
+            return "it contains the reserved Windows name " + base;  // the trimmed name, as typed (review M6)
+    }
+    return "";
+}
+
+void SettingsRegistry::rejectReason(std::string message) { tlsHandlerReason = std::move(message); }
+std::string SettingsRegistry::lastRejectReason() { return tlsLastReject; }
 
 SettingsRegistry::Entry SettingsRegistry::makeEntry(SettingDescriptor d, nlohmann::json value) {
     Entry e;
@@ -316,6 +401,7 @@ SetResult SettingsRegistry::set(const std::string& owner, const std::string& key
 
 SetResult SettingsRegistry::setImpl(const std::string& owner, const std::string& key, const nlohmann::json& value,
                                     std::map<std::string, bool>& flips) {
+    tlsLastReject.clear();
     std::shared_ptr<std::recursive_mutex> apply;
     {
         std::lock_guard<std::recursive_mutex> lk(mtx_);
@@ -340,7 +426,14 @@ SetResult SettingsRegistry::setImpl(const std::string& owner, const std::string&
         handler = it->second.handler;
     }
     nlohmann::json coerced = value;  // the handler may rewrite it
-    if (handler && !handler(key, coerced)) return SetResult::Rejected;
+    if (handler) {
+        // A handler may call set() itself: keep the reason of an enclosing handler apart from this one's
+        std::string enclosing = std::exchange(tlsHandlerReason, std::string());
+        const bool accepted = handler(key, coerced);
+        std::string mine = std::exchange(tlsHandlerReason, std::move(enclosing));
+        tlsLastReject = accepted ? std::string() : std::move(mine);
+        if (!accepted) return SetResult::Rejected;
+    }
     const bool wasCoerced = coerced != value;
     {
         std::lock_guard<std::recursive_mutex> lk(mtx_);

@@ -13,7 +13,9 @@ using ZeeSDR.App.Composition;
 using ZeeSDR.App.Services;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.ViewModels;
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
@@ -74,8 +76,27 @@ public sealed partial class WaterfallView : UserControl
         SwapPanel.ManipulationDelta += OnManipulationDelta;
         KeyDown += (_, e) => OnKey(e, true);
         KeyUp += (_, e) => OnKey(e, false);
+        SignalsToggle.KeyDown += (_, e) => e.Handled = e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down; // the switch keeps its own arrows; they don't tune
         LostFocus += (_, _) => CancelPresses(touchOnly: false);
     }
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Accessibility.WaterfallAutomationPeer(this);
+
+    /// <summary>The name a screen reader reads: the middle and the width of the band on show (the whole band; the renderer owns the zoom), or the tuned frequency while the band is unknown.</summary>
+    internal string AccessibleName()
+    {
+        if (Composition?.Main is not { } m)
+        {
+            return Localization.S.Text("waterfall.waterfall");
+        }
+
+        return m.BandHz > 0
+            ? Localization.S.Fill(HelpKeys.WaterfallA11yName, ("centre", FrequencyText.Short(m.CentreHz, UiFormat.Culture)), ("span", FrequencyText.Short(m.BandHz, UiFormat.Culture)))
+            : Localization.S.Fill(HelpKeys.WaterfallA11yNameNoBand, ("tuned", m.TunedText));
+    }
+
+    /// <summary>"{n} signals" while Find signals is on (the section header's count), else nothing.</summary>
+    internal string AccessibleStatus() => signals is { IsOn: true } s ? s.CountText : "";
 
     /// <summary>The window's composition; set by the window before the view is loaded.</summary>
     public ShellComposition? Composition { get; set; }
@@ -95,6 +116,8 @@ public sealed partial class WaterfallView : UserControl
         {
             return;
         }
+
+        HookSignals(c);
 
         // A second Loaded (re-templating, moved in the tree) reuses the renderer.
         if (renderer is not null || loading)
@@ -130,9 +153,11 @@ public sealed partial class WaterfallView : UserControl
             }
 
             host.Log = s => c.Log.Warn("renderer: " + s);
+            host.SnapTune = hz => c.Main.Signals.SnapHz(hz); // a double-click near a found signal (Phase 5a P16); runs on the render thread
             host.CursorRequested += cursor => SwapPanel.SetCursor((int)cursor);
             host.SplitRequested += OnSplitRequested;
             host.DeviceLost += OnDeviceLost;
+            host.TuneStepRequested += OnTuneStepRequested;
             renderer = host;
             c.Renderer = host;
             lastSent = (w, h, scale);
@@ -160,6 +185,61 @@ public sealed partial class WaterfallView : UserControl
         {
             loading = false;
         }
+    }
+
+    // ---- The signal finder's corner switch. ----
+
+    private SignalsViewModel? signals;
+
+    /// <summary>Shows the corner switch and keeps it in step with the finder (once).</summary>
+    private void HookSignals(ShellComposition c)
+    {
+        if (signals is not null)
+        {
+            return;
+        }
+
+        signals = c.Main.Signals;
+        signals.PropertyChanged += (_, _) => UpdateSignalsToggle();
+        SignalsToggle.Visibility = Visibility.Visible;
+        UpdateSignalsToggle();
+    }
+
+    private void UpdateSignalsToggle()
+    {
+        if (signals is null || UiLifetime.IsClosed)
+        {
+            return;
+        }
+
+        syncingSignals = true; // the Checked events this raises show the finder's state; they are not the user's choice
+        SignalsToggle.IsChecked = signals.IsOn;
+        syncingSignals = false;
+        AutomationProperties.SetName(SignalsToggle, signals.ToggleText);
+        ToolTipService.SetToolTip(SignalsToggle, Localization.S.Fill(HelpKeys.WaterfallSignalsTip, ("tip", signals.ToggleText)));
+    }
+
+    private bool syncingSignals;
+
+    /// <summary>The user's choice: a click, Space or UI Automation's Toggle (which raises no Click, but does change IsChecked).</summary>
+    private async void OnSignalsToggleChanged(object sender, RoutedEventArgs e)
+    {
+        if (syncingSignals || signals is null || UiLifetime.IsClosed || SignalsToggle.IsChecked == signals.IsOn)
+        {
+            return;
+        }
+
+#pragma warning disable CA1031 // An async void handler must not throw; the switch is put back either way.
+        try
+        {
+            await signals.ToggleCommand.ExecuteAsync(null).ConfigureAwait(true);
+        }
+        catch (Exception)
+        {
+        }
+#pragma warning restore CA1031
+
+        UpdateSignalsToggle(); // a refused change puts the switch back
     }
 
     // ---- Size and scale. ----
@@ -283,6 +363,30 @@ public sealed partial class WaterfallView : UserControl
     }
 
     // ---- Renderer requests. ----
+
+    /// <summary>The wheel over the waterfall: tune the receiver by notches of its tuning step (the app.display wheel mode decides plain or Ctrl).</summary>
+    private async void OnTuneStepRequested(string? vfo, int notches)
+    {
+        if (Composition is not { IsShuttingDown: false } c)
+        {
+            return;
+        }
+
+        try
+        {
+            Shell.Engine.EngineResult r = await c.Main.TuneByStepsAsync(vfo, notches).ConfigureAwait(true);
+            if (!r.Ok)
+            {
+                c.Log.Info($"wheel tune {vfo ?? "(selected)"} {notches}: {r.Status} {r.Message}");
+            }
+        }
+#pragma warning disable CA1031 // A UI event handler: a failed tune is logged.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            c.Log.Warn("wheel tune failed: " + ex.Message);
+        }
+    }
 
     /// <summary>The splitter was dragged: store it as the spectrum height, through the display settings (the panel shows it).</summary>
     private void OnSplitRequested(float split)

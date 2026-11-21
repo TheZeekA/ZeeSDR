@@ -13,8 +13,27 @@
 #include <mutex>
 // ZeeSDR: the ImGui menu (imgui.h, gui/gui.h) is replaced by settings descriptors (owner "sink.<stream>.Audio");
 // see docs/module-porting.md. The audio worker (doStart/doStop/callback) is unchanged except where marked.
+#include <chrono>
+#include <thread>
 #include <zeesdr/events/event_bus.h>
 #include <zeesdr/settings/registry.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#ifdef ZEESDR_TESTING
+#include <zeesdr/methods/method_registry.h>  // ZeeSDR: the Debug-build "_test" method
+#endif
+
+// ZeeSDR: ZEESDR_TEST_NO_AUDIO=1 (every engine test executable sets it, engine/tests/support/no_audio.cpp) keeps the
+// sink on its null device: tests must never make a sound on the owner's speakers. Read once.
+static bool testsMustBeSilent() {
+    static const bool silent = [] {
+        char v[4] = {};
+        return GetEnvironmentVariableA("ZEESDR_TEST_NO_AUDIO", v, sizeof v) == 1 && v[0] == '1';
+    }();
+    return silent;
+}
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -134,11 +153,32 @@ public:
             return onSettingChanged(key, value);
         });
         publishValues();
+#ifdef ZEESDR_TESTING
+        // ZeeSDR (Phase 3c review): "_test" -> {"open", "running"} of the RtAudio stream, so a test can prove that two
+        // streams opened at once. Debug builds only, and only with ZEESDR_AUDIO_TEST_HOOKS=1 before zse_init.
+        char flag[4] = {};
+        if (ownerRegistered && GetEnvironmentVariableA("ZEESDR_AUDIO_TEST_HOOKS", flag, sizeof flag) == 1 && flag[0] == '1') {
+            testHook = zeesdr::methods().registerMethod(owner, "_test", [this](const json&, json& r) {
+                std::lock_guard<std::recursive_mutex> lck(mtx);
+                bool open = false, running = false;
+                try {
+                    open = audio && audio->isStreamOpen();
+                    running = audio && audio->isStreamRunning();
+                }
+                catch (const std::exception&) {}
+                r = { { "open", open }, { "running", running } };
+                return ZSE_OK;
+            });
+        }
+#endif
     }
 
     ~AudioSink() {
         // ZeeSDR: no setting may reach a half-destroyed sink
         if (ownerRegistered) { zeesdr::settings().unregisterOwner(owner); } // never another owner's registration
+#ifdef ZEESDR_TESTING
+        if (testHook) { zeesdr::methods().unregisterOwner(owner); }
+#endif
         // Stop the sink (must not throw out of a destructor)
         try {
             stop();
@@ -440,9 +480,28 @@ private:
     }
 
     bool doStart() {
-        // If no device is selected, just start the null sink
+        // If no device is selected, just start the null sink. ZeeSDR: also when ZEESDR_TEST_NO_AUDIO=1 (set by every engine
+        // test executable, engine/tests/support/no_audio.cpp): tests must never make a sound on the speakers
         if (devId < 0) {
             ns.start();
+            return true;
+        }
+        if (testsMustBeSilent()) {
+            // ZeeSDR: the device is never opened, but the stream is still consumed at the device's real-time pace, as the
+            // tests that measure durations (the recorder's) expect from the Audio provider
+            const unsigned int frames = (unsigned int)(sampleRate / 60);
+            stereoPacker.setSampleCount(frames);
+            stereoPacker.start();
+            silentPlayer = std::thread([this, frames] {
+                const auto period = std::chrono::duration<double>((double)frames / (double)sampleRate);
+                auto next = std::chrono::steady_clock::now();
+                for (;;) {
+                    if (stereoPacker.out.read() < 0) { break; }
+                    stereoPacker.out.flush();
+                    next += std::chrono::duration_cast<std::chrono::steady_clock::duration>(period);
+                    std::this_thread::sleep_until(next);
+                }
+            });
             return true;
         }
 
@@ -496,6 +555,7 @@ private:
         stereoPacker.stop();
         monoPacker.out.stopReader();
         stereoPacker.out.stopReader();
+        if (silentPlayer.joinable()) { silentPlayer.join(); }  // ZeeSDR: the silent test player (read() returned -1)
         if (audio) {
             try {
                 if (audio->isStreamRunning()) { audio->stopStream(); }
@@ -529,6 +589,7 @@ private:
     dsp::buffer::Packer<float> monoPacker;
     dsp::buffer::Packer<dsp::stereo_t> stereoPacker;
     dsp::sink::Null<dsp::stereo_t> ns;
+    std::thread silentPlayer;  // ZeeSDR: consumes the stream in real time while tests must be silent
 
     std::string selectedKey;   // ZeeSDR: what the user chose ("none", "default" or a device key; also in the config)
     std::string effectiveKey = KEY_NONE;  // ZeeSDR: what is in use (the chosen device may be unplugged)
@@ -536,6 +597,7 @@ private:
     std::string _streamName;
     std::string owner;         // ZeeSDR: settings owner "sink.<stream>.Audio"
     bool ownerRegistered = false; // ZeeSDR: registerOwner(owner) succeeded
+    bool testHook = false;        // ZeeSDR: the Debug-build "_test" method is registered
     std::recursive_mutex mtx;  // ZeeSDR: settings handler, stream callbacks and destructor run on different threads
 
     int devId = -1;

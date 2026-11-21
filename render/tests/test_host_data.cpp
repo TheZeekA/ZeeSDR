@@ -225,3 +225,73 @@ TEST(HostData, BookmarkAndBandNamesTruncated) {
         << err;
     EXPECT_EQ(bands[0].hint, ("a" + hint).substr(0, 511));
 }
+
+// Renderer ABI v2: bookmark label priority (int 0..9, default 0).
+TEST(HostData, BookmarkPriorityParsed) {
+    std::vector<Bookmark> b;
+    std::string err;
+    ASSERT_TRUE(parseBookmarks(R"([{"name":"A","frequency":1e6},{"name":"B","frequency":2e6,"priority":9},)"
+                               R"({"name":"C","frequency":3e6,"priority":0},{"name":"D","frequency":4e6,"priority":5}])",
+                               b, err))
+        << err;
+    ASSERT_EQ(b.size(), 4u);
+    EXPECT_EQ(b[0].priority, 0);
+    EXPECT_EQ(b[1].priority, 9);
+    EXPECT_EQ(b[2].priority, 0);
+    EXPECT_EQ(b[3].priority, 5);
+}
+
+// Ruling B3: an out-of-range priority is clamped, not a parse error; a fraction rounds. A non-number is still refused.
+TEST(HostData, BookmarkPriorityOutOfRangeClamped) {
+    std::vector<Bookmark> b;
+    std::string err;
+    ASSERT_TRUE(parseBookmarks(R"([{"name":"A","frequency":1e6,"priority":-3},{"name":"B","frequency":2e6,"priority":42},)"
+                               R"({"name":"C","frequency":3e6,"priority":4.6},{"name":"D","frequency":4e6,"priority":1e300}])",
+                               b, err))
+        << err;
+    ASSERT_EQ(b.size(), 4u);
+    EXPECT_EQ(b[0].priority, 0);
+    EXPECT_EQ(b[1].priority, 9);
+    EXPECT_EQ(b[2].priority, 5);
+    EXPECT_EQ(b[3].priority, 9);
+    const std::vector<Bookmark> before = b;
+    EXPECT_FALSE(parseBookmarks(R"([{"name":"A","frequency":1e6,"priority":"high"}])", b, err));
+    EXPECT_NE(err.find("priority"), std::string::npos) << err;
+    EXPECT_FALSE(parseBookmarks(R"([{"name":"A","frequency":1e6,"priority":true}])", b, err));
+    EXPECT_EQ(b.size(), before.size()) << "a refused list leaves the bookmarks unchanged";
+}
+
+// Unknown keys are ignored, so a host can send fields a newer renderer reads ("hint" is not drawn in ABI v2).
+TEST(HostData, BookmarkUnknownKeysIgnored) {
+    std::vector<Bookmark> b;
+    std::string err;
+    ASSERT_TRUE(parseBookmarks(R"([{"name":"A","frequency":1e6,"hint":"In your list 'FM'","notes":{"x":[1,2]},)"
+                               R"("list":"FM","color":"#F59E0B","priority":3}])",
+                               b, err))
+        << err;
+    ASSERT_EQ(b.size(), 1u);
+    EXPECT_EQ(b[0].name, "A");
+    EXPECT_EQ(b[0].rgba, 0xF59E0BFFu);
+    EXPECT_EQ(b[0].priority, 3);
+}
+
+// Renderer ABI v3: the bookmark hint (the chip's hover card) is parsed, cut at 512 bytes on a UTF-8 boundary
+TEST(HostData, BookmarkHintParsedAndClipped) {
+    std::vector<Bookmark> b;
+    std::string err;
+    ASSERT_TRUE(parseBookmarks(R"([{"name":"A","frequency":1,"hint":"Local news and talk"},{"name":"B","frequency":2}])", b, err))
+        << err;
+    ASSERT_EQ(b.size(), 2u);
+    EXPECT_EQ(b[0].hint, "Local news and talk");
+    EXPECT_TRUE(b[1].hint.empty());
+    // 300 two-byte characters = 600 bytes: cut to 512 bytes without splitting a character
+    std::string longHint;
+    for (int i = 0; i < 300; i++) longHint += "\xC3\xA9";
+    ASSERT_TRUE(parseBookmarks("[{\"name\":\"C\",\"frequency\":3,\"hint\":\"" + longHint + "\"}]", b, err)) << err;
+    EXPECT_EQ(b[0].hint.size(), 512u);
+    EXPECT_EQ(b[0].hint, longHint.substr(0, 512));
+    // A hint that is not a string is a parse error, and the list is left as it was
+    EXPECT_FALSE(parseBookmarks(R"([{"name":"D","frequency":4,"hint":7}])", b, err));
+    ASSERT_EQ(b.size(), 1u);
+    EXPECT_EQ(b[0].name, "C");
+}

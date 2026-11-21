@@ -1,0 +1,29 @@
+{
+    "schema":  "zeesdr-bookmarks/1",
+    "lists":  [
+                  {
+                      "name":  "Aviation emergency",
+                      "description":  "The two international aircraft emergency frequencies. Listen with AM.",
+                      "regions":  [
+
+                                  ],
+                      "color":  "#8B5CF6",
+                      "bookmarks":  [
+                                        {
+                                            "name":  "Civil emergency (121.5)",
+                                            "frequency":  121500000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM",
+                                            "notes":  "The international aircraft distress frequency. Usually silent; you may hear test calls or emergency beacons."
+                                        },
+                                        {
+                                            "name":  "Military emergency (243.0)",
+                                            "frequency":  243000000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM",
+                                            "notes":  "The military aircraft distress frequency. Usually silent."
+                                        }
+                                    ]
+                  }
+              ]
+}

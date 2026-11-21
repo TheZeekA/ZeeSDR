@@ -1,713 +1,717 @@
-#include <utils/networking.h>
-#include <imgui.h>
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ZeeSDR: SDR++'s rigctl server ported to the headless engine (Phase 3b Task 12). The ImGui menu, utils/networking.h,
+// gui::waterfall, tuner:: and the modCom interfaces go. Settings are descriptors (owner = the instance name, bundled
+// instance "Rigctl Server"); the socket side is zeesdr_net's bounded TcpListener (4 programs, 127.0.0.1 unless
+// "Allow other computers"); parsing and reply bytes are rigctl_proto.h (upstream's bytes). Off by default.
+//
+// Threads (ruling B1/B2): connection threads never take the API mutex. A request that needs the engine is posted as an
+// engine task holding a shared Pending; a guard marks it done ("RPRT 1") if the task is dropped without running. The
+// connection thread waits for done, its cancel or the module's stop, in slices of at most 50 ms, for at most 2 s; at
+// most one task per connection is in flight. disconnectAll only cancels; turning off and the "Allow other computers"
+// rebind call stop(), which sets moduleStop and then joins the listener. The destructor follows the hard rule:
+// listener.stop() joins every connection thread (the posters), then methods().unregisterOwner, then cancelEngineTasks.
+// Ruling I4: commands are never logged at info; invalid ones at most once a second per connection, escaped and cut at
+// 80 bytes; the "notice" and "clients" telemetry are coalesced to at most 4 updates a second. Ruling I5: the idle timer
+// (300 s) restarts only on a complete line, and a partial line older than 30 s is dropped.
+#define NOMINMAX
 #include <module.h>
-#include <gui/gui.h>
-#include <gui/style.h>
-#include <signal_path/signal_path.h>
-#include <core.h>
-#include <recorder_interface.h>
-#include <meteor_demodulator_interface.h>
 #include <config.h>
-#include <cctype>
-#include <radio_interface.h>
-#define CONCAT(a, b) ((std::string(a) + b).c_str())
-
-#define MAX_COMMAND_LENGTH 8192
+#include <core.h>
+#include <signal_path/signal_path.h>
+#include <utils/flog.h>
+#include <windows.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <memory>
+#include <span>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include <zeesdr/engine.h>
+#include <zeesdr/methods/method_registry.h>
+#include <zeesdr/net/listener.h>
+#include <zeesdr/net/policy.h>
+#include <zeesdr/settings/registry.h>
+#include <zeesdr/telemetry/telemetry.h>
+#include <zeesdr/tuning/tuner.h>
+#include <zeesdr/view/vfo_registry.h>
+#include "rigctl_proto.h"
 
 SDRPP_MOD_INFO{
     /* Name:            */ "rigctl_server",
-    /* Description:     */ "My fancy new module",
+    /* Description:     */ "My test module for SDR++",
     /* Author:          */ "Ryzerth",
-    /* Version:         */ 0, 1, 0,
-    /* Max instances    */ -1
-};
-
-enum {
-    RECORDER_TYPE_RECORDER,
-    RECORDER_TYPE_METEOR_DEMODULATOR
+    /* Version:         */ 0, 2, 0,  // ZeeSDR: 0.2 (headless)
+    /* Max instances    */ 1         // ZeeSDR: one server (upstream: any number)
 };
 
 ConfigManager config;
 
-class SigctlServerModule : public ModuleManager::Instance {
-public:
-    SigctlServerModule(std::string name) {
-        this->name = name;
+namespace {
 
-        config.acquire();
-        if (!config.conf.contains(name)) {
-            config.conf[name]["host"] = "localhost";
-            config.conf[name]["port"] = 4532;
-            config.conf[name]["tuning"] = true;
-            config.conf[name]["recording"] = false;
-            config.conf[name]["autoStart"] = false;
-            config.conf[name]["vfo"] = "";
-            config.conf[name]["recorder"] = "";
+using nlohmann::json;
+using zeesdr::SettingDescriptor;
+using zeesdr::SettingType;
+using zeesdr::Tier;
+namespace net = zeesdr::net;
+namespace rig = zeesdr::rigctl;
+using namespace std::chrono;
+
+constexpr const char* kGroup = "Rigctl server";
+constexpr int kDefaultPort = 4532;
+constexpr int kMaxConnections = 4;
+constexpr milliseconds kTaskWait{2000};
+constexpr milliseconds kWaitSlice{50};
+constexpr const char* kStopFirst = "Turn the rigctl server off before changing the port.";
+
+std::vector<std::string> vfoNames() {
+    std::vector<std::string> names;
+    for (const auto& v : zeesdr::vfos().list()) names.push_back(v.name);
+    return names;
+}
+
+std::string escaped(std::string_view s) {
+    std::string out;
+    for (unsigned char c : s) {
+        if (out.size() >= 80) break;
+        if (c >= 0x20 && c < 0x7F && c != '\\') out.push_back(static_cast<char>(c));
+        else {
+            char b[8];
+            std::snprintf(b, sizeof b, "\\x%02X", c);
+            out += b;
         }
-        std::string host = config.conf[name]["host"];
-        strcpy(hostname, host.c_str());
-        port = config.conf[name]["port"];
-        tuningEnabled = config.conf[name]["tuning"];
-        recordingEnabled = config.conf[name]["recording"];
-        autoStart = config.conf[name]["autoStart"];
-        selectedVfo = config.conf[name]["vfo"];
-        selectedRecorder = config.conf[name]["recorder"];
+    }
+    return out.substr(0, 80);
+}
+
+std::string mhz(double hz) {
+    char b[48];
+    std::snprintf(b, sizeof b, "%.6f MHz", hz / 1e6);
+    return b;
+}
+
+SettingDescriptor base(const char* key, const char* label, SettingType type) {
+    SettingDescriptor d;
+    d.key = key;
+    d.group = kGroup;
+    d.label = label;
+    d.type = type;
+    d.tier = Tier::Advanced;
+    return d;
+}
+
+std::vector<SettingDescriptor> makeDescriptors(const std::vector<std::string>& vfos) {
+    std::vector<SettingDescriptor> out;
+    auto enabled = base("enabled", "Turn on", SettingType::Bool);
+    enabled.defaultValue = false;
+    enabled.help = { "Lets programs control ZeeSDR through rigctl (the radio-control protocol used by WSJT-X, Gpredict and fldigi).",
+                     "When on, ZeeSDR listens for those programs on the port below, on this computer only (127.0.0.1) unless "
+                     "you also allow other computers. In the program, choose the rig \xE2\x80\x9CHamlib NET rigctl\xE2\x80\x9D and "
+                     "the address 127.0.0.1 with this port.",
+                     "Programs can read and set the frequency and mode of the receiver while it is on.",
+                     "Turn it on when you use WSJT-X, Gpredict, fldigi or another program that talks rigctl." };
+    enabled.related = { "port", "allowLan" };
+    out.push_back(enabled);
+
+    auto port = base("port", "Port", SettingType::Int);
+    port.min = 1024;
+    port.max = 65535;
+    port.step = 1;
+    port.defaultValue = kDefaultPort;
+    port.help = { "The network port programs connect to. Usually 4532.",
+                  "A port is a number that tells programs on a computer apart. rigctl programs use 4532 unless you change it "
+                  "in both places.",
+                  "Programs must use the same port. It cannot be changed while the server is on.",
+                  "Only if another program already uses 4532." };
+    port.related = { "enabled" };
+    out.push_back(port);
+
+    auto lan = base("allowLan", "Allow other computers", SettingType::Bool);
+    lan.defaultValue = false;
+    lan.help = { "Lets programs on other computers on your network connect, not just programs on this computer.",
+                 "There is no password: anyone on your network could tune your radio. Only turn this on at home or on "
+                 "another network you trust. Windows may ask whether to allow ZeeSDR through the firewall: choose private "
+                 "networks only.",
+                 "The server listens for other computers too. Turning it off disconnects them at once.",
+                 "Only when the program that controls ZeeSDR runs on another computer." };
+    lan.related = { "enabled" };
+    out.push_back(lan);
+
+    auto vfo = base("vfo", "Receiver", SettingType::Enum);
+    vfo.options = { { "", "The selected receiver", "Programs control whichever receiver is selected." } };
+    for (const auto& n : vfos) vfo.options.push_back({ n, n, "" });
+    vfo.defaultValue = "";
+    vfo.help = { "Which receiver the programs tune.",
+                 "With several receivers, pick the one the program should follow.",
+                 "Frequency and mode commands go to this receiver.",
+                 "Leave it on The selected receiver unless you use more than one receiver." };
+    out.push_back(vfo);
+
+    auto control = base("control", "Let programs tune and change the mode", SettingType::Bool);
+    control.defaultValue = true;
+    control.help = { "Lets programs change the frequency and the mode, and start or stop the radio.",
+                     "When off, programs can still read the frequency and mode, but changes they ask for are ignored.",
+                     "Programs can change what you hear.",
+                     "Turn it off if you only want a program to follow what you tune." };
+    out.push_back(control);
+
+    auto rec = base("recorderControl", "Let programs start and stop the recorder", SettingType::Bool);
+    rec.defaultValue = false;
+    rec.help = { "Lets programs start and stop recording (the AOS and LOS commands Gpredict sends when a satellite rises and sets).",
+                 "Gpredict can record each satellite pass automatically when this is on.",
+                 "Programs can start and stop the Recorder.",
+                 "Turn it on to record satellite passes from Gpredict." };
+    out.push_back(rec);
+
+    auto readout = [&](const char* key, const char* label, SettingType t, const char* help) {
+        auto r = base(key, label, t);
+        r.readOnly = true;
+        r.help.shortText = help;
+        out.push_back(r);
+    };
+    readout("status", "Status", SettingType::String, "Whether the server is on, and where programs can reach it.");
+    readout("clients", "Programs connected", SettingType::Int, "How many programs are connected now.");
+    readout("address", "Address", SettingType::String, "The address programs connect to, such as 127.0.0.1:4532.");
+    readout("notice", "Message", SettingType::String, "The last thing that went wrong, such as a refused connection.");
+    return out;
+}
+
+// Ruling B2: one request handed to an engine task.
+struct Pending {
+    std::mutex m;
+    std::condition_variable cv;
+    bool done = false;
+    std::string reply;
+    void finish(std::string r) {
+        {
+            std::lock_guard<std::mutex> lk(m);
+            if (done) return;
+            reply = std::move(r);
+            done = true;
+        }
+        cv.notify_all();
+    }
+};
+// Marks the request done ("RPRT 1") if the task closure is destroyed without having run (cancelled, shutdown).
+struct PendingGuard {
+    std::shared_ptr<Pending> p;
+    PendingGuard() = default;
+    PendingGuard(const PendingGuard&) = delete;  // a copy would finish the request twice over
+    PendingGuard& operator=(const PendingGuard&) = delete;
+    ~PendingGuard() {
+        if (p) p->finish("RPRT 1\n");
+    }
+};
+
+}  // namespace
+
+class RigctlServerModule : public ModuleManager::Instance {
+public:
+    RigctlServerModule(std::string instanceName) : name(std::move(instanceName)) {
+        config.acquire();
+        loadConfigLocked(config.conf);
         config.release(true);
 
-        gui::menu.registerEntry(name, menuHandler, this, NULL);
+#ifdef ZEESDR_TESTING  // test hooks exist only in Debug builds (security review)
+        char flag[4] = {};
+        testHooks = GetEnvironmentVariableA("ZEESDR_RIGCTL_TEST_HOOKS", flag, sizeof flag) == 1 && flag[0] == '1';
+#endif
+
+        knownVfos = vfoNames();
+        ownerRegistered = zeesdr::settings().registerOwner(name, makeDescriptors(knownVfos),
+                                                           [this](const std::string& k, json& v) { return onSetting(k, v); });
+        if (!ownerRegistered) return;
+        pushValues();
+        zeesdr::methods().registerMethod(name, "connections", [this](const json&, json& r) {
+            json arr = json::array();
+            for (const auto& c : listener.connections())
+                arr.push_back({ { "peer", c.peer }, { "sinceMs", c.sinceMs }, { "bytesIn", c.bytesIn }, { "bytesOut", c.bytesOut } });
+            r = { { "connections", arr } };
+            return ZSE_OK;
+        });
+        zeesdr::methods().registerMethod(name, "disconnectAll", [this](const json&, json&) {
+            listener.cancelAll();  // only cancels (ruling B2)
+            return ZSE_OK;
+        });
+#ifdef ZEESDR_TESTING
+        if (testHooks) {
+            // Test-only (Debug build and ZEESDR_RIGCTL_TEST_HOOKS=1 before zse_init): shorter idle/partial-line limits,
+            // a task delay. Values are clamped to at least 1 ms (the delay to 0..5000 ms).
+            zeesdr::methods().registerMethod(name, "_test", [this](const json& p, json&) {
+                if (!p.is_object()) return ZSE_ERR_TYPE_MISMATCH;
+                auto ms = [&](const char* k, std::atomic<int>& out, int lo, int hi) {
+                    if (p.contains(k) && p[k].is_number_integer()) out = static_cast<int>(std::clamp<long long>(p[k].get<long long>(), lo, hi));
+                };
+                ms("idleMs", idleMs, 1, 300000);
+                ms("partialMs", partialMs, 1, 30000);
+                ms("taskDelayMs", taskDelayMs, 0, 5000);
+                return ZSE_OK;
+            });
+        }
+#endif
+        alive = std::make_shared<Alive>();
+        alive->self = this;
+        vfoSub = zeesdr::vfos().onChanged.subscribe([a = alive](const std::string&) {
+            std::lock_guard<std::mutex> lk(a->m);
+            if (a->self) a->self->refreshVfoOptions();
+        });
+        coalescer = std::thread([this] { coalesceLoop(); });
+        publish("status", net::statusOff(), true);
+        publish("address", "", true);
+        publishNotice("");
+        publishClients(0);
     }
 
-    ~SigctlServerModule() {
-        gui::menu.removeEntry(name);
-        sigpath::vfoManager.onVfoCreated.unbindHandler(&vfoCreatedHandler);
-        sigpath::vfoManager.onVfoDeleted.unbindHandler(&vfoDeletedHandler);
-        core::moduleManager.onInstanceCreated.unbindHandler(&modChangedHandler);
-        core::moduleManager.onInstanceDeleted.unbindHandler(&modChangedHandler);
-        if (client) { client->close(); }
-        if (listener) { listener->close(); }
+    ~RigctlServerModule() {
+        // Hard rule (engine.h): the listener's connection threads are the posters: join them first, then cancel
+        stop();
+        if (alive) {
+            zeesdr::vfos().onChanged.unsubscribe(vfoSub);
+            std::lock_guard<std::mutex> lk(alive->m);
+            alive->self = nullptr;
+        }
+        {
+            std::lock_guard<std::mutex> lk(coalesceMtx);
+            coalesceStop = true;
+        }
+        coalesceCv.notify_all();
+        if (coalescer.joinable()) coalescer.join();
+        if (ownerRegistered) {
+            zeesdr::methods().unregisterOwner(name);
+            zeesdr::cancelEngineTasks(name);
+            zeesdr::telemetry().clearOwner(name);
+            zeesdr::settings().unregisterOwner(name);
+        }
     }
 
     void postInit() {
-        // Refresh modules
-        refreshModules();
-
-        // Select VFO and recorder from config
-        selectVfoByName(selectedVfo);
-        selectRecorderByName(selectedRecorder);
-
-        // Bind handlers
-        vfoCreatedHandler.handler = _vfoCreatedHandler;
-        vfoCreatedHandler.ctx = this;
-        vfoDeletedHandler.handler = _vfoDeletedHandler;
-        vfoDeletedHandler.ctx = this;
-        modChangedHandler.handler = _modChangeHandler;
-        modChangedHandler.ctx = this;
-        sigpath::vfoManager.onVfoCreated.bindHandler(&vfoCreatedHandler);
-        sigpath::vfoManager.onVfoDeleted.bindHandler(&vfoDeletedHandler);
-        core::moduleManager.onInstanceCreated.bindHandler(&modChangedHandler);
-        core::moduleManager.onInstanceDeleted.bindHandler(&modChangedHandler);
-
-        // If autostart is enabled, start the server
-        if (autoStart) { startServer(); }
+        refreshVfoOptions();
+        // "enabled" as the user left it: listen again (a failure turns it off with the sentence)
+        if (ownerRegistered && enabled && !start()) {
+            enabled = false;
+            zeesdr::settings().setFromModule(name, "enabled", false);
+            saveConfig();
+        }
     }
-
     void enable() {
-        enabled = true;
+        instanceEnabled = true;
+        // After disable(), listen again if the user left the server on (a failure turns it off with the sentence)
+        if (ownerRegistered && enabled && !listener.running() && !start()) {
+            enabled = false;
+            zeesdr::settings().setFromModule(name, "enabled", false);
+            saveConfig();
+        }
     }
-
     void disable() {
-        enabled = false;
+        // Same order as the destructor (ruling B2)
+        stop();
+        zeesdr::cancelEngineTasks(name);
+        instanceEnabled = false;
     }
-
-    bool isEnabled() {
-        return enabled;
-    }
+    bool isEnabled() { return instanceEnabled; }
 
 private:
-    static void menuHandler(void* ctx) {
-        SigctlServerModule* _this = (SigctlServerModule*)ctx;
-        float menuWidth = ImGui::GetContentRegionAvail().x;
-
-        bool listening = (_this->listener && _this->listener->isListening());
-
-        if (listening) { style::beginDisabled(); }
-        if (ImGui::InputText(CONCAT("##_rigctl_srv_host_", _this->name), _this->hostname, 1023)) {
-            config.acquire();
-            config.conf[_this->name]["host"] = std::string(_this->hostname);
-            config.release(true);
-        }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        if (ImGui::InputInt(CONCAT("##_rigctl_srv_port_", _this->name), &_this->port, 0, 0)) {
-            config.acquire();
-            config.conf[_this->name]["port"] = _this->port;
-            config.release(true);
-        }
-        if (listening) { style::endDisabled(); }
-
-        ImGui::LeftLabel("Controlled VFO");
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        {
-            std::lock_guard lck(_this->vfoMtx);
-            if (ImGui::Combo(CONCAT("##_rigctl_srv_vfo_", _this->name), &_this->vfoId, _this->vfoNamesTxt.c_str())) {
-                _this->selectVfoByName(_this->vfoNames[_this->vfoId], false);
-                if (!_this->selectedVfo.empty()) {
-                    config.acquire();
-                    config.conf[_this->name]["vfo"] = _this->selectedVfo;
-                    config.release(true);
-                }
-            }
-        }
-
-        ImGui::LeftLabel("Controlled Recorder");
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        {
-            std::lock_guard lck(_this->vfoMtx);
-            if (ImGui::Combo(CONCAT("##_rigctl_srv_rec_", _this->name), &_this->recorderId, _this->recorderNamesTxt.c_str())) {
-                _this->selectRecorderByName(_this->recorderNames[_this->recorderId], false);
-                if (!_this->selectedRecorder.empty()) {
-                    config.acquire();
-                    config.conf[_this->name]["recorder"] = _this->selectedRecorder;
-                    config.release(true);
-                }
-            }
-        }
-
-        ImGui::BeginTable(CONCAT("Stop##_rigctl_srv_tbl_", _this->name), 2);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        if (ImGui::Checkbox(CONCAT("Tuning##_rigctl_srv_tune_ena_", _this->name), &_this->tuningEnabled)) {
-            config.acquire();
-            config.conf[_this->name]["tuning"] = _this->tuningEnabled;
-            config.release(true);
-        }
-        ImGui::TableSetColumnIndex(1);
-        if (ImGui::Checkbox(CONCAT("Recording##_rigctl_srv_tune_ena_", _this->name), &_this->recordingEnabled)) {
-            config.acquire();
-            config.conf[_this->name]["recording"] = _this->recordingEnabled;
-            config.release(true);
-        }
-        ImGui::EndTable();
-
-        if (ImGui::Checkbox(CONCAT("Listen on startup##_rigctl_srv_auto_lst_", _this->name), &_this->autoStart)) {
-            config.acquire();
-            config.conf[_this->name]["autoStart"] = _this->autoStart;
-            config.release(true);
-        }
-
-        if (listening && ImGui::Button(CONCAT("Stop##_rigctl_srv_stop_", _this->name), ImVec2(menuWidth, 0))) {
-            _this->stopServer();
-        }
-        else if (!listening && ImGui::Button(CONCAT("Start##_rigctl_srv_stop_", _this->name), ImVec2(menuWidth, 0))) {
-            _this->startServer();
-        }
-
-        ImGui::TextUnformatted("Status:");
-        ImGui::SameLine();
-        if (_this->client && _this->client->isOpen()) {
-            ImGui::TextColored(ImVec4(0.0, 1.0, 0.0, 1.0), "Connected");
-        }
-        else if (listening) {
-            ImGui::TextColored(ImVec4(1.0, 1.0, 0.0, 1.0), "Listening");
-        }
-        else {
-            ImGui::TextUnformatted("Idle");
-        }
-    }
-
-    void startServer() {
-        try {
-            listener = net::listen(hostname, port);
-            listener->acceptAsync(clientHandler, this);
-        }
-        catch (const std::exception& e) {
-            flog::error("Could not start rigctl server: {}", e.what());
-        }
-    }
-
-    void stopServer() {
-        if (client) { client->close(); }
-        listener->close();
-    }
-
-    void refreshModules() {
-        vfoNames.clear();
-        vfoNamesTxt.clear();
-        recorderNames.clear();
-        recorderNamesTxt.clear();
-
-        // List recording capable modules
-        for (auto const& [_name, inst] : core::moduleManager.instances) {
-            std::string mod = core::moduleManager.getInstanceModuleName(_name);
-            if (mod != "recorder" && mod != "meteor_demodulator") { continue; }
-            recorderNames.push_back(_name);
-            recorderNamesTxt += _name;
-            recorderNamesTxt += '\0';
-        }
-
-        // List VFOs
-        for (auto const& [_name, vfo] : gui::waterfall.vfos) {
-            vfoNames.push_back(_name);
-            vfoNamesTxt += _name;
-            vfoNamesTxt += '\0';
-        }
-    }
-
-    void selectVfoByName(std::string _name, bool lock = true) {
-        if (vfoNames.empty()) {
-            if (lock) { std::lock_guard lck(vfoMtx); }
-            selectedVfo.clear();
-            return;
-        }
-
-        // Find the ID of the VFO, if not found, select first VFO in the list
-        auto vfoIt = std::find(vfoNames.begin(), vfoNames.end(), _name);
-        if (vfoIt == vfoNames.end()) {
-            selectVfoByName(vfoNames[0]);
-            return;
-        }
-
-        // Select the VFO
-        {
-            if (lock) { std::lock_guard lck(vfoMtx); }
-            vfoId = std::distance(vfoNames.begin(), vfoIt);
-            selectedVfo = _name;
-        }
-    }
-
-    void selectRecorderByName(std::string _name, bool lock = true) {
-        if (recorderNames.empty()) {
-            if (lock) { std::lock_guard lck(recorderMtx); }
-            selectedRecorder.clear();
-            return;
-        }
-
-        // Find the ID of the VFO, if not found, select first VFO in the list
-        auto recIt = std::find(recorderNames.begin(), recorderNames.end(), _name);
-        if (recIt == recorderNames.end()) {
-            selectRecorderByName(recorderNames[0]);
-            return;
-        }
-
-        std::string type = core::modComManager.getModuleName(_name);
-
-
-        // Select the VFO
-        {
-            if (lock) { std::lock_guard lck(recorderMtx); }
-            recorderId = std::distance(recorderNames.begin(), recIt);
-            selectedRecorder = _name;
-            if (type == "meteor_demodulator") {
-                recorderType = RECORDER_TYPE_METEOR_DEMODULATOR;
-            }
-            else {
-                recorderType = RECORDER_TYPE_RECORDER;
-            }
-        }
-    }
-
-    static void _vfoCreatedHandler(VFOManager::VFO* vfo, void* ctx) {
-        SigctlServerModule* _this = (SigctlServerModule*)ctx;
-        _this->refreshModules();
-        _this->selectVfoByName(_this->selectedVfo);
-    }
-
-    static void _vfoDeletedHandler(std::string _name, void* ctx) {
-        SigctlServerModule* _this = (SigctlServerModule*)ctx;
-        _this->refreshModules();
-        _this->selectVfoByName(_this->selectedVfo);
-    }
-
-    static void _modChangeHandler(std::string _name, void* ctx) {
-        SigctlServerModule* _this = (SigctlServerModule*)ctx;
-        _this->refreshModules();
-        _this->selectRecorderByName(_this->selectedRecorder);
-    }
-
-    static void clientHandler(net::Conn _client, void* ctx) {
-        SigctlServerModule* _this = (SigctlServerModule*)ctx;
-        //flog::info("New client!");
-
-        _this->client = std::move(_client);
-        _this->client->readAsync(1024, _this->dataBuf, dataHandler, _this, false);
-        _this->client->waitForEnd();
-        _this->client->close();
-
-        //flog::info("Client disconnected!");
-
-        _this->listener->acceptAsync(clientHandler, _this);
-    }
-
-    static void dataHandler(int count, uint8_t* data, void* ctx) {
-        SigctlServerModule* _this = (SigctlServerModule*)ctx;
-
-        for (int i = 0; i < count; i++) {
-            if (data[i] == '\n') {
-                _this->commandHandler(_this->command);
-                _this->command.clear();
-                continue;
-            }
-            if (_this->command.size() < MAX_COMMAND_LENGTH) { _this->command += (char)data[i]; }
-        }
-
-        _this->client->readAsync(1024, _this->dataBuf, dataHandler, _this, false);
-    }
-
-    std::map<int, const char*> radioModeToString = {
-        { RADIO_IFACE_MODE_NFM, "FM" },
-        { RADIO_IFACE_MODE_WFM, "WFM" },
-        { RADIO_IFACE_MODE_AM,  "AM"  },
-        { RADIO_IFACE_MODE_DSB, "DSB" },
-        { RADIO_IFACE_MODE_USB, "USB" },
-        { RADIO_IFACE_MODE_CW,  "CW"  },
-        { RADIO_IFACE_MODE_LSB, "LSB" },
-        { RADIO_IFACE_MODE_RAW, "RAW" }
+    struct Alive {
+        std::mutex m;
+        RigctlServerModule* self = nullptr;
     };
 
-    void commandHandler(std::string cmd) {
-        std::string corr = "";
-        std::vector<std::string> parts;
-        bool lastWasSpace = false;
-        std::string resp = "";
-
-        // Split command into parts and remove excess spaces
-        for (char c : cmd) {
-            if (lastWasSpace && c == ' ') { continue; }
-            else if (c == ' ') {
-                parts.push_back(corr);
-                corr.clear();
-                lastWasSpace = true;
-            }
-            else {
-                lastWasSpace = false;
-                corr += c;
-            }
+    // ---- config: upstream's per-instance keys; "host" and "recorder" are dropped (no typed bind address) ----
+    void loadConfigLocked(json& all) {
+        if (!all.is_object()) all = json::object();
+        json& c = all[name];
+        if (!c.is_object()) c = json::object();
+        port = kDefaultPort;
+        if (c.contains("port") && c["port"].is_number_integer()) {
+            const long long p = c["port"].get<long long>();
+            if (net::portValid(static_cast<int>(std::clamp<long long>(p, 0, 70000)), 1024)) port = static_cast<int>(p);
         }
-        if (!corr.empty()) {
-            parts.push_back(corr);
+        auto flag = [&](const char* k, bool def) { return c.contains(k) && c[k].is_boolean() ? c[k].get<bool>() : def; };
+        control = flag("tuning", true);
+        recorderControl = flag("recording", false);
+        enabled = flag("autoStart", false);
+        allowLan = flag("allowLan", false);
+        vfoSetting = c.contains("vfo") && c["vfo"].is_string() ? c["vfo"].get<std::string>() : "";
+        c.erase("host");
+        c.erase("recorder");
+        writeConfigLocked(c);
+    }
+    void writeConfigLocked(json& c) {
+        c["port"] = port.load();
+        c["tuning"] = control.load();
+        c["recording"] = recorderControl.load();
+        c["autoStart"] = enabled.load();
+        c["allowLan"] = allowLan.load();
+        c["vfo"] = vfoSetting;
+    }
+    void saveConfig() {
+        config.acquire();
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            writeConfigLocked(config.conf[name]);
         }
-
-        // NOTE: THIS STUFF ISN'T THREADSAFE AND WILL LIKELY BREAK.
-
-        // If the command is empty, do nothing
-        if (parts.size() == 0) { return; }
-
-        // If the command is a compound command, execute each one separately
-        if (parts[0].size() > 1 && parts[0][0] != '\\' && parts[0] != "AOS" && parts[0] != "LOS") {
-            std::string arguments;
-            if (parts.size() > 1) { arguments = cmd.substr(parts[0].size()); }
-            for (char c : parts[0]) {
-                commandHandler(c + arguments);
-            }
-            return;
+        config.release(true);
+    }
+    void pushValues() {
+        std::string v;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            v = vfoSetting;
         }
-
-        flog::info("Rigctl command: '{0}'", cmd);
-
-        // Otherwise, execute the command
-        if (parts[0] == "F" || parts[0] == "\\set_freq") {
-            std::lock_guard lck(vfoMtx);
-
-            // if number of arguments isn't correct, return error
-            if (parts.size() != 2) {
-                resp = "RPRT 1\n";
-                client->write(resp.size(), (uint8_t*)resp.c_str());
-                return;
-            }
-
-            // If not controlling the VFO, return
-            if (!tuningEnabled) {
-                resp = "RPRT 0\n";
-                client->write(resp.size(), (uint8_t*)resp.c_str());
-                return;
-            }
-
-            // Parse frequency and assign it to the VFO
-            long long freq = std::stoll(parts[1]);
-            tuner::tune(tuner::TUNER_MODE_NORMAL, selectedVfo, freq);
-            resp = "RPRT 0\n";
-            client->write(resp.size(), (uint8_t*)resp.c_str());
+        zeesdr::settings().setFromModule(name, "enabled", enabled.load());
+        zeesdr::settings().setFromModule(name, "port", port.load());
+        zeesdr::settings().setFromModule(name, "allowLan", allowLan.load());
+        zeesdr::settings().setFromModule(name, "control", control.load());
+        zeesdr::settings().setFromModule(name, "recorderControl", recorderControl.load());
+        refreshVfoOptions();
+    }
+    void refreshVfoOptions() {
+        if (!ownerRegistered) return;
+        std::vector<std::string> names = vfoNames();
+        std::string chosen;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            if (names == knownVfos && optionsPushed) return;
+            knownVfos = names;
+            optionsPushed = true;
+            chosen = vfoSetting;
         }
-        else if (parts[0] == "f" || parts[0] == "\\get_freq") {
-            std::lock_guard lck(vfoMtx);
+        const bool exists = chosen.empty() || std::find(names.begin(), names.end(), chosen) != names.end();
+        zeesdr::settings().replaceDescriptors(name, makeDescriptors(names), { { "vfo", exists ? chosen : std::string() } });
+    }
 
-            // Get center frequency of the SDR
-            double freq = gui::waterfall.getCenterFrequency();
-
-            // Add the offset of the VFO if it exists
-            if (sigpath::vfoManager.vfoExists(selectedVfo)) {
-                freq += sigpath::vfoManager.getOffset(selectedVfo);
-            }
-
-            // Respond with the frequency
-            char buf[128];
-            sprintf(buf, "%" PRIu64 "\n", (uint64_t)freq);
-            client->write(strlen(buf), (uint8_t*)buf);
+    // ---- telemetry (ruling I4: notice and clients at most 4 updates a second) ----
+    void publish(const char* key, json v, bool now) {
+        if (now) zeesdr::telemetry().publishNow(name, key, std::move(v));
+        else zeesdr::telemetry().publish(name, key, std::move(v));
+    }
+    void publishNotice(const std::string& n) {
+        {
+            std::lock_guard<std::mutex> lk(coalesceMtx);
+            pendingNotice = n;
+            noticeDirty = true;
         }
-        else if (parts[0] == "M" || parts[0] == "\\set_mode") {
-            std::lock_guard lck(vfoMtx);
-            resp = "RPRT 0\n";
-
-            // If client is querying, respond accordingly
-            if (parts.size() >= 2 && parts[1] == "?") {
-                resp = "FM WFM AM DSB USB CW LSB RAW\n";
-                client->write(resp.size(), (uint8_t*)resp.c_str());
-                return;
+        coalesceCv.notify_all();
+    }
+    void publishClients(int n) {
+        {
+            std::lock_guard<std::mutex> lk(coalesceMtx);
+            pendingClients = n;
+            clientsDirty = true;
+        }
+        coalesceCv.notify_all();
+    }
+    void coalesceLoop() {
+        auto last = steady_clock::now() - seconds(1);
+        std::unique_lock<std::mutex> lk(coalesceMtx);
+        while (!coalesceStop) {
+            coalesceCv.wait(lk, [&] { return coalesceStop || noticeDirty || clientsDirty; });
+            if (coalesceStop) break;
+            const auto next = last + milliseconds(250);
+            if (steady_clock::now() < next) {
+                coalesceCv.wait_until(lk, next, [&] { return coalesceStop.load(); });
+                if (coalesceStop) break;
             }
+            const bool n = noticeDirty, c = clientsDirty;
+            const std::string notice = pendingNotice;
+            const int clients = pendingClients;
+            noticeDirty = clientsDirty = false;
+            last = steady_clock::now();
+            lk.unlock();
+            if (n) publish("notice", notice, true);
+            if (c) publish("clients", clients, true);
+            lk.lock();
+        }
+        // The final values are published on the way out, so the last one always arrives
+        if (noticeDirty) zeesdr::telemetry().publishNow(name, "notice", pendingNotice);
+        if (clientsDirty) zeesdr::telemetry().publishNow(name, "clients", pendingClients);
+    }
 
-            // if number of arguments isn't correct, return error
-            if (parts.size() != 3) {
-                resp = "RPRT 1\n";
-                client->write(resp.size(), (uint8_t*)resp.c_str());
-                return;
+    // ---- start / stop ----
+    // Binds and starts accepting. On failure: false, with the sentence as rejectReason and in "status".
+    bool start() {
+        moduleStop = false;
+        const net::Scope scope = allowLan ? net::Scope::Network : net::Scope::ThisComputer;
+        net::ListenerLimits lim;
+        lim.maxConnections = kMaxConnections;
+        lim.keepAlive = true;  // idle and partial lines are timed by the handler on complete lines (ruling I5)
+        lim.firstByteTimeout = seconds(30);  // a connection that never sends anything frees its slot (security review)
+        const auto st = listener.start(scope, port, lim, [this](net::Connection& c) { handle(c); },
+                                       [this](const std::string& n) { publishNotice(n); });
+        if (!st.ok) {
+            zeesdr::SettingsRegistry::rejectReason(st.error);
+            publish("status", st.error, true);
+            publish("address", "", true);
+            return false;
+        }
+        publish("status", allowLan ? net::statusNetwork(st.boundPort) : net::statusLocal(st.address), true);
+        publish("address", st.address, true);
+        return true;
+    }
+
+    // Ruling B2: wakes every waiter (moduleStop) and joins the listener and its connection threads.
+    void stop() {
+        moduleStop = true;
+        listener.stop();
+        // A revoked client's queued command never runs (security review): the posters are joined, so drop their tasks
+        zeesdr::cancelEngineTasks(name);
+        publishClients(0);
+        publish("status", net::statusOff(), true);
+        publish("address", "", true);
+    }
+
+    // ---- settings ----
+    bool onSetting(const std::string& key, json& v) {
+        if (key == "enabled") {
+            const bool on = v.get<bool>();
+            if (on == enabled) return true;
+            if (on) {
+                if (!start()) return false;  // ruling I9(g): synchronous refusal; enabled never becomes true
             }
-
-            // Check that the bandwidth is an integer (0 or -1 for default bandwidth)
-            int pos = 0;
-            for (char c : parts[2]) {
-                if (!std::isdigit(c) && !(c == '-' && !pos)) {
-                    resp = "RPRT 1\n";
-                    client->write(resp.size(), (uint8_t*)resp.c_str());
-                    return;
+            else stop();
+            enabled = on;
+            saveConfig();
+            return true;
+        }
+        if (key == "port") {
+            if (enabled) {
+                zeesdr::SettingsRegistry::rejectReason(kStopFirst);
+                return false;
+            }
+            port = v.get<int>();
+        }
+        else if (key == "allowLan") {
+            const bool lan = v.get<bool>();
+            if (lan != allowLan) {
+                allowLan = lan;
+                if (enabled) {
+                    // Rebind at once; every connection is dropped (turning it off drops the remote ones too)
+                    stop();
+                    if (!start()) {
+                        enabled = false;
+                        zeesdr::settings().setFromModule(name, "enabled", false);
+                    }
                 }
-                pos++;
             }
+        }
+        else if (key == "vfo") {
+            std::lock_guard<std::mutex> lk(mtx);
+            vfoSetting = v.get<std::string>();
+        }
+        else if (key == "control") control = v.get<bool>();
+        else if (key == "recorderControl") recorderControl = v.get<bool>();
+        saveConfig();
+        return true;
+    }
 
-            const std::string& newModeStr = parts[1];
-            float newBandwidth = std::atoi(parts[2].c_str());
-            
-            auto it = std::find_if(radioModeToString.begin(), radioModeToString.end(), [&newModeStr](const auto& e) {
-                return e.second == newModeStr;
-            });
-            if (it == radioModeToString.end()) {
-                resp = "RPRT 1\n";
-                client->write(resp.size(), (uint8_t*)resp.c_str());
-                return;
-            }
-            int newMode = it->first;
-
-            // If tuning is enabled, set the mode and optionally the bandwidth
-            if (!selectedVfo.empty() && core::modComManager.getModuleName(selectedVfo) == "radio" && tuningEnabled) {
-                core::modComManager.callInterface(selectedVfo, RADIO_IFACE_CMD_SET_MODE, &newMode, NULL);
-                if (newBandwidth > 0) {
-                    core::modComManager.callInterface(selectedVfo, RADIO_IFACE_CMD_SET_BANDWIDTH, &newBandwidth, NULL);
+    // ---- connections ----
+    void handle(net::Connection& conn) {
+        publishClients(listener.count());
+        rig::LineSplitter splitter;
+        std::vector<std::pair<rig::LineSplitter::Kind, std::string>> lines;
+        uint8_t buf[1024];
+        auto lastLine = steady_clock::now();
+        auto partialSince = steady_clock::now();
+        bool hadPartial = false;
+        auto lastInvalidLog = steady_clock::now() - seconds(2);
+        std::shared_ptr<Pending> inflight;
+        bool quit = false;
+        while (!quit && !moduleStop && !conn.cancelled()) {
+            const int n = conn.recvSome(buf, sizeof buf, milliseconds(200));
+            if (n < 0) break;
+            const auto now = steady_clock::now();
+            if (n > 0) {
+                lines.clear();
+                splitter.feed(std::span<const uint8_t>(buf, static_cast<size_t>(n)), lines);
+                for (auto& [kind, line] : lines) {
+                    if (kind == rig::LineSplitter::Kind::Overlong || !line.empty()) lastLine = now;  // ruling I5: only
+                                                                                               // complete, non-empty lines
+                    if (kind == rig::LineSplitter::Kind::Overlong) {
+                        if (!sendText(conn, "RPRT 1\n")) return finishConn();
+                        continue;
+                    }
+                    for (const rig::Request& r : rig::parseLine(line)) {
+                        if (r.op == rig::Op::Invalid && now - lastInvalidLog >= seconds(1)) {
+                            lastInvalidLog = now;
+                            flog::info("Rigctl server: a program sent an invalid command: '{0}'", escaped(line));
+                        }
+                        if (r.op == rig::Op::Quit) {
+                            quit = true;
+                            break;
+                        }
+                        const std::string reply = answer(conn, r, inflight);
+                        if (!reply.empty() && !sendText(conn, reply)) return finishConn();
+                    }
+                    if (quit) break;
                 }
             }
-
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-        }
-        else if (parts[0] == "m" || parts[0] == "\\get_mode") {
-            std::lock_guard lck(vfoMtx);
-            resp = "RAW\n";
-
-            // Replace raw with the mode if there is an active VFO and it belongs to a radio
-            if (!selectedVfo.empty() && core::modComManager.getModuleName(selectedVfo) == "radio") {
-                int mode;
-                core::modComManager.callInterface(selectedVfo, RADIO_IFACE_CMD_GET_MODE, NULL, &mode);
-                resp = std::string(radioModeToString[mode]) + "\n";
+            // Ruling I5: a partial line older than partialMs is dropped; idle counts from the last complete line
+            if (splitter.hasPartial()) {
+                if (!hadPartial) partialSince = now;
+                hadPartial = true;
+                if (now - partialSince >= milliseconds(partialMs.load())) {
+                    splitter.dropPartial();
+                    hadPartial = false;
+                }
             }
+            else hadPartial = false;
+            if (now - lastLine >= milliseconds(idleMs.load())) break;
+        }
+        finishConn();
+    }
+    void finishConn() { publishClients(std::max(0, listener.count() - 1)); }
 
-            // Append the bandwidth of the VFO if there is one
-            if (!selectedVfo.empty()) {
-                resp += std::to_string((int)sigpath::vfoManager.getBandwidth(selectedVfo)) + "\n";
-            }
-            else {
-                resp += "0\n";
-            }
+    bool sendText(net::Connection& c, const std::string& s) {
+        return c.sendAll(reinterpret_cast<const uint8_t*>(s.data()), s.size());
+    }
 
-            // Send baack the response
-            client->write(resp.size(), (uint8_t*)resp.c_str());
+    // The reply for one request. Pure replies answer at once; the rest run as an engine task (ruling B1/B2).
+    std::string answer(net::Connection& conn, const rig::Request& r, std::shared_ptr<Pending>& inflight) {
+        switch (r.op) {
+            case rig::Op::SetFreq:
+            case rig::Op::GetFreq:
+            case rig::Op::SetMode:
+            case rig::Op::GetMode:
+            case rig::Op::Start:
+            case rig::Op::Stop:
+            case rig::Op::RecorderStart:
+            case rig::Op::RecorderStop: break;
+            default: return rig::reply(r.op, 0, "", 0, 0);  // pure (dump_state, vfo, split, invalid...)
         }
-        else if (parts[0] == "V" || parts[0] == "\\set_vfo") {
-            std::lock_guard lck(vfoMtx);
-            resp = "RPRT 0\n";
+        const auto deadline = steady_clock::now() + kTaskWait;
+        // At most one task per connection: a late one from an earlier timeout must finish (or be dropped) first
+        if (inflight && !waitDone(conn, *inflight, deadline)) return failedReply(r.op);
+        inflight = std::make_shared<Pending>();
+        auto guard = std::make_shared<PendingGuard>();  // built in place: a temporary guard would fire at once
+        guard->p = inflight;
+        const rig::Request req = r;
+        zeesdr::postEngineTask(name, [this, guard, req] {
+#ifdef ZEESDR_TESTING
+            if (const int d = taskDelayMs.load()) std::this_thread::sleep_for(milliseconds(d));  // test hook
+#endif
+            guard->p->finish(run(req));
+        });
+        guard.reset();  // the task holds the only guard now
+        if (!waitDone(conn, *inflight, deadline)) return failedReply(r.op);
+        std::lock_guard<std::mutex> lk(inflight->m);
+        return inflight->reply;
+    }
+    static std::string failedReply(rig::Op op) {
+        return (op == rig::Op::Start || op == rig::Op::Stop) ? std::string() : std::string("RPRT 1\n");
+    }
+    // Waits for the task, the connection's cancel or the module's stop, in slices of at most 50 ms (ruling B2).
+    bool waitDone(net::Connection& conn, Pending& p, steady_clock::time_point deadline) {
+        std::unique_lock<std::mutex> lk(p.m);
+        while (!p.done) {
+            if (conn.cancelled() || moduleStop || steady_clock::now() >= deadline) return false;
+            p.cv.wait_for(lk, kWaitSlice);
+        }
+        return true;
+    }
 
-            // if number of arguments isn't correct or the VFO is not "VFO", return error
-            if (parts.size() != 2) {
-                resp = "RPRT 1\n";
-                client->write(resp.size(), (uint8_t*)resp.c_str());
-                return;
-            }
+    // ---- engine task bodies (API mutex held) ----
+    std::string resolveVfo() {
+        std::string v;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            v = vfoSetting;
+        }
+        if (v.empty()) {
+            auto sel = zeesdr::vfos().selected();
+            if (sel) v = *sel;
+        }
+        return zeesdr::vfos().get(v) ? v : std::string();
+    }
 
-            if (parts[1] == "?") {
-                resp = "VFO\n";
+    std::string run(const rig::Request& r) {
+        const std::string vfo = resolveVfo();
+        switch (r.op) {
+            case rig::Op::SetFreq: {
+                if (control) {
+                    const int res = zeesdr::Engine::tuneVfo(vfo, r.hz);
+                    // Byte rule: RPRT 0 even when the tune is refused, with a notice saying why
+                    if (res != zeesdr::Engine::OK)
+                        publishNotice("A program asked for " + mhz(r.hz) + ", which the radio can't tune to now.");
+                }
+                return rig::reply(r.op, 0, "", 0, 0);
             }
-            else if (parts[1] != "VFO") {
-                resp = "RPRT 1\n";
+            case rig::Op::GetFreq: {
+                double hz = zeesdr::vfos().viewCenterHz.load();
+                if (auto st = zeesdr::vfos().get(vfo)) hz += st->offsetHz;
+                return rig::reply(r.op, hz, "", 0, 0);
             }
-
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-        }
-        else if (parts[0] == "v" || parts[0] == "\\get_vfo") {
-            std::lock_guard lck(vfoMtx);
-            resp = "VFO\n";
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-        }
-        else if (parts[0] == "\\chk_vfo") {
-            std::lock_guard lck(vfoMtx);
-            resp = "CHKVFO 0\n";
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-        }
-        else if (parts[0] == "s") {
-            std::lock_guard lck(vfoMtx);
-            resp = "0\nVFOA\n";
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-        }
-        else if (parts[0] == "S") {
-            std::lock_guard lck(vfoMtx);
-            resp = "RPRT 0\n";
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-        }
-        else if (parts[0] == "AOS" || parts[0] == "\\recorder_start") {
-            std::lock_guard lck(recorderMtx);
-
-            // If not controlling the recorder, return
-            if (!recordingEnabled) {
-                resp = "RPRT 0\n";
-                client->write(resp.size(), (uint8_t*)resp.c_str());
-                return;
+            case rig::Op::SetMode: {
+                if (control && !vfo.empty() && zeesdr::settings().get(vfo, "mode")) {
+                    zeesdr::settings().set(vfo, "mode", r.mode);
+                    if (r.bandwidth > 0) zeesdr::settings().set(vfo, "bandwidth", static_cast<double>(r.bandwidth));
+                }
+                return rig::reply(r.op, 0, "", 0, 0);
             }
-
-            // Send the command to the selected recorder
-            if (recorderType == RECORDER_TYPE_METEOR_DEMODULATOR) {
-                core::modComManager.callInterface(selectedRecorder, METEOR_DEMODULATOR_IFACE_CMD_START, NULL, NULL);
+            case rig::Op::GetMode: {
+                std::string mode = "RAW";
+                if (!vfo.empty()) {
+                    auto m = zeesdr::settings().get(vfo, "mode");
+                    if (m && m->is_string()) {
+                        const std::string zm = m->get<std::string>();  // kept alive: modeToRig returns a view into it
+                        const auto rm = rig::modeToRig(zm);
+                        if (!rm.empty()) mode = std::string(rm);
+                    }
+                }
+                int bw = 0;
+                if (auto st = zeesdr::vfos().get(vfo)) bw = static_cast<int>(st->bandwidthHz);
+                return rig::reply(r.op, 0, mode, bw, 0);
             }
-            else {
-                core::modComManager.callInterface(selectedRecorder, RECORDER_IFACE_CMD_START, NULL, NULL);
+            case rig::Op::Start: {
+                if (control) {
+                    std::string err;
+                    zeesdr::Engine::startSource(err);
+                }
+                return "";
             }
-
-            // Respond with a success
-            resp = "RPRT 0\n";
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-        }
-        else if (parts[0] == "LOS" || parts[0] == "\\recorder_stop") {
-            std::lock_guard lck(recorderMtx);
-
-            // If not controlling the recorder, return
-            if (!recordingEnabled) {
-                resp = "RPRT 0\n";
-                client->write(resp.size(), (uint8_t*)resp.c_str());
-                return;
+            case rig::Op::Stop: {
+                if (control) zeesdr::Engine::stopSource();
+                return "";
             }
-
-            // Send the command to the selected recorder
-            if (recorderType == RECORDER_TYPE_METEOR_DEMODULATOR) {
-                core::modComManager.callInterface(selectedRecorder, METEOR_DEMODULATOR_IFACE_CMD_STOP, NULL, NULL);
+            case rig::Op::RecorderStart:
+            case rig::Op::RecorderStop: {
+                if (recorderControl && zeesdr::settings().hasOwner("Recorder"))
+                    zeesdr::settings().set("Recorder", r.op == rig::Op::RecorderStart ? "start" : "stop", json());
+                return rig::reply(r.op, 0, "", 0, 0);
             }
-            else {
-                core::modComManager.callInterface(selectedRecorder, RECORDER_IFACE_CMD_STOP, NULL, NULL);
-            }
-
-            // Respond with a success
-            resp = "RPRT 0\n";
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-        }
-        else if (parts[0] == "q" || parts[0] == "\\quit") {
-            // Will close automatically
-        }
-        else if (parts[0] == "\\start") {
-            gui::mainWindow.setPlayState(true);
-        }
-        else if (parts[0] == "\\stop") {
-            gui::mainWindow.setPlayState(false);
-        }
-        else if (parts[0] == "\\dump_state") {
-            std::lock_guard lck(vfoMtx);
-            resp =
-                /* rigctl protocol version */
-                "0\n"
-                /* rigctl model */
-                "2\n"
-                /* ITU region */
-                "1\n"
-                /* RX/TX frequency ranges
-                * start, end, modes, low_power, high_power, vfo, ant
-                *  start/end - Start/End frequency [Hz]
-                *  modes - Bit field of RIG_MODE's (AM|AMS|CW|CWR|USB|LSB|FM|WFM)
-                *  low_power/high_power - Lower/Higher RF power in mW,
-                *                         -1 for no power (ie. rx list)
-                *  vfo - VFO list equipped with this range (RIG_VFO_A)
-                *  ant - Antenna list equipped with this range, 0 means all
-                *  FIXME: get limits from receiver
-                */
-                "0.000000 10000000000.000000 0x2ef -1 -1 0x1 0x0\n"
-                /* End of RX frequency ranges. */
-                "0 0 0 0 0 0 0\n"
-                /* End of TX frequency ranges. The SDR++ is reciver only. */
-                "0 0 0 0 0 0 0\n"
-                /* Tuning steps: modes, tuning_step */
-                "0xef 1\n"
-                "0xef 0\n"
-                /* End of tuning steps */
-                "0 0\n"
-                /* Filter sizes: modes, width
-                * FIXME: get filter sizes from presets
-                */
-                "0x82 500\n"    /* CW | CWR normal */
-                "0x82 200\n"    /* CW | CWR narrow */
-                "0x82 2000\n"   /* CW | CWR wide */
-                "0x221 10000\n" /* AM | AMS | FM normal */
-                "0x221 5000\n"  /* AM | AMS | FM narrow */
-                "0x221 20000\n" /* AM | AMS | FM wide */
-                "0x0c 2700\n"   /* SSB normal */
-                "0x0c 1400\n"   /* SSB narrow */
-                "0x0c 3900\n"   /* SSB wide */
-                "0x40 160000\n" /* WFM normal */
-                "0x40 120000\n" /* WFM narrow */
-                "0x40 200000\n" /* WFM wide */
-                /* End of filter sizes  */
-                "0 0\n"
-                /* max_rit  */
-                "0\n"
-                /* max_xit */
-                "0\n"
-                /* max_ifshift */
-                "0\n"
-                /* Announces (bit field list) */
-                "0\n" /* RIG_ANN_NONE */
-                /* Preamp list in dB, 0 terminated */
-                "0\n"
-                /* Attenuator list in dB, 0 terminated */
-                "0\n"
-                /* Bit field list of get functions */
-                "0\n" /* RIG_FUNC_NONE */
-                /* Bit field list of set functions */
-                "0\n" /* RIG_FUNC_NONE */
-                /* Bit field list of get level */
-                "0x40000020\n" /* RIG_LEVEL_SQL | RIG_LEVEL_STRENGTH */
-                /* Bit field list of set level */
-                "0x20\n" /* RIG_LEVEL_SQL */
-                /* Bit field list of get parm */
-                "0\n" /* RIG_PARM_NONE */
-                /* Bit field list of set parm */
-                "0\n" /* RIG_PARM_NONE */;
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-        }
-        // This get_powerstat stuff is a wordaround for WSJT-X 2.7.0
-        else if (parts[0] == "\\get_powerstat") {
-            resp = "1\n";
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-        }
-        else {
-            // If command is not recognized, return error
-            flog::error("Rigctl client sent invalid command: '{0}'", cmd);
-            resp = "RPRT 1\n";
-            client->write(resp.size(), (uint8_t*)resp.c_str());
-            return;
+            default: return rig::reply(r.op, 0, "", 0, 0);
         }
     }
 
     std::string name;
-    bool enabled = true;
+    bool instanceEnabled = true;
+    bool ownerRegistered = false;
+    bool testHooks = false;
 
-    char hostname[1024];
-    int port = 4532;
-    uint8_t dataBuf[1024];
-    net::Listener listener;
-    net::Conn client;
+    std::mutex mtx;  // guards vfoSetting, knownVfos, optionsPushed
+    std::atomic<bool> enabled{ false }, allowLan{ false }, control{ true }, recorderControl{ false };
+    std::atomic<int> port{ kDefaultPort };
+    std::string vfoSetting;
+    std::vector<std::string> knownVfos;
+    bool optionsPushed = false;
+    std::shared_ptr<Alive> alive;
+    uint64_t vfoSub = 0;
 
-    std::string command = "";
+    net::TcpListener listener;
+    std::atomic<bool> moduleStop{ false };
+    std::atomic<int> idleMs{ 300000 }, partialMs{ 30000 }, taskDelayMs{ 0 };
 
-    EventHandler<std::string> modChangedHandler;
-    EventHandler<VFOManager::VFO*> vfoCreatedHandler;
-    EventHandler<std::string> vfoDeletedHandler;
-
-    std::vector<std::string> vfoNames;
-    std::string vfoNamesTxt;
-    std::vector<std::string> recorderNames;
-    std::string recorderNamesTxt;
-    std::mutex vfoMtx;
-    std::mutex recorderMtx;
-
-    std::string selectedVfo = "";
-    std::string selectedRecorder = "";
-    int vfoId = 0;
-    int recorderId = 0;
-    int recorderType = RECORDER_TYPE_RECORDER;
-
-    bool tuningEnabled = true;
-    bool recordingEnabled = false;
-    bool autoStart = false;
+    std::thread coalescer;
+    std::mutex coalesceMtx;
+    std::condition_variable coalesceCv;
+    std::atomic<bool> coalesceStop{ false };
+    bool noticeDirty = false, clientsDirty = false;
+    std::string pendingNotice;
+    int pendingClients = 0;
 };
 
 MOD_EXPORT void _INIT_() {
@@ -717,11 +721,11 @@ MOD_EXPORT void _INIT_() {
 }
 
 MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
-    return new SigctlServerModule(name);
+    return new RigctlServerModule(name);
 }
 
 MOD_EXPORT void _DELETE_INSTANCE_(void* instance) {
-    delete (SigctlServerModule*)instance;
+    delete (RigctlServerModule*)instance;
 }
 
 MOD_EXPORT void _END_() {

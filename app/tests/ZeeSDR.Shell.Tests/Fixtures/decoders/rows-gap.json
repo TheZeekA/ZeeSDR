@@ -1,0 +1,3 @@
+{"generation": 3, "firstSeq": 41, "lastSeq": 57,
+ "rows": [{"seq": 56, "whenMs": 1795600000000, "cells": [1795600000000, 1234567, 0, "Text", 1200, "TEST MESSAGE 1"]},
+          {"seq": 57, "whenMs": 1795600001000, "cells": [1795600001000, 7654321, 3, "Numbers", 512, "0123456789"]}]}

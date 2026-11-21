@@ -113,11 +113,11 @@ TEST(VfoRegistry, SelectKnownFiresUnknownIgnored) {
     Recorder rec(reg);
     reg.select("B");
     EXPECT_EQ(reg.selected(), std::optional<std::string>("B"));
-    EXPECT_EQ(rec.names, std::vector<std::string>{"B"});
+    EXPECT_EQ(rec.names, (std::vector<std::string>{"A", "B"}));  // ABI v3: the old selection, then the new
     reg.select("Unknown");  // documented: ignored, selection unchanged, no event
     reg.select("B");        // already selected: no event
     EXPECT_EQ(reg.selected(), std::optional<std::string>("B"));
-    EXPECT_EQ(rec.names.size(), 1u);
+    EXPECT_EQ(rec.names.size(), 2u);
 }
 
 TEST(VfoRegistry, HandlerMayCallBackIn) {

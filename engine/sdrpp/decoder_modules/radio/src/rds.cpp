@@ -131,6 +131,14 @@ namespace rds {
     const int POLY_LEN = 10;
 
     void Decoder::process(uint8_t* symbols, int count) {
+        // ZeeSDR: a retune asked for a clean slate (requestReset)
+        const uint32_t requested = resetRequests.load();
+        if (requested != resetsDone.load()) {
+            resetState();
+            resetsDone.store(requested);
+        }
+        // The old station's samples may still be in flight: discard until the settle window ends (review I2)
+        if (settling()) { return; }
         for (int i = 0; i < count; i++) {
             // Shift in the bit
             shiftReg = ((shiftReg << 1) & 0x3FFFFFF) | (symbols[i] & 1);
@@ -487,27 +495,86 @@ namespace rds {
         }
     }
 
+    void Decoder::injectForTest(uint16_t pi, const std::string& ps) {
+        const auto now = std::chrono::high_resolution_clock::now();
+        {
+            std::lock_guard<std::mutex> lck(blockAMtx);
+            piCode = pi;
+            blockALastUpdate = now;
+        }
+        std::lock_guard<std::mutex> lck(group0Mtx);
+        programServiceName = (ps + "        ").substr(0, 8);
+        programServiceNameFullUpdate = programServiceName;
+        group0LastUpdate = now;
+    }
+
+    // ZeeSDR: back to the state of a new decoder (DSP thread, from process()). The readout locks are the decoder's own.
+    void Decoder::resetState() {
+        shiftReg = 0;
+        sync = 0;
+        skip = 0;
+        lastType = BLOCK_TYPE_A;
+        contGroup = 0;
+        for (int i = 0; i < _BLOCK_TYPE_COUNT; i++) { blockAvail[i] = false; }
+        const std::chrono::time_point<std::chrono::high_resolution_clock> never{};
+        {
+            std::lock_guard<std::mutex> lck(blockAMtx);
+            blockALastUpdate = never;
+            piCode = 0;
+            callsign.clear();
+        }
+        {
+            std::lock_guard<std::mutex> lck(blockBMtx);
+            blockBLastUpdate = never;
+        }
+        {
+            std::lock_guard<std::mutex> lck(group0Mtx);
+            group0LastUpdate = never;
+            decoderIdent = 0;
+            programServiceName = "        ";
+            programServiceNameFullUpdate = "        ";
+        }
+        {
+            std::lock_guard<std::mutex> lck(group2Mtx);
+            group2LastUpdate = never;
+            rtAB = false;
+            radioText = std::string(64, ' ');
+            radioTextFullUpdate = std::string(64, ' ');
+        }
+        {
+            std::lock_guard<std::mutex> lck(group10Mtx);
+            group10LastUpdate = never;
+            ptnAB = false;
+            programTypeName = "        ";
+        }
+    }
+
     bool Decoder::blockAValid() {
+        if (resetPending()) { return false; }  // ZeeSDR: nothing is valid while a reset is pending
         auto now = std::chrono::high_resolution_clock::now();
         return (std::chrono::duration_cast<std::chrono::milliseconds>(now - blockALastUpdate)).count() < RDS_BLOCK_A_TIMEOUT_MS;
     }
 
     bool Decoder::blockBValid() {
+        if (resetPending()) { return false; }  // ZeeSDR: nothing is valid while a reset is pending
         auto now = std::chrono::high_resolution_clock::now();
         return (std::chrono::duration_cast<std::chrono::milliseconds>(now - blockBLastUpdate)).count() < RDS_BLOCK_B_TIMEOUT_MS;
     }
 
     bool Decoder::group0Valid() {
+        if (resetPending()) { return false; }  // ZeeSDR: nothing is valid while a reset is pending
         auto now = std::chrono::high_resolution_clock::now();
         return (std::chrono::duration_cast<std::chrono::milliseconds>(now - group0LastUpdate)).count() < RDS_GROUP_0_TIMEOUT_MS;
     }
 
     bool Decoder::group2Valid() {
+        if (resetPending()) { return false; }  // ZeeSDR: nothing is valid while a reset is pending
         auto now = std::chrono::high_resolution_clock::now();
         return (std::chrono::duration_cast<std::chrono::milliseconds>(now - group2LastUpdate)).count() < RDS_GROUP_2_TIMEOUT_MS;
     }
 
     bool Decoder::group10Valid() {
+        if (resetPending()) { return false; }  // ZeeSDR: nothing is valid while a reset is pending
         auto now = std::chrono::high_resolution_clock::now();
         return (std::chrono::duration_cast<std::chrono::milliseconds>(now - group10LastUpdate)).count() < RDS_GROUP_10_TIMEOUT_MS;
     }

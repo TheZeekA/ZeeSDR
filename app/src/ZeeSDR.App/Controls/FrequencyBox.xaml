@@ -18,7 +18,7 @@
         <TextBox x:Name="Box" FontFamily="{StaticResource ZsMonoFont}" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" />
 
         <!-- A setting row: the preview or message below the box. -->
-        <TextBlock x:Name="InlineHint" Grid.Row="1" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
+        <TextBlock x:Name="InlineHint" Grid.Row="1" FontSize="{StaticResource ZsCaptionFontSize}" TextWrapping="Wrap" Visibility="Collapsed"
                    AutomationProperties.LiveSetting="Polite" />
 
         <!-- The toolbar: the same, floating below the box. -->
@@ -26,7 +26,7 @@
             <Border x:Name="HintBorder" Padding="10,6" CornerRadius="4" BorderThickness="1"
                     Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}">
-                <TextBlock x:Name="PopupHint" FontSize="12" TextWrapping="Wrap" MaxWidth="320"
+                <TextBlock x:Name="PopupHint" FontSize="{StaticResource ZsCaptionFontSize}" TextWrapping="Wrap" MaxWidth="320"
                            AutomationProperties.AutomationId="FrequencyHint"
                            AutomationProperties.LiveSetting="Polite" />
             </Border>

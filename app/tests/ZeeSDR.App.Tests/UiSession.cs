@@ -63,17 +63,25 @@ internal sealed class UiSession : IDisposable
     /// Launches ZeeSDR with <c>--config-root &lt;temp&gt; --adapter warp --mute --iq-file &lt;temp wav&gt;</c> plus
     /// <paramref name="extraArgs"/> and waits up to 60 s for the element <c>ZeeSDR.Main</c>.
     /// <paramref name="configRoot"/> reuses a config root (a restart, which keeps its saved window size); a fresh session
-    /// is narrowed to <see cref="TestWidthDip"/> first.
+    /// is narrowed to <see cref="TestWidthDip"/> first. <c>--skip-onboarding</c> is added (no first-run wizard, no
+    /// TeachingTips) unless <paramref name="onboarding"/> asks for them.
     /// </summary>
-    public static UiSession Start(string extraArgs, CancellationToken ct, string? configRoot = null)
+    public static UiSession Start(string extraArgs, CancellationToken ct, string? configRoot = null, bool onboarding = false,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         string root = configRoot ?? TestPaths.NewTempDir("ui");
+        string skip = onboarding ? "" : " --skip-onboarding";
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
+            Environment = { [TestPaths.NoAudioVariable] = "1", [TestPaths.NoRtlSdrVariable] = "1" },
             WorkingDirectory = Path.GetDirectoryName(TestPaths.AppExe)!,
-            Arguments = $"--config-root \"{root}\" --adapter warp --mute --iq-file \"{WavPath}\" {extraArgs}",
+            Arguments = $"--config-root \"{root}\" --adapter warp --mute --iq-file \"{WavPath}\"{skip} {extraArgs}",
         };
+        foreach (KeyValuePair<string, string> kv in environment ?? new Dictionary<string, string>())
+        {
+            psi.Environment[kv.Key] = kv.Value;
+        }
 
         Process p = Process.Start(psi) ?? throw new AssertFailedException("Process.Start returned null");
         var session = new UiSession(p, root, ct);
@@ -137,6 +145,59 @@ internal sealed class UiSession : IDisposable
         using (request.Activate())
         {
             return Window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
+        }
+    }
+
+    /// <summary>
+    /// One search for <paramref name="automationId"/> in the window and, in case a popup (a flyout, a menu) is its own
+    /// top-level element, in ZeeSDR's other top-level elements. Null when absent.
+    /// </summary>
+    public AutomationElement? TryFindAnywhere(string automationId)
+    {
+        if (Window.FindFirstDescendant(cf => cf.ByAutomationId(automationId)) is { } inWindow)
+        {
+            return inWindow;
+        }
+
+        int pid = Process.Id;
+        foreach (AutomationElement top in Window.Automation.GetDesktop().FindAllChildren(cf => cf.ByProcessId(pid)))
+        {
+            if (top.FindFirstDescendant(cf => cf.ByAutomationId(automationId)) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Waits (bounded) for <see cref="TryFindAnywhere"/> to find <paramref name="automationId"/>.</summary>
+    public AutomationElement FindAnywhere(string automationId, TimeSpan timeout)
+    {
+        AutomationElement? found = null;
+        WaitUntil(() => (found = TryFindAnywhere(automationId)) is not null, timeout, $"the element '{automationId}' (window or popup)");
+        return found!;
+    }
+
+    /// <summary>
+    /// Clicks (or double-clicks) the waterfall at the x position of <paramref name="hz"/>, assuming the view shows the whole
+    /// recording band: <paramref name="spanHz"/> wide (1.024 MHz for the UI tests' file) around <paramref name="centreHz"/>.
+    /// A double-click, since a click snaps to a found signal only on a double-click in practice (B2).
+    /// </summary>
+    public void ClickWaterfallAtHz(double hz, double centreHz = 100_000_000, double spanHz = 1_024_000, bool doubleClick = true)
+    {
+        System.Drawing.Rectangle r = Find(AutomationIds.WaterfallView, TimeSpan.FromSeconds(30)).BoundingRectangle;
+        double x = r.Left + ((hz - (centreHz - spanHz / 2)) / spanHz * r.Width);
+        var at = new System.Drawing.Point((int)Math.Round(x), r.Top + (r.Height / 2));
+        Window.Focus();
+        FlaUI.Core.Input.Mouse.MoveTo(at);
+        if (doubleClick)
+        {
+            FlaUI.Core.Input.Mouse.DoubleClick(at);
+        }
+        else
+        {
+            FlaUI.Core.Input.Mouse.Click(at);
         }
     }
 
@@ -282,13 +343,16 @@ internal sealed class UiSession : IDisposable
     public const double TestWidthDip = 1024;
 
     /// <summary>Narrows the window to <see cref="TestWidthDip"/> (never widens it), in this monitor's pixels.</summary>
-    private void NarrowToTestWidth()
+    private void NarrowToTestWidth() => NarrowTo(TestWidthDip);
+
+    /// <summary>Narrows the window to <paramref name="widthDip"/> outer DIP (never widens it), in this monitor's pixels.</summary>
+    public void NarrowTo(double widthDip)
     {
         nint hwnd = Process.MainWindowHandle;
         nint previous = SetThreadDpiAwarenessContext(PerMonitorAwareV2); // physical pixels, as ZeeSDR sees them
         try
         {
-            int width = (int)Math.Round(TestWidthDip * GetDpiForWindow(hwnd) / 96.0);
+            int width = (int)Math.Round(widthDip * GetDpiForWindow(hwnd) / 96.0);
             if (!GetWindowRect(hwnd, out Rect r) || r.Right - r.Left <= width)
             {
                 return;

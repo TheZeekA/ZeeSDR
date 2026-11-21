@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using ZeeSDR.App.Controls;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.ViewModels;
 
@@ -24,6 +26,16 @@ public sealed partial class SidePanel : UserControl
     private ContentControl? bookmarksHost;
     private UIElement? bookmarksContent;
     private TextBlock? bookmarksPlaceholder;
+    private ContentControl? recorderHost;
+    private UIElement? recorderContent;
+    private ContentControl? receiversHost;
+    private UIElement? receiversContent;
+    private ContentControl? decodersHost;
+    private UIElement? decodersContent;
+    private ContentControl? signalsHost;
+    private UIElement? signalsContent;
+    private ContentControl? connectionsHost;
+    private UIElement? connectionsContent;
     private int dragFrom = -1;
     private SectionViewModel? menuSection;
     private SettingViewModel? advancedOffer; // the advanced setting the InfoBar is about
@@ -76,6 +88,86 @@ public sealed partial class SidePanel : UserControl
     public static Visibility WhenText(string? text) => string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
 
     public static Visibility WhenBookmarks(string? sectionId) => sectionId == SectionIds.Bookmarks ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility WhenRecorder(string? sectionId) => sectionId == SectionIds.Recorder ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility WhenConnections(string? sectionId) => sectionId == SectionIds.Connections ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility WhenRadio(string? sectionId) => sectionId == SectionIds.Radio ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>What the Radio section shows above its rows (the receivers bar); nothing until it is set.</summary>
+    public UIElement? ReceiversContent
+    {
+        get => receiversContent;
+        set
+        {
+            receiversContent = value;
+            if (receiversHost is not null)
+            {
+                receiversHost.Content = value;
+            }
+        }
+    }
+
+    public static Visibility WhenSignals(string? sectionId) => sectionId == SectionIds.Signals ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>What the Signals section shows above the signal finder's own rows (the list of found signals); nothing until it is set.</summary>
+    public UIElement? SignalsContent
+    {
+        get => signalsContent;
+        set
+        {
+            signalsContent = value;
+            if (signalsHost is not null)
+            {
+                signalsHost.Content = value;
+            }
+        }
+    }
+
+    public static Visibility WhenDecoders(string? sectionId) => sectionId == SectionIds.Decoders ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>What the Decoders section shows above its rows (the decoder cards); nothing until it is set.</summary>
+    public UIElement? DecodersContent
+    {
+        get => decodersContent;
+        set
+        {
+            decodersContent = value;
+            if (decodersHost is not null)
+            {
+                decodersHost.Content = value;
+            }
+        }
+    }
+
+    /// <summary>What the Connections section shows above its rows (the tool cards); nothing until it is set.</summary>
+    public UIElement? ConnectionsContent
+    {
+        get => connectionsContent;
+        set
+        {
+            connectionsContent = value;
+            if (connectionsHost is not null)
+            {
+                connectionsHost.Content = value;
+            }
+        }
+    }
+
+    /// <summary>What the Recorder section shows above its settings (Task 12's Recordings list); nothing until it is set.</summary>
+    public UIElement? RecorderContent
+    {
+        get => recorderContent;
+        set
+        {
+            recorderContent = value;
+            if (recorderHost is not null)
+            {
+                recorderHost.Content = value;
+            }
+        }
+    }
 
     /// <summary>The setting rows the panel has realised now (a recycled row has no setting).</summary>
     public IReadOnlyList<SettingRow> RealisedRows()
@@ -155,6 +247,138 @@ public sealed partial class SidePanel : UserControl
         }
     }
 
+    /// <summary>
+    /// Owner bug (0.2.0-beta.2): the Bookmarks section showed open on launch although it was saved closed and its
+    /// view-model said closed. A recycled or newly realised section container takes the state from its view-model
+    /// here, so the Expander never shows a state its section doesn't have.
+    /// </summary>
+#pragma warning disable CA1822 // XAML hooks it up on this instance.
+    private void OnSectionContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (!args.InRecycleQueue && args.Item is SectionViewModel s && args.ItemContainer?.ContentTemplateRoot is Expander x)
+        {
+            SyncExpander(x, s);
+            NameHeaderButton(x, s.Title);
+        }
+    }
+
+    private void OnSectionExpanderLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Expander { DataContext: SectionViewModel s } x)
+        {
+            SyncExpander(x, s);
+            NameHeaderButton(x, s.Title);
+        }
+    }
+#pragma warning restore CA1822
+
+    /// <summary>The expander's own header button is what Tab lands on: it carries the section's name too (the expander's name is not read for it).</summary>
+    private static void NameHeaderButton(Expander x, string title)
+    {
+        if (FindByName(x, "ExpanderHeader") is Microsoft.UI.Xaml.Controls.Primitives.ToggleButton b)
+        {
+            AutomationProperties.SetName(b, title);
+        }
+    }
+
+    private static DependencyObject? FindByName(DependencyObject root, string name)
+    {
+        int n = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement { Name: var nm } && nm == name)
+            {
+                return child;
+            }
+
+            if (FindByName(child, name) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static void SyncExpander(Expander x, SectionViewModel s)
+    {
+        if (x.IsExpanded != s.IsExpanded)
+        {
+            x.IsExpanded = s.IsExpanded;
+        }
+    }
+
+    private void OnReceiversHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (receiversHost is not null && !ReferenceEquals(receiversHost, host))
+            {
+                receiversHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            receiversHost = host;
+            host.Content = receiversContent;
+        }
+    }
+
+    private void OnSignalsHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (signalsHost is not null && !ReferenceEquals(signalsHost, host))
+            {
+                signalsHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            signalsHost = host;
+            host.Content = signalsContent;
+        }
+    }
+
+    private void OnDecodersHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (decodersHost is not null && !ReferenceEquals(decodersHost, host))
+            {
+                decodersHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            decodersHost = host;
+            host.Content = decodersContent;
+        }
+    }
+
+    private void OnConnectionsHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (connectionsHost is not null && !ReferenceEquals(connectionsHost, host))
+            {
+                connectionsHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            connectionsHost = host;
+            host.Content = connectionsContent;
+        }
+    }
+
+    private void OnRecorderHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (recorderHost is not null && !ReferenceEquals(recorderHost, host))
+            {
+                recorderHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            recorderHost = host;
+            host.Content = recorderContent;
+        }
+    }
+
     private void UpdateBookmarksHost()
     {
         if (bookmarksHost is null)
@@ -167,7 +391,7 @@ public sealed partial class SidePanel : UserControl
             Margin = new Thickness(12, 4, 12, 8),
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
-            Text = "Your bookmarks will appear here.",
+            Text = Localization.S.Text(HelpKeys.SidePanelBookmarksPlaceholder),
         };
         bookmarksHost.Content = bookmarksContent ?? bookmarksPlaceholder;
     }
@@ -279,10 +503,10 @@ public sealed partial class SidePanel : UserControl
     private void OnAdvancedRevealRequested(SettingViewModel vm)
     {
         advancedOffer = vm;
-        AdvancedBar.Title = $"{vm.Label} is an advanced setting.";
+        AdvancedBar.Title = Localization.S.Fill(HelpKeys.SettingsAdvancedIs, ("label", vm.Label));
         AdvancedBar.Message = vm.CanPin
-            ? "Pin it to keep it in Simple, or show all the settings."
-            : "Show all the settings to see it.";
+            ? Localization.S.Text(HelpKeys.SettingsPinOrShow)
+            : Localization.S.Text(HelpKeys.SettingsShowAllToSee);
         PinToSimpleButton.Visibility = vm.CanPin ? Visibility.Visible : Visibility.Collapsed;
         AdvancedBar.IsOpen = true;
         AdvancedBar.StartBringIntoView();
@@ -347,6 +571,11 @@ public sealed partial class SidePanel : UserControl
     {
         for (int i = 0; i < RevealAttempts; i++)
         {
+            if (Services.UiLifetime.IsClosed)
+            {
+                return; // the window is closing: nothing to show, nothing to report
+            }
+
             if (RowOf(vm) is { ActualHeight: > 0 } row)
             {
                 row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.3 });
@@ -358,7 +587,10 @@ public sealed partial class SidePanel : UserControl
             await Task.Delay(RevealPoll).ConfigureAwait(true);
         }
 
-        RevealFailed?.Invoke(RevealFailedText(vm));
+        if (!Services.UiLifetime.IsClosed)
+        {
+            RevealFailed?.Invoke(RevealFailedText(vm));
+        }
     }
 
     /// <summary>The plain message when <paramref name="vm"/> could not be shown.</summary>
@@ -367,11 +599,11 @@ public sealed partial class SidePanel : UserControl
         string? section = panel.Sections.FirstOrDefault(s => s.Groups.Any(g => g.Settings.Contains(vm)))?.Title;
         if (!vm.IsShown)
         {
-            return $"\"{vm.Label}\" isn't shown right now. Switch to Advanced, or check the settings it depends on.";
+            return Localization.S.Fill(HelpKeys.SettingsNotShownNow, ("label", vm.Label));
         }
 
         return section is null
-            ? $"ZeeSDR couldn't show \"{vm.Label}\". Open the settings panel to find it."
-            : $"ZeeSDR couldn't show \"{vm.Label}\". Open the settings panel and look under {section}.";
+            ? Localization.S.Fill(HelpKeys.SettingsCouldNotShow, ("label", vm.Label))
+            : Localization.S.Fill(HelpKeys.SettingsCouldNotShowIn, ("label", vm.Label), ("section", section));
     }
 }

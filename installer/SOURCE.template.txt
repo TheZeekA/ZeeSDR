@@ -1,0 +1,23 @@
+ZeeSDR {Version} - where the source code is
+
+ZeeSDR is free software, released under the GNU General Public License, version 3 or (at your option) any later
+version. The licence is in LICENSE.txt, in this folder. ZeeSDR is built on SDR++ by Alexandre Rouma and contributors.
+
+This version of ZeeSDR was built from commit {Commit}. The complete corresponding source code for exactly this
+version is in two zip files that are distributed together with the installer (or the portable zip), at no charge:
+
+  {SourceZip}
+      ZeeSDR's own source code, including the SDR++ code it is built from, the build scripts and the recipes for the
+      libraries (COMMIT.txt inside names the commit).
+
+  {DepsZip}
+      The source code of the third-party libraries built into ZeeSDR (FFTW, zstd, RtAudio, VOLK, librtlsdr, libusb,
+      pthreads4w, cpu_features and nlohmann/json), the recipes used to build them, and SOURCES-MANIFEST.txt with the
+      checksum of each archive.
+
+If you pass ZeeSDR on to anyone, in any form, you must meet section 6 of the GNU General Public License for that
+copy. The simplest way is to include the same two zip files with it. You may not charge for the source beyond the
+cost of the physical act of passing it on. The licences of the other components are in THIRD-PARTY-NOTICES.txt.
+
+The Microsoft .NET runtime, the Windows App SDK and the Visual C++ runtime that ZeeSDR carries are not in these zips;
+their versions and where their source can be found are in THIRD-PARTY-NOTICES.txt.

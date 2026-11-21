@@ -6,6 +6,7 @@ using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 
 namespace ZeeSDR.Shell.ViewModels;
@@ -94,7 +95,8 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
 
     public ControlKind Kind { get; private set; }
 
-    public string Label => descriptor.Label;
+    /// <summary>The label as shown: the descriptor's English, or the pseudo-locale's version of it (5a P10).</summary>
+    public string Label => HelpResolver.Label(descriptor, HelpPack.Current);
 
     public string Unit => descriptor.Unit;
 
@@ -224,11 +226,15 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         set
         {
             value ??= "";
-            if (SetProperty(ref textValue, value) && !applying && Kind is ControlKind.Text or ControlKind.File or ControlKind.Color)
+            if (SetProperty(ref textValue, value) && !applying && Kind is ControlKind.Text or ControlKind.File or ControlKind.Folder or ControlKind.Color)
             {
                 if (Kind == ControlKind.File)
                 {
                     SubmitFile(value);
+                }
+                else if (Kind == ControlKind.Folder)
+                {
+                    SubmitFolder(value);
                 }
                 else
                 {
@@ -236,6 +242,30 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// A typed, pasted or picked folder: trimmed and one pair of surrounding quotes taken off (Explorer's "Copy as
+    /// path"), then checked with the engine's own rules (<see cref="FolderPath"/>) and sent only when it passes;
+    /// <c>""</c> goes back to the default folder. A refused folder shows why and the owner's folder again. The folder
+    /// need not exist: the module creates it when it first needs it.
+    /// </summary>
+    private void SubmitFolder(string raw)
+    {
+        string path = FolderPath.Clean(raw);
+        if (FolderPath.Problem(path) is { } problem)
+        {
+            Error = FolderPath.Sentence(problem);
+            Show(EngineValue);
+            return;
+        }
+
+        if (!string.Equals(path, raw, StringComparison.Ordinal))
+        {
+            Apply(() => TextValue = path);
+        }
+
+        Edit(WriteString(path));
     }
 
     /// <summary>
@@ -416,7 +446,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     private bool Editing => inFlight > 0 || time.GetUtcNow() < editingUntil;
 
     private static OptionViewModel[] BuildOptions(SettingDescriptor d) =>
-        d.Options.Select(o => new OptionViewModel(o.Value, o.Label, o.Help)).ToArray();
+        d.Options.Select(o => HelpResolver.Option(o, HelpPack.Current)).Select(o => new OptionViewModel(o.Value, o.Label, o.Help)).ToArray();
 
     private static OptionViewModel? Find(IReadOnlyList<OptionViewModel> options, string? value) =>
         value is null ? null : options.FirstOrDefault(o => string.Equals(o.Value, value, StringComparison.Ordinal));
@@ -485,7 +515,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
 
         if (!r.Ok)
         {
-            Error = r.Message;
+            Error = string.IsNullOrEmpty(r.Message) ? null : r.Message; // an empty refusal (a "no" to the LAN warning) just snaps back
             editingUntil = DateTimeOffset.MinValue;
             Show(EngineValue);
             return;
@@ -539,7 +569,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         try
         {
             EngineResult r = await backend.InvokeAsync(descriptor.Id).ConfigureAwait(true);
-            Error = r.Ok ? null : r.Message;
+            Error = r.Ok ? null : string.IsNullOrWhiteSpace(r.Message) ? ActionFailed : r.Message; // a refusal always says something
         }
 #pragma warning disable CA1031 // A failing backend must not crash the app from a command: report it on the row.
         catch (Exception)
@@ -566,7 +596,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
 
     private async Task BrowseAsync()
     {
-        if (Kind != ControlKind.File)
+        if (Kind is not (ControlKind.File or ControlKind.Folder))
         {
             return;
         }
@@ -575,7 +605,9 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
         string? path;
         try
         {
-            path = await picker.PickFileAsync(descriptor.FileExtensions).ConfigureAwait(true);
+            path = Kind == ControlKind.Folder
+                ? await picker.PickFolderAsync().ConfigureAwait(true)
+                : await picker.PickFileAsync(descriptor.FileExtensions).ConfigureAwait(true);
         }
 #pragma warning disable CA1031 // A picker can throw (for example COMException without a window): report it, send nothing.
         catch (Exception)

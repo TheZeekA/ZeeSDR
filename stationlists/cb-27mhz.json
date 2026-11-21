@@ -1,0 +1,257 @@
+{
+    "schema":  "zeesdr-bookmarks/1",
+    "lists":  [
+                  {
+                      "name":  "CB radio (27 MHz)",
+                      "description":  "The 40 international CB channels (AM). Above 24 MHz, so an RTL-SDR hears them directly; a long antenna helps.",
+                      "regions":  [
+
+                                  ],
+                      "color":  "#F59E0B",
+                      "bookmarks":  [
+                                        {
+                                            "name":  "CB 1",
+                                            "frequency":  26965000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 2",
+                                            "frequency":  26975000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 3",
+                                            "frequency":  26985000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 4",
+                                            "frequency":  27005000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 5",
+                                            "frequency":  27015000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 6",
+                                            "frequency":  27025000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 7",
+                                            "frequency":  27035000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 8",
+                                            "frequency":  27055000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 9",
+                                            "frequency":  27065000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM",
+                                            "notes":  "Emergency"
+                                        },
+                                        {
+                                            "name":  "CB 10",
+                                            "frequency":  27075000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 11",
+                                            "frequency":  27085000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 12",
+                                            "frequency":  27105000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 13",
+                                            "frequency":  27115000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 14",
+                                            "frequency":  27125000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 15",
+                                            "frequency":  27135000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 16",
+                                            "frequency":  27155000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 17",
+                                            "frequency":  27165000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 18",
+                                            "frequency":  27175000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 19",
+                                            "frequency":  27185000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM",
+                                            "notes":  "Truckers and road users (in many countries)"
+                                        },
+                                        {
+                                            "name":  "CB 20",
+                                            "frequency":  27205000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 21",
+                                            "frequency":  27215000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 22",
+                                            "frequency":  27225000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 23",
+                                            "frequency":  27255000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 24",
+                                            "frequency":  27235000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 25",
+                                            "frequency":  27245000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 26",
+                                            "frequency":  27265000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 27",
+                                            "frequency":  27275000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 28",
+                                            "frequency":  27285000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 29",
+                                            "frequency":  27295000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 30",
+                                            "frequency":  27305000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 31",
+                                            "frequency":  27315000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 32",
+                                            "frequency":  27325000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 33",
+                                            "frequency":  27335000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 34",
+                                            "frequency":  27345000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 35",
+                                            "frequency":  27355000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 36",
+                                            "frequency":  27365000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 37",
+                                            "frequency":  27375000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 38",
+                                            "frequency":  27385000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 39",
+                                            "frequency":  27395000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        },
+                                        {
+                                            "name":  "CB 40",
+                                            "frequency":  27405000,
+                                            "bandwidth":  10000,
+                                            "mode":  "AM"
+                                        }
+                                    ]
+                  }
+              ]
+}

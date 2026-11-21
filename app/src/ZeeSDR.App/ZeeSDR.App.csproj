@@ -17,6 +17,13 @@
     <EnableMsixTooling>false</EnableMsixTooling>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The brand icon (assets/brand/zeesdr.ico, made by scripts/make-icon.ps1): Explorer, shortcuts, the installer. -->
+    <ApplicationIcon>..\..\..\assets\brand\zeesdr.ico</ApplicationIcon>
+    <!-- Release identity; scripts/package.ps1 passes -p:Version=<ver>. -->
+    <Product>ZeeSDR</Product>
+    <Company>ZeeSDR contributors</Company>
+    <Copyright>Copyright (C) ZeeSDR contributors. Licensed under the GNU GPL v3 or later.</Copyright>
+    <Version Condition="'$(Version)' == ''">0.1.0</Version>
     <!-- Program.Main (single instance, P17) replaces the generated entry point. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
@@ -31,6 +38,29 @@
     <!-- The title-bar glyph (§10). -->
     <Content Include="..\..\..\assets\brand\zeesdr-glyph-small.svg" Link="Assets\zeesdr-glyph-small.svg"
              CopyToOutputDirectory="PreserveNewest" />
+    <!-- The window's taskbar/Alt+Tab icon (MainWindow sets it with AppWindow.SetIcon). -->
+    <Content Include="..\..\..\assets\brand\zeesdr.ico" Link="Assets\zeesdr.ico"
+             CopyToOutputDirectory="PreserveNewest" />
+    <!-- The shipped "What are you listening to?" presets (§6.5), read from <exe>\presets. -->
+    <Content Include="..\..\..\presets\*.json" Link="presets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Phase 3a P4: the starter channel lists (<exe>\stationlists) and ZeeSDR's own band plans beside SDR++'s (<exe>\bandplans). -->
+    <Content Include="..\..\..\stationlists\*.json" Link="stationlists\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\bandplans\*.json" Link="bandplans\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Phase 4a: the synthetic pager recording for the self-test step pager-decode (ruling I5). Never published or packaged. -->
+    <None Include="..\..\..\test-data\decoders\pocsag-synthetic-48k.wav" Link="selftest\pocsag-synthetic-48k.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <None Include="SelfTest/pseudo-audit-allowlist.txt" Link="selftest/pseudo-audit-allowlist.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>
+  <!--
+    dotnet publish of an unpackaged app with EnableMsixTooling=false leaves out the compiled XAML (*.xbf) and the
+    resource index (ZeeSDR.pri), and the published exe then dies at startup (0xC000027B). Publish them from the build
+    output (scripts/package.ps1, Phase 1e).
+  -->
+  <Target Name="ZeeSdrPublishXamlResources" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <_ZeeSdrXamlResource Include="$(OutDir)**\*.xbf;$(OutDir)$(AssemblyName).pri" />
+      <ResolvedFileToPublish Include="@(_ZeeSdrXamlResource)" RelativePath="%(RecursiveDir)%(Filename)%(Extension)"
+                             CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
   <Import Project="..\..\NativeBinaries.targets" />
 </Project>

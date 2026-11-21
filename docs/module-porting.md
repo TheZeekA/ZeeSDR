@@ -231,3 +231,144 @@ A `File` setting lists what the shell's file picker should offer in `fileExtensi
 `{ ".wav" }` for the file source's `path`); empty means any file. The engine does not enforce it: still validate the
 file when you open it. UNC paths are accepted when the user picks them; presets and imports never carry `File`
 settings.
+
+## Folder settings (ABI v3)
+
+A `Folder` setting (`SettingType::Folder`, schema `"folder"`) holds a full folder path on a local drive, such as the
+recorder's `C:\Users\you\ZeeSDR Recordings`. `zeesdr::folderPathProblem(path)` (`settings/registry.h`) is the one
+implementation of the rules and gives the reason in words; use it for paths that do not come through `set()`. The
+shell mirrors the same list. A value is accepted when:
+
+1. it is `""`, which means "unset": the module uses its default folder (so a default that depends on the user
+   profile is written as `""` in the descriptor); or else
+2. it is at most 1024 bytes of valid UTF-8;
+3. it contains no character below U+0020 (NUL and other control characters) and none of `< > " | ? *`;
+4. it starts with an ASCII drive letter, `:` and `\` (`C:\`). UNC paths (`\\server\share`) and `\\?\` paths are
+   refused in 3a (ruling I3), and `:` appears nowhere after the drive letter (no alternate data streams);
+5. no segment (between `\` or `/` separators; empty segments are ignored) is `..`, or ends with a space or a dot;
+6. no segment is a reserved Windows device name, compared without case and also with an extension: `CON`, `PRN`,
+   `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1` to `COM9`, `LPT1` to `LPT9`, and `COM`/`LPT` with the superscript
+   digits `¹`, `²`, `³` (`nul.txt` is refused too). Case is folded for the ASCII letters only, as the shell does.
+   Spaces before the extension are ignored first, as Windows trims them (`NUL .txt` is `NUL`), and the message names
+   that trimmed base name.
+
+The registry refuses any other string with `ZSE_ERR_OUT_OF_RANGE` (a non-string with `ZSE_ERR_TYPE_MISMATCH`), and lint
+checks a folder setting's default with the same rules. A folder setting is never `readOnly` and has no
+`fileExtensions` (lint). The folder need not exist: create it when you first need it (the recorder creates its folder
+at Start, never in the constructor), and still handle every file system error there. Presets, starter lists and
+imports never carry a folder setting.
+
+## Module methods (ABI v3)
+
+Use a method (`zse_call(owner, method, params)`) instead of a setting for structured data that is not a value the
+user edits in a row: a list of channels for the scanner, the station name the shell passes to the recorder. A method
+has no persistence of its own, no panel row and no schema entry; if the data must survive a restart, the module saves
+it in its own config.
+
+- Register in the constructor with `zeesdr::methods().registerMethod(name, "setChannels", handler)`
+  (`engine/zeesdr/methods/method_registry.h`), and call `zeesdr::methods().unregisterOwner(name)` in the destructor,
+  next to `settings().unregisterOwner(name)`. `unregisterOwner` waits for a running call of that owner and cancels the
+  owner's pending engine tasks.
+- The handler gets the parsed params (`null` when the caller passed none; validate every field, the params are untrusted)
+  and fills `result` (leave it `null` when there is nothing to return). Return `ZSE_OK` or an error status: for
+  `ZSE_ERR_REJECTED` first call `zeesdr::MethodRegistry::rejectReason("A plain sentence.")`, which becomes
+  `zse_last_error()`. Out-of-range input is `ZSE_ERR_OUT_OF_RANGE`. A handler that throws gives `ZSE_ERR_INTERNAL`.
+- The handler runs with `Engine::apiMutex()` held and must return within 100 ms: store the data and signal your worker,
+  never wait for DSP.
+- `zse_call` runs the method exactly once. When the caller's buffer is too small it still ran, and the caller fetches
+  the result with `zse_last_call_result`, so a method may have side effects.
+
+## Engine tasks (ABI v3, ruling B1)
+
+Module worker and DSP threads never take `Engine::apiMutex()` and never call `zse_*`. When a worker needs something
+that must serialise with the C ABI (a retune, a per-channel mode or bandwidth change, an automatic stop, a recording's
+rollover after a rate change), it posts it with `zeesdr::postEngineTask(name, fn)` (`engine/zeesdr/engine.h`): `fn` runs
+later on the engine task thread with the API mutex held, in posting order. The worker then waits for the outcome on a
+condition variable that also wakes on its stop flag, never on the task itself. `zeesdr::cancelEngineTasks(name)` drops
+the owner's queued tasks (and one already taken but not started) and, off the task thread, waits for one that is
+running; `methods().unregisterOwner(name)` calls it.
+
+**Hard rule (review of Tasks 3+5, I1):** a cancel only drops what is queued at that moment; a thread that is still
+running can post again right after it. So a module's destructor (and `disable()`, when it stops the work) must, in this
+order: (1) stop and join every thread of the module that posts tasks; (2) call `methods().unregisterOwner(name)` or
+`cancelEngineTasks(name)`; (3) call `cancelEngineTasks(name)` once more after the join as a backstop. Only then may the
+members that tasks capture go away. Capture values where you can; a captured `this` is safe only under this rule. Every
+module that posts tasks has a test that deletes its instance while its worker is posting.
+
+## Network modules (Phase 3b)
+
+Every module that listens or sends follows the Security baseline of the Phase 3b plan. In short: off by default,
+`127.0.0.1` unless the user turns on `allowLan` ("Allow other computers"; the shell asks first), bounded connections,
+input size limits and timeouts, no crash on malformed input (pure parsers with seeded fuzz tests), and plain sentences
+for failures (`zeesdr::net::portInUseText`, `bindFailedText`).
+
+- Use `zeesdr_net` (`engine/zeesdr/net/`: `policy.h`, `listener.h`), never upstream's `utils/networking.h` or `net.h`.
+  Link the static library `zeesdr_net`.
+- `TcpListener` runs each connection on its own thread; the handler reads with `Connection::recvSome` (timeouts in
+  slices of at most 200 ms) and writes with `sendAll` (3 s budget). `stop()` joins everything; `cancelAll()` only
+  cancels (use it from settings handlers, ruling B2), and `Connection::cancelled()` tells a handler to finish.
+- Connection threads never take `Engine::apiMutex()`: they post engine tasks (see "Engine tasks") and wait for the
+  answer with a deadline, in slices of at most 50 ms that also check `cancelled()` and the module's stop flag.
+- Tests never bind a non-loopback address: `Scope::Network` binds `0.0.0.0`, but in a Debug (`ZEESDR_TESTING`) build the
+  environment variable `ZEESDR_TEST_NETWORK_BIND` (e.g. `127.0.0.2`) replaces it (ruling B4). Never use a fixed port in
+  a test: `engine/tests/support/free_port.h`.
+- Logging: commands are not logged at info; invalid input at most once a second per connection, escaped (`\xNN`) and
+  cut at 80 bytes (ruling I4).
+
+## Decoders (Phase 4): protocol 1
+
+A decoder module (pager, VOR, later Meteor) shows what it decodes through `zeesdr::decoders::DecoderOutput`
+(`engine/zeesdr/decoders/decoder_output.h`), never through its own methods or the log. The JSON shapes (methods
+`describe`, `rows`, `image`, `clear`; telemetry `state`, `status`, `outSeq`) are decoder protocol 1, frozen like an
+ABI: fields may be added, never renamed or removed. The Phase 4a plan's "Shared contracts" hold the exact shapes.
+
+CPU rules (a decoder that is off costs nothing):
+1. The constructor registers settings, methods, the `DecoderOutput` and config only. It creates no VFO, starts no
+   DSP block and runs no thread.
+2. `enable()` creates the VFO (with `createVFO(..., selectable = false)`: a decoder VFO is never the selection
+   fallback) and builds and starts the chain; `disable()` joins every thread, cancels its engine tasks, deletes the
+   VFO, `clear()`s the output and sets state `off`. Both are idempotent (ruling B2).
+3. Bundled decoder instances are disabled by default (`BundledModule::enabledByDefault = false`), and `Engine::init`
+   turns every decoder instance off at launch (`config::decodersStartOff`): a decoder never starts by itself.
+4. Applying a preset never enables a decoder.
+
+Threading: DSP and worker threads never take `Engine::apiMutex()`. They call `addRow`, `log`, `appendImageRows` and
+`newPicture`, which take only the output's own mutex (held to copy). Destructors and `disable()` follow the hard rule
+of "Engine tasks". The doorbell `outSeq` goes through the throttled `telemetry().publish`, so its last value always
+arrives (ruling B3); row `seq` numbers never restart, also across `clear` (ruling M3). `firstSeq` in a `rows` reply is
+per generation: the highest seq the ring dropped in the current generation, plus 1 (1 when none was dropped). So a
+reader that starts a new generation from `sinceSeq` 0 sees a gap only when rows of that generation were really lost.
+
+Untrusted input: everything decoded is untrusted. Text cells, log lines and statuses go through
+`decoders::cleanText` (done by `DecoderOutput`); check every length before indexing; keep every ring and picture
+bounded (the view limits are enforced by the `DecoderOutput` constructor).
+
+Privacy: a view with personal content (pager messages) is declared `sensitive`. **Never pass decoded content to
+`flog`** (or any log, event or telemetry key): log "Message received (1200 baud)", never the text or the address.
+`clear()` drops sensitive rows (freed, not zeroised).
+
+Tests: each decoder module registers a `_test` method only under `ZEESDR_TESTING` (Debug) that returns
+`{"runningBlocks": n, "threads": n}`; its test asserts zeros while the decoder is off.
+
+State vocabulary (telemetry `state`, with one plain sentence in `status` per state and decoder): `off` (disabled),
+`waiting` (on, nothing decoded in the last 10 s), `receiving` (something decoded in the last 10 s), `outOfBand` (the
+decoder VFO's `signalDbfs` is null while the source runs; judged from telemetry only).
+
+## ZeeSDR-own modules (Phase 5a)
+
+A module that is not a port of an SDR++ module lives in `engine/zeesdr_modules/<module>/` (own `CMakeLists.txt`, sources
+in `src/`), never under `engine/sdrpp/`, so a `git subtree pull` can never touch it and `docs/upstream-sync.md` has
+nothing to record for it. Its `CMakeLists.txt` is the same five lines as a ported module's (`include(${SDRPP_MODULE_CMAKE})`
+links it to `sdrpp_core`); `engine/CMakeLists.txt` adds `option(OPT_BUILD_<MODULE> ... ON)`, `add_subdirectory(zeesdr_modules/<module>)`
+and `zeesdr_module(<module>)`. The checklist above applies unchanged (lint, no ImGui, UTF-8, tests), except the upstream-edit line.
+
+The Signal Finder (`engine/zeesdr_modules/signal_finder`, instance "Signal Finder", bundled off) is the example of a module
+that reads the FFT instead of the IQ stream:
+- It registers settings and methods in the constructor and runs nothing; `enable()` starts one worker thread, `disable()`
+  joins it (the hard rule), clears its state under the mutex the method reads it with, then publishes state `off`.
+- The worker wakes every 250 ms and reads every frame completed since its last look from `fftRing()` (the generation is
+  rechecked, frames the writer lapped are simply lost), as the scanner's reader does.
+- The maths is pure and unit-tested in `engine/zeesdr/detect/signal_detector.h` (floor, peaks, average, tracker); the
+  module is only the thread, the settings and the JSON. A readout named `seq` is a doorbell: the shell fetches the list with
+  the `signals` method when it changes.
+- Unlike a decoder it is not in `kDecoderModules`: what the user chose (on or off) survives a restart.

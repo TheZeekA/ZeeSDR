@@ -1,0 +1,58 @@
+{
+    "schema":  "zeesdr-bookmarks/1",
+    "lists":  [
+                  {
+                      "name":  "NOAA Weather Radio",
+                      "description":  "Continuous weather broadcasts in the United States and Canada. Try each one; usually one or two are strong where you are.",
+                      "regions":  [
+                                      "US",
+                                      "CA"
+                                  ],
+                      "color":  "#22D3EE",
+                      "bookmarks":  [
+                                        {
+                                            "name":  "WX1",
+                                            "frequency":  162550000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "WX2",
+                                            "frequency":  162400000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "WX3",
+                                            "frequency":  162475000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "WX4",
+                                            "frequency":  162425000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "WX5",
+                                            "frequency":  162450000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "WX6",
+                                            "frequency":  162500000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "WX7",
+                                            "frequency":  162525000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        }
+                                    ]
+                  }
+              ]
+}

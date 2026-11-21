@@ -6,6 +6,7 @@
 # configure otherwise, and settings/registry.cpp #errors without ZEESDR_BUILDING_CORE.
 add_library(zeesdr_support OBJECT
     settings/lint.cpp
+    methods/method_registry.cpp
     settings/registry.cpp
     settings/visible_when.cpp
     fft/fft_ring.cpp
@@ -13,6 +14,8 @@ add_library(zeesdr_support OBJECT
     events/log_forwarder.cpp
     tuning/tuner.cpp
     telemetry/telemetry.cpp
+    decoders/decoder_output.cpp
+    decoders/clean_text.cpp
 )
 target_include_directories(zeesdr_support PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
@@ -37,6 +40,7 @@ add_library(zeesdr_core SHARED
     engine.cpp
     engine_vfo.cpp
     view/vfo_registry.cpp
+    detect/signal_detector.cpp
     abi/engine_abi.cpp
 )
 add_library(sdrpp_core ALIAS zeesdr_core)  # module CMake (sdrpp_module.cmake) links sdrpp_core
@@ -107,3 +111,5 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfig
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfig.cmake"
               "${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfigVersion.cmake"
         DESTINATION lib/cmake/ZeeSDREngine COMPONENT engine)
+
+add_subdirectory(net)

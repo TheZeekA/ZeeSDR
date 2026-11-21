@@ -19,6 +19,9 @@ public sealed record DisplayPrefs
 
     public static IReadOnlyList<string> ThemeChoices { get; } = ["system", "dark", "light"];
 
+    /// <summary>The values <see cref="WheelMode"/> accepts: the plain mouse wheel over the waterfall tunes (Ctrl+wheel zooms), or zooms.</summary>
+    public static IReadOnlyList<string> WheelModeChoices { get; } = ["tune", "zoom"];
+
     public static DisplayPrefs Default { get; } = new();
 
     public string Palette { get; set; } = "Aurora";
@@ -57,6 +60,9 @@ public sealed record DisplayPrefs
 
     public bool Crosshair { get; set; } = true;
 
+    /// <summary>Name the tuned station from your bookmark lists when it sends no RDS name (Phase 3a P3).</summary>
+    public bool StationNames { get; set; } = true;
+
     public double SpectrumAveraging { get; set; } = 0.3;
 
     public double PeakHoldDecay { get; set; } = 10;
@@ -64,6 +70,9 @@ public sealed record DisplayPrefs
     public string MaxFps { get; set; } = "0";
 
     public string Theme { get; set; } = "system";
+
+    /// <summary>What the plain mouse wheel does over the waterfall: "tune" (Ctrl+wheel zooms) or "zoom" (Ctrl+wheel tunes).</summary>
+    public string WheelMode { get; set; } = "tune";
 
     /// <summary>A copy with every number inside its range (non-finite becomes the default) and every unknown choice reset.</summary>
     public DisplayPrefs Clamped()
@@ -89,6 +98,7 @@ public sealed record DisplayPrefs
             PeakHoldDecay = Num(PeakHoldDecay, 0, 200, Default.PeakHoldDecay),
             MaxFps = Pick(MaxFps, MaxFpsChoices, Default.MaxFps),
             Theme = Pick(Theme, ThemeChoices, Default.Theme),
+            WheelMode = Pick(WheelMode, WheelModeChoices, Default.WheelMode),
         };
     }
 

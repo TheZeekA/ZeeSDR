@@ -13,6 +13,9 @@
  *   - If buf is NULL or cap < *needed: returns ZSE_ERR_BUFFER_TOO_SMALL and writes nothing. Call again with a
  *     buffer of at least *needed bytes (the result may grow between calls; loop until ZSE_OK).
  *   - On ZSE_OK the result is written NUL-terminated.
+ *   - Explicit exception (ABI v3): zse_call runs its method on every call, so ZSE_ERR_BUFFER_TOO_SMALL from zse_call
+ *     means the method HAS run. Do not call zse_call again with a bigger buffer: fetch the kept result with
+ *     zse_last_call_result, which follows the protocol above.
  *
  * Errors: every call except zse_last_error and zse_abi_version sets this thread's last error message: "" on ZSE_OK,
  * otherwise a human-readable English description (naming the owner/key/module concerned). zse_last_error returns it;
@@ -114,7 +117,7 @@
  * Config ownership: the engine repairs config.json and drops keys it does not know; the shell keeps its own
  * settings (window layout, pinned settings, tips) in a separate file.
  *
- * ABI version: zse_abi_version() returns ZSE_ABI_VERSION of the DLL (2). It may be called at any time, also before
+ * ABI version: zse_abi_version() returns ZSE_ABI_VERSION of the DLL (3). It may be called at any time, also before
  * zse_init and after zse_shutdown; it takes no lock and does not touch the last error. It is the one exception to
  * the NOT_INITIALIZED / last-error / API-mutex rules above.
  */
@@ -134,7 +137,8 @@
 #else
 #define ZSE_API __attribute__((visibility("default")))
 #endif
-#define ZSE_ABI_VERSION 2u
+/* Policy: the version goes up whenever this header gains anything; nothing is removed or changed (additive only). */
+#define ZSE_ABI_VERSION 3u
 
 #ifdef __cplusplus
 extern "C" {
@@ -194,7 +198,8 @@ ZSE_API zse_status zse_tune(double hz);
  * "Radio"] (order not significant). Re-read on ZSE_EVT_MODULES_CHANGED and ZSE_EVT_EVENTS_DROPPED. */
 ZSE_API zse_status zse_list_owners(char* buf, size_t cap, size_t* needed);
 /* {"owner": "..", "settings": [ {setting}, ... ]}. Each setting: "key", "group", "label", "unit", "type" ("bool"|"int"|
- * "float"|"enum"|"frequency"|"string"|"file"|"action"|"color"), "min", "max", "step", "options" [{"value","label",
+ * "float"|"enum"|"frequency"|"string"|"file"|"action"|"color", and since ABI v3 "folder"), "min", "max", "step",
+ * "options" [{"value","label",
  * "help"}], "default", "value", "tier" ("simple"|"advanced"), "visibleWhen", "help" {"short","detail","effect",
  * "whenToChange"}, "related" [keys], and since ABI v2:
  *   "visible"        bool: the engine's evaluation of visibleWhen against the owner's values and the context
@@ -203,7 +208,14 @@ ZSE_API zse_status zse_list_owners(char* buf, size_t cap, size_t* needed);
  *                    ZSE_EVT_VISIBILITY_CHANGED.
  *   "readOnly"       bool: a readout (e.g. a signal level). Its "value" is always null; the live value arrives as
  *                    telemetry. zse_set_value on it returns ZSE_ERR_REJECTED ("'<owner>'/'<key>' is read-only").
- *   "fileExtensions" ["file" settings only] extensions the file picker should offer, e.g. [".wav"]; [] = any file. */
+ *   "fileExtensions" ["file" settings only] extensions the file picker should offer, e.g. [".wav"]; [] = any file.
+ * Since ABI v3, type "folder": a string holding a full folder path on a local drive ("C:\Recordings"), or "" for
+ * "unset" (the module's default folder). Otherwise: at most 1024 bytes of valid UTF-8; no control character and none of
+ * < > " | ? *; starting with a drive letter, ':' and '\' (no UNC "\\server\share", no "\\?\" prefix, no ':' later);
+ * no segment that is "..", ends with a space or a dot, or is a reserved device name (CON, PRN, AUX, NUL, COM1-9,
+ * LPT1-9, also with an extension). The full list is in docs/module-porting.md. zse_set_value refuses any other string
+ * with ZSE_ERR_OUT_OF_RANGE (a non-string: ZSE_ERR_TYPE_MISMATCH). The shell offers a folder picker; the folder need
+ * not exist yet. A folder setting is never readOnly and has no "fileExtensions". */
 ZSE_API zse_status zse_get_schema(const char* owner, char* buf, size_t cap, size_t* needed);
 /* The setting's current value as bare JSON of its type, e.g. 0.5, true, "WFM", 101100000.0 ("frequency" is a number
  * in Hz, "color" a "#RRGGBB[AA]" string, "enum" the option's "value"); null for "action" and readOnly settings
@@ -266,6 +278,9 @@ ZSE_API zse_status zse_get_center_frequency(double* hz, int* locked);
  * saved offset. Engine clamps (restore, sample-rate re-clamp) are not saved: a VFO clamped during a temporary rate
  * drop returns to its saved position when the rate rises again. */
 ZSE_API zse_status zse_tune_vfo(const char* vfo, double hz);
+/* Since ABI v3 (additive, beta.6): zse_tune_vfo without rounding to the VFO's snapInterval: the VFO lands on hz itself
+ * (a double-click, renderer TUNE with b = 1). Same errors and behaviour otherwise. */
+ZSE_API zse_status zse_tune_vfo_exact(const char* vfo, double hz);
 /* ABI v2: renderer zoom window, as a centre offset from the centre frequency and a width (Hz). Default: the full band.
  * Clamped into the band (a span >= the band selects the full band). Engine tuning keeps the VFO inside it; a change
  * of the effective sample rate resets it to the full band (ZSE_EVT_VIEW_CHANGED; the same rate again keeps it).
@@ -291,6 +306,28 @@ ZSE_API zse_status zse_get_telemetry(const char* owner, char* buf, size_t cap, s
  * {"removed": true}) and clears its telemetry (owner = instance name: null for every key, zse_get_telemetry then
  * returns {}). Enabled again, its VFO comes back at its saved offset (see zse_tune_vfo). */
 ZSE_API zse_status zse_enable_instance(const char* instance, int enabled);
+
+/* ABI v3: calls `method` on a settings owner (a module instance name, or "core") for structured data that is not a
+ * setting (a scanner's channel list, a recorder's station label). params_json: JSON text, or NULL for null.
+ * Limits: at most 1 MiB (1048576 bytes), nesting at most 32 levels, valid UTF-8 and valid JSON; owner and method must be
+ * UTF-8 (ZSE_ERR_INVALID_ARG otherwise, and the method does not run). ZSE_ERR_NOT_FOUND: unknown owner or method.
+ * Other errors are the method's own, one of: ZSE_ERR_REJECTED (with a plain sentence in zse_last_error),
+ * ZSE_ERR_OUT_OF_RANGE, ZSE_ERR_TYPE_MISMATCH, ZSE_ERR_DEVICE or ZSE_ERR_INTERNAL (it failed unexpectedly, or returned
+ * a status outside this list).
+ * The method runs exactly once per call, with the API mutex held (methods return within 100 ms). On ZSE_OK its JSON
+ * result ("null" when it returns nothing) is written to buf. ZSE_ERR_BUFFER_TOO_SMALL is the exception to the buffer
+ * protocol at the top of this header: the method ran and its result was kept (*needed is its size including the NUL);
+ * fetch it with zse_last_call_result, never by calling zse_call again. needed must not be NULL. */
+ZSE_API zse_status zse_call(const char* owner, const char* method, const char* params_json,
+                            char* buf, size_t cap, size_t* needed);
+/* ABI v3: the result of this thread's last zse_call, as JSON ("null" when there was none, or that call failed with
+ * anything but ZSE_ERR_BUFFER_TOO_SMALL). Kept until the next zse_call on this thread; the usual buffer protocol. */
+ZSE_API zse_status zse_last_call_result(char* buf, size_t cap, size_t* needed);
+/* ABI v3: makes `vfo` the selected VFO (the "selected" flag of zse_list_vfos). Emits ZSE_EVT_VFO_CHANGED for the
+ * previously selected VFO, then for the new one, and saves "selectedVfo" in config.json; zse_init selects it again when
+ * a VFO of that name exists. Selecting the selected VFO is ZSE_OK and emits nothing. ZSE_ERR_NOT_FOUND: no such VFO.
+ * ZSE_ERR_INVALID_ARG: NULL or not UTF-8. */
+ZSE_API zse_status zse_select_vfo(const char* vfo);
 
 #ifdef __cplusplus
 }

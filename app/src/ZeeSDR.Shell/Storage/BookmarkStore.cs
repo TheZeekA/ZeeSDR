@@ -8,8 +8,11 @@ using ZeeSDR.Shell.Waterfall;
 
 namespace ZeeSDR.Shell.Storage;
 
-/// <summary>A named group of bookmarks. Only lists with <see cref="Shown"/> set appear on the spectrum.</summary>
-public sealed record BookmarkList(string Name, bool Shown, IReadOnlyList<Bookmark> Bookmarks);
+/// <summary>
+/// A named group of bookmarks. Only lists with <see cref="Shown"/> set appear on the spectrum. <see cref="Color"/> is
+/// <c>#RRGGBB</c> or null (the default colour).
+/// </summary>
+public sealed record BookmarkList(string Name, bool Shown, IReadOnlyList<Bookmark> Bookmarks, string? Color = null);
 
 /// <summary>
 /// The user's bookmarks (<c>bookmarks.json</c>). A change is applied in memory at once and written atomically on the
@@ -17,6 +20,10 @@ public sealed record BookmarkList(string Name, bool Shown, IReadOnlyList<Bookmar
 /// (locked, access denied) is never overwritten: saving is paused, and the next save or <see cref="Flush"/> retries the
 /// read first and then applies the changes made meanwhile on top of the file's contents. The file is untrusted: at most
 /// 4096 bookmarks are shown and 16384 are kept.
+/// File version 2 adds a list's <c>"color"</c> and a bookmark's <c>"notes"</c>; version 1 files load unchanged, and a
+/// file with a newer version is read for what it understands and copied aside before the first save.
+/// List names compare case-insensitively. Every list operation returns false and changes nothing when its input is
+/// invalid, names a missing list, would duplicate a list or bookmark, or would go over a cap.
 /// </summary>
 public sealed class BookmarkStore
 {
@@ -26,8 +33,12 @@ public sealed class BookmarkStore
     private const int MaxTotal = 16384;
     private const int MaxLists = 256;
     private const int MaxNameLength = 200;
+    private const int MaxNotesLength = 500;
+    private const int FileVersion = 2;
     private const int MaxPending = 1000;
     private const string DefaultList = "General";
+
+    private static readonly SearchValues<char> HexDigits = SearchValues.Create("0123456789abcdefABCDEF");
 
     private readonly object gate = new();
     private readonly AppPaths paths;
@@ -67,7 +78,7 @@ public sealed class BookmarkStore
         {
             lock (gate)
             {
-                return lists.Select(l => new BookmarkList(l.Name, l.Shown, l.Items.ToArray())).ToArray();
+                return lists.Select(Snapshot).ToArray();
             }
         }
     }
@@ -110,6 +121,241 @@ public sealed class BookmarkStore
         });
     }
 
+    /// <summary>The list called <paramref name="name"/> (case-insensitive), or null.</summary>
+    public BookmarkList? GetList(string name)
+    {
+        if (!NameUsable(name))
+        {
+            return null;
+        }
+
+        lock (gate)
+        {
+            MutableList? l = FindLocked(name);
+            return l is null ? null : Snapshot(l);
+        }
+    }
+
+    /// <summary>Creates an empty, shown list. False when the name is empty or taken, the colour invalid, or at the cap.</summary>
+    public bool CreateList(string name, string? color)
+    {
+        if (!ColorValid(color) || !NameUsable(name))
+        {
+            return false;
+        }
+
+        return Mutate(() =>
+        {
+            string n = ListName(name);
+            if (FindLocked(n) is not null || lists.Count >= MaxLists)
+            {
+                return false;
+            }
+
+            lists.Add(new MutableList(n, true) { Color = color });
+            return true;
+        });
+    }
+
+    /// <summary>Renames a list (and its bookmarks' list). Refused when another list already has the new name.</summary>
+    public bool RenameList(string from, string to)
+    {
+        if (!NameUsable(from) || !NameUsable(to))
+        {
+            return false;
+        }
+
+        return Mutate(() =>
+        {
+            MutableList? l = FindLocked(from);
+            string n = ListName(to);
+            if (l is null || string.Equals(l.Name, n, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            MutableList? other = FindLocked(n);
+            if (other is not null && other != l)
+            {
+                return false;
+            }
+
+            l.Name = n;
+            for (int i = 0; i < l.Items.Count; i++)
+            {
+                l.Items[i] = l.Items[i] with { List = n };
+            }
+
+            return true;
+        });
+    }
+
+    /// <summary>Deletes a list and its bookmarks.</summary>
+    public bool DeleteList(string name)
+    {
+        if (!NameUsable(name))
+        {
+            return false;
+        }
+
+        return Mutate(() =>
+        {
+            MutableList? l = FindLocked(name);
+            return l is not null && lists.Remove(l);
+        });
+    }
+
+    /// <summary>Shows or hides a list on the spectrum.</summary>
+    public bool SetListShown(string name, bool shown)
+    {
+        if (!NameUsable(name))
+        {
+            return false;
+        }
+
+        return Mutate(() =>
+        {
+            MutableList? l = FindLocked(name);
+            if (l is null || l.Shown == shown)
+            {
+                return false;
+            }
+
+            l.Shown = shown;
+            return true;
+        });
+    }
+
+    /// <summary>Sets a list's colour (<c>#RRGGBB</c>), or clears it with null.</summary>
+    public bool SetListColor(string name, string? color)
+    {
+        if (!ColorValid(color) || !NameUsable(name))
+        {
+            return false;
+        }
+
+        return Mutate(() =>
+        {
+            MutableList? l = FindLocked(name);
+            if (l is null || string.Equals(l.Color, color, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            l.Color = color;
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Replaces <paramref name="existing"/> (found by list, name and frequency within 1 Hz) with
+    /// <paramref name="updated"/>, keeping its position. When <paramref name="updated"/> names another list it moves to
+    /// the end of that list (created when missing). Refused when it would duplicate another bookmark in the target list.
+    /// </summary>
+    public bool Update(Bookmark existing, Bookmark updated)
+    {
+        ArgumentNullException.ThrowIfNull(existing);
+        ArgumentNullException.ThrowIfNull(updated);
+        if (!Valid(updated.FrequencyHz))
+        {
+            return false;
+        }
+
+        return Mutate(() =>
+        {
+            MutableList? from = FindLocked(existing.List);
+            int i = from?.Items.FindIndex(x => Same(x, existing)) ?? -1;
+            if (from is null || i < 0)
+            {
+                return false;
+            }
+
+            string targetName = ListName(updated.List);
+            MutableList? to = FindLocked(targetName);
+            if (to is null && lists.Count >= MaxLists)
+            {
+                return false;
+            }
+
+            Bookmark clean = CleanBookmark(updated, to?.Name ?? targetName);
+            if (to == from && clean == from.Items[i])
+            {
+                return false;
+            }
+
+            if (to is not null && to.Items.HasDuplicate(clean, to == from ? from.Items[i] : null))
+            {
+                return false;
+            }
+
+            if (to == from)
+            {
+                from.Items[i] = clean;
+                return true;
+            }
+
+            if (to is null)
+            {
+                to = new MutableList(targetName, true);
+                lists.Add(to);
+            }
+
+            from.Items.RemoveAt(i);
+            to.Items.Add(clean);
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Adds a whole list (a starter list, the FM finder's result). With <paramref name="replaceExisting"/> false it merges
+    /// like <see cref="MergeImported"/>; with true an existing list of that name keeps its position but takes the new
+    /// list's bookmarks, shown flag and colour. Returns how many bookmarks were added.
+    /// </summary>
+    public int AddList(BookmarkList list, bool replaceExisting)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        Bookmark[] items = (list.Bookmarks ?? []).Where(b => b is not null).ToArray();
+        string? color = ColorValid(list.Color) ? list.Color : null;
+        int added = 0;
+        Mutate(() =>
+        {
+            added = 0; // a change replayed after a failed load counts again from zero
+            string name = ListName(list.Name);
+            MutableList? l = FindLocked(name);
+            bool changed = false;
+            if (l is null)
+            {
+                if (lists.Count >= MaxLists)
+                {
+                    return false;
+                }
+
+                l = new MutableList(name, list.Shown) { Color = color };
+                lists.Add(l);
+                changed = true;
+            }
+            else if (replaceExisting)
+            {
+                changed = l.Items.Count > 0 || l.Shown != list.Shown || !string.Equals(l.Color, color, StringComparison.Ordinal);
+                l.Items.Clear();
+                l.Shown = list.Shown;
+                l.Color = color;
+            }
+
+            foreach (Bookmark b in items)
+            {
+                if (AddLocked(l.Name, b))
+                {
+                    added++;
+                    changed = true;
+                }
+            }
+
+            return changed;
+        });
+        return added;
+    }
+
     /// <summary>
     /// Merges imported lists: a list with an existing name is merged into it, and a bookmark with the same name and a
     /// frequency within 1 Hz of an existing one is dropped.
@@ -134,7 +380,7 @@ public sealed class BookmarkStore
                 string name = ListName(il.Name);
                 if (lists.Find(x => SameName(x.Name, name)) is null && lists.Count < MaxLists)
                 {
-                    lists.Add(new MutableList(name, il.Shown));
+                    lists.Add(new MutableList(name, il.Shown) { Color = ColorValid(il.Color) ? il.Color : null });
                     changed = true;
                 }
 
@@ -207,8 +453,24 @@ public sealed class BookmarkStore
 
     private static string ListName(string? name)
     {
-        string n = Clip(Clean(name ?? "").Trim());
+        string n = Clip(Clean(name ?? "").Trim(), MaxNameLength);
         return n.Length == 0 ? DefaultList : n;
+    }
+
+    /// <summary>A list name an operation can name explicitly (an empty one would silently mean "General").</summary>
+    private static bool NameUsable(string? name) => !string.IsNullOrWhiteSpace(name);
+
+    private static bool ColorValid(string? color) =>
+        color is null || (color.Length == 7 && color[0] == '#' && !color.AsSpan(1).ContainsAnyExcept(HexDigits));
+
+    private static BookmarkList Snapshot(MutableList l) => new(l.Name, l.Shown, l.Items.ToArray(), l.Color);
+
+    private static Bookmark CleanBookmark(Bookmark b, string list)
+    {
+        string? notes = b.Notes is null ? null : Clip(Clean(b.Notes).Trim(), MaxNotesLength);
+        return new(Clip(Clean(b.Name ?? ""), MaxNameLength), b.FrequencyHz, b.BandwidthHz is { } bw && Valid(bw) ? bw : null,
+            string.IsNullOrWhiteSpace(b.Mode) ? null : Clip(Clean(b.Mode), MaxNameLength), list,
+            string.IsNullOrEmpty(notes) ? null : notes);
     }
 
     /// <summary>Replaces unpaired surrogates (which cannot be written as UTF-8) with U+FFFD.</summary>
@@ -233,14 +495,14 @@ public sealed class BookmarkStore
         return sb?.ToString() ?? s;
     }
 
-    private static string Clip(string s)
+    private static string Clip(string s, int max)
     {
-        if (s.Length <= MaxNameLength)
+        if (s.Length <= max)
         {
             return s;
         }
 
-        return char.IsHighSurrogate(s[MaxNameLength - 1]) ? s[..(MaxNameLength - 1)] : s[..MaxNameLength];
+        return char.IsHighSurrogate(s[max - 1]) ? s[..(max - 1)] : s[..max];
     }
 
     private static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
@@ -250,8 +512,11 @@ public sealed class BookmarkStore
 
     private static bool Valid(double v) => double.IsFinite(v) && v > 0;
 
-    /// <summary>Applies <paramref name="op"/> under the lock, then saves and raises <see cref="Changed"/> when it changed something.</summary>
-    private void Mutate(Func<bool> op)
+    /// <summary>
+    /// Applies <paramref name="op"/> under the lock, then saves and raises <see cref="Changed"/> when it changed something.
+    /// Returns whether it changed something.
+    /// </summary>
+    private bool Mutate(Func<bool> op)
     {
         bool changed;
         string? json = null;
@@ -289,6 +554,8 @@ public sealed class BookmarkStore
         {
             RaiseChanged();
         }
+
+        return changed;
     }
 
     /// <summary>
@@ -390,6 +657,12 @@ public sealed class BookmarkStore
         return true;
     }
 
+    private MutableList? FindLocked(string? name)
+    {
+        string n = ListName(name);
+        return lists.Find(x => SameName(x.Name, n));
+    }
+
     /// <summary>Adds to the named list (creating it); false when invalid, a duplicate or over the cap.</summary>
     private bool AddLocked(string? listName, Bookmark b)
     {
@@ -411,9 +684,8 @@ public sealed class BookmarkStore
             lists.Add(l);
         }
 
-        Bookmark clean = new(Clip(Clean(b.Name ?? "")), b.FrequencyHz, b.BandwidthHz is { } bw && Valid(bw) ? bw : null,
-            string.IsNullOrWhiteSpace(b.Mode) ? null : Clip(Clean(b.Mode)), l.Name);
-        if (l.Items.Any(x => Same(x, clean)))
+        Bookmark clean = CleanBookmark(b, l.Name);
+        if (l.Items.HasDuplicate(clean, null))
         {
             return false;
         }
@@ -501,6 +773,10 @@ public sealed class BookmarkStore
             return doc.RootElement.EnumerateObject().Any();
         }
 
+        // A newer layout may carry fields this version drops on save: keep a copy first.
+        // A version this build can't read as a number ("3.0", a string) is treated as newer too.
+        bool newer = doc.RootElement.TryGetProperty("version", out JsonElement ver)
+            && (ver.ValueKind != JsonValueKind.Number || !ver.TryGetInt32(out int v) || v > FileVersion);
         int skipped = 0;
         foreach (JsonElement le in arr.EnumerateArray())
         {
@@ -514,7 +790,8 @@ public sealed class BookmarkStore
             {
                 string name = ListName(le.TryGetProperty("name", out JsonElement n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null);
                 bool shown = !(le.TryGetProperty("shown", out JsonElement s) && s.ValueKind == JsonValueKind.False);
-                MutableList l = lists.Find(x => SameName(x.Name, name)) ?? new MutableList(name, shown);
+                string? color = le.TryGetProperty("color", out JsonElement c) && c.ValueKind == JsonValueKind.String && ColorValid(c.GetString()) ? c.GetString() : null;
+                MutableList l = lists.Find(x => SameName(x.Name, name)) ?? new MutableList(name, shown) { Color = color };
                 if (!lists.Contains(l))
                 {
                     lists.Add(l);
@@ -544,7 +821,7 @@ public sealed class BookmarkStore
             log($"bookmarks.json: skipped {skipped} unusable entries.");
         }
 
-        return skipped > 0;
+        return skipped > 0 || newer;
     }
 
     private static bool TryReadBookmark(JsonElement e, string list, [NotNullWhen(true)] out Bookmark? b)
@@ -562,7 +839,8 @@ public sealed class BookmarkStore
 
             double? bw = e.TryGetProperty("bandwidth", out JsonElement w) && w.ValueKind == JsonValueKind.Number && w.TryGetDouble(out double bwv) && Valid(bwv) ? bwv : null;
             string? mode = e.TryGetProperty("mode", out JsonElement m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
-            b = new Bookmark(n.GetString() ?? "", freq, bw, mode, list);
+            string? notes = e.TryGetProperty("notes", out JsonElement t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+            b = new Bookmark(n.GetString() ?? "", freq, bw, mode, list, notes);
             return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or FormatException)
@@ -580,13 +858,18 @@ public sealed class BookmarkStore
             using (var w = new Utf8JsonWriter(buf, new JsonWriterOptions { Indented = true }))
             {
                 w.WriteStartObject();
-                w.WriteNumber("version", 1);
+                w.WriteNumber("version", FileVersion);
                 w.WriteStartArray("lists");
                 foreach (MutableList l in lists)
                 {
                     w.WriteStartObject();
                     w.WriteString("name", l.Name);
                     w.WriteBoolean("shown", l.Shown);
+                    if (l.Color is { } color)
+                    {
+                        w.WriteString("color", color);
+                    }
+
                     w.WriteStartArray("bookmarks");
                     foreach (Bookmark b in l.Items)
                     {
@@ -601,6 +884,11 @@ public sealed class BookmarkStore
                         if (b.Mode is { } mode)
                         {
                             w.WriteString("mode", mode);
+                        }
+
+                        if (b.Notes is { } notes)
+                        {
+                            w.WriteString("notes", notes);
                         }
 
                         w.WriteEndObject();
@@ -650,10 +938,105 @@ public sealed class BookmarkStore
 
     private sealed class MutableList(string name, bool shown)
     {
-        public string Name { get; } = name;
+        public string Name { get; set; } = name;
 
-        public bool Shown { get; } = shown;
+        public bool Shown { get; set; } = shown;
 
-        public List<Bookmark> Items { get; } = [];
+        public string? Color { get; set; }
+
+        public BookmarkItems Items { get; } = new();
+    }
+
+    /// <summary>
+    /// A list's bookmarks in order, with an index by whole Hz, so the duplicate check (same name, within 1 Hz) looks at
+    /// three buckets instead of the whole list (adding n bookmarks was O(n²); review minor 3).
+    /// </summary>
+    private sealed class BookmarkItems : IEnumerable<Bookmark>
+    {
+        private readonly List<Bookmark> items = [];
+        private readonly Dictionary<long, List<Bookmark>> buckets = [];
+
+        public int Count => items.Count;
+
+        public Bookmark this[int index]
+        {
+            get => items[index];
+            set
+            {
+                Unindex(items[index]);
+                items[index] = value;
+                Index(value);
+            }
+        }
+
+        public void Add(Bookmark b)
+        {
+            items.Add(b);
+            Index(b);
+        }
+
+        public void RemoveAt(int index)
+        {
+            Unindex(items[index]);
+            items.RemoveAt(index);
+        }
+
+        public void Clear()
+        {
+            items.Clear();
+            buckets.Clear();
+        }
+
+        public int FindIndex(Predicate<Bookmark> match) => items.FindIndex(match);
+
+        /// <summary>Whether another bookmark than <paramref name="except"/> (by reference) has b's name and is within 1 Hz.</summary>
+        public bool HasDuplicate(Bookmark b, Bookmark? except)
+        {
+            long key = Key(b.FrequencyHz);
+            for (long k = key - 1; k <= key + 1; k++)
+            {
+                if (buckets.TryGetValue(k, out List<Bookmark>? bucket) && bucket.Any(x => !ReferenceEquals(x, except) && Same(x, b)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public IEnumerator<Bookmark> GetEnumerator() => items.GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+        private static long Key(double hz) => (long)Math.Floor(hz);
+
+        private void Index(Bookmark b)
+        {
+            long k = Key(b.FrequencyHz);
+            if (!buckets.TryGetValue(k, out List<Bookmark>? bucket))
+            {
+                buckets[k] = bucket = [];
+            }
+
+            bucket.Add(b);
+        }
+
+        private void Unindex(Bookmark b)
+        {
+            long k = Key(b.FrequencyHz);
+            if (buckets.TryGetValue(k, out List<Bookmark>? bucket))
+            {
+                int i = bucket.FindIndex(x => ReferenceEquals(x, b));
+                if (i >= 0)
+                {
+                    bucket.RemoveAt(i);
+                }
+
+                if (bucket.Count == 0)
+                {
+                    buckets.Remove(k);
+                }
+            }
+        }
     }
 }

@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using ZeeSDR.App.Services;
+using ZeeSDR.Native.Devices;
 using ZeeSDR.Native.Engine;
 using ZeeSDR.Native.Interop;
 using ZeeSDR.Native.Render;
+using ZeeSDR.Shell;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Import;
+using ZeeSDR.Shell.Onboarding;
 using ZeeSDR.Shell.Palette;
+using ZeeSDR.Shell.Presets;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.ViewModels;
@@ -37,10 +43,10 @@ namespace ZeeSDR.App.Composition;
 public sealed class ShellComposition
 {
     /// <summary>The engine ABI this app is built for (<c>zse_abi_version</c>).</summary>
-    public const uint EngineAbi = 2;
+    public const uint EngineAbi = 3;
 
     /// <summary>The renderer ABI this app is built for (<c>zsr_abi_version</c>).</summary>
-    public const uint RendererAbi = 1;
+    public const uint RendererAbi = 3;
 
     /// <summary>How long the engine gets to stop at shutdown.</summary>
     public static readonly TimeSpan EngineStopTimeout = TimeSpan.FromSeconds(20);
@@ -60,12 +66,14 @@ public sealed class ShellComposition
     private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(8);
 
     private readonly CommandLine cl;
+    private TestAudioMute? testMute;
     private readonly Window window;
     private readonly TaskCompletionSource<StartupResult> startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly string? pathError;
     private readonly bool argsOk;
     private readonly DeferredFilePicker picker = new();
     private readonly List<SettingId> settingsSent = [];
+    private readonly List<PaletteAction> actions;
     private Task<StartupResult>? startTask;
     private Task<EngineResult>? shutdownTask;
     private bool ready;
@@ -79,6 +87,15 @@ public sealed class ShellComposition
         Ui = new WinUiDispatcher(dq);
         Time = TimeProvider.System;
         Adapter = AdapterIndex(cl.Adapter);
+
+        // 0. The display culture: the Windows region, or --culture (a test switch). Numbers shown to the user use it; data never does (5a P7).
+        if (cl.Culture is { } cultureTag)
+        {
+            var culture = System.Globalization.CultureInfo.GetCultureInfo(cultureTag);
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+            System.Globalization.CultureInfo.DefaultThreadCurrentCulture = culture;
+            Shell.Text.UiFormat.Culture = culture;
+        }
 
         // 1. Paths, log, settings, bookmarks, band plans.
         AppPaths? paths = null;
@@ -94,7 +111,17 @@ public sealed class ShellComposition
         argsOk = cl.Errors.Count == 0 && pathError is null;
         Paths = paths ?? AppPaths.Default();
         Log = new FileLog(Paths.LogsDir, Time);
-        Log.Info($"ZeeSDR starting: {Environment.CommandLine}");
+        Log.Info(StartupLine());
+        Log.Info($"command line: {Environment.CommandLine}");
+        // The pack follows --ui-language (a test switch) or the Windows display language, English where there is no pack (5a P5, P9).
+        // Set before any view-model is built: they say their sentences in the app's language from the start (the pseudo audit found they did not).
+        Shell.Help.HelpPack.Log = s => Log.Info(s);
+        Localization.S.Log = s => Log.Warn(s);
+        HelpPack = cl.UiLanguage is { } uiTag
+            ? Shell.Help.HelpPack.ForTag(uiTag)
+            : Shell.Help.HelpPack.ForCulture(System.Globalization.CultureInfo.CurrentUICulture);
+        Shell.Help.HelpPack.SetCurrent(HelpPack);
+        Marker = argsOk ? SessionMarker.Begin(Paths.LogsDir) : null; // after the single-instance check (ruling I7)
         Store = new AppSettingsStore(Paths, Ui, Time, s => Log.Warn("settings: " + s));
         if (argsOk)
         {
@@ -116,11 +143,17 @@ public sealed class ShellComposition
         ISettingBackend engineBackend = Observed(new EngineSettingBackend(Engine));
         MainViewModel? main = null; // the display backend applies through the main view-model, built below
         DisplayBackend = new AppDisplayBackend(Store, Catalog, () => main?.ApplyDisplay());
-        Panel = new SettingsPanelViewModel(Catalog, Sync, Store, Engine, engineBackend, Observed(DisplayBackend), picker, Ui, Time);
+
+        // Every app.* owner goes to its own backend; the router sits inside Observed(...), so the self-test still sees
+        // every app-owned send (R27). app.help joins once the tip scheduler exists, below.
+        AppBackends = new AppBackendRouter();
+        AppBackends.Register(AppDisplaySchema.Owner, DisplayBackend);
+        Panel = new SettingsPanelViewModel(Catalog, Sync, Store, Engine, engineBackend, Observed(AppBackends), picker, Ui, Time);
         Main = new MainViewModel(Engine, Catalog, Sync, Panel, Store, Bookmarks, Waterfall, () => Bands.Names, Ui, Time)
         {
             Log = s => Log.Info(s),
             BandPlanJson = Bands.RawJson,
+            BandPlanLookup = Bands.Get,
             ModeBackend = Observed(new EngineSettingBackend(Engine)),
         };
         main = Main;
@@ -133,9 +166,73 @@ public sealed class ShellComposition
         Applier = new ImportApplier(Engine, Store, Bookmarks, Bands, Waterfall, Paths) { AfterApply = Main.RefreshAfterImportAsync };
         Import = new ImportViewModel(new SdrppImporter(), Applier, picker,
             () => ImportTargets.FromCatalog(Catalog, [.. Main.Sources], Bands.ShippedNames, Waterfall.PaletteNames));
-        PaletteProvider = new PaletteProvider(Main, Catalog, Panel, Bands, BuildActions()) { Log = s => Log.Warn(s) };
+        actions = BuildActions(); // the presets' actions join once the presets are read (StartAsync); the provider reads the list live
+        PaletteProvider = new PaletteProvider(Main, Catalog, Panel, Bands, actions) { Log = s => Log.Warn(s), DynamicActions = Main.Decoders.PaletteActions };
         Palette = new PaletteViewModel(PaletteProvider);
+
+        // 4. Help: the bundled pack, and the flyout the rows' ⓘ and F1 open (the window sets its mode-picker focus).
+        // The pack follows --ui-language (a test switch) or the Windows display language, English where there is no pack (5a P5, P9).
+#if DEBUG
+        TextTemplate.Strict = cl.SelfTestSeconds > 0; // a missing or unused token fails a self-test run instead of showing "{n}"
+#endif
+        ShellServices.HelpPack = HelpPack;
+        HelpPresenter = new HelpPresenter(HelpPack, Panel, Catalog) { Log = s => Log.Warn(s) };
+        ShellServices.HelpPresenter = HelpPresenter;
+
+        // 5. Onboarding (plan P1, P4, P5): the tips wait for the window (OnboardingHost) and are off under
+        // --skip-onboarding; coaching runs whenever a source runs, and its "Choose a preset" opens the picker.
+        Tips = new TipScheduler(Main, Catalog, Store, HelpPack, Ui, Time) { Enabled = !cl.SkipOnboarding };
+        HelpBackend = new AppHelpBackend(Store, Catalog, Tips, Main.Status, HelpPack);
+        AppBackends.Register(AppHelpSchema.Owner, HelpBackend);
+        AppBackends.Register(AppDecodersSchema.Owner, Main.Decoders.Settings);
+        Main.Decoders.Log = s => Log.Info(s);
+        AppBackends.Register(AppSignalsSchema.Owner, Main.Signals.Settings);
+        Main.Signals.Log = s => Log.Info(s);
+        Coach = new Coach(Main, Catalog, Store, HelpPack, Ui, Time)
+        {
+            ChoosePreset = OpenPresetPickerOrNotReady,
+        };
+        Coach.Fired += rule => Log.Info("coach: " + rule);
+
+        // 6. The RTL-SDR driver page (plan P8, P9): one view-model for the wizard, the driver dialog and the start-failure
+        // offer. Nothing elevates unless the user clicks Install driver; the self-test never launches the real helper.
+        Installer = cl.SelfTestSeconds > 0
+            ? new ElevatedDriverInstaller(Path.Combine(AppContext.BaseDirectory, ElevatedDriverInstaller.HelperFileName), SelfTestLaunch, ElevatedDriverInstaller.DefaultTimeout)
+            : ElevatedDriverInstaller.ForApp();
+        DriverSetup = new DriverSetupViewModel(new UsbProbe(), Installer, HelpPack, Ui, Time)
+        {
+            Log = s => Log.Info(s),
+            RefreshEngineDevices = async () =>
+            {
+                EngineResult r = await Engine.InvokeActionAsync("source." + FirstRunWizardViewModel.RtlSdrSource, "refresh").ConfigureAwait(true);
+                if (!r.Ok)
+                {
+                    Log.Warn($"driver: the engine could not list the RTL-SDRs again: {r.Status} {r.Message}");
+                }
+            },
+        };
+        Main.RtlNeedsDriverAsync = DriverSetup.NeedsDriverAsync;
+        Main.ShowDriverSetup = () => ShowDriverSetup is { } show ? show() : NotReady("driver dialog");
+
+        // The tips wait while the wizard is pending (it shows once startup has finished, plan P1).
+        if (FirstRunWizardViewModel.ShouldShowAtStartup(Store.Current, cl.SkipOnboarding))
+        {
+            Tips.Enabled = false;
+        }
     }
+
+    /// <summary>The self-test's stand-in for the elevated launch: it never starts a process and answers "declined".</summary>
+    private static (int Win32Error, int? ExitCode, SafeHandle? Process) SelfTestLaunch(string exe, string args, nint ownerHwnd, TimeSpan timeout) =>
+        (1223, null, null);
+
+    /// <summary>
+    /// A new first-run wizard (plan P7), or null before the presets exist (startup hasn't succeeded). The window shows it
+    /// and disposes it when it closes.
+    /// </summary>
+    public FirstRunWizardViewModel? CreateWizard() =>
+        PresetPicker is not { } picker || !ready
+            ? null
+            : new FirstRunWizardViewModel(Main, DriverSetup, Presets, picker, Tips, Store, HelpPack, Ui, Time) { Log = s => Log.Info(s) };
 
     public IUiDispatcher Ui { get; }
 
@@ -144,6 +241,23 @@ public sealed class ShellComposition
     public AppPaths Paths { get; }
 
     public FileLog Log { get; }
+
+    /// <summary>This run is the self-test.</summary>
+    public bool IsSelfTest => cl.SelfTestSeconds > 0;
+
+    /// <summary>The settings live in a <c>--config-root</c> folder, not <c>%APPDATA%ZeeSDR</c>.</summary>
+    public bool HasCustomConfigRoot => !string.IsNullOrWhiteSpace(cl.ConfigRoot);
+
+    /// <summary>The unclean-exit marker (5a P13); null when the command line was broken.</summary>
+    public SessionMarker? Marker { get; }
+
+    /// <summary>The app's version and commit, from its <c>InformationalVersion</c>.</summary>
+    public static AppVersion Version { get; } = AppVersion.Parse(
+        System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(ShellComposition).Assembly)?.InformationalVersion);
+
+    /// <summary>"ZeeSDR 0.5.0+1a2b3c4d5e6f starting on Windows 26300 X64" (invariant, for the log).</summary>
+    public static string StartupLine() => string.Create(CultureInfo.InvariantCulture,
+        $"ZeeSDR {Version} starting on Windows {Environment.OSVersion.Version.Build} {RuntimeInformation.ProcessArchitecture}");
 
     public AppSettingsStore Store { get; }
 
@@ -161,6 +275,30 @@ public sealed class ShellComposition
 
     public AppDisplayBackend DisplayBackend { get; }
 
+    /// <summary>The settings panel's backend for every <c>app.*</c> owner (<c>app.display</c>, <c>app.help</c>).</summary>
+    public AppBackendRouter AppBackends { get; }
+
+    /// <summary>The <c>app.help</c> settings (coaching on/off, "Show the tips again").</summary>
+    public AppHelpBackend HelpBackend { get; }
+
+    /// <summary>Decides when the six first-use TeachingTips show (plan P4).</summary>
+    public TipScheduler Tips { get; }
+
+    /// <summary>Live coaching in the status bar and notifications (plan P5).</summary>
+    public Coach Coach { get; }
+
+    /// <summary>Launches the elevated driver helper, only from Install driver (under the self-test a stand-in that never launches).</summary>
+    public ElevatedDriverInstaller Installer { get; }
+
+    /// <summary>The driver page: the wizard's radio check, the driver dialog and the start-failure offer share it.</summary>
+    public DriverSetupViewModel DriverSetup { get; }
+
+    /// <summary>Opens the driver dialog (set by the window).</summary>
+    public Func<Task>? ShowDriverSetup { get; set; }
+
+    /// <summary>Opens the first-run wizard again (set by the window; the palette's "Run the setup again").</summary>
+    public Func<Task>? ShowWizard { get; set; }
+
     public SettingsPanelViewModel Panel { get; }
 
     public MainViewModel Main { get; }
@@ -174,6 +312,37 @@ public sealed class ShellComposition
     public PaletteProvider PaletteProvider { get; }
 
     public PaletteViewModel Palette { get; }
+
+    /// <summary>The help pack: toolbar help, tips, coaching and other shell copy (P2).</summary>
+    public HelpPack HelpPack { get; }
+
+    /// <summary>The help flyout (ⓘ, F1); also <see cref="ShellServices.HelpPresenter"/>.</summary>
+    public HelpPresenter HelpPresenter { get; }
+
+    /// <summary>The "What are you listening to?" presets: empty until <see cref="StartAsync"/> has read them.</summary>
+    public PresetCatalog Presets { get; private set; } = PresetCatalog.Empty;
+
+    /// <summary>Applies presets (given the unwrapped display backend, R27); null until <see cref="StartAsync"/> succeeded.</summary>
+    public PresetApplier? PresetApplier { get; private set; }
+
+    /// <summary>The toolbar's preset picker; null until <see cref="StartAsync"/> succeeded.</summary>
+    public PresetPickerViewModel? PresetPicker { get; private set; }
+
+    /// <summary>Opens the preset picker (set by the window; the palette's "What are you listening to?").</summary>
+    public Func<Task>? OpenPresetPicker { get; set; }
+
+    /// <summary>
+    /// A user's pick of a preset (set by the window): the palette's "Preset: …" actions go the same way as the toolbar
+    /// list, so its guards (no overlapping applies) and its resync apply to them too.
+    /// </summary>
+    public Func<PresetItem, Task>? ChoosePreset { get; set; }
+
+    /// <summary>"What are you listening to?" (the palette, coaching): the picker, once the presets exist and the window has hooked it up.</summary>
+    private Task OpenPresetPickerOrNotReady() =>
+        PresetPicker is null || OpenPresetPicker is not { } open ? NotReady("preset picker") : open();
+
+    /// <summary>The shipped presets' folder: <c>&lt;exe&gt;\presets</c>.</summary>
+    public static string ShippedPresetsDir => Path.Combine(AppContext.BaseDirectory, "presets");
 
     /// <summary>
     /// Under <c>--self-test</c>, every setting a control has sent a value for since startup, in order (at most
@@ -202,6 +371,13 @@ public sealed class ShellComposition
 
     /// <summary>Opens the About dialog (set by the window).</summary>
     public Func<Task>? ShowAbout { get; set; }
+
+    /// <summary>
+    /// Cancels the Find FM stations sweep in progress and waits until it has stopped the scan and put the radio and the
+    /// scanner back (set by the window while a sweep runs; null otherwise). The window runs it before
+    /// <see cref="ShutdownAsync"/>, while the engine can still take the restores.
+    /// </summary>
+    public Func<Task>? StopActiveSweep { get; set; }
 
     /// <summary>Reads the window's placement to save at shutdown (set by the window).</summary>
     public Func<WindowPlacementData>? CapturePlacement { get; set; }
@@ -337,11 +513,22 @@ public sealed class ShellComposition
 
         await Bands.ReloadAsync().ConfigureAwait(true);
 
+        if (cl.Mute)
+        {
+            // Before zse_init: the Audio sink never opens, not even before the shell could change it.
+            Environment.SetEnvironmentVariable("ZEESDR_TEST_NO_AUDIO", "1"); // the engine's audio sink never opens a device
+            string engineDir = Paths.EngineConfigDir;
+            testMute = await Task.Run(() => TestAudioMute.Prepare(engineDir, s => Log.Warn(s))).ConfigureAwait(true);
+            Engine.EventsReceived += KeepTestAudioMuted;
+        }
+
         StartupResult r = await Main.InitializeAsync(new StartupOptions(Paths.EngineConfigDir, ModulesDir, cl.Source, cl.IqFile)).ConfigureAwait(true);
         if (!r.Ok)
         {
             return r;
         }
+
+        await LoadPresetsAsync().ConfigureAwait(true);
 
         if (cl.Mute)
         {
@@ -354,7 +541,120 @@ public sealed class ShellComposition
 
         // A close during startup has begun shutting down: stay not-ready, so nothing reaches the disposed view-models.
         ready = shutdownTask is null;
+        if (ready)
+        {
+            ReportUncleanExit();
+            if (cl.TestCrash is { } crash)
+            {
+                TestCrash.Run(crash, Log);
+            }
+        }
+
         return r;
+    }
+
+    /// <summary>The id of the unclean-exit notification (5a P13).</summary>
+    public const string UncleanExitId = "log-unclean-exit";
+
+    /// <summary>
+    /// The session before this one ended without a clean shutdown (its marker was left, ruling I7): a WARN line, and once a
+    /// notice with "Open log folder". The marker is already this session's, so the notice never comes back by itself.
+    /// </summary>
+    private void ReportUncleanExit()
+    {
+        if (Marker is not { PreviousEndedUnexpectedly: true } m)
+        {
+            return;
+        }
+
+        Log.Warn(string.Create(CultureInfo.InvariantCulture, $"the previous session (started {m.PreviousStart:yyyy-MM-dd HH:mm:ss}) ended unexpectedly"));
+        Main.Notifications.Show(new ShellNotification(UncleanExitId, NotificationSeverity.Warning, HelpPack.Text(HelpKeys.LogUncleanExitTitle),
+            HelpPack.Text(HelpKeys.LogUncleanExit), [new NotificationAction(HelpPack.Text(HelpKeys.LogOpenFolder), () =>
+            {
+                OpenLogFolder();
+                return Task.CompletedTask;
+            })]));
+    }
+
+    /// <summary>Opens the log folder (Windows opens the folder itself: no command line is built from the path).</summary>
+    public void OpenLogFolder()
+    {
+        try
+        {
+            string dir = Paths.LogsDir;
+            if (Shell.Recording.LaunchRules.FolderProblem(dir, Directory.Exists, File.GetAttributes) is { } why)
+            {
+                Log.Warn($"not opening the log folder: {why}");
+                return;
+            }
+
+            Process.Start(Shell.Recording.LaunchRules.FolderStartInfo(dir))?.Dispose();
+        }
+#pragma warning disable CA1031 // A failed launch is logged, never a crash.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Log.Warn("opening the log folder failed: " + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// <c>--mute</c> (tests only): a stream that becomes audible again (its sink set away from "None", or unmuted) is
+    /// silenced at once. The config was muted before zse_init (<see cref="TestAudioMute.Prepare"/>).
+    /// </summary>
+    private void KeepTestAudioMuted(IReadOnlyList<EngineEvent> batch)
+    {
+        foreach (EngineEvent e in batch)
+        {
+            if (TestAudioMute.Correction(e) is not { } fix)
+            {
+                continue;
+            }
+
+            _ = Engine.SetValueAsync(MuteOwner, fix.Key, fix.Json).ContinueWith(
+                t =>
+                {
+                    if (t.IsFaulted || !t.Result.Ok)
+                    {
+                        Log.Warn($"--mute: re-silencing {fix.Key} failed: {(t.IsFaulted ? t.Exception?.GetBaseException().Message : t.Result.Message)}");
+                    }
+                },
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>
+    /// Owner bug (0.2.0-beta.5): a scan started after a preset scanned an old range. A range the user never set by hand
+    /// follows the preset in use (its range that holds the tuned frequency, else its first, in the user's region).
+    /// </summary>
+    private void WireScannerRange()
+    {
+        Shell.Scanning.ScannerStartGuard g = Panel.Scanner;
+        g.CurrentBand = () =>
+        {
+            if (PresetPicker is not { Current: { IsCustom: false } item } || Presets.Get(item.Id) is not { } p || PresetApplier is not { } applier)
+            {
+                return null;
+            }
+
+            IReadOnlyList<HzRange> ranges = p.Ranges.For(applier.Region);
+            if (ranges.Count == 0)
+            {
+                return null;
+            }
+
+            HzRange r = ranges.FirstOrDefault(x => x.Contains(Main.TunedHz), ranges[0]);
+            return (r.Low, r.High, p.Label);
+        };
+        g.RangeSetByHand = () => Store.Current.ScannerRangeByHand;
+        g.RangeChangedByHand = () =>
+        {
+            if (!Store.Current.ScannerRangeByHand)
+            {
+                Store.Update(a => a.ScannerRangeByHand = true);
+            }
+        };
+        g.Said = s => Main.Status.PostMessage(s, StatusPriority.Info, TimeSpan.FromSeconds(8));
     }
 
     /// <summary>The engine and renderer DLLs must be present and of the ABI this app was built for.</summary>
@@ -471,6 +771,11 @@ public sealed class ShellComposition
 
         // 2. Save, then stop the engine on its own threads.
         EngineResult r = await Main.ShutdownAsync(EngineStopTimeout).ConfigureAwait(true);
+        if (testMute is { } mute && r.Ok)
+        {
+            Engine.EventsReceived -= KeepTestAudioMuted;
+            await Task.Run(mute.Restore).ConfigureAwait(true); // the mute is never persisted
+        }
         if (r.Status == EngineStatus.Timeout)
         {
             // A zse_* call is stuck and holds the engine's lock: freeing anything (the renderer, whose taps the
@@ -500,10 +805,17 @@ public sealed class ShellComposition
         }
 
         Power.Dispose();
+        Coach.Dispose();
+        Tips.Dispose();
+        DriverSetup.Dispose();
+        Installer.Dispose();
+        PresetPicker?.Dispose();
         Main.Dispose();
         Panel.Dispose();
         Sync.Dispose();
         Store.Dispose();
+
+        Marker?.EndCleanly(); // a clean end: the next start shows no unclean-exit notice
 
         // 4.
         Log.Info("shutdown complete");
@@ -572,9 +884,33 @@ public sealed class ShellComposition
         }
     }
 
+    /// <summary>
+    /// Reads the presets off the UI thread and builds the applier and the picker. A preset is applied only by a user's
+    /// pick (the picker, the palette) or the wizard's Finish: building them sends nothing.
+    /// </summary>
+    private async Task LoadPresetsAsync()
+    {
+        Action<string> info = s => Log.Info(s);
+        Presets = await PresetCatalog.LoadAsync(ShippedPresetsDir, Paths.PresetsDir, info).ConfigureAwait(true);
+        PresetApplier = new PresetApplier(Engine, Main, Catalog, DisplayBackend, Bands, RegionInfo.CurrentRegion.TwoLetterISORegionName, Time)
+        {
+            Log = info,
+        };
+        PresetPicker = new PresetPickerViewModel(Presets, PresetApplier, Main, Catalog, Store, HelpPack);
+        WireScannerRange();
+        Log.Info($"presets: {Presets.All.Count} loaded, region {PresetApplier.Region}");
+        foreach (PresetItem item in PresetPicker.Items.Where(i => !i.IsCustom))
+        {
+            PresetItem chosen = item;
+            actions.Add(new PaletteAction("Preset: " + item.Label, "preset listen listening station " + item.Label,
+                () => PresetPicker is null || ChoosePreset is not { } pick ? NotReady("preset picker") : pick(chosen)));
+        }
+    }
+
     private List<PaletteAction> BuildActions() =>
     [
         new("Start / Stop", "start stop play run", () => Main.StartStopCommand.ExecuteAsync(null)),
+        new("What are you listening to?", "preset listen listening station what kind", OpenPresetPickerOrNotReady),
         new("Show only the essential settings (Simple)", "simple basic tier view less", () => Main.SetTierAsync(Tier.Simple)),
         new("Show all settings (Advanced)", "advanced expert tier view more", () => Main.SetTierAsync(Tier.Advanced)),
         new("Import settings from SDR++…", "import sdr++ sdrpp migrate settings bookmarks", () => ShowImport is { } show ? show() : NotReady("import")),
@@ -583,7 +919,7 @@ public sealed class ShellComposition
         new("Show the spectrum", "spectrum show", () => SetSpectrumShown(true)),
         new("Zoom out to the whole band", "zoom out reset view whole band", () =>
         {
-            Waterfall.ResetView();
+            Main.ZoomToBand();
             return Task.CompletedTask;
         }),
         new("Add a bookmark here", "bookmark add save frequency favourite favorite", () =>
@@ -596,6 +932,10 @@ public sealed class ShellComposition
             OpenFolder(Paths.Root);
             return Task.CompletedTask;
         }),
+        new("Run the setup again", "setup wizard first run welcome start again onboarding radio", () => ShowWizard is { } show ? show() : NotReady("setup")),
+        new("Install the RTL-SDR driver", "driver winusb zadig rtl-sdr usb dongle install setup", () => ShowDriverSetup is { } show ? show() : NotReady("driver dialog")),
+        new("Show the tips again", "tips help teaching hints coaching reset again onboarding",
+            () => HelpBackend.InvokeAsync(new SettingId(AppHelpSchema.Owner, AppHelpSchema.ResetTipsKey))),
         new("About ZeeSDR", "about version credits licence license", () => ShowAbout is { } show ? show() : NotReady("about")),
     ];
 

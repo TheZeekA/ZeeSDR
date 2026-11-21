@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Text.Json;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
+using ZeeSDR.Shell.Onboarding;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
 
@@ -65,6 +67,118 @@ public sealed class ObservedSettingBackend : ISettingBackend
     }
 
     public Task<EngineResult> InvokeAsync(SettingId id) => inner.InvokeAsync(id);
+}
+
+/// <summary>
+/// Sends each <c>app.*</c> owner to its own backend. The settings panel has one backend for every <c>app.*</c> owner,
+/// so the composition gives it this router (inside the <see cref="ObservedSettingBackend"/>, R27). An owner that is not
+/// registered fails with <see cref="EngineStatus.NotFound"/>. UI thread only.
+/// </summary>
+public sealed class AppBackendRouter : ISettingBackend
+{
+    private readonly Dictionary<string, ISettingBackend> backends = new(StringComparer.Ordinal);
+
+    /// <summary>Sends <paramref name="owner"/>'s changes to <paramref name="backend"/> (replacing an earlier registration).</summary>
+    public void Register(string owner, ISettingBackend backend)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        backends[owner] = backend ?? throw new ArgumentNullException(nameof(backend));
+    }
+
+    public void Set(SettingId id, string json, Action<EngineResult> done)
+    {
+        ArgumentNullException.ThrowIfNull(done);
+        if (backends.TryGetValue(id.Owner, out ISettingBackend? b))
+        {
+            b.Set(id, json, done);
+        }
+        else
+        {
+            done(NotFound(id));
+        }
+    }
+
+    public Task<EngineResult> InvokeAsync(SettingId id) =>
+        backends.TryGetValue(id.Owner, out ISettingBackend? b) ? b.InvokeAsync(id) : Task.FromResult(NotFound(id));
+
+    private static EngineResult NotFound(SettingId id) => new(EngineStatus.NotFound, $"'{id}' not found");
+}
+
+/// <summary>
+/// The <c>app.help</c> settings (R19): <c>coaching</c> is stored in <see cref="AppSettings.Coaching"/> and mirrored in
+/// the catalog, as <see cref="AppDisplayBackend"/> does; <c>resetTips</c> clears the seen tips and muted coaching rules
+/// and says so in the status bar. UI thread only.
+/// </summary>
+public sealed class AppHelpBackend : ISettingBackend
+{
+    /// <summary>How long the "Tips will show again." message stays.</summary>
+    public static readonly TimeSpan ResetMessageTime = TimeSpan.FromSeconds(4);
+
+    private static readonly SettingId CoachingId = new(AppHelpSchema.Owner, AppHelpSchema.CoachingKey);
+    private static readonly SettingId ResetTipsId = new(AppHelpSchema.Owner, AppHelpSchema.ResetTipsKey);
+
+    private readonly AppSettingsStore store;
+    private readonly SettingsCatalog catalog;
+    private readonly TipScheduler tips;
+    private readonly StatusBarViewModel status;
+    private readonly HelpPack help;
+
+    public AppHelpBackend(AppSettingsStore store, SettingsCatalog catalog, TipScheduler tips, StatusBarViewModel status, HelpPack help)
+    {
+        this.store = store ?? throw new ArgumentNullException(nameof(store));
+        this.catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        this.tips = tips ?? throw new ArgumentNullException(nameof(tips));
+        this.status = status ?? throw new ArgumentNullException(nameof(status));
+        this.help = help ?? throw new ArgumentNullException(nameof(help));
+    }
+
+    public void Set(SettingId id, string json, Action<EngineResult> done)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        ArgumentNullException.ThrowIfNull(done);
+        done(SetCore(id, json));
+    }
+
+    public Task<EngineResult> InvokeAsync(SettingId id)
+    {
+        if (id != ResetTipsId)
+        {
+            return Task.FromResult(new EngineResult(EngineStatus.NotFound, $"'{id}' is not an action"));
+        }
+
+        tips.ResetSeen();
+        status.PostMessage(help.Text(HelpKeys.TipsReset), StatusPriority.Info, ResetMessageTime);
+        return Task.FromResult(EngineResult.Success);
+    }
+
+    private EngineResult SetCore(SettingId id, string json)
+    {
+        if (id != CoachingId)
+        {
+            return new EngineResult(EngineStatus.NotFound, $"'{id}' not found");
+        }
+
+        JsonElement v;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = SchemaParser.MaxDepth });
+            v = doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return new EngineResult(EngineStatus.TypeMismatch, "value is not valid JSON");
+        }
+
+        if (v.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return new EngineResult(EngineStatus.TypeMismatch, "expected a boolean");
+        }
+
+        bool on = v.GetBoolean();
+        store.Update(a => a.Coaching = on);
+        catalog.SetValue(id, v);
+        return EngineResult.Success;
+    }
 }
 
 /// <summary>
@@ -217,6 +331,7 @@ public sealed class AppDisplayBackend : ISettingBackend
         "bandStrip" => p with { BandStrip = b },
         "bookmarkChips" => p with { BookmarkChips = b },
         "crosshair" => p with { Crosshair = b },
+        "stationNames" => p with { StationNames = b },
         _ => p,
     };
 
@@ -227,6 +342,7 @@ public sealed class AppDisplayBackend : ISettingBackend
         "reduction" => p with { Reduction = s },
         "maxFps" => p with { MaxFps = s },
         "theme" => p with { Theme = s },
+        "wheelMode" => p with { WheelMode = s },
         _ => p,
     };
 

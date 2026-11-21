@@ -7,8 +7,12 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using ZeeSDR.Shell.Bookmarks;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
+using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Signals;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.Text;
 using ZeeSDR.Shell.Waterfall;
@@ -48,6 +52,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public const string BusyMessage = "The radio engine is busy…";
     private const string FrequencyHint = "Type a frequency like 100.3 or 7074k";
     private const string FileSource = "File";
+    private const string RtlSdrSource = "RTL-SDR";
     private const string SourcePrefix = "source.";
     private const string SinkPrefix = "sink.";
     private const string CoreOwner = "core";
@@ -80,7 +85,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private double centreHz;
     private bool centerLocked;
     private double tunedHz;
-    private string tunedText = FrequencyText.Toolbar(0);
+    private string tunedText = FrequencyText.Toolbar(0, UiFormat.Culture);
     private SettingViewModel? mode;
     private Tier tier;
     private bool isEngineBusy;
@@ -89,13 +94,41 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private double? effectiveSampleRateHz;
     private bool overloadOn;
     private bool initialized;
+    /// <summary>The wheel step for a receiver without a tuning step of its own (Hz).</summary>
+    private const double WheelFallbackStepHz = 1000;
+
+    /// <summary>How long a wheel move counts as still on its way (its VFO_CHANGED not yet seen).</summary>
+    private static readonly TimeSpan WheelPendingFor = TimeSpan.FromMilliseconds(600);
+
+    /// <summary>The longest the wheel's target is shown without the engine reporting it (a lost echo can't pin the display).</summary>
+    private static readonly TimeSpan OptimisticHoldFor = TimeSpan.FromSeconds(5);
+
+    private (string Vfo, double Hz, DateTimeOffset At)? wheelPending;
+    private (string Vfo, double Hz, double Step, DateTimeOffset Until)? optimistic; // the wheel's target, shown before the engine confirms it
+    private double pushedWheelStep = double.NaN;
+    private readonly Dictionary<string, double> wheelTargets = new(StringComparer.Ordinal);
+    private readonly HashSet<string> wheelBusy = new(StringComparer.Ordinal);
     private bool disposed;
     private bool onBattery;
     private bool lightTheme;
+    private HcColors? highContrast;
     private string? lastBandPlanJson;
     private bool bandPlanPushed;
-    private IReadOnlyList<Bookmark>? lastShown;
+    private IReadOnlyList<WaterfallBookmark>? lastChips;
+    private DateTimeOffset lastChipsAt = DateTimeOffset.MinValue;
+    private ITimer? chipsTimer;
+    private StationMatcher matcher = new([]);
+    private Bookmark? matchedBookmark;
+    private string? stationLabel;
+    private StationSource stationLabelSource;
+    private string? stationLabelTooltip;
     private string? deviceLostMessage;
+    private string? stationName;
+    private string? stationText;
+    private bool stationHeld;
+    private string? stationMode;
+    private int stationHoldGeneration;
+    private ITimer? stationTimer;
 
     // Tier echo suppression (P21-style).
     private int tierInFlight;
@@ -121,7 +154,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Panel.FollowsEngineTier = false;
         tier = Panel.Tier;
         Status = new StatusBarViewModel(ui, time);
-        Bookmarks = new BookmarksViewModel(bookmarks, this);
+        Bookmarks = new BookmarksViewModel(bookmarks, this, store);
+        Recorder = new RecorderViewModel(engine, catalog, this, ui);
+        Connections = new ConnectionsViewModel(engine, catalog, this, time);
+        Decoders = new DecodersViewModel(engine, this, catalog, store, waterfall, ui, time);
+        Receivers = new ReceiversViewModel(engine, this, catalog);
+        Signals = new SignalsViewModel(engine, this, catalog, store, ui, time);
         // Enabled exactly when RunState says Start or Stop (CanStartStop), not also by whether a previous click is still
         // executing: SOURCE_STARTED can make the button read "Stop" before zse_start has returned, and a disabled "Stop"
         // would contradict its label. Such a click waits on the source gate, so it is queued behind the start, not lost;
@@ -134,6 +172,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         bookmarks.Changed += OnBookmarksChanged;
         store.SaveFailed += OnSettingsSaveFailed; // UI thread
         bookmarks.SaveFailed += OnBookmarksSaveFailed; // thread pool
+        matcher = new StationMatcher(bookmarks.Lists);
         UpdateTuned();
         UpdateStatusSource();
     }
@@ -156,6 +195,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>The band-plan JSON for a name (<c>BandPlanCatalog.RawJson</c> in the app). Unset: no band plan is drawn.</summary>
     public Func<string, string?>? BandPlanJson { get; set; }
 
+    /// <summary>How long a failed RTL-SDR start waits for <see cref="RtlNeedsDriverAsync"/> before showing the plain failure.</summary>
+    public static readonly TimeSpan DriverCheckTimeout = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// After an RTL-SDR start fails: is an RTL-SDR present that needs a driver? (<c>DriverSetupViewModel.NeedsDriverAsync</c>
+    /// in the app.) Bounded by <see cref="DriverCheckTimeout"/>. Unset: the 1c failure notification only.
+    /// </summary>
+    public Func<CancellationToken, Task<bool>>? RtlNeedsDriverAsync { get; set; }
+
+    /// <summary>Opens the driver page (the start-failure notification's "Install driver…"). Set by the composition.</summary>
+    public Func<Task>? ShowDriverSetup { get; set; }
+
+    /// <summary>The shell copy (the driver offer's message). The embedded pack unless a test replaces it.</summary>
+    public HelpPack Help { get; set; } = HelpPack.Current;
+
     public SettingsSync Sync { get; }
 
     public ObservableCollection<string> Sources { get; } = [];
@@ -176,9 +230,72 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 startStop.NotifyCanExecuteChanged();
                 UpdateStatusSource();
+                RefreshStation();
             }
         }
     }
+
+    /// <summary>
+    /// The RDS station name (<c>rdsPS</c>) the toolbar shows beside the frequency, or null: shown only while the source
+    /// runs and the selected radio is in WFM with RDS on and the station sends a name. It clears when you tune, change
+    /// the mode or stop, and stays hidden after a tune or mode change until a new name arrives or
+    /// <see cref="StationNameHold"/> has passed, so the previous station's name never lingers.
+    /// </summary>
+    public string? StationName
+    {
+        get => stationName;
+        private set => SetProperty(ref stationName, value);
+    }
+
+    /// <summary>The RDS radio text (<c>rdsRT</c>, such as the song title) while <see cref="StationName"/> shows, or null.</summary>
+    public string? StationText
+    {
+        get => stationText;
+        private set => SetProperty(ref stationText, value);
+    }
+
+    /// <summary>
+    /// How long a station name stays hidden after a tune or mode change unless a new one arrives. Longer than the RDS
+    /// decoder's 5 s validity: a name still there afterwards was refreshed by the station you are on now.
+    /// </summary>
+    public static readonly TimeSpan StationNameHold = TimeSpan.FromSeconds(6);
+
+    /// <summary>
+    /// What the toolbar shows beside the frequency (P3): the RDS name (<see cref="StationName"/>) when there is one,
+    /// else the name of the bookmark that matches the tuned frequency (while <c>app.display/stationNames</c> is on, at
+    /// once and also while stopped), else null.
+    /// </summary>
+    public string? StationLabel
+    {
+        get => stationLabel;
+        private set => SetProperty(ref stationLabel, value);
+    }
+
+    /// <summary>Where <see cref="StationLabel"/> comes from.</summary>
+    public StationSource StationLabelSource
+    {
+        get => stationLabelSource;
+        private set => SetProperty(ref stationLabelSource, value);
+    }
+
+    /// <summary>
+    /// The label's tooltip, or null: for RDS the radio text and the matching bookmark ("In your list ‘FM’: Hauraki");
+    /// for a bookmark its notes, else which list it is in.
+    /// </summary>
+    public string? StationLabelTooltip
+    {
+        get => stationLabelTooltip;
+        private set => SetProperty(ref stationLabelTooltip, value);
+    }
+
+    /// <summary>The shortest time between two bookmark payloads sent to the waterfall (at most 4 per second, ruling B3).</summary>
+    public static readonly TimeSpan BookmarkPushInterval = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>The chip colour of a list without one (Signal cyan).</summary>
+    public const string DefaultChipColor = "#22D3EE";
+
+    /// <summary>The bookmark chips last sent to the waterfall (the self-test checks they arrive).</summary>
+    public IReadOnlyList<WaterfallBookmark> WaterfallChips => lastChips ?? [];
 
     /// <summary>The selected VFO's frequency: the centre plus its offset (the centre alone without a VFO).</summary>
     public double TunedHz
@@ -193,6 +310,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         get => tunedText;
         private set => SetProperty(ref tunedText, value);
     }
+
+    /// <summary>The centre frequency (Hz).</summary>
+    public double CentreHz => centreHz;
+
+    /// <summary>The width of the band the source delivers (its sample rate, Hz), or 0 while unknown.</summary>
+    public double BandHz => effectiveSampleRateHz ?? sampleRateHz ?? CatalogSampleRate() ?? 0; // after decimation (review I-3)
+
+    /// <summary>Every VFO by name (decoder VFOs too).</summary>
+    public IReadOnlyDictionary<string, VfoState> AllVfos => vfos.All;
+
+    /// <summary>A <c>VFO_CHANGED</c> was applied: the VFO's name and its state now (null once removed). UI thread.</summary>
+    public event Action<string, VfoState?>? VfoUpdated;
 
     /// <summary>True while the source has a fixed centre (a recording): tuning only moves the VFO inside it.</summary>
     public bool CenterLocked
@@ -260,6 +389,34 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Set by the app while Windows high contrast is on (or <c>--high-contrast-test</c>): the display settings go through
+    /// <see cref="HighContrastDisplay"/> and the chips take the system colours. Null otherwise.
+    /// </summary>
+    public HcColors? HighContrast
+    {
+        get => highContrast;
+        set
+        {
+            if (!Equals(highContrast, value))
+            {
+                highContrast = value;
+                OnPropertyChanged();
+                if (initialized)
+                {
+                    ApplyDisplay();
+                    PushBookmarks(force: true);
+                }
+            }
+        }
+    }
+
+    /// <summary>Set by the app from Windows "Animation effects": off makes the view changes the shell asks for jump instead of glide.</summary>
+    public void SetAnimationsEnabled(bool enabled) => waterfall.SetAnimateViews(enabled);
+
+    /// <summary>Zooms the waterfall out to the whole band (glides unless animations are off).</summary>
+    public void ZoomToBand() => waterfall.ResetView();
+
     public SettingsPanelViewModel Panel { get; }
 
     public StatusBarViewModel Status { get; }
@@ -267,6 +424,38 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public NotificationCenter Notifications { get; } = new();
 
     public BookmarksViewModel Bookmarks { get; }
+
+    /// <summary>The recorder: the toolbar's Record toggle, the status bar indicator and the Recordings list (P8).</summary>
+    public RecorderViewModel Recorder { get; }
+
+    /// <summary>The Connections section (P13): a card per network tool.</summary>
+    public ConnectionsViewModel Connections { get; }
+
+    /// <summary>The Decoders section and the decoder output pane (Phase 4a P7, P8).</summary>
+    public DecodersViewModel Decoders { get; }
+
+    /// <summary>The Signal Finder: the found-signals list, waterfall chips, click snapping, next and previous (Phase 5a P16).</summary>
+    public SignalsViewModel Signals { get; }
+
+    /// <summary>The bands of a band plan by name (<c>BandPlanCatalog.Get</c> in the app); unset: no band names.</summary>
+    public Func<string, BandPlan?>? BandPlanLookup { get; set; }
+
+    /// <summary>The bands of the band plan chosen in the display settings, or none.</summary>
+    public IReadOnlyList<Band> CurrentBands()
+    {
+        string plan = store.Current.Display.BandPlan;
+        return plan == NoBandPlan || BandPlanLookup?.Invoke(plan) is not { } p ? [] : p.Bands;
+    }
+
+    /// <summary>The bookmark that names <paramref name="hz"/> (any list, shown or not), by the station matcher's tolerance, or null.</summary>
+    public StationMatch? MatchStation(double hz) => matcher.Match(hz, SelectedRadioMode());
+
+    /// <summary>The selected receiver's mode value (for example <c>"WFM"</c>), or null.</summary>
+    public string? SelectedRadioMode() =>
+        vfos.Selected is { } v && catalog.ValueOf(new SettingId(v.Name, "mode")) is { ValueKind: JsonValueKind.String } m ? m.GetString() : null;
+
+    /// <summary>The receivers (3c): at most four radios; the Radio section follows the selected one.</summary>
+    public ReceiversViewModel Receivers { get; }
 
     /// <summary>Starts the stopped source or stops the running one. Ignored while starting, stopping or switching.</summary>
     public IAsyncRelayCommand StartStopCommand => startStop;
@@ -319,8 +508,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         initialized = true;
         RefreshDisplayOwner();
+        RefreshHelpOwner();
+        RefreshDecodersOwner();
+        RefreshSignalsOwner();
         ApplyDisplay();
         PushBookmarks(force: true);
+        _ = Decoders.RefreshAsync(); // the cards (a read only: loading sends nothing)
+        _ = Signals.RefreshAsync(); // whether the finder is on (a read only)
         return new StartupResult(true, "", "");
     }
 
@@ -385,6 +579,94 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Tunes the selected VFO (the centre without one) to <paramref name="hz"/>.</summary>
     public Task<EngineResult> TuneAsync(double hz) => engine.TuneVfoAsync(vfos.Selected?.Name, hz);
+
+    /// <summary>
+    /// The wheel over the waterfall (renderer ABI 3): moves receiver <paramref name="vfo"/> (null or empty: the selected
+    /// one) by <paramref name="notches"/> of its tuning step, from its frequency put on the step's grid, so a notch
+    /// always lands on a channel. Notches that come before the last move has been seen count from where it is going. A
+    /// decoder's VFO is never moved this way. Refusals come back in the result.
+    /// </summary>
+    public Task<EngineResult> TuneByStepsAsync(string? vfo, int notches)
+    {
+        VfoState? v = string.IsNullOrEmpty(vfo) ? vfos.Selected : vfos.All.GetValueOrDefault(vfo);
+        if (notches == 0 || v is not { Selectable: true })
+        {
+            return Task.FromResult(new EngineResult(EngineStatus.Rejected, notches == 0 ? "no notches" : "no such receiver"));
+        }
+
+        double step = WheelStepOf(v);
+        DateTimeOffset now = time.GetUtcNow();
+        // From the target on screen while the engine hasn't confirmed it (a slow engine and a pause must never make a notch up
+        // count from an older, lower value), else from where the receiver is.
+        double from = optimistic is { } o && o.Vfo == v.Name ? o.Hz
+            : wheelPending is { } p && p.Vfo == v.Name && (wheelBusy.Contains(v.Name) || now - p.At < WheelPendingFor) ? p.Hz
+            : CentreHz + v.OffsetHz;
+        double hz = (Math.Round(from / step, MidpointRounding.AwayFromZero) + notches) * step; // the renderer's grid (std::round)
+        wheelPending = (v.Name, hz, now);
+        if (v.Name == vfos.Selected?.Name)
+        {
+            // Owner bug (0.2.0-beta.5, "there is a delay"): the toolbar shows the new frequency at once; the engine catches up.
+            optimistic = (v.Name, hz, step, now + OptimisticHoldFor);
+            UpdateTuned();
+        }
+
+        wheelTargets[v.Name] = hz;
+        return wheelBusy.Contains(v.Name) ? Task.FromResult(EngineResult.Success) : TuneWheelAsync(v.Name);
+    }
+
+    /// <summary>
+    /// One tune in flight per receiver: notches that come meanwhile only move its target, and when the tune answers the
+    /// latest target is sent (the latest wins; no per-notch round trip). A refusal resets the target and the display.
+    /// </summary>
+    /// <summary>A receiver's wheel step: its tuning step (snap interval), or 1 kHz when it has none.</summary>
+    public static double WheelStepOf(VfoState v)
+    {
+        ArgumentNullException.ThrowIfNull(v);
+        return v.SnapInterval > 1 ? v.SnapInterval : WheelFallbackStepHz;
+    }
+
+    /// <summary>The selected receiver's wheel step to the renderer (beta.6), whenever it changes: the renderer shows the VFO at once on the same grid.</summary>
+    private void PushWheelStep()
+    {
+        double step = vfos.Selected is { Selectable: true } s ? WheelStepOf(s) : 0;
+        if (step != pushedWheelStep)
+        {
+            pushedWheelStep = step;
+            waterfall.SetWheelStep(step);
+        }
+    }
+
+    private async Task<EngineResult> TuneWheelAsync(string vfo)
+    {
+        wheelBusy.Add(vfo);
+        EngineResult r;
+        try
+        {
+            double sent;
+            do
+            {
+                sent = wheelTargets[vfo];
+                r = await engine.TuneVfoAsync(vfo, sent).ConfigureAwait(true);
+            }
+            while (r.Ok && !disposed && wheelTargets[vfo] != sent);
+        }
+        finally
+        {
+            wheelBusy.Remove(vfo);
+        }
+
+        if (!r.Ok)
+        {
+            wheelPending = null; // refused: the next notch counts from where the receiver really is
+            if (optimistic is { } o && o.Vfo == vfo)
+            {
+                optimistic = null;
+                UpdateTuned();
+            }
+        }
+
+        return r;
+    }
 
     /// <summary>The toolbar's tier toggle: shown at once, then written to <c>core/ui.tier</c>.</summary>
     public async Task SetTierAsync(Tier t)
@@ -460,7 +742,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public void ApplyDisplay()
     {
         DisplayPrefs prefs = store.Current.Display;
-        waterfall.ApplyDisplay(AppDisplaySchema.ToDisplaySettings(prefs, waterfall.PaletteNames, onBattery, lightTheme));
+        DisplaySettings display = AppDisplaySchema.ToDisplaySettings(prefs, waterfall.PaletteNames, onBattery, lightTheme);
+        if (highContrast is { } hc)
+        {
+            int gray = -1;
+            IReadOnlyList<string> names = waterfall.PaletteNames;
+            for (int i = 0; i < names.Count && gray < 0; i++)
+            {
+                if (string.Equals(names[i], "Grayscale", StringComparison.Ordinal))
+                {
+                    gray = i;
+                }
+            }
+
+            display = HighContrastDisplay.Apply(display, hc, gray);
+        }
+
+        waterfall.ApplyDisplay(display);
+        waterfall.SetWheelZoom(prefs.Clamped().WheelMode == "zoom");
         string plan = prefs.BandPlan;
         string? json = plan == NoBandPlan ? null : BandPlanJson?.Invoke(plan);
         if (!bandPlanPushed || !string.Equals(json, lastBandPlanJson, StringComparison.Ordinal))
@@ -469,6 +768,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             lastBandPlanJson = json;
             waterfall.SetBandPlan(json);
         }
+
+        RefreshStationLabel(); // app.display/stationNames may have changed
+        Signals.RefreshSnap(); // the band plan may have changed (band names, band centres)
     }
 
     /// <summary>Rebuilds the <c>app.display</c> owner from the current palette and band-plan names (after an import). Nothing happens when they are unchanged.</summary>
@@ -477,6 +779,27 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) =
             AppDisplaySchema.Build(waterfall.PaletteNames, bandPlans(), store.Current.Display);
         catalog.ReplaceOwner(AppDisplaySchema.Owner, s, v);
+    }
+
+    /// <summary>Adds (or refreshes) the <c>app.decoders</c> owner (Phase 4a P12).</summary>
+    public void RefreshDecodersOwner()
+    {
+        (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppDecodersSchema.Build(store.Current);
+        catalog.ReplaceOwner(AppDecodersSchema.Owner, s, v);
+    }
+
+    /// <summary>Adds (or refreshes) the <c>app.signals</c> owner (Phase 5a P16).</summary>
+    public void RefreshSignalsOwner()
+    {
+        (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppSignalsSchema.Build(store.Current);
+        catalog.ReplaceOwner(AppSignalsSchema.Owner, s, v);
+    }
+
+    /// <summary>Adds (or refreshes) the <c>app.help</c> owner beside <c>app.display</c>. Nothing happens when it is unchanged.</summary>
+    public void RefreshHelpOwner()
+    {
+        (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppHelpSchema.Build(store.Current);
+        catalog.ReplaceOwner(AppHelpSchema.Owner, s, v);
     }
 
     /// <summary>
@@ -516,8 +839,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         bookmarks.SaveFailed -= OnBookmarksSaveFailed;
         tierTimer?.Dispose();
         tierTimer = null;
+        stationTimer?.Dispose();
+        stationTimer = null;
+        chipsTimer?.Dispose();
+        chipsTimer = null;
         Mode?.Dispose();
         Bookmarks.Dispose();
+        Recorder.Dispose();
+        Connections.Dispose();
+        Decoders.Dispose();
+        Signals.Dispose();
+        Receivers.Dispose();
         Status.Dispose();
     }
 
@@ -538,10 +870,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             if (effectiveSampleRateHz is { } band)
             {
-                return $"This recording covers {FrequencyText.Short(centreHz - band / 2)}–{FrequencyText.Short(centreHz + band / 2)}";
+                return $"This recording covers {FrequencyText.Short(centreHz - band / 2, UiFormat.Culture)}–{FrequencyText.Short(centreHz + band / 2, UiFormat.Culture)}";
             }
 
-            return $"This recording covers only the frequencies around {FrequencyText.Short(centreHz)}";
+            return $"This recording covers only the frequencies around {FrequencyText.Short(centreHz, UiFormat.Culture)}";
         }
 
         return string.IsNullOrEmpty(r.Message) ? "ZeeSDR couldn't tune there." : r.Message;
@@ -690,9 +1022,47 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             RunState = RunState.Stopped;
         }
 
+        if (source == RtlSdrSource && ShowDriverSetup is { } showDriver && await RtlNeedsDriverWithinAsync().ConfigureAwait(true))
+        {
+            Notifications.Show(new ShellNotification(StartFailedId, NotificationSeverity.Error, $"Couldn't start {source}",
+                Help.Text(HelpKeys.DriverStartFailedNeedsDriver),
+                [new NotificationAction("Install driver…", showDriver), new NotificationAction("Try again", StartOnlyAsync)]));
+            return;
+        }
+
         Notifications.Show(new ShellNotification(StartFailedId, NotificationSeverity.Error, $"Couldn't start {source}",
             string.IsNullOrEmpty(r.Message) ? "The radio engine refused to start." : r.Message,
             [new NotificationAction("Try again", StartOnlyAsync)]));
+    }
+
+    /// <summary>
+    /// Asks <see cref="RtlNeedsDriverAsync"/> whether the RTL-SDR needs a driver, waiting at most
+    /// <see cref="DriverCheckTimeout"/>. A check that is slow, throws or is unset counts as "no".
+    /// </summary>
+    private async Task<bool> RtlNeedsDriverWithinAsync()
+    {
+        if (RtlNeedsDriverAsync is not { } check)
+        {
+            return false;
+        }
+
+        using var cts = new CancellationTokenSource(DriverCheckTimeout, time);
+        try
+        {
+            return await check(cts.Token).WaitAsync(DriverCheckTimeout, time).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            Log?.Invoke("main: the RTL-SDR driver check took too long; showing the plain start failure");
+            return false;
+        }
+#pragma warning disable CA1031 // The check is advice only; the plain failure still shows.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Log?.Invoke($"main: the RTL-SDR driver check failed: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>The selected source runs: the lost-device and start-failure notes are out of date.</summary>
@@ -873,9 +1243,29 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void UpdateTuned()
     {
+        PushWheelStep();
         double hz = centreHz + (vfos.Selected?.OffsetHz ?? 0);
+        if (optimistic is { } o)
+        {
+            // The wheel's target until the engine reports it (or a moment passes, or another receiver is selected).
+            if (o.Vfo != vfos.Selected?.Name || time.GetUtcNow() > o.Until || Math.Abs(hz - o.Hz) < o.Step / 2)
+            {
+                optimistic = null;
+            }
+            else
+            {
+                hz = o.Hz;
+            }
+        }
+
+        if (hz != tunedHz)
+        {
+            HoldStation(); // a new frequency: the previous station's name must not linger
+        }
+
         TunedHz = hz;
-        TunedText = FrequencyText.Toolbar(hz);
+        TunedText = FrequencyText.Toolbar(hz, UiFormat.Culture);
+        RefreshStationLabel();
     }
 
     private void UpdateStatusSource() =>
@@ -902,9 +1292,102 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         UpdateTuned();
         Status.SelectedVfo = vfos.Selected?.Name;
+        Panel.SelectedRadio = vfos.Selected?.Name; // 3c: the Radio section shows the selected receiver's settings
         OnPropertyChanged(nameof(SelectedVfo));
         RefreshMode();
+        RefreshStation();
     }
+
+    /// <summary>Hides the station name until a new <c>rdsPS</c> arrives or <see cref="StationNameHold"/> passes.</summary>
+    private void HoldStation()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        stationHeld = true;
+        int generation = ++stationHoldGeneration;
+        stationTimer?.Dispose();
+        stationTimer = time.CreateTimer(_ => ui.Post(() =>
+        {
+            if (!disposed && generation == stationHoldGeneration)
+            {
+                stationHeld = false;
+                RefreshStation();
+            }
+        }), null, StationNameHold, Timeout.InfiniteTimeSpan);
+        RefreshStation();
+    }
+
+    /// <summary>Shows the selected radio's RDS station name and text, or clears them (see <see cref="StationName"/>).</summary>
+    private void RefreshStation()
+    {
+        string? name = null;
+        string? text = null;
+        if (!disposed && !stationHeld && runState == RunState.Running && vfos.Selected is { } v &&
+            catalog.ValueOf(new SettingId(v.Name, "mode")) is { ValueKind: JsonValueKind.String } m && m.GetString() == "WFM" &&
+            catalog.ValueOf(new SettingId(v.Name, "rds")).ValueKind == JsonValueKind.True)
+        {
+            name = RdsText(catalog.TelemetryOf(new SettingId(v.Name, "rdsPS")));
+            text = name is null ? null : RdsText(catalog.TelemetryOf(new SettingId(v.Name, "rdsRT")));
+        }
+
+        StationName = name;
+        StationText = text;
+        RefreshStationLabel();
+    }
+
+    /// <summary>
+    /// Recomputes <see cref="StationLabel"/> and its source and tooltip (P3), and resends the waterfall's bookmarks when
+    /// the matched bookmark changed (its chip is placed first, at priority 9).
+    /// </summary>
+    private void RefreshStationLabel()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        StationMatch? match = matcher.Match(TunedHz, SelectedRadioMode());
+        Bookmark? named = store.Current.Display.StationNames && match?.Bookmark is { } mb && !string.IsNullOrWhiteSpace(mb.Name) ? mb : null;
+        if (StationName is { } rds)
+        {
+            string? inList = named is null ? null : Help.Text(HelpKeys.StationListsInYourList)
+                .Replace("{list}", named.List, StringComparison.Ordinal).Replace("{name}", named.Name, StringComparison.Ordinal);
+            string tip = string.Join("\n", new[] { StationText, inList }.Where(s => !string.IsNullOrEmpty(s)));
+            StationLabel = rds;
+            StationLabelSource = StationSource.Rds;
+            StationLabelTooltip = tip.Length == 0 ? null : tip;
+        }
+        else if (named is not null)
+        {
+            StationLabel = named.Name;
+            StationLabelSource = StationSource.Bookmark;
+            StationLabelTooltip = named.Notes ?? ChipHint(named.List);
+        }
+        else
+        {
+            StationLabel = null;
+            StationLabelSource = StationSource.None;
+            StationLabelTooltip = null;
+        }
+
+        if (!Equals(match?.Bookmark, matchedBookmark))
+        {
+            matchedBookmark = match?.Bookmark;
+            if (initialized)
+            {
+                PushBookmarks(force: false);
+            }
+        }
+    }
+
+    private string ChipHint(string list) => Help.Text(HelpKeys.StationListsChipHint).Replace("{list}", list, StringComparison.Ordinal);
+
+    /// <summary>A trimmed, non-blank RDS string readout, or null.</summary>
+    private static string? RdsText(JsonElement v) =>
+        v.ValueKind == JsonValueKind.String && v.GetString()!.Trim() is { Length: > 0 } s ? s : null;
 
     /// <summary>Points <see cref="Mode"/> at the selected VFO owner's <c>mode</c> setting, reusing the row when it is the same setting.</summary>
     private void RefreshMode()
@@ -974,6 +1457,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             case SettingsChangeKind.OwnerRemoved:
                 RefreshMode();
                 break;
+        }
+
+        // The catalog raises a value change even when the value is the same; only a different mode clears the name.
+        string? modeNow = change.Kind == SettingsChangeKind.Values && change.Keys.Contains("mode") &&
+            catalog.ValueOf(new SettingId(v.Name, "mode")) is { ValueKind: JsonValueKind.String } mv ? mv.GetString() : stationMode;
+        if (!string.Equals(modeNow, stationMode, StringComparison.Ordinal))
+        {
+            stationMode = modeNow;
+            HoldStation(); // a new mode: a new demodulator, so the old name must not linger
+        }
+        else if (change.Kind != SettingsChangeKind.Telemetry || change.Keys.Contains("rdsPS") || change.Keys.Contains("rdsRT"))
+        {
+            RefreshStation();
         }
     }
 
@@ -1060,22 +1556,132 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void OnBookmarksChanged()
     {
-        if (!disposed && initialized)
+        if (disposed)
+        {
+            return;
+        }
+
+        matcher = new StationMatcher(bookmarks.Lists);
+        RefreshStationLabel();
+        if (initialized)
         {
             PushBookmarks(force: false);
         }
     }
 
+    /// <summary>
+    /// Sends the bookmark chips to the waterfall when they changed (ruling B3): at most one payload per
+    /// <see cref="BookmarkPushInterval"/>; a change inside the interval is sent, as it then is, when the interval ends.
+    /// </summary>
     private void PushBookmarks(bool force)
     {
-        IReadOnlyList<Bookmark> shown = bookmarks.Shown;
-        if (!force && lastShown is not null && lastShown.SequenceEqual(shown))
+        if (disposed)
         {
             return;
         }
 
-        lastShown = shown;
-        waterfall.SetBookmarks(shown);
+        List<WaterfallBookmark> chips = BuildChips();
+        if (!force && lastChips is not null && lastChips.SequenceEqual(chips))
+        {
+            return;
+        }
+
+        DateTimeOffset now = time.GetUtcNow();
+        TimeSpan wait = BookmarkPushInterval - (now - lastChipsAt);
+        if (!force && wait > TimeSpan.Zero)
+        {
+            chipsTimer ??= time.CreateTimer(_ => ui.Post(() =>
+            {
+                chipsTimer?.Dispose();
+                chipsTimer = null;
+                PushBookmarks(force: false);
+            }), null, wait, Timeout.InfiniteTimeSpan);
+            return;
+        }
+
+        chipsTimer?.Dispose();
+        chipsTimer = null;
+        lastChipsAt = now;
+        lastChips = chips;
+        waterfall.SetBookmarks(chips);
+    }
+
+    /// <summary>
+    /// The chips of the shown lists, in list order, at most <see cref="WaterfallBookmarkJson.MaxCount"/>: the matched
+    /// bookmark first at priority 9, the rest at 5 minus the list's place among the shown lists (never below 0), in the
+    /// list's colour, with the notes (or the list's name) as the hint.
+    /// </summary>
+    private List<WaterfallBookmark> BuildChips()
+    {
+        var chips = new List<WaterfallBookmark>();
+        WaterfallBookmark? first = null;
+        int shownIndex = 0;
+        foreach (BookmarkList l in bookmarks.Lists)
+        {
+            if (!l.Shown)
+            {
+                continue;
+            }
+
+            string color = highContrast?.BookmarkChipColor ?? l.Color ?? DefaultChipColor;
+            int priority = Math.Max(0, 5 - shownIndex++);
+            string? listHint = null;
+            foreach (Bookmark b in l.Bookmarks)
+            {
+                bool isMatch = first is null && b == matchedBookmark;
+                if (!isMatch && chips.Count >= WaterfallBookmarkJson.MaxCount)
+                {
+                    continue;
+                }
+
+                listHint ??= ChipHint(l.Name);
+                var chip = new WaterfallBookmark(b.Name, b.FrequencyHz, color, isMatch ? 9 : priority, b.Notes ?? listHint);
+                if (isMatch)
+                {
+                    first = chip;
+                }
+                else
+                {
+                    chips.Add(chip);
+                }
+            }
+
+            if (first is not null && chips.Count >= WaterfallBookmarkJson.MaxCount)
+            {
+                break;
+            }
+        }
+
+        if (first is not null)
+        {
+            chips.Insert(0, first);
+            if (chips.Count > WaterfallBookmarkJson.MaxCount)
+            {
+                chips.RemoveAt(chips.Count - 1);
+            }
+        }
+
+        // The found signals' chips follow the bookmark chips (Phase 5a P16); the bookmarks keep the room first.
+        foreach (WaterfallBookmark s in Signals.Chips(chips))
+        {
+            if (chips.Count >= WaterfallBookmarkJson.MaxCount)
+            {
+                break;
+            }
+
+            chips.Add(s);
+        }
+
+        return chips;
+    }
+
+    /// <summary>Resends the waterfall's chips when they changed (the found signals changed); at most 4 a second like every push.</summary>
+    public void RefreshWaterfallChips()
+    {
+        if (initialized)
+        {
+            PushBookmarks(force: false);
+        }
     }
 
     private void OnEvents(IReadOnlyList<EngineEvent> batch)
@@ -1125,6 +1731,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                         OnVfosChanged();
                     }
 
+                    VfoUpdated?.Invoke(e.Owner, vfos.All.TryGetValue(e.Owner, out VfoState? now) ? now : null);
                     break;
                 case EngineEventType.FrequencyChanged:
                     if (TryPayload(e.PayloadJson, out JsonElement f))
@@ -1265,6 +1872,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         Status.OnTelemetry(e.Owner, key, value);
+        if (key == "rdsPS" && stationHeld && e.Owner == vfos.Selected?.Name)
+        {
+            // The engine sends a readout only when it changes, so this one came after the tune (events arrive in order).
+            stationHeld = false;
+            RefreshStation();
+        }
+
         TelemetryUpdated?.Invoke(new SettingId(e.Owner, key), value);
     }
 

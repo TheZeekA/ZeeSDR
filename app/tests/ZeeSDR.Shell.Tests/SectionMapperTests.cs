@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using ZeeSDR.Shell.Settings;
+using ZeeSDR.Shell.Storage;
 
 namespace ZeeSDR.Shell.Tests;
 
@@ -43,7 +44,7 @@ public class SectionMapperTests
         var all = TierFilterTests.Fixture().ToList();
         SectionContext ctx = Ctx("File");
         Dictionary<string, HashSet<string>> s = Sections(all, ctx, Tier.Simple);
-        AssertSet(s, SectionIds.Radio, "bandwidth", "squelchEnabled", "volume");
+        AssertSet(s, SectionIds.Radio, "bandwidth", "squelchEnabled", "volume", "noiseReduction");
         AssertSet(s, SectionIds.Source, "path");
         AssertSet(s, SectionIds.Audio, "core/stream.Radio.muted", "core/stream.Radio.sink", "device", "refresh");
         AssertSet(s, SectionIds.General);
@@ -56,6 +57,14 @@ public class SectionMapperTests
         AssertSet(s, SectionIds.Display, "palette", "autoLevels");
         AssertSet(s, SectionIds.General);
 
+        // 1d: app.help is in General and advanced only, so Simple still shows exactly 11 (R37; 10 before "Reduce hiss & static").
+        (IReadOnlyList<SettingDescriptor> help, _) = AppHelpSchema.Build(new AppSettings());
+        all.AddRange(help);
+        s = Sections(all, ctx, Tier.Simple);
+        AssertSet(s, SectionIds.General);
+        Assert.AreEqual(11, s.Values.Sum(v => v.Count), string.Join(", ", s.Values.SelectMany(v => v)));
+        Assert.IsTrue(Sections(all, ctx, Tier.Advanced)[SectionIds.General].IsSupersetOf(["coaching", "resetTips"]));
+
         Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("core", "ui.tier"), ctx));
         Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("Radio", "mode"), ctx));
         Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("core", "stream.Radio.volume"), ctx));
@@ -65,12 +74,26 @@ public class SectionMapperTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AppHelpInGeneral()
+    {
+        (IReadOnlyList<SettingDescriptor> help, _) = AppHelpSchema.Build(new AppSettings());
+        foreach (SettingDescriptor d in help)
+        {
+            Assert.AreEqual(SectionIds.General, SectionMapper.Map(d, Ctx("File")), d.Id.ToString());
+            Assert.AreEqual(SectionIds.General, SectionMapper.Map(d, Ctx(null)), d.Id.ToString());
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void UnknownOwnerGetsOwnSection()
     {
-        SettingDescriptor d = TierFilterTests.Get("Radio", "volume") with { Id = new SettingId("Recorder", "x") };
+        SettingDescriptor d = TierFilterTests.Get("Radio", "volume") with { Id = new SettingId("Logbook", "x") };
         string? id = SectionMapper.Map(d, Ctx("File"));
-        Assert.AreEqual("owner:Recorder", id);
-        Assert.AreEqual("Recorder", SectionMapper.TitleOf(id!));
+        Assert.AreEqual("owner:Logbook", id);
+        Assert.AreEqual("Logbook", SectionMapper.TitleOf(id!));
+        Assert.AreEqual(SectionIds.Recorder, SectionMapper.Map(TierFilterTests.Get("Recorder", "folder"), Ctx("File")), "the recorder has its own section");
+        Assert.AreEqual("Recorder", SectionMapper.TitleOf(SectionIds.Recorder));
+        Assert.AreEqual("owner:Scanner", SectionMapper.Map(TierFilterTests.Get("Scanner", "stepHz"), Ctx("File")));
         Assert.AreEqual("Radio", SectionMapper.TitleOf(SectionIds.Radio));
         Assert.AreEqual("General", SectionMapper.TitleOf(SectionIds.General));
     }
@@ -93,7 +116,36 @@ public class SectionMapperTests
     {
         Assert.AreEqual(SectionIds.Display, SectionMapper.Map(TierFilterTests.Get("core", "fft.size"), Ctx("File")));
         Assert.AreEqual(SectionIds.General, SectionMapper.Map(TierFilterTests.Get("core", "tuning.mode"), Ctx("File")));
-        Assert.AreEqual("radio,source,audio,display,bookmarks,general", string.Join(",", SectionIds.DefaultOrder));
+        Assert.AreEqual("radio,source,audio,display,bookmarks,signals,recorder,decoders,connections,general", string.Join(",", SectionIds.DefaultOrder));
+        Assert.IsTrue(SectionIds.AlwaysShown(SectionIds.Signals), "the Signals section holds a list and a switch, so Simple shows it too");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void ScannerShowsWhatItIsDoingNotTheBareFrequency()
+    {
+        // Owner bug (0.2.0-beta.4): the bare "Now checking" row made a working scan look stuck; "Doing" (activity) stays.
+        SettingDescriptor current = TierFilterTests.Get("Scanner", "currentHz");
+        Assert.IsNull(SectionMapper.Map(current, Ctx("File")));
+        SettingDescriptor state = TierFilterTests.Get("Scanner", "state");
+        SettingDescriptor activity = state with { Id = new SettingId("Scanner", "activity") };
+        Assert.IsNotNull(SectionMapper.Map(activity, Ctx("File")));
+        Assert.AreEqual(SectionMapper.Map(state, Ctx("File")), SectionMapper.Map(activity, Ctx("File")), "beside the status");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void OnlySelectedRadioInRadioSection()
+    {
+        // 3c receivers: with several radios, only the selected one's settings are in the Radio section.
+        SettingDescriptor bw = TierFilterTests.Get("Radio", "bandwidth");
+        SettingDescriptor bw2 = bw with { Id = new SettingId("Radio 2", "bandwidth") };
+        var radios = new HashSet<string> { "Radio", "Radio 2" };
+        Assert.AreEqual(SectionIds.Radio, SectionMapper.Map(bw2, new SectionContext("File", radios, "Radio 2")));
+        Assert.IsNull(SectionMapper.Map(bw, new SectionContext("File", radios, "Radio 2")));
+        Assert.AreEqual(SectionIds.Radio, SectionMapper.Map(bw, new SectionContext("File", radios, "Radio")));
+        Assert.IsNull(SectionMapper.Map(bw2, new SectionContext("File", radios, "Radio")));
+        // Not known yet, or a selection that isn't a radio (a decoder's VFO): every radio, as before.
+        Assert.AreEqual(SectionIds.Radio, SectionMapper.Map(bw2, new SectionContext("File", radios)));
+        Assert.AreEqual(SectionIds.Radio, SectionMapper.Map(bw2, new SectionContext("File", radios, "Pager Decoder")));
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
@@ -104,5 +156,33 @@ public class SectionMapperTests
         SettingDescriptor o = TierFilterTests.Get("source.RTL-SDR", "overloadFraction");
         Assert.IsNull(SectionMapper.Map(o, Ctx("File")));
         Assert.IsNull(SectionMapper.Map(o, Ctx("RTL-SDR")));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void CoreIqSettingsInSourceSection()
+    {
+        var all = TierFilterTests.Fixture().ToList();
+        Dictionary<string, HashSet<string>> s = Sections(all, Ctx("File"), Tier.Advanced);
+        HashSet<string> source = s[SectionIds.Source];
+        foreach (string key in new[] { "core/iq.dcBlock", "core/iq.invert", "core/iq.decimation" })
+        {
+            Assert.IsTrue(source.Contains(key), $"{key} not in the source section: {string.Join(", ", source)}");
+        }
+
+        Assert.IsFalse(s[SectionIds.General].Any(k => k.StartsWith("core/iq.", StringComparison.Ordinal)));
+        // Advanced-tier: never in Simple (the Simple count stays 10, R37)
+        Dictionary<string, HashSet<string>> simple = Sections(all, Ctx("File"), Tier.Simple);
+        Assert.IsFalse(simple.Values.Any(set => set.Any(k => k.StartsWith("core/iq.", StringComparison.Ordinal))));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void RtlTcpRowsWhenSelected()
+    {
+        var all = TierFilterTests.Fixture().ToList();
+        Dictionary<string, HashSet<string>> s = Sections(all, Ctx("RTL-TCP"), Tier.Simple);
+        AssertSet(s, SectionIds.Source, "host", "port", "gainMode");
+        // Not selected: none of its rows show
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("source.RTL-TCP", "host"), Ctx("File")));
+        Assert.IsNull(SectionMapper.Map(TierFilterTests.Get("source.RTL-TCP", "overloadFraction"), Ctx("RTL-TCP")));
     }
 }

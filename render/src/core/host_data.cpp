@@ -105,8 +105,9 @@ bool parseVfoObject(const json& j, VfoInfo& v, std::string& err) {
     if (!finiteNum(j, "offsetHz", v.geom.offsetHz, err, true) ||
         !finiteNum(j, "bandwidthHz", v.geom.bandwidthHz, err, true) ||
         !finiteNum(j, "minBw", v.geom.minBw, err, false) || !finiteNum(j, "maxBw", v.geom.maxBw, err, false) ||
-        !finiteNum(j, "reference", ref, err, false, 1.0))
+        !finiteNum(j, "reference", ref, err, false, 1.0) || !finiteNum(j, "snapInterval", v.snapInterval, err, false))
         return false;
+    if (v.snapInterval < 0) v.snapInterval = 0;
     if (ref != 0 && ref != 1 && ref != 2) {
         err = "\"reference\" must be 0, 1 or 2";
         return false;
@@ -224,6 +225,19 @@ bool parseBookmarks(std::string_view text, std::vector<Bookmark>& out, std::stri
                 return false;
             }
         }
+        // ABI v2: label priority. An out-of-range number is clamped and a fraction rounded (Phase 3a ruling B3); only a
+        // value that is not a number is an error.
+        if (auto it = e.find("priority"); it != e.end()) {
+            if (!it->is_number()) {
+                err = "bookmark \"priority\" must be a number (0 to 9)";
+                return false;
+            }
+            const double p = it->get<double>();  // finite: the parser refuses anything else
+            b.priority = static_cast<int>(std::lround(std::clamp(p, 0.0, 9.0)));
+        }
+        // ABI v3: the hint shown in the chip's hover card (a non-string is an error)
+        if (!stringField(e, "hint", b.hint, err, false)) return false;
+        truncateName(b.hint, kMaxHint);
         tmp.push_back(std::move(b));
     }
     out = std::move(tmp);

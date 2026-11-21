@@ -118,4 +118,24 @@ public static class SdrppMaps
     /// <summary>The bookmark mode for an SDR++ demodulator index, or null.</summary>
     public static string? DemodName(double index) =>
         double.IsFinite(index) && index == Math.Floor(index) && index >= 0 && index < Demods.Count ? Demods[(int)index] : null;
+
+    /// <summary>The SDR++ demodulator index for a bookmark mode (case-insensitive), or null.</summary>
+    public static int? DemodIndex(string? mode)
+    {
+        if (mode is null)
+        {
+            return null;
+        }
+
+        string m = mode.Trim();
+        for (int i = 0; i < Demods.Count; i++)
+        {
+            if (string.Equals(Demods[i], m, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return null;
+    }
 }

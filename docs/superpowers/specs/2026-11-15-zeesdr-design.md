@@ -253,8 +253,9 @@ engine keys of each VFO.
 
 ### 6.5 Task presets ("What are you listening to?")
 Shown in the first-run wizard and on the toolbar. Each preset sets
-frequency range, mode, bandwidth, step, de-emphasis, and loads a
-band-plan overlay:
+frequency range, mode, bandwidth, step, de-emphasis, RDS decoding
+(optional `"rds": true|false`; FM broadcast turns it on so the toolbar
+shows the station name), and loads a band-plan overlay:
 FM broadcast · Airband (AM) · Marine VHF · Ham 2m/70cm · HF Ham SSB ·
 Shortwave broadcast · PMR446/FRS · NOAA/Meteor weather satellites ·
 Pagers · ADS-B (info only, with pointer to dedicated tools) · Custom.

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- ZeeSDR brand (§10): colours, brushes, the mono font, and the accent (P22: Signal cyan in dark, #0E7490 in light). -->
+<!-- ZeeSDR brand (§10): colours, brushes, the mono font, type sizes, and the accent (P22: Signal cyan in dark, #0E7490 in light).
+     Every Zs*Brush is defined in each theme dictionary (Default, Light, HighContrast); the HighContrast values refer only to
+     SystemColor* resources (5a P8). Use ThemeResource for them, never StaticResource. -->
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Color x:Key="ZsNight">#FF0B1020</Color>
@@ -10,14 +12,20 @@
     <Color x:Key="ZsMagenta">#FFF472B6</Color>
     <Color x:Key="ZsWarmWhite">#FFFFF7ED</Color>
 
-    <SolidColorBrush x:Key="ZsNightBrush" Color="{StaticResource ZsNight}" />
-    <SolidColorBrush x:Key="ZsDeepBrush" Color="{StaticResource ZsDeep}" />
-    <SolidColorBrush x:Key="ZsCyanBrush" Color="{StaticResource ZsCyan}" />
-    <SolidColorBrush x:Key="ZsVioletBrush" Color="{StaticResource ZsViolet}" />
-    <SolidColorBrush x:Key="ZsMagentaBrush" Color="{StaticResource ZsMagenta}" />
-    <SolidColorBrush x:Key="ZsWarmWhiteBrush" Color="{StaticResource ZsWarmWhite}" />
-
     <FontFamily x:Key="ZsMonoFont">Cascadia Mono, Consolas</FontFamily>
+
+    <!-- Type sizes. The text-scale switch and Windows "Text size" scale them (TextScale.Apply); no XAML or code sets a literal FontSize. -->
+    <x:Double x:Key="ZsCaptionFontSize">12</x:Double>
+    <x:Double x:Key="ZsSmallFontSize">11</x:Double>
+    <x:Double x:Key="ZsBodyFontSize">14</x:Double>
+    <x:Double x:Key="ZsSubtitleFontSize">16</x:Double>
+    <x:Double x:Key="ZsTitleFontSize">40</x:Double>
+    <x:Double x:Key="ZsDisplayFontSize">48</x:Double>
+
+    <!-- Every plain TextBlock follows the body size, so the text scale reaches text that sets no size of its own. -->
+    <Style TargetType="TextBlock">
+        <Setter Property="FontSize" Value="{StaticResource ZsBodyFontSize}" />
+    </Style>
 
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Default">
@@ -29,6 +37,14 @@
             <Color x:Key="SystemAccentColorDark1">#FF06B6D4</Color>
             <Color x:Key="SystemAccentColorDark2">#FF0891B2</Color>
             <Color x:Key="SystemAccentColorDark3">#FF0E7490</Color>
+            <SolidColorBrush x:Key="ZsNightBrush" Color="#FF0B1020" />
+            <SolidColorBrush x:Key="ZsDeepBrush" Color="#FF141B33" />
+            <SolidColorBrush x:Key="ZsCyanBrush" Color="#FF22D3EE" />
+            <SolidColorBrush x:Key="ZsVioletBrush" Color="#FF8B5CF6" />
+            <SolidColorBrush x:Key="ZsMagentaBrush" Color="#FFF472B6" />
+            <SolidColorBrush x:Key="ZsOnMagentaBrush" Color="#FF0B1020" />
+            <SolidColorBrush x:Key="ZsWarmWhiteBrush" Color="#FFFFF7ED" />
+            <SolidColorBrush x:Key="ZsRecordBrush" Color="#FFE5484D" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Light">
             <!-- Light: #0E7490 (5.4:1 on white). -->
@@ -39,7 +55,24 @@
             <Color x:Key="SystemAccentColorDark1">#FF155E75</Color>
             <Color x:Key="SystemAccentColorDark2">#FF164E63</Color>
             <Color x:Key="SystemAccentColorDark3">#FF083344</Color>
+            <SolidColorBrush x:Key="ZsNightBrush" Color="#FF0B1020" />
+            <SolidColorBrush x:Key="ZsDeepBrush" Color="#FF141B33" />
+            <SolidColorBrush x:Key="ZsCyanBrush" Color="#FF22D3EE" />
+            <SolidColorBrush x:Key="ZsVioletBrush" Color="#FF8B5CF6" />
+            <SolidColorBrush x:Key="ZsMagentaBrush" Color="#FFF472B6" />
+            <SolidColorBrush x:Key="ZsOnMagentaBrush" Color="#FF0B1020" />
+            <SolidColorBrush x:Key="ZsWarmWhiteBrush" Color="#FFFFF7ED" />
+            <SolidColorBrush x:Key="ZsRecordBrush" Color="#FFC62828" />
         </ResourceDictionary>
-        <ResourceDictionary x:Key="HighContrast" />
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="ZsNightBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ZsDeepBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ZsCyanBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ZsVioletBrush" Color="{ThemeResource SystemColorHotlightColor}" />
+            <SolidColorBrush x:Key="ZsMagentaBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ZsOnMagentaBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ZsWarmWhiteBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ZsRecordBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+        </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 </ResourceDictionary>

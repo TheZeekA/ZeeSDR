@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The shared accept/reject table of the RTL-SDR interface-0 rule (R1). Read by the C++ test HelperIds.SharedCaseTable
+# (zeesdr_driver_helper_tests) and by the C# test DriverClassifier.SharedCaseTable (Task 7); both must agree.
+#
+# One case per line, five fields separated by '|' (whitespace around a field is trimmed):
+#   expected | instance id | hardware ids | compatible ids | service
+# expected is "accept" or "reject". Hardware and compatible ids are ';'-separated lists; an empty field is an empty
+# list (or no service). Lines that are blank or start with '#' are ignored. No id contains '|' or ';'.
+#
+# The rule (helper_logic.h acceptDevice): accept only when ALL hold
+#   1. the instance id is safe: ^USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}&MI_00\\[A-Za-z0-9&_.#{}-]{1,160}$
+#      (case-insensitive) and contains no ".."
+#   2. some hardware id is exactly USB\VID_vvvv&PID_pppp&MI_00 (case-insensitive) with a known RTL VID:PID
+#   3. no hardware id is the bare USB\VID_vvvv&PID_pppp, and none carries &MI_nn with nn other than 00
+#   4. no compatible id is USB\COMPOSITE (case-insensitive)
+#   5. the service is not usbccgp (case-insensitive)
+#   6. the instance id's device part (before its last '\') equals one of the hardware ids (case-insensitive)
+
+# Interface 0 of an RTL-SDR, with WinUSB, no driver, or the DVB-T (BDA) driver.
+accept | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2838&REV_0100&MI_00;USB\VID_0BDA&PID_2838&MI_00 | USB\Class_FF&SubClass_FF&Prot_FF;USB\Class_FF&SubClass_FF;USB\Class_FF | WinUSB
+accept | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2838&REV_0100&MI_00;USB\VID_0BDA&PID_2838&MI_00 | USB\Class_FF&SubClass_FF&Prot_FF;USB\Class_FF&SubClass_FF;USB\Class_FF |
+accept | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2838&REV_0100&MI_00;USB\VID_0BDA&PID_2838&MI_00 | USB\Class_FF&SubClass_FF&Prot_FF;USB\Class_FF&SubClass_FF;USB\Class_FF | RTL2832UBDA
+accept | usb\vid_0bda&pid_2838&mi_00\6&1a2b3c4d&0&0000 | usb\vid_0bda&pid_2838&rev_0100&mi_00;usb\vid_0bda&pid_2838&mi_00 | usb\class_ff | winusb
+accept | USB\VID_0BDA&PID_2832&MI_00\7&2B3C4D5E&0&0000 | USB\VID_0BDA&PID_2832&REV_0100&MI_00;USB\VID_0BDA&PID_2832&MI_00 | USB\Class_FF | WinUSB
+accept | USB\VID_1D19&PID_1104&MI_00\6&ABC&0&0000 | USB\VID_1D19&PID_1104&MI_00 | | WinUSB
+
+# The composite parent: never accepted, whatever its service or compatible ids (the R1 blocker).
+reject | USB\VID_0BDA&PID_2838\00000001 | USB\VID_0BDA&PID_2838&REV_0100;USB\VID_0BDA&PID_2838 | USB\COMPOSITE;USB\Class_00 | usbccgp
+reject | USB\VID_0BDA&PID_2838\00000001 | USB\VID_0BDA&PID_2838&REV_0100;USB\VID_0BDA&PID_2838 | USB\COMPOSITE;USB\Class_00 |
+reject | USB\VID_0BDA&PID_2838\00000001 | USB\VID_0BDA&PID_2838&REV_0100;USB\VID_0BDA&PID_2838 | | usbccgp
+reject | USB\VID_0BDA&PID_2838\00000001 | USB\VID_0BDA&PID_2838 | |
+# A safe-looking MI_00 instance id whose device reports the parent's ids.
+reject | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2838&REV_0100;USB\VID_0BDA&PID_2838 | USB\COMPOSITE;USB\Class_00 | usbccgp
+reject | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2838&MI_00;USB\VID_0BDA&PID_2838 | |
+# MI_00 hardware id, but a composite compatible id or the usbccgp service.
+reject | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2838&MI_00 | USB\COMPOSITE | WinUSB
+reject | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2838&MI_00 | usb\composite |
+reject | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2838&MI_00 | USB\Class_FF | usbccgp
+reject | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2838&MI_00 | USB\Class_FF | USBCCGP
+
+# Interface 1 (the IR receiver on some sticks), and a device naming two interfaces.
+reject | USB\VID_0BDA&PID_2838&MI_01\6&1A2B3C4D&0&0001 | USB\VID_0BDA&PID_2838&REV_0100&MI_01;USB\VID_0BDA&PID_2838&MI_01 | USB\Class_FF | WinUSB
+reject | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2838&MI_00;USB\VID_0BDA&PID_2838&MI_01 | USB\Class_FF | WinUSB
+
+# Not an RTL-SDR (a Logitech receiver), and no hardware ids at all.
+reject | USB\VID_046D&PID_C52B&MI_00\7&1234&0&0000 | USB\VID_046D&PID_C52B&REV_1211&MI_00;USB\VID_046D&PID_C52B&MI_00 | USB\Class_03 | HidUsb
+reject | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | | | WinUSB
+
+# The ids read from SetupAPI belong to a different device than the instance id names.
+reject | USB\VID_0BDA&PID_2838&MI_00\6&1A2B3C4D&0&0000 | USB\VID_0BDA&PID_2832&MI_00 | USB\Class_FF | WinUSB
+
+# Unsafe instance ids with otherwise good ids.
+reject | USB\VID_0BDA&PID_2838&MI_00\6&1A2B 3C4D | USB\VID_0BDA&PID_2838&MI_00 | USB\Class_FF | WinUSB
+reject | USB\VID_0BDA&PID_2838&MI_00\..\x | USB\VID_0BDA&PID_2838&MI_00 | USB\Class_FF | WinUSB
+reject | USB\VID_0BDA&PID_2838&MI_00\6"1A2B | USB\VID_0BDA&PID_2838&MI_00 | USB\Class_FF | WinUSB
+reject | USB\VID_0BDA&PID_2838&MI_00 | USB\VID_0BDA&PID_2838&MI_00 | USB\Class_FF | WinUSB

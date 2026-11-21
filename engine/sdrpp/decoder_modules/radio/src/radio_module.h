@@ -17,6 +17,7 @@
 #include "radio_interface.h"
 #include "demod.h"
 #include "squelch_probe.h"  // ZeeSDR
+#include "noise_reduction_block.h"  // ZeeSDR: Reduce hiss & static
 #include <algorithm>
 #include <atomic>  // ZeeSDR
 #include <chrono>  // ZeeSDR
@@ -25,6 +26,9 @@
 #include <mutex>
 #include <zeesdr/settings/registry.h>
 #include <zeesdr/telemetry/telemetry.h>  // ZeeSDR
+#ifdef ZEESDR_TESTING
+#include <zeesdr/methods/method_registry.h>  // ZeeSDR: the Debug-build "_test" hook
+#endif
 #include <zeesdr/view/vfo_registry.h>
 
 ConfigManager config;
@@ -122,6 +126,8 @@ public:
         afChain.addBlock(&resamp, true);
         afChain.addBlock(&hpf, false);
         afChain.addBlock(&deemp, false);
+        nrBlock.init(NULL);  // ZeeSDR: Reduce hiss & static, last in the audio chain, off until asked for
+        afChain.addBlock(&nrBlock, false);
 
         // Initialize the sink
         srChangeHandler.ctx = this;
@@ -148,6 +154,7 @@ public:
             [this](const std::string& key, nlohmann::json& value) { return onSettingChanged(key, value); });
         publishValues();
         subscribeCallbacks();
+        registerTestHook();  // ZeeSDR: Debug builds, only with ZEESDR_RADIO_TEST_HOOKS=1
 
         // Register the module interface
         core::modComManager.registerInterface("radio", name, moduleInterfaceHandler, this);
@@ -157,6 +164,9 @@ public:
         core::modComManager.unregisterInterface(name);
         // ZeeSDR: settings owner and callbacks go first, before the state they use (replaces gui::menu.removeEntry)
         if (ownerRegistered) { zeesdr::settings().unregisterOwner(name); } // never another owner's registration
+#ifdef ZEESDR_TESTING
+        if (testHookRegistered) { zeesdr::methods().unregisterOwner(name); }
+#endif
         unsubscribeCallbacks();
         stream.stop();
         if (enabled) {
@@ -343,6 +353,8 @@ private:
             { "bandwidth", NUM, 0, 0 }, { "snapInterval", NUM, 1, 1e9 }, { "squelchLevel", NUM, 0, 0 },
             { "noiseBlankerLevel", NUM, 0, 0 }, { "agcAttack", NUM, 1, 200 }, { "agcDecay", NUM, 1, 20 },
             { "tone", INT, 250, 1250 }, { "ctcssTone", INT, 0, 0 },
+            { "hissReduction", INT, 0, 100 }, { "staticBlanker", INT, 0, 100 }, { "trebleCutHz", INT, 1000, 16000 },
+            { "trebleCutEnabled", BOOL }, { "autoNotch", BOOL }, { "noiseReduction", STR },
             { "squelchEnabled", BOOL }, { "highPass", BOOL }, { "FMIFNREnabled", BOOL }, { "noiseBlankerEnabled", BOOL },
             { "carrierAgc", BOOL }, { "lowPass", BOOL }, { "stereo", BOOL }, { "rds", BOOL }, { "rdsIncremental", BOOL },
             { "rdsInfo", BOOL },
@@ -470,6 +482,130 @@ private:
                     "Values outside the current mode's range are refused." };
         bw.related = { "mode", "snapInterval" };
         descs.push_back(bw);
+
+        // ZeeSDR: "Reduce hiss & static" (docs/superpowers/noise-reduction.md). One simple choice for everyone, advanced
+        // controls under it. Voice and music modes only (not CW or RAW, where a steady tone is the wanted signal).
+        {
+            const std::vector<DemodID> nrModes = { RADIO_DEMOD_WFM, RADIO_DEMOD_NFM, RADIO_DEMOD_AM, RADIO_DEMOD_DSB, RADIO_DEMOD_USB, RADIO_DEMOD_LSB };
+            const std::vector<DemodID> notchModes = { RADIO_DEMOD_AM, RADIO_DEMOD_DSB, RADIO_DEMOD_USB, RADIO_DEMOD_LSB };
+            const char* group = "Reduce hiss & static";
+
+            SettingDescriptor nrLvl;
+            nrLvl.key = "noiseReduction";
+            nrLvl.group = group;
+            nrLvl.label = "Reduce hiss & static";
+            nrLvl.type = SettingType::Enum;
+            nrLvl.options = { { "off", "Off", "The sound is left exactly as it is" },
+                              { "light", "Light", "A little less hiss and crackle, with the sound kept natural" },
+                              { "medium", "Medium", "Clearly less hiss and crackle; a good start for weak stations" },
+                              { "strong", "Strong", "As much as possible; voices can start to sound a little processed" },
+                              { "custom", "Custom", "Your own mix of the advanced noise controls below" } };
+            nrLvl.defaultValue = "off";
+            nrLvl.tier = Tier::Simple;
+            nrLvl.visibleWhen = modesExpr(nrModes);
+            nrLvl.help = { "Turns down the hiss and crackle you hear on weak stations.",
+                           "Quiets steady background hiss between the words or notes, removes short clicks and crackle, "
+                           "and (on voice modes) trims treble that carries only noise. Each mode gets settings that suit it. "
+                           "It works on the sound after it has been tuned, so it never changes what is received.",
+                           "Weak stations sound cleaner and are easier to follow. Too much can make voices sound thin or "
+                           "watery, and it adds a very small delay (about a fiftieth of a second).",
+                           "Try Light on a noisy station. Move to Medium or Strong only if you still hear hiss; "
+                           "leave it Off on strong, clear stations." };
+            nrLvl.related = { "hissReduction", "staticBlanker", "trebleCutEnabled", "autoNotch" };
+            descs.push_back(nrLvl);
+
+            const std::string nrOn = andExpr(nrModes, "noiseReduction!='off'");
+
+            SettingDescriptor hiss;
+            hiss.key = "hissReduction";
+            hiss.group = group;
+            hiss.label = "Hiss reducer";
+            hiss.unit = "%";
+            hiss.type = SettingType::Float;
+            hiss.min = 0;
+            hiss.max = 100;
+            hiss.step = 5;
+            hiss.defaultValue = 0;
+            hiss.tier = Tier::Advanced;
+            hiss.visibleWhen = nrOn;
+            hiss.help = { "How strongly steady background hiss is turned down.",
+                          "Learns what the noise between the words sounds like, then turns down the pitches that are only "
+                          "noise. It keeps relearning as the noise changes. 0 switches it off.",
+                          "Higher removes more hiss but can make voices sound thin, watery or slightly robotic.",
+                          "Raise it until the hiss fades, then stop; about 30 to 50 suits most voices." };
+            hiss.related = { "noiseReduction" };
+            descs.push_back(hiss);
+
+            SettingDescriptor blank;
+            blank.key = "staticBlanker";
+            blank.group = group;
+            blank.label = "Static and crackle remover";
+            blank.unit = "%";
+            blank.type = SettingType::Float;
+            blank.min = 0;
+            blank.max = 100;
+            blank.step = 5;
+            blank.defaultValue = 0;
+            blank.tier = Tier::Advanced;
+            blank.visibleWhen = nrOn;
+            blank.help = { "How eagerly short clicks, pops and crackle are removed.",
+                           "Finds very short bursts far louder than the sound around them (a car ignition, an electric "
+                           "fence, lightning) and fills the gap smoothly. 0 switches it off.",
+                           "Higher catches smaller clicks, but may also clip sharp parts of speech.",
+                           "Raise it if you hear ticking or popping; keep it low for music." };
+            blank.related = { "noiseReduction" };
+            descs.push_back(blank);
+
+            SettingDescriptor cutOn;
+            cutOn.key = "trebleCutEnabled";
+            cutOn.group = group;
+            cutOn.label = "Treble cut";
+            cutOn.type = SettingType::Bool;
+            cutOn.defaultValue = false;
+            cutOn.tier = Tier::Advanced;
+            cutOn.visibleWhen = nrOn;
+            cutOn.help = { "Cuts the highest pitches, where hiss is loudest.",
+                           "A gentle filter that lets everything below the cut-off pass and turns the pitches above it down.",
+                           "Hissy, harsh sound gets softer; very high sounds, such as cymbals or the 's' of speech, get duller.",
+                           "Turn it on for voice stations; leave it off for music." };
+            cutOn.related = { "trebleCutHz" };
+            descs.push_back(cutOn);
+
+            SettingDescriptor cutHz;
+            cutHz.key = "trebleCutHz";
+            cutHz.group = group;
+            cutHz.label = "Treble cut pitch";
+            cutHz.unit = "Hz";
+            cutHz.type = SettingType::Float;
+            cutHz.min = zeesdr::nr::kMinTrebleCutHz;
+            cutHz.max = zeesdr::nr::kMaxTrebleCutHz;
+            cutHz.step = 100;
+            cutHz.defaultValue = 4000;
+            cutHz.tier = Tier::Advanced;
+            cutHz.visibleWhen = andExpr(nrModes, "noiseReduction!='off' && trebleCutEnabled");
+            cutHz.help = { "The pitch above which sound is turned down.",
+                           "Speech needs about 3,000 Hz; music and FM stations reach 15,000 Hz.",
+                           "Lower is quieter and duller; higher keeps more detail and more hiss.",
+                           "Try 4,500 for voice and 12,000 or more for music." };
+            cutHz.related = { "trebleCutEnabled" };
+            descs.push_back(cutHz);
+
+            SettingDescriptor notch;
+            notch.key = "autoNotch";
+            notch.group = group;
+            notch.label = "Remove whistles and steady tones";
+            notch.type = SettingType::Bool;
+            notch.defaultValue = false;
+            notch.tier = Tier::Advanced;
+            notch.visibleWhen = andExpr(notchModes, "noiseReduction!='off'");
+            notch.help = { "Removes a steady whistle or hum that sits on top of the voice.",
+                           "Finds a narrow tone that stays put for a fraction of a second (the whistle between two "
+                           "stations, a carrier, a heterodyne) and turns down just that pitch. Voices move around and are left alone.",
+                           "The whistle fades away after about half a second. Holding a note for a very long time can "
+                           "also be mistaken for a whistle.",
+                           "Turn it on when a constant whistle is annoying on AM or voice stations." };
+            descs.push_back(notch);
+        }
 
         SettingDescriptor sqOn;
         sqOn.key = "squelchEnabled";
@@ -715,6 +851,21 @@ private:
                 "How strong the signal inside the tuned bandwidth is; 0 dBFS is the strongest the receiver can handle.");
         readout("snrDb", "Signal to noise", SettingType::Float, "dB", Tier::Simple, "",
                 "How far the signal stands above the background noise; higher means clearer reception.");
+        // ZeeSDR: what "Reduce hiss & static" is doing right now (null while the matching stage is off)
+        {
+            const std::vector<DemodID> nrModes = { RADIO_DEMOD_WFM, RADIO_DEMOD_NFM, RADIO_DEMOD_AM, RADIO_DEMOD_DSB, RADIO_DEMOD_USB, RADIO_DEMOD_LSB };
+            const std::string on = andExpr(nrModes, "noiseReduction!='off'");
+            auto nrReadout = [&](const char* key, const char* label, SettingType type, const char* unit, const char* help) {
+                readout(key, label, type, unit, Tier::Advanced, on, help);
+                descs.back().group = "Reduce hiss & static";
+            };
+            nrReadout("hissCutDb", "Hiss turned down by", SettingType::Float, "dB",
+                      "How much quieter the background hiss is right now, on average across the pitches.");
+            nrReadout("clicksPerSec", "Clicks removed", SettingType::Int, "per second",
+                      "How many clicks and pops were removed in the last second.");
+            nrReadout("notchedHz", "Whistle removed at", SettingType::String, "Hz",
+                      "The pitch of the steady whistle that is being turned down; empty while there is none.");
+        }
         readout("squelchOpen", "Squelch open", SettingType::Bool, "", Tier::Simple,
                 andExpr(squelchModesList, "squelchEnabled"),
                 "Whether the squelch is letting the sound through right now (a station is transmitting).");
@@ -759,6 +910,12 @@ private:
         put("ifNoiseReduction", FMIFNREnabled);
         put("ifNoiseReductionPreset", ifnrKey(ifnrPresets[fmIFPresetId]));
         put("highPass", highPass);
+        put("noiseReduction", zeesdr::nr::levelKey(nrLevel));
+        put("hissReduction", nrHiss);
+        put("staticBlanker", nrBlank);
+        put("trebleCutEnabled", nrCutOn);
+        put("trebleCutHz", nrCutHz);
+        put("autoNotch", nrNotch);
         put("volume", (double)stream.getVolume());
         if (selectedDemod) {
             const nlohmann::json values = selectedDemod->settingValues();  // keep alive: items() refers to it
@@ -873,6 +1030,29 @@ private:
             setHighPass(value.get<bool>());
             return true;
         }
+        // ZeeSDR: Reduce hiss & static
+        if (key == "noiseReduction") {
+            zeesdr::nr::Level l;
+            if (!nrAllowed || !zeesdr::nr::levelFromKey(value.get<std::string>(), l)) { return false; }
+            setNoiseReductionLevel(l);
+            return true;
+        }
+        if (key == "hissReduction" || key == "staticBlanker" || key == "trebleCutHz" || key == "trebleCutEnabled" || key == "autoNotch") {
+            if (!nrAllowed || (key == "autoNotch" && nrFamily == zeesdr::nr::Family::Wfm) ||
+                (key == "autoNotch" && nrFamily == zeesdr::nr::Family::Nfm)) { return false; }
+            if (key == "hissReduction") { nrHiss = std::clamp((int)std::lround(value.get<double>()), 0, 100); }
+            else if (key == "staticBlanker") { nrBlank = std::clamp((int)std::lround(value.get<double>()), 0, 100); }
+            else if (key == "trebleCutHz") { nrCutHz = std::clamp((int)std::lround(value.get<double>()), zeesdr::nr::kMinTrebleCutHz, zeesdr::nr::kMaxTrebleCutHz); }
+            else if (key == "trebleCutEnabled") { nrCutOn = value.get<bool>(); }
+            else { nrNotch = value.get<bool>(); }
+            // Editing one of the advanced values makes the level "Custom": the label must not say Light while it is not
+            if (nrLevel != zeesdr::nr::Level::Custom && nrLevel != zeesdr::nr::Level::Off) {
+                nrLevel = zeesdr::nr::Level::Custom;
+                publishValue("noiseReduction", zeesdr::nr::levelKey(nrLevel));
+            }
+            applyNoiseReduction(false);
+            return true;
+        }
         // Demodulator-specific (formerly selectedDemod->showMenu()); false for other modes' settings
         return selectedDemod->applySetting(key, value);
     }
@@ -880,9 +1060,11 @@ private:
     // Replaces the waterfall's onUserChangedBandwidth: a bandwidth edit made in the UI through zeesdr::vfos()
     void onVfoChanged(const std::string& vfoName) {
         if (vfoName != name) { return; }
+        std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(name);
+        // The offset for the telemetry tick's retune check (any change, including the radio's own)
+        tickOffsetHz.store(st ? st->offsetHz : NAN);
         std::lock_guard<std::recursive_mutex> lck(radioMtx);
         if (internalUpdates > 0 || !vfo || !selectedDemod || bandwidthLocked) { return; }
-        std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(name);
         if (!st || st->bandwidthHz == (double)bandwidth) { return; }
         InternalUpdate iu(this);
         setBandwidth(st->bandwidthHz);
@@ -896,7 +1078,31 @@ private:
         RadioModule* self = NULL;
     };
 
+    // Debug builds, ZEESDR_RADIO_TEST_HOOKS=1 before zse_init: "_test" {"rdsInject":{"pi":n,"ps":s}} makes the WFM
+    // decoder hold a valid station name, so a test can watch a retune clear it without an RDS recording (review I1).
+    void registerTestHook() {
+#ifdef ZEESDR_TESTING
+        char flag[4] = {};
+        if (GetEnvironmentVariableA("ZEESDR_RADIO_TEST_HOOKS", flag, sizeof flag) != 1 || flag[0] != '1') { return; }
+        testHookRegistered = zeesdr::methods().registerMethod(name, "_test", [this](const nlohmann::json& p, nlohmann::json&) {
+            if (!p.is_object() || !p.contains("rdsInject") || !p["rdsInject"].is_object()) { return ZSE_ERR_TYPE_MISMATCH; }
+            const nlohmann::json& r = p["rdsInject"];
+            if (!r.contains("pi") || !r["pi"].is_number_integer() || !r.contains("ps") || !r["ps"].is_string()) {
+                return ZSE_ERR_TYPE_MISMATCH;
+            }
+            std::lock_guard<std::recursive_mutex> lck(radioMtx);
+            auto* wfm = dynamic_cast<demod::WFM*>(selectedDemod);
+            if (!wfm) { return ZSE_ERR_REJECTED; }
+            wfm->injectRdsForTest((uint16_t)r["pi"].get<int>(), r["ps"].get<std::string>());
+            return ZSE_OK;
+        });
+#endif
+    }
+
     void subscribeCallbacks() {
+        // The telemetry tick's retune check needs the offset from the start: a VFO whose offset never changes (centre
+        // tuning) would otherwise leave it unknown, and the first retune of a session would be missed (review I1)
+        if (std::optional<zeesdr::VfoState> st = zeesdr::vfos().get(name)) { tickOffsetHz.store(st->offsetHz); }
         cbGuard = std::make_shared<CallbackGuard>();
         cbGuard->self = this;
         std::shared_ptr<CallbackGuard> g = cbGuard;
@@ -976,6 +1182,35 @@ private:
         }
         values["ctcssDetected"] = std::move(tone);
 
+        // Reduce hiss & static: what it is doing now (atomics of the reducer only; null while that stage is off)
+        {
+            const zeesdr::nr::Settings ns = nrBlock.nr.settings();
+            const bool nrRun = nrBlock.nr.enabled();
+            const bool hissOn = nrRun && (ns.hissPercent > 0 || ns.autoNotch);
+            values["hissCutDb"] = hissOn ? nlohmann::json((double)nrBlock.nr.reductionDb()) : nlohmann::json();
+            const int notchHz = nrBlock.nr.notchedHz();
+            values["notchedHz"] = (nrRun && ns.autoNotch && notchHz > 0) ? nlohmann::json(std::to_string(notchHz)) : nlohmann::json();
+            nlohmann::json clicks;
+            if (nrRun && ns.blankerPercent > 0) {
+                const auto t = std::chrono::steady_clock::now();
+                const uint32_t total = nrBlock.nr.clicksRemoved();
+                const double dt = std::chrono::duration<double>(t - tickClicksAt).count();
+                clicks = (tickClicksAt.time_since_epoch().count() != 0 && dt > 0.0 && dt < 5.0)
+                    ? (int64_t)std::llround((double)(uint32_t)(total - tickClicks) / dt) : 0;
+                tickClicks = total;
+                tickClicksAt = t;
+            }
+            else {
+                tickClicksAt = {};
+            }
+            values["clicksPerSec"] = std::move(clicks);
+        }
+
+        // A retune or a centre move (the receiver's absolute frequency changed) clears the demodulator's station data
+        // before it is read, so its keys are published as null in this very tick. Atomics only: no API lock here.
+        if (selectedDemod && retuneWatch.changed(zeesdr::vfos().viewCenterHz.load() + tickOffsetHz.load())) {
+            selectedDemod->onRetune();
+        }
         const nlohmann::json demodTm = selectedDemod ? selectedDemod->telemetry() : nlohmann::json::object();
         for (const char* key : kDemodTelemetryKeys) {
             values[key] = demodTm.contains(key) ? demodTm[key] : nlohmann::json();  // missing -> null
@@ -1149,6 +1384,24 @@ private:
         if (config.conf[name][selectedDemod->getName()].contains("noiseBlankerLevel")) {
             nbLevel = config.conf[name][selectedDemod->getName()]["noiseBlankerLevel"];
         }
+        // ZeeSDR: Reduce hiss & static, kept per mode like the other audio settings. Off unless the config says otherwise.
+        nrAllowed = nrFamilyOf(selectedDemodID, nrFamily);
+        nrLevel = zeesdr::nr::Level::Off;
+        nrHiss = 0; nrBlank = 0; nrCutOn = false; nrCutHz = 4000; nrNotch = false;
+        if (nrAllowed) {
+            const json& c = config.conf[name][selectedDemod->getName()];
+            auto num = [&](const char* k, int lo, int hi, int& dst) { if (c.contains(k) && c[k].is_number_integer()) { dst = std::clamp(c[k].get<int>(), lo, hi); } };
+            auto flag = [&](const char* k, bool& dst) { if (c.contains(k) && c[k].is_boolean()) { dst = c[k].get<bool>(); } };
+            num("hissReduction", 0, 100, nrHiss);
+            num("staticBlanker", 0, 100, nrBlank);
+            num("trebleCutHz", zeesdr::nr::kMinTrebleCutHz, zeesdr::nr::kMaxTrebleCutHz, nrCutHz);
+            flag("trebleCutEnabled", nrCutOn);
+            flag("autoNotch", nrNotch);
+            if (nrFamily == zeesdr::nr::Family::Wfm || nrFamily == zeesdr::nr::Family::Nfm) { nrNotch = false; }
+            zeesdr::nr::Level l;
+            if (c.contains("noiseReduction") && c["noiseReduction"].is_string() &&
+                zeesdr::nr::levelFromKey(c["noiseReduction"].get<std::string>(), l)) { nrLevel = l; }
+        }
         config.release();
 
         // Configure VFO
@@ -1191,9 +1444,14 @@ private:
 
             // Configure deemphasis
             setDeemphasisMode(deempModes[deempId]);
+
+            // ZeeSDR: Reduce hiss & static; a new mode starts the noise learning afresh
+            applyNoiseReduction(true);
         }
         else {
             // Disable everything if post processing is disabled
+            nrBlock.nr.setEnabled(false);
+            nrInChain = false;
             afChain.disableAllBlocks([=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); });
         }
 
@@ -1240,7 +1498,82 @@ private:
         // Configure deemphasis sample rate
         deemp.setSamplerate(audioSampleRate);
 
+        // ZeeSDR: the noise reducer's filter (the chain is stopped, so the block is not running)
+        nrBlock.nr.setSampleRate(audioSampleRate);
+
         afChain.start();
+    }
+
+    // ---- ZeeSDR: Reduce hiss & static -------------------------------------------------------------------------------
+    // The audio-chain block is in the chain only while the level is not Off and some control has an effect (so Off is bit for
+    // bit the old sound). radioMtx is held by every caller.
+
+    static bool nrFamilyOf(int id, zeesdr::nr::Family& f) {
+        switch (id) {
+            case RADIO_DEMOD_WFM: f = zeesdr::nr::Family::Wfm; return true;
+            case RADIO_DEMOD_NFM: f = zeesdr::nr::Family::Nfm; return true;
+            case RADIO_DEMOD_AM:  f = zeesdr::nr::Family::Am;  return true;
+            case RADIO_DEMOD_DSB:
+            case RADIO_DEMOD_USB:
+            case RADIO_DEMOD_LSB: f = zeesdr::nr::Family::Ssb; return true;
+            default:              return false;  // CW and RAW: a steady tone or the raw signal is what you want
+        }
+    }
+
+    zeesdr::nr::Settings nrSettingsNow() const {
+        return zeesdr::nr::Settings{ nrHiss, nrBlank, nrCutOn ? nrCutHz : 0, nrNotch };
+    }
+
+    // Picking Light, Medium or Strong writes that level's values for this mode into the advanced controls (and shows them);
+    // Custom keeps what they say; Off keeps them too (for the way back to Custom) but bypasses everything.
+    void setNoiseReductionLevel(zeesdr::nr::Level l) {
+        nrLevel = l;
+        if (l == zeesdr::nr::Level::Light || l == zeesdr::nr::Level::Medium || l == zeesdr::nr::Level::Strong) {
+            const zeesdr::nr::Settings p = zeesdr::nr::profile(nrFamily, l);
+            nrHiss = p.hissPercent;
+            nrBlank = p.blankerPercent;
+            nrCutOn = p.trebleCutHz > 0;
+            if (p.trebleCutHz > 0) { nrCutHz = p.trebleCutHz; }
+            nrNotch = p.autoNotch;
+            publishValue("hissReduction", nrHiss);
+            publishValue("staticBlanker", nrBlank);
+            publishValue("trebleCutEnabled", nrCutOn);
+            publishValue("trebleCutHz", nrCutHz);
+            publishValue("autoNotch", nrNotch);
+        }
+        applyNoiseReduction(false);
+    }
+
+    // `fresh`: a new mode or source of audio, so the noise learning starts again.
+    void applyNoiseReduction(bool fresh) {
+        if (!selectedDemod || !postProcEnabled) { return; }
+        const zeesdr::nr::Settings s = nrSettingsNow();
+        const bool on = nrAllowed && nrLevel != zeesdr::nr::Level::Off && s.any();
+        auto setInput = [=](dsp::stream<dsp::stereo_t>* out){ stream.setInput(out); };
+        if (nrInChain && (fresh || !on)) {
+            // Out of the chain (which stops the block) before its state is reset
+            nrBlock.nr.setEnabled(false);
+            afChain.disableBlock(&nrBlock, setInput);
+            nrInChain = false;
+        }
+        nrBlock.nr.setSettings(s);
+        if (on && !nrInChain) {
+            nrBlock.nr.reset();
+            nrBlock.nr.setEnabled(true);
+            afChain.enableBlock(&nrBlock, setInput);
+            nrInChain = true;
+        }
+
+        // Save config
+        config.acquire();
+        json& c = config.conf[name][selectedDemod->getName()];
+        c["noiseReduction"] = zeesdr::nr::levelKey(nrLevel);
+        c["hissReduction"] = nrHiss;
+        c["staticBlanker"] = nrBlank;
+        c["trebleCutEnabled"] = nrCutOn;
+        c["trebleCutHz"] = nrCutHz;
+        c["autoNotch"] = nrNotch;
+        config.release(true);
     }
 
     void setHighPass(bool enabled) {
@@ -1509,8 +1842,19 @@ private:
     dsp::tap<float> hpTaps;
     dsp::filter::FIR<dsp::stereo_t, float> hpf;
     dsp::filter::Deemphasis<dsp::stereo_t> deemp;
+    NoiseReductionBlock nrBlock;  // ZeeSDR: Reduce hiss & static
 
     SinkManager::Stream stream;
+
+    // ZeeSDR: Reduce hiss & static (radioMtx)
+    bool nrAllowed = false;     // the current mode has it (not CW or RAW)
+    bool nrInChain = false;     // the block is in the audio chain
+    zeesdr::nr::Family nrFamily = zeesdr::nr::Family::Wfm;
+    zeesdr::nr::Level nrLevel = zeesdr::nr::Level::Off;
+    int nrHiss = 0, nrBlank = 0, nrCutHz = 4000;
+    bool nrCutOn = false, nrNotch = false;
+    uint32_t tickClicks = 0;    // telemetry tick only: the removed-clicks counter at the last tick
+    std::chrono::steady_clock::time_point tickClicksAt{};
 
     demod::Demodulator* selectedDemod = NULL;
 
@@ -1569,5 +1913,8 @@ private:
     std::mutex telemetryMtx;  // guards the selectedDemod pointer swap against the tick (never radioMtx)
     std::atomic<SquelchMode> tickSquelchMode{ SQUELCH_MODE_OFF };  // mirrors squelchModes[squelchModeId]
     std::atomic<dsp::noise_reduction::CTCSSTone> tickRequiredTone{ dsp::noise_reduction::CTCSS_TONE_ANY };  // = ctcss.rtone
+    std::atomic<double> tickOffsetHz{ NAN };  // the VFO's offset, cached by onVfoChanged for the retune check
+    rds::RetuneWatch retuneWatch;             // used by publishTelemetry only (telemetryMtx)
+    bool testHookRegistered = false;          // the Debug-build "_test" method (registerTestHook)
     std::chrono::steady_clock::time_point lastTick{};               // probe thread only
 };

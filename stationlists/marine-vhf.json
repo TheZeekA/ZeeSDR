@@ -1,0 +1,407 @@
+{
+    "schema":  "zeesdr-bookmarks/1",
+    "lists":  [
+                  {
+                      "name":  "Marine VHF channels",
+                      "description":  "International marine VHF channels (ITU Radio Regulations, Appendix 18), 25 kHz apart: ships, harbours and coast radio. Channel 16 is for distress and calling.",
+                      "regions":  [
+
+                                  ],
+                      "color":  "#F59E0B",
+                      "bookmarks":  [
+                                        {
+                                            "name":  "Ch 1",
+                                            "frequency":  156050000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.650 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 2",
+                                            "frequency":  156100000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.700 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 3",
+                                            "frequency":  156150000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.750 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 4",
+                                            "frequency":  156200000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.800 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 5",
+                                            "frequency":  156250000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.850 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 6",
+                                            "frequency":  156300000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ship to ship, also search and rescue"
+                                        },
+                                        {
+                                            "name":  "Ch 7",
+                                            "frequency":  156350000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.950 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 8",
+                                            "frequency":  156400000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 9",
+                                            "frequency":  156450000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 10",
+                                            "frequency":  156500000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 11",
+                                            "frequency":  156550000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 12",
+                                            "frequency":  156600000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 13",
+                                            "frequency":  156650000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 14",
+                                            "frequency":  156700000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 15",
+                                            "frequency":  156750000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 16",
+                                            "frequency":  156800000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Distress and calling"
+                                        },
+                                        {
+                                            "name":  "Ch 17",
+                                            "frequency":  156850000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 18",
+                                            "frequency":  156900000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.500 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 19",
+                                            "frequency":  156950000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.550 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 20",
+                                            "frequency":  157000000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.600 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 21",
+                                            "frequency":  157050000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.650 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 22",
+                                            "frequency":  157100000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.700 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 23",
+                                            "frequency":  157150000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.750 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 24",
+                                            "frequency":  157200000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.800 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 25",
+                                            "frequency":  157250000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.850 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 26",
+                                            "frequency":  157300000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.900 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 27",
+                                            "frequency":  157350000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.950 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 28",
+                                            "frequency":  157400000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 162.000 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 60",
+                                            "frequency":  156025000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.625 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 61",
+                                            "frequency":  156075000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.675 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 62",
+                                            "frequency":  156125000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.725 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 63",
+                                            "frequency":  156175000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.775 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 64",
+                                            "frequency":  156225000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.825 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 65",
+                                            "frequency":  156275000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.875 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 66",
+                                            "frequency":  156325000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 160.925 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 67",
+                                            "frequency":  156375000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 68",
+                                            "frequency":  156425000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 69",
+                                            "frequency":  156475000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 70",
+                                            "frequency":  156525000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Digital calling (DSC) — data, not voice"
+                                        },
+                                        {
+                                            "name":  "Ch 71",
+                                            "frequency":  156575000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 72",
+                                            "frequency":  156625000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 73",
+                                            "frequency":  156675000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 74",
+                                            "frequency":  156725000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 75",
+                                            "frequency":  156775000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 76",
+                                            "frequency":  156825000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 77",
+                                            "frequency":  156875000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 78",
+                                            "frequency":  156925000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.525 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 79",
+                                            "frequency":  156975000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.575 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 80",
+                                            "frequency":  157025000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.625 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 81",
+                                            "frequency":  157075000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.675 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 82",
+                                            "frequency":  157125000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.725 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 83",
+                                            "frequency":  157175000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.775 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 84",
+                                            "frequency":  157225000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.825 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 85",
+                                            "frequency":  157275000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.875 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 86",
+                                            "frequency":  157325000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM",
+                                            "notes":  "Ships transmit here; the coast station answers on 161.925 MHz"
+                                        },
+                                        {
+                                            "name":  "Ch 87",
+                                            "frequency":  157375000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "Ch 88",
+                                            "frequency":  157425000,
+                                            "bandwidth":  12500,
+                                            "mode":  "NFM"
+                                        },
+                                        {
+                                            "name":  "AIS 1",
+                                            "frequency":  161975000,
+                                            "bandwidth":  25000,
+                                            "mode":  "NFM",
+                                            "notes":  "Ship positions (AIS) — data, not voice"
+                                        },
+                                        {
+                                            "name":  "AIS 2",
+                                            "frequency":  162025000,
+                                            "bandwidth":  25000,
+                                            "mode":  "NFM",
+                                            "notes":  "Ship positions (AIS) — data, not voice"
+                                        }
+                                    ]
+                  }
+              ]
+}

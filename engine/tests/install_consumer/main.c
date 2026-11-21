@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// C11 consumer of the installed engine: links zeesdr::abi only and prints zse_abi_version() ("2").
+// C11 consumer of the installed engine: links zeesdr::abi only and prints zse_abi_version() ("3").
 #include <stdio.h>
 #include <zeesdr/abi/zeesdr_engine.h>
 #include <zeesdr/fft/fft_ring.h>

@@ -18,3 +18,5 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)  # scripts/check-no-imgui.ps1 reads compil
 enable_testing()
 add_subdirectory(engine)
 add_subdirectory(render)
+# Phase 1d Task 5: the elevated WinUSB driver helper (static CRT, System32-only imports) and its tests.
+add_subdirectory(tools/zeesdr-driver-helper)

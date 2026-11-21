@@ -41,7 +41,7 @@ public class EngineHostTests
     {
         EngineResult<IReadOnlyList<string>> r = await Step(() => Host.ListOwnersAsync(), "owners");
         Assert.IsTrue(r.Ok, r.Message);
-        foreach (string owner in new[] { "core", "Radio", "source.File", "source.RTL-SDR" })
+        foreach (string owner in new[] { "core", "Radio", "source.File", "source.RTL-SDR", "source.RTL-TCP" })
         {
             Assert.Contains(owner, r.Value!, $"{owner} in [{string.Join(", ", r.Value!)}]");
         }
@@ -55,7 +55,102 @@ public class EngineHostTests
         EngineResult<IReadOnlyList<string>> sources = await Step(() => Host.ListSourcesAsync(), "sources");
         Assert.Contains("File", sources.Value!);
         EngineResult<string?> selected = await Step(() => Host.GetSelectedSourceAsync(), "selected");
-        Assert.AreEqual("File", selected.Value);
+        Assert.AreEqual("File", selected.Value, "RTL-TCP never becomes the default source (R2)");
+    }
+
+    /// <summary>ABI 3 zse_call on the real scanner's "hits" method (ruling B2).</summary>
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public async Task CallRunsAModuleMethod()
+    {
+        EngineResult<string> r = await Step(() => Host.CallAsync("Scanner", "hits", "{\"sinceSeq\":0}"), "hits");
+        Assert.IsTrue(r.Ok, r.Message);
+        using var doc = JsonDocument.Parse(r.Value!);
+        Assert.AreEqual(JsonValueKind.Array, doc.RootElement.GetProperty("hits").ValueKind);
+        Assert.IsTrue(doc.RootElement.TryGetProperty("lastSeq", out _));
+
+        Assert.AreEqual(EngineStatus.NotFound, (await Step(() => Host.CallAsync("Nobody", "hits", null), "no owner")).Status);
+        Assert.AreEqual(EngineStatus.NotFound, (await Step(() => Host.CallAsync("Scanner", "nope", null), "no method")).Status);
+        EngineResult<string> bad = await Step(() => Host.CallAsync("Scanner", "hits", "{"), "bad json");
+        Assert.AreEqual(EngineStatus.InvalidArg, bad.Status);
+        Assert.IsFalse(string.IsNullOrEmpty(bad.Message), "the engine says why");
+    }
+
+    /// <summary>
+    /// A result bigger than the first buffer: zse_call reports BUFFER_TOO_SMALL after running once, and the host fetches
+    /// the kept result with zse_last_call_result instead of calling the method again.
+    /// </summary>
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public async Task CallFetchesTheKeptResultWhenTheBufferIsTooSmall()
+    {
+        EngineResult<string> big = await Step(() => Host.CallAsync("Scanner", "hits", "{\"sinceSeq\":0}"), "hits");
+        int saved = EngineHost.CallInitialCapacity;
+        EngineHost.CallInitialCapacity = 8;
+        try
+        {
+            EngineResult<string> small = await Step(() => Host.CallAsync("Scanner", "hits", "{\"sinceSeq\":0}"), "hits, tiny buffer");
+            Assert.IsTrue(small.Ok, small.Message);
+            Assert.AreEqual(big.Value, small.Value);
+        }
+        finally
+        {
+            EngineHost.CallInitialCapacity = saved;
+        }
+    }
+
+    /// <summary>
+    /// The method runs exactly once whatever the result size: counted through the zse_call seam, with a result that
+    /// doesn't fit the first buffer (the kept result is read instead), one that fits, and a refusal.
+    /// </summary>
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public unsafe void CallRunsTheMethodOnce()
+    {
+        const string Result = "{\"hits\":[],\"firstSeq\":0,\"lastSeq\":42}";
+        byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(Result + "\0");
+        int calls = 0, reads = 0;
+        ZeeSDR.Native.Interop.ZseStatus status = ZeeSDR.Native.Interop.ZseStatus.Ok;
+        EngineHost.CallFn call = (string owner, string method, string? p, byte* buf, nuint cap, out nuint needed) =>
+        {
+            calls++;
+            needed = (nuint)utf8.Length;
+            if (status != ZeeSDR.Native.Interop.ZseStatus.Ok)
+            {
+                return status;
+            }
+
+            if (cap < (nuint)utf8.Length)
+            {
+                return ZeeSDR.Native.Interop.ZseStatus.BufferTooSmall;
+            }
+
+            utf8.CopyTo(new Span<byte>(buf, (int)cap));
+            return ZeeSDR.Native.Interop.ZseStatus.Ok;
+        };
+        ZeeSDR.Native.Interop.FetchFn last = (byte* buf, nuint cap, out nuint needed) =>
+        {
+            reads++;
+            needed = (nuint)utf8.Length;
+            if (cap < (nuint)utf8.Length)
+            {
+                return (int)ZeeSDR.Native.Interop.ZseStatus.BufferTooSmall;
+            }
+
+            utf8.CopyTo(new Span<byte>(buf, (int)cap));
+            return 0;
+        };
+
+        var small = EngineHost.CallOnce(call, last, "Scanner", "hits", null, 8);
+        Assert.AreEqual((ZeeSDR.Native.Interop.ZseStatus.Ok, Result), small);
+        Assert.AreEqual(1, calls, "the method ran once; its kept result was read");
+        Assert.IsGreaterThanOrEqualTo(1, reads);
+
+        calls = reads = 0;
+        Assert.AreEqual((ZeeSDR.Native.Interop.ZseStatus.Ok, Result), EngineHost.CallOnce(call, last, "Scanner", "hits", null, 4096));
+        Assert.AreEqual((1, 0), (calls, reads), "a result that fits needs no second read");
+
+        calls = 0;
+        status = ZeeSDR.Native.Interop.ZseStatus.Rejected;
+        Assert.AreEqual(ZeeSDR.Native.Interop.ZseStatus.Rejected, EngineHost.CallOnce(call, last, "Scanner", "hits", null, 8).Status);
+        Assert.AreEqual(1, calls, "a refusal is not retried");
     }
 
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]

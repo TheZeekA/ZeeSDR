@@ -5,6 +5,7 @@
 // ZeeSDR: <gui/widgets/symbol_diagram.h> removed (RDS constellation display, ImGui)
 #include <fstream>
 #include <rds.h>
+#include "../rds_region.h"
 #include <atomic>    // ZeeSDR
 #include <iterator>  // ZeeSDR: std::size
 
@@ -32,13 +33,13 @@ namespace demod {
             _config = config;
 
             // Define RDS regions
-            rdsRegions.define("eu", "Europe", RDS_REGION_EUROPE);
-            rdsRegions.define("na", "North America", RDS_REGION_NORTH_AMERICA);
+            rdsRegions.define("eu", "Most of the world (RDS)", RDS_REGION_EUROPE);
+            rdsRegions.define("na", "North America (RBDS)", RDS_REGION_NORTH_AMERICA);
 
             // ZeeSDR: the FFT draw handler (RDS text overlay on the waterfall, ImGui) is not registered
 
-            // Default
-            std::string rdsRegionStr = "eu";
+            // Default. ZeeSDR (beta.6): from the Windows region (RBDS in the US, Canada and Mexico), not always "eu"
+            std::string rdsRegionStr = zeesdr::rds_region::systemDefault();
 
             // Load config
             _config->acquire();
@@ -181,16 +182,17 @@ namespace demod {
             region.group = "Demodulator";
             region.label = "RDS region";
             region.type = SettingType::Enum;
-            region.options = { { "eu", "Europe", "RDS as used in Europe and most of the world" },
-                               { "na", "North America", "RBDS: North American programme types and call signs" } };
-            region.defaultValue = "eu";
+            region.options = { { "eu", "Most of the world (RDS)", "Europe, Asia, Africa, Oceania (New Zealand, Australia) and South America" },
+                               { "na", "North America (RBDS)", "The United States, Canada and Mexico" } };
+            region.defaultValue = zeesdr::rds_region::systemDefault();  // ZeeSDR (beta.6): from the Windows region
             region.tier = Tier::Advanced;
             region.visibleWhen = "rds";
-            region.help = { "Where you are, so RDS codes are shown with the right meaning.",
-                            "North America uses a variant of RDS (RBDS) with different programme type names and "
-                            "station call signs.",
+            region.help = { "Which variant of RDS the stations around you send, so programme types are named correctly.",
+                            "RDS is used almost everywhere, including Europe, New Zealand and Australia. The United "
+                            "States, Canada and Mexico use RBDS, a variant with different programme type names and "
+                            "station call signs. ZeeSDR picks the right one from your Windows region.",
                             "Changes how programme types and station codes are named; reception is not affected.",
-                            "Set it to North America in the USA, Canada or Mexico; Europe everywhere else." };
+                            "Only if the programme types look wrong, for example after moving to or from North America." };
             region.related = { "rds", "rdsAdvanced" };
             d.push_back(region);
             return d;
@@ -214,7 +216,11 @@ namespace demod {
                 return true;
             }
             if (key == "rds") {
+                const bool wasOn = _rds;
                 _rds = value.get<bool>();
+                // ZeeSDR (crash fix): turning RDS on starts its demodulator from a clean state (AGC gain, Costas loops,
+                // clock recovery), not from whatever it held when it last ran or was built
+                if (_rds && !wasOn) rdsDemod.reset();
                 demod.setRDSOut(_rds);
                 settings::save(_config, name, getName(), "rds", _rds);
                 syncTickFlags();  // ZeeSDR
@@ -253,6 +259,12 @@ namespace demod {
         //    the North America region, rdsCallsign (call sign derived from the PI code).
         // Called from the radio's telemetry tick (another thread than applySetting): reads only the atomic mirrors of
         // the settings (syncTickFlags) and the decoder's internally locked getters.
+        // ZeeSDR: a retune clears the RDS readouts at once (the decoder reports nothing valid until its DSP thread has
+        // reset it), so a new station's first segments are not mixed with the old station's name.
+        void onRetune() override { rdsDecode.requestReset(); }
+        // ZeeSDR: the radio's Debug-build test hook (see rds::Decoder::injectForTest)
+        void injectRdsForTest(uint16_t pi, const std::string& ps) { rdsDecode.injectForTest(pi, ps); }
+
         nlohmann::json telemetry() {
             nlohmann::json t = nlohmann::json::object();
             if (!tickRds.load()) { return t; }

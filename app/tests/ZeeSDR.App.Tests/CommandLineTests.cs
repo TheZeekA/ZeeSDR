@@ -124,4 +124,62 @@ public sealed class CommandLineTests
         Assert.HasCount(1, CommandLine.Parse(["--screenshot", "--mute"]).Errors, "a flag is not a file");
         Assert.HasCount(1, CommandLine.Parse(["--screenshot="]).Errors, "an empty file name");
     }
+
+    /// <summary><c>--skip-onboarding</c> turns the wizard and the tips off; <c>--self-test</c> implies it (plan P1).</summary>
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = true)]
+    public void ParsesSkipOnboarding()
+    {
+        CommandLine cl = CommandLine.Parse(["--skip-onboarding"]);
+        Assert.IsEmpty(cl.Errors, string.Join("; ", cl.Errors));
+        Assert.IsTrue(cl.SkipOnboarding);
+
+        Assert.IsFalse(CommandLine.Parse([]).SkipOnboarding, "onboarding runs by default");
+        Assert.IsTrue(CommandLine.Parse(["--self-test", "60"]).SkipOnboarding, "the self-test implies it");
+        Assert.IsFalse(CommandLine.Parse(["--self-test", "0"]).SkipOnboarding, "--self-test 0 is no self-test");
+        Assert.HasCount(1, CommandLine.Parse(["--skip-onboarding=yes"]).Errors, "it takes no value");
+    }
+
+    /// <summary>The testing switches of 5a P9, with good and bad values.</summary>
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = true)]
+    public void TestingSwitchesParsed()
+    {
+        CommandLine cl = CommandLine.Parse(["--ui-language", "qps-ploc", "--text-scale", "1.5", "--high-contrast-test", "--culture=de-DE", "--self-test-steps", "pseudo-audit, layout-audit"]);
+        Assert.IsEmpty(cl.Errors, string.Join("; ", cl.Errors));
+        Assert.AreEqual("qps-ploc", cl.UiLanguage);
+        Assert.AreEqual(1.5, cl.TextScale);
+        Assert.IsTrue(cl.HighContrastTest);
+        Assert.AreEqual("de-DE", cl.Culture);
+        string[] steps = ["pseudo-audit", "layout-audit"];
+        CollectionAssert.AreEqual(steps, cl.SelfTestSteps!.ToArray());
+
+        CommandLine none = CommandLine.Parse([]);
+        Assert.IsNull(none.UiLanguage);
+        Assert.IsNull(none.TextScale);
+        Assert.IsFalse(none.HighContrastTest);
+        Assert.IsNull(none.Culture);
+        Assert.IsNull(none.SelfTestSteps);
+
+        Assert.AreEqual(1.0, CommandLine.Parse(["--text-scale", "1"]).TextScale);
+        Assert.AreEqual(2.25, CommandLine.Parse(["--text-scale", "2.25"]).TextScale);
+
+        CommandLine bad = CommandLine.Parse(["--text-scale", "3"]);
+        Assert.HasCount(1, bad.Errors);
+        Assert.AreEqual("--text-scale must be a number from 1.0 to 2.25, not \"3\".", bad.Errors[0]);
+        Assert.IsNull(bad.TextScale);
+        foreach (string v in new[] { "0.9", "abc", "NaN", "Infinity", "2,0", "-1" })
+        {
+            Assert.HasCount(1, CommandLine.Parse(["--text-scale", v]).Errors, v);
+        }
+
+        Assert.HasCount(1, CommandLine.Parse(["--ui-language", "not a tag"]).Errors);
+        Assert.HasCount(1, CommandLine.Parse(["--ui-language", "../x"]).Errors);
+        Assert.HasCount(1, CommandLine.Parse(["--culture", "xx-nonsense-zz"]).Errors);
+        Assert.HasCount(1, CommandLine.Parse(["--culture", "12"]).Errors);
+        Assert.HasCount(1, CommandLine.Parse(["--high-contrast-test=1"]).Errors, "it takes no value");
+        Assert.HasCount(1, CommandLine.Parse(["--self-test-steps", "a,,b"]).Errors);
+        Assert.HasCount(1, CommandLine.Parse(["--self-test-steps", "a b"]).Errors);
+        Assert.HasCount(1, CommandLine.Parse(["--text-scale"]).Errors, "needs a value");
+    }
 }

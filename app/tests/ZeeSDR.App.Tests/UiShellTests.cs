@@ -102,6 +102,7 @@ public sealed partial class UiShellTests
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
+            Environment = { [TestPaths.NoAudioVariable] = "1", [TestPaths.NoRtlSdrVariable] = "1" },
             WorkingDirectory = Path.GetDirectoryName(TestPaths.AppExe)!,
             Arguments = $"--config-root \"{first.ConfigRoot}\" --adapter warp --mute",
         };
@@ -116,6 +117,7 @@ public sealed partial class UiShellTests
             Assert.AreEqual(0, proc.ExitCode, "the second instance exits cleanly");
             Assert.IsFalse(first.Process.HasExited, "the first instance keeps running");
             Assert.IsNotNull(first.Find(AutomationIds.MainWindow, FindTimeout));
+            Assert.AreEqual(0, first.Close(), "the first instance exits cleanly (R32)");
         }
         finally
         {
@@ -144,6 +146,7 @@ public sealed partial class UiShellTests
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
+            Environment = { [TestPaths.NoAudioVariable] = "1", [TestPaths.NoRtlSdrVariable] = "1" },
             WorkingDirectory = Path.GetDirectoryName(TestPaths.AppExe)!,
             Arguments = $"--config-root \"{first.ConfigRoot}\" --adapter warp --mute",
         };
@@ -155,6 +158,7 @@ public sealed partial class UiShellTests
             Assert.IsNotNull(second);
             Process proc = second;
             Bounded.Wait(() => first.Process.HasExited, TimeSpan.FromSeconds(45), "the first instance to finish shutting down", ct);
+            Assert.AreEqual(0, first.Process.ExitCode, "the first instance exits cleanly (R32)");
             Assert.IsFalse(firstWindow != 0 && IsWindowVisible(firstWindow), "the dying window was not shown again");
             Bounded.Wait(() =>
             {
@@ -162,6 +166,12 @@ public sealed partial class UiShellTests
                 proc.Refresh();
                 return proc.MainWindowHandle != 0 && IsWindowVisible(proc.MainWindowHandle);
             }, TimeSpan.FromSeconds(60), "the relaunched instance's window", ct);
+
+            // The relaunch has no --skip-onboarding, so its fresh root shows the first-run wizard: it must close cleanly
+            // with the wizard open (R32).
+            proc.CloseMainWindow();
+            Bounded.Wait(() => proc.HasExited, TimeSpan.FromSeconds(30), "the relaunched instance to close", ct);
+            Assert.AreEqual(0, proc.ExitCode, "the relaunched instance exits cleanly with the wizard open (R32)");
         }
         finally
         {
@@ -235,6 +245,45 @@ public sealed partial class UiShellTests
             Assert.AreEqual(width, r.Width, 2.0);
             Assert.AreEqual(height, r.Height, 2.0);
         }
+    }
+
+    /// <summary>
+    /// The window drags by the toolbar's gaps (P12): a drag that starts on the pixel just right of the mode picker (in its
+    /// 8 DIP margin, not on a control) moves the window.
+    /// </summary>
+    [TestMethod]
+    [Timeout(180000, CooperativeCancellation = true)]
+    public void WindowDragsByToolbarGap()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiToolbar.WaitReady(s);
+
+        System.Drawing.Rectangle mode = s.Find(AutomationIds.ModePicker, FindTimeout).BoundingRectangle;
+        System.Drawing.Rectangle before = s.Window.BoundingRectangle;
+        double scale = ScaleOf(s);
+        var from = new System.Drawing.Point(mode.Right + (int)Math.Max(1, Math.Round(2 * scale)), mode.Top + (mode.Height / 2));
+        var to = new System.Drawing.Point(from.X + (int)Math.Round(60 * scale), from.Y + (int)Math.Round(40 * scale));
+        s.Window.Focus();
+        FlaUI.Core.Input.Mouse.Drag(from, to);
+
+        System.Drawing.Rectangle now = before;
+        s.WaitUntil(() => (now = s.Window.BoundingRectangle).Location != before.Location, Bounded.Io,
+            $"the window to move after a drag from ({from.X},{from.Y}) beside the mode picker {mode} (window {before})");
+        Assert.AreEqual(0, s.Close(), "exit code after closing");
+    }
+
+    /// <summary>The caption buttons' width the title bar leaves free (its <c>CaptionColumn</c>'s default).</summary>
+    internal const double CaptionButtonsDip = 138;
+
+    /// <summary>
+    /// UIA pixels per DIP for the session's window, from the Start button's fixed 36 DIP height: in the same coordinates as
+    /// <c>BoundingRectangle</c> and the mouse, whatever this test process's DPI awareness.
+    /// </summary>
+    internal static double ScaleOf(UiSession s)
+    {
+        double h = s.Find(AutomationIds.StartButton, FindTimeout).BoundingRectangle.Height;
+        return h > 0 ? h / 36.0 : 1;
     }
 
     [GeneratedRegex(@"^\d+\.\d{3} \d{3} MHz$")]

@@ -205,3 +205,52 @@ TEST(Lint, FileExtensionsRules) {
     num.fileExtensions = {".wav"};
     EXPECT_TRUE(hasError(lintOwner("m", {num}), "n", "fileExtensions"));
 }
+
+TEST(Lint, FolderRules) {
+    auto folder = good("dir");
+    folder.type = SettingType::Folder;
+    folder.defaultValue = "C:\\Rec";
+    EXPECT_TRUE(lintOwner("m", {folder}).empty());
+
+    auto ro = folder;
+    ro.readOnly = true;
+    EXPECT_TRUE(hasError(lintOwner("m", {ro}), "dir", "folder setting cannot be read-only"));
+
+    auto ext = folder;
+    ext.fileExtensions = {".wav"};
+    EXPECT_TRUE(hasError(lintOwner("m", {ext}), "dir", "fileExtensions"));
+
+    // Review M5: the default is checked with folderPathProblem; "" (unset) is allowed
+    auto unset = folder;
+    unset.defaultValue = "";
+    EXPECT_TRUE(lintOwner("m", {unset}).empty());
+    auto relative = folder;
+    relative.defaultValue = "recordings";
+    EXPECT_TRUE(hasError(lintOwner("m", {relative}), "dir", "folder default is not a valid folder path"));
+    auto unc = folder;
+    unc.defaultValue = "\\\\nas\\share";
+    EXPECT_TRUE(hasError(lintOwner("m", {unc}), "dir", "folder default is not a valid folder path"));
+    auto number = folder;
+    number.defaultValue = 5;
+    EXPECT_TRUE(hasError(lintOwner("m", {number}), "dir", "must be a string"));
+}
+
+// Phase 3b: every network owner is off by default and has the "allowLan" bool (off), which the shell's LAN guard keys on.
+TEST(Lint, NetworkOwnersHaveAllowLan) {
+    auto boolSetting = [](const char* key, bool def) {
+        auto d = good(key);
+        d.type = SettingType::Bool;
+        d.defaultValue = def;
+        d.min = d.max = 0;
+        return d;
+    };
+    const std::vector<SettingDescriptor> ok = {boolSetting("enabled", false), boolSetting("allowLan", false)};
+    for (const char* owner : {"Rigctl Server", "Rigctl Client", "IQ Exporter", "sink.Radio.Network"})
+        EXPECT_TRUE(lintOwner(owner, ok).empty()) << owner;
+    EXPECT_TRUE(hasError(lintOwner("Rigctl Server", {boolSetting("enabled", false)}), "allowLan", "needs a bool"));
+    EXPECT_TRUE(hasError(lintOwner("IQ Exporter", {boolSetting("enabled", true), boolSetting("allowLan", false)}), "enabled",
+                         "defaults to false"));
+    EXPECT_TRUE(hasError(lintOwner("sink.Radio.Network", {boolSetting("enabled", false), boolSetting("allowLan", true)}),
+                         "allowLan", "defaults to false"));
+    EXPECT_TRUE(lintOwner("Radio", {boolSetting("x", true)}).empty()) << "other owners are not network owners";
+}

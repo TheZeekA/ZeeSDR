@@ -209,7 +209,7 @@ public sealed partial class FrequencyBox : UserControl
     /// </summary>
     private bool Dirty => Box.Text != shown;
 
-    private string Format(double hz) => isToolbar ? FrequencyText.Toolbar(hz) : FrequencyText.Short(hz);
+    private string Format(double hz) => isToolbar ? FrequencyText.Toolbar(hz, UiFormat.Culture) : FrequencyText.Short(hz, UiFormat.Culture);
 
     private void OnValueChanged()
     {
@@ -313,7 +313,7 @@ public sealed partial class FrequencyBox : UserControl
         ClearInvalid();
         if (Dirty && FrequencyText.TryParse(Box.Text, out double hz))
         {
-            ShowHint("→ " + FrequencyText.Short(hz), error: false);
+            ShowHint("→ " + FrequencyText.Short(hz, UiFormat.Culture), error: false);
         }
         else
         {

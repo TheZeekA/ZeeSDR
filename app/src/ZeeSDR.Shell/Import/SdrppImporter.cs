@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Globalization;
 using System.Text.Json;
+using ZeeSDR.Shell.Bookmarks;
 using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
@@ -783,72 +784,31 @@ public class SdrppImporter
         private void ReadBookmarks(JsonElement c)
         {
             const string file = BookmarksConfig;
-            if (!Prop(c, "lists", out JsonElement lists) || lists.ValueKind != JsonValueKind.Object)
+            if (SdrppFrequencyManagerFormat.Parse(c, "Imported", BookmarkStore.MaxShown) is not { } b)
             {
                 Warn($"{file} has no bookmark lists, so it was skipped.");
                 return;
             }
 
-            int total = 0, skipped = 0, badLists = 0;
-            foreach (JsonProperty lp in lists.EnumerateObject())
+            bookmarks.AddRange(b.Build().Lists);
+            if (b.ListsCapped)
             {
-                if (total >= BookmarkStore.MaxShown)
-                {
-                    break;
-                }
-
-                if (bookmarks.Count >= MaxLists)
-                {
-                    Warn($"{file} has more than {MaxLists} lists; the rest were skipped.");
-                    break;
-                }
-
-                JsonElement l = lp.Value;
-                if (l.ValueKind != JsonValueKind.Object || !Prop(l, "bookmarks", out JsonElement items) || items.ValueKind != JsonValueKind.Object)
-                {
-                    badLists++;
-                    continue;
-                }
-
-                string listName = Clip(NameOf(lp) ?? "");
-                listName = listName.Length == 0 ? "Imported" : listName;
-                bool shown = !Prop(l, "showOnWaterfall", out JsonElement show) || Bool(show) != false;
-                var list = new List<Bookmark>();
-                int n = 0;
-                foreach (JsonProperty bp in items.EnumerateObject())
-                {
-                    n++;
-                    if (total >= BookmarkStore.MaxShown)
-                    {
-                        Warn($"{file} has more than {BookmarkStore.MaxShown} bookmarks; only the first {BookmarkStore.MaxShown} were imported.");
-                        break;
-                    }
-
-                    JsonElement b = bp.Value;
-                    if (!Prop(b, "frequency", out JsonElement fe) || Num(fe) is not double hz || hz <= 0 || hz > SdrppMaps.MaxFrequencyHz)
-                    {
-                        skipped++;
-                        continue;
-                    }
-
-                    double? bw = Prop(b, "bandwidth", out JsonElement be) && Num(be) is double w && w > 0 ? w : null;
-                    string? mode = Prop(b, "mode", out JsonElement me) && Num(me) is double m ? SdrppMaps.DemodName(m) : null;
-                    string name = Clip(NameOf(bp) ?? "");
-                    list.Add(new Bookmark(name.Length == 0 ? $"Bookmark {n}" : name, hz, bw, mode, listName));
-                    total++;
-                }
-
-                bookmarks.Add(new BookmarkList(listName, shown, list));
+                Warn($"{file} has more than {MaxLists} lists; the rest were skipped.");
             }
 
-            if (skipped > 0)
+            if (b.Capped)
             {
-                Warn($"{file}: {skipped} bookmark(s) had no usable frequency and were skipped.");
+                Warn($"{file} has more than {BookmarkStore.MaxShown} bookmarks; only the first {BookmarkStore.MaxShown} were imported.");
             }
 
-            if (badLists > 0)
+            if (b.Skipped > 0)
             {
-                Warn($"{file}: {badLists} list(s) weren't bookmark lists and were skipped.");
+                Warn($"{file}: {b.Skipped} bookmark(s) had no usable frequency and were skipped.");
+            }
+
+            if (b.BadLists > 0)
+            {
+                Warn($"{file}: {b.BadLists} list(s) weren't bookmark lists and were skipped.");
             }
         }
 

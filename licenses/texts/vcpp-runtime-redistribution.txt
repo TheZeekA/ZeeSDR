@@ -1,0 +1,6 @@
+Microsoft Visual C++ Runtime (vcruntime140.dll, vcruntime140_1.dll, msvcp140*.dll, concrt140.dll, vcomp140.dll)
+
+Copyright (c) Microsoft Corporation. These files are redistributed unmodified, app-local, from the Visual Studio
+"Microsoft.VC14x.CRT" redistributable folder, under the redistribution terms of the Visual Studio licence ("Distributable
+Code" for the Visual C++ redistributable files):
+https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files

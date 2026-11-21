@@ -30,6 +30,9 @@ public sealed class AppPaths
 
     public string BandPlansDir => Path.Combine(Root, "bandplans");
 
+    /// <summary>The user's own presets (<c>root\presets</c>). The shipped ones are in <c>&lt;exe&gt;\presets</c>.</summary>
+    public string PresetsDir => Path.Combine(Root, "presets");
+
     /// <summary><c>%LOCALAPPDATA%\ZeeSDR\logs</c>, or <c>root\logs</c> when the root came from <c>--config-root</c>.</summary>
     public string LogsDir { get; }
 

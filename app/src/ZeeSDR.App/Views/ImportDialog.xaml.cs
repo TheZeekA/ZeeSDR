@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Import;
 using ZeeSDR.Shell.ViewModels;
 
@@ -85,8 +86,18 @@ public sealed partial class ImportDialog : ContentDialog
     }
 
     /// <summary>"1 setting", "2 settings".</summary>
-    public static string Plural(int n, string what) =>
-        n.ToString(CultureInfo.InvariantCulture) + " " + what + (n == 1 ? "" : "s");
+    public static string Plural(int n, string what)
+    {
+        (string one, string many) = what switch
+        {
+            "setting" => (HelpKeys.ImportCountSettingOne, HelpKeys.ImportCountSettingMany),
+            "bookmark" => (HelpKeys.ImportCountBookmarkOne, HelpKeys.ImportCountBookmarkMany),
+            "colour scheme" => (HelpKeys.ImportCountSchemeOne, HelpKeys.ImportCountSchemeMany),
+            "band plan" => (HelpKeys.ImportCountBandPlanOne, HelpKeys.ImportCountBandPlanMany),
+            _ => (HelpKeys.ImportCountItemOne, HelpKeys.ImportCountItemMany),
+        };
+        return Localization.S.Fill(n == 1 ? one : many, ("n", n.ToString(CultureInfo.InvariantCulture)));
+    }
 
     /// <summary>The notification's title: "Imported 23 settings and 34 bookmarks from SDR++".</summary>
     /// <remarks>Colour schemes and band plans are counted on their own, not as settings; they're named when there are any.</remarks>
@@ -94,10 +105,10 @@ public sealed partial class ImportDialog : ContentDialog
     {
         ArgumentNullException.ThrowIfNull(r);
         string extra = r.ColourSchemes + r.BandPlans == 0 ? ""
-            : r.ColourSchemes == 0 ? $", plus {Plural(r.BandPlans, "band plan")}"
-            : r.BandPlans == 0 ? $", plus {Plural(r.ColourSchemes, "colour scheme")}"
-            : $", plus {Plural(r.ColourSchemes, "colour scheme")} and {Plural(r.BandPlans, "band plan")}";
-        return $"Imported {Plural(r.Settings, "setting")} and {Plural(r.Bookmarks, "bookmark")} from SDR++{extra}";
+            : r.ColourSchemes == 0 ? Localization.S.Fill(HelpKeys.ImportExtraBandPlans, ("bandPlans", Plural(r.BandPlans, "band plan")))
+            : r.BandPlans == 0 ? Localization.S.Fill(HelpKeys.ImportExtraSchemes, ("schemes", Plural(r.ColourSchemes, "colour scheme")))
+            : Localization.S.Fill(HelpKeys.ImportExtraBoth, ("schemes", Plural(r.ColourSchemes, "colour scheme")), ("bandPlans", Plural(r.BandPlans, "band plan")));
+        return Localization.S.Fill(HelpKeys.ImportResultTitle, ("settings", Plural(r.Settings, "setting")), ("bookmarks", Plural(r.Bookmarks, "bookmark")), ("extra", extra));
     }
 
     private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
@@ -156,7 +167,9 @@ public sealed partial class ImportDialog : ContentDialog
         RadioSummary.Text = vm.RadioSummary;
         SourceSummary.Text = vm.SourceSummary;
         AudioSummary.Text = vm.AudioSummary;
-        DisplaySummary.Text = vm.DisplaySummary + (vm.Plan is { Palettes.Count: > 0 } p ? $", {Plural(p.Palettes.Count, "colour scheme")}" : "");
+        DisplaySummary.Text = vm.Plan is { Palettes.Count: > 0 } p
+            ? Localization.S.Fill(HelpKeys.ImportDisplayExtra, ("summary", vm.DisplaySummary), ("schemes", Plural(p.Palettes.Count, "colour scheme")))
+            : vm.DisplaySummary;
         BookmarksSummary.Text = vm.BookmarksSummary;
         BandPlansSummary.Text = vm.BandPlansSummary;
 
@@ -174,7 +187,9 @@ public sealed partial class ImportDialog : ContentDialog
             WarningsList.ItemsSource = warnings;
         }
 
-        WarningsExpander.Header = warnings.Count == 1 ? "1 note about what will be skipped" : $"{warnings.Count} notes about what will be skipped";
+        WarningsExpander.Header = warnings.Count == 1
+            ? Localization.S.Text(HelpKeys.ImportNotesOne)
+            : Localization.S.Fill(HelpKeys.ImportNotesMany, ("n", warnings.Count.ToString(CultureInfo.InvariantCulture)));
         WarningsExpander.Visibility = warnings.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         DetachedNote.Visibility = choose && vm.IncludeDisplay && vm.Plan is { Palettes.Count: > 0 } && !waterfallAttached()
             ? Visibility.Visible
@@ -183,16 +198,16 @@ public sealed partial class ImportDialog : ContentDialog
         if (shownReport is { } r)
         {
             ReportTitle.Text = r.Skipped > 0
-                ? $"The import is done. {Plural(r.Skipped, "item")} couldn't be imported; the notes below say why."
-                : "The import is done. Here's what changed:";
+                ? Localization.S.Fill(HelpKeys.ImportReportSkipped, ("skipped", Plural(r.Skipped, "item")))
+                : Localization.S.Text(HelpKeys.ImportReportDone);
             ReportLines.ItemsSource = r.Lines;
             PrimaryButtonText = "";
-            CloseButtonText = "Done";
+            CloseButtonText = Localization.S.Text(HelpKeys.CommonDone);
         }
         else
         {
-            PrimaryButtonText = "Import";
-            CloseButtonText = "Cancel";
+            PrimaryButtonText = Localization.S.Text(HelpKeys.ImportImport);
+            CloseButtonText = Localization.S.Text(HelpKeys.CommonCancel);
             IsPrimaryButtonEnabled = choose && vm.ApplyCommand.CanExecute(null);
         }
     }

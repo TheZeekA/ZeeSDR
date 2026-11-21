@@ -13,11 +13,17 @@ public sealed class AppOutputTests
         "ZeeSDR.exe",
         "zeesdr_core.dll",
         "zeesdr_render.dll",
+        "zeesdr-driver-helper.exe",
         @"modules\radio.dll",
         @"modules\file_source.dll",
         @"modules\rtl_sdr_source.dll",
         @"modules\audio_sink.dll",
         @"bandplans\general.json",
+        @"presets\fm-broadcast.json",
+        @"stationlists\marine-vhf.json", // Phase 3a P4: starter lists and ZeeSDR's own band plan
+        @"stationlists\uhf-cb-nz-au.json",
+        @"stationlists\aviation-emergency.json",
+        @"bandplans\new-zealand.json",
     ];
 
     public TestContext TestContext { get; set; } = null!;
@@ -60,6 +66,7 @@ public sealed class AppOutputTests
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
+            Environment = { [TestPaths.NoAudioVariable] = "1", [TestPaths.NoRtlSdrVariable] = "1" },
             WorkingDirectory = AppDir,
             Arguments = $"--config-root \"{configRoot}\" --adapter warp --mute",
         };
@@ -106,6 +113,7 @@ public sealed class AppOutputTests
         var psi = new ProcessStartInfo(TestPaths.AppExe)
         {
             UseShellExecute = false,
+            Environment = { [TestPaths.NoAudioVariable] = "1", [TestPaths.NoRtlSdrVariable] = "1" },
             WorkingDirectory = AppDir,
         };
         psi.ArgumentList.Add("--config-root");

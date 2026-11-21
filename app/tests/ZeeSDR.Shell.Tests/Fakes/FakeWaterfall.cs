@@ -23,7 +23,7 @@ internal sealed class FakeWaterfall : IWaterfall
 
     public List<DisplaySettings> Displays { get; } = [];
 
-    public List<IReadOnlyList<Bookmark>> BookmarkSets { get; } = [];
+    public List<IReadOnlyList<WaterfallBookmark>> BookmarkSets { get; } = [];
 
     public List<string?> BandPlans { get; } = [];
 
@@ -35,7 +35,7 @@ internal sealed class FakeWaterfall : IWaterfall
         Displays.Add(s);
     }
 
-    public void SetBookmarks(IReadOnlyList<Bookmark> shown)
+    public void SetBookmarks(IReadOnlyList<WaterfallBookmark> shown)
     {
         Calls.Add($"SetBookmarks({shown.Count})");
         BookmarkSets.Add(shown.ToArray());
@@ -73,5 +73,51 @@ internal sealed class FakeWaterfall : IWaterfall
         return Task.FromResult(EngineResult.Success);
     }
 
-    public void ResetView() => Calls.Add("ResetView");
+    public void ResetView()
+    {
+        Calls.Add("ResetView");
+        ResetViewAnimated.Add(AnimateViews);
+    }
+
+    /// <summary>Whether each <c>ResetView</c> would glide (the state of <see cref="AnimateViews"/> at the time).</summary>
+    public List<bool> ResetViewAnimated { get; } = [];
+
+    public bool AnimateViews { get; private set; } = true;
+
+    public void SetAnimateViews(bool animate)
+    {
+        Calls.Add($"SetAnimateViews({animate})");
+        AnimateViews = animate;
+    }
+
+    public bool WheelZoom { get; private set; }
+
+    public double WheelStep { get; private set; }
+
+    public void SetWheelStep(double stepHz)
+    {
+        Calls.Add($"SetWheelStep({stepHz})");
+        WheelStep = stepHz;
+    }
+
+    public void SetWheelZoom(bool zoom)
+    {
+        Calls.Add($"SetWheelZoom({zoom})");
+        WheelZoom = zoom;
+    }
+
+    public Dictionary<string, string> VfoLabels { get; } = new(StringComparer.Ordinal);
+
+    public void SetVfoLabel(string vfo, string? label)
+    {
+        Calls.Add($"SetVfoLabel({vfo}, {label ?? "null"})");
+        if (label is null)
+        {
+            VfoLabels.Remove(vfo);
+        }
+        else
+        {
+            VfoLabels[vfo] = label;
+        }
+    }
 }

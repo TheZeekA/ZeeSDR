@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 
 #include <windows.h>
+#include <dwrite.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cmath>
@@ -92,11 +94,11 @@ constexpr float kCarrierX = 413.9f;
 struct Scene {
     Offscreen o;
     FakeRing ring;
-    explicit Scene(int w = kW, int h = kH) : o(w, h, 1.0f), ring(4096, 120) {
+    explicit Scene(int w = kW, int h = kH, double centerHz = 100e6) : o(w, h, 1.0f), ring(4096, 120) {
         if (!o.r) return;
         setText(o, true);
         EXPECT_EQ(zsr_attach_ring(o.r, ring.header()), ZSR_OK) << zsr_last_error();
-        feedSceneA(ring, 120, 4096, 100e6);
+        feedSceneA(ring, 120, 4096, centerHz);
         o.drain(now());
     }
     int64_t now() const { return sceneTs(119) + 100 * kMs; }
@@ -593,7 +595,7 @@ TEST(Text, LongBookmarkNameChipCapped) {
     EXPECT_LE(chips[0].w, 160.0f);
 }
 
-// A long label makes the VFO chip at most 160 DIP too.
+// A long label makes the VFO chip at most kMaxChipDip (240 DIP since 1d) too.
 TEST(Text, LongVfoLabelChipCapped) {
     Scene s;
     ASSERT_NE(s.o.r, nullptr);
@@ -603,7 +605,54 @@ TEST(Text, LongVfoLabelChipCapped) {
     s.frame();
     const zsr::Rect chip = s.o.impl()->placedRects().vfoChip;
     EXPECT_GT(chip.w, 40.0f);
-    EXPECT_LE(chip.w, 160.0f);
+    EXPECT_LE(chip.w, zsr::gpu::kMaxChipDip);
+}
+
+namespace {
+// The natural (untrimmed) width in DIP of one line of `utf8` in the text layer's mono family at 12 DIP (dpi scale 1).
+float naturalMonoWidth(const std::wstring& family, const std::string& utf8) {
+    Microsoft::WRL::ComPtr<IDWriteFactory> dw;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                   reinterpret_cast<IUnknown**>(dw.GetAddressOf()))))
+        return -1;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> fmt;
+    if (FAILED(dw->CreateTextFormat(family.c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                    DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", &fmt)))
+        return -1;
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), w.data(), n);
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(dw->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), fmt.Get(), 10000.0f, 1000.0f, &layout)))
+        return -1;
+    DWRITE_TEXT_METRICS m{};
+    if (FAILED(layout->GetMetrics(&m))) return -1;
+    return m.widthIncludingTrailingWhitespace;
+}
+}  // namespace
+
+// Phase 1d (P13): the usual VFO chips are placed at their full measured text width (no ellipsis), within kMaxChipDip.
+TEST(Text, VfoChipNotTruncated) {
+    struct Case {
+        const char* label;
+        double centerHz, bwHz;
+    };
+    for (const Case& c : {Case{"WFM", 100'000'000, 150'000}, Case{"USB", 145'012'500, 2'800}}) {
+        Scene s(kW, kH, c.centerHz);
+        ASSERT_NE(s.o.r, nullptr);
+        const std::string json = R"([{"name":"Radio","offsetHz":0,"bandwidthHz":)" + std::to_string(c.bwHz) +
+                                 R"(,"selected":true}])";
+        ASSERT_EQ(zsr_set_vfos_json(s.o.r, json.c_str()), ZSR_OK) << zsr_last_error();
+        ASSERT_EQ(zsr_set_vfo_label(s.o.r, "Radio", c.label), ZSR_OK);
+        s.frame();
+        const std::string text = zsr::formatChip(c.label, c.centerHz, c.bwHz);
+        const float natural = naturalMonoWidth(s.o.impl()->text().monoFamily(), text);
+        ASSERT_GT(natural, 0.0f) << text;
+        const zsr::Rect chip = s.o.impl()->placedRects().vfoChip;
+        // The chip is the text plus 8 DIP of padding on each side
+        EXPECT_NEAR(chip.w, natural + 16.0f, 1.0f) << "\"" << text << "\" is trimmed";
+        EXPECT_LE(chip.w, zsr::gpu::kMaxChipDip) << text;
+    }
 }
 
 // A 512-byte hint without spaces breaks inside words; the card stays inside the target.
@@ -775,4 +824,71 @@ TEST(Text, DbLabelsOnBackingPlate) {
     EXPECT_GT(darker, 20) << "nothing under the dB labels is dimmed: no backing plate";
     // Nothing but the labels changes in the spectrum.
     EXPECT_EQ(diffIn(on, off, 100, static_cast<int>(sp.y), 600, static_cast<int>(sp.bottom())), 0);
+}
+
+// ---- Renderer ABI v2: bookmark label priority and colour -------------------------------------------------------------
+
+namespace {
+// True if a pixel on the chip's left edge (its 1 DIP outline, mid-height) leans to the colour: red over blue for an
+// amber outline, blue over red for a cyan one.
+bool edgeLeans(const Image& img, const zsr::Rect& chip, bool amber) {
+    const int y = static_cast<int>(chip.y + chip.h / 2);
+    for (int x = static_cast<int>(std::floor(chip.x)); x <= static_cast<int>(std::floor(chip.x)) + 1; ++x) {
+        if (x < 0 || x >= img.w) continue;
+        const uint8_t* p = &img.bgra[(static_cast<size_t>(y) * img.w + x) * 4];
+        const int r = p[2], b = p[0];
+        if (amber ? r > b + 40 : b > r + 40) return true;
+    }
+    return false;
+}
+}  // namespace
+
+// Three overlapping chips: the priority-9 one takes the first row although it has the highest x, the priority-5 one the
+// second, and the priority-0 one hides. Each chip's outline has its bookmark's colour.
+TEST(Text, BookmarkChipPriorityWinsRowsAndKeepsColour) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_BOOKMARKS);
+    ASSERT_EQ(zsr_set_bookmarks_json(s.o.r, R"([{"name":"Alpha","frequency":100100000,"color":"#22D3EE"},
+        {"name":"Bravo","frequency":100110000,"priority":5,"color":"#22D3EE"},
+        {"name":"Charlie","frequency":100120000,"priority":9,"color":"#F59E0B"}])"),
+              ZSR_OK)
+        << zsr_last_error();
+    const Image img = s.frame();
+    const zsr::Rect wf = s.o.layout().waterfall;
+    const std::vector<zsr::Rect> chips = s.o.impl()->placedRects().bookmarkChips;
+    ASSERT_EQ(chips.size(), 3u);
+    ASSERT_GT(chips[2].w, 0.0f) << "the priority-9 chip is hidden";
+    ASSERT_GT(chips[1].w, 0.0f) << "the priority-5 chip is hidden";
+    EXPECT_EQ(chips[0].w, 0.0f) << "the priority-0 chip should hide";
+    EXPECT_NEAR(chips[2].y, wf.y + 4.0f, 0.5f) << "the priority-9 chip takes the first row";
+    EXPECT_GT(chips[1].y, chips[2].bottom() - 0.5f) << "the priority-5 chip takes the second row";
+    EXPECT_TRUE(edgeLeans(img, chips[2], true)) << "Charlie's outline is not amber";
+    EXPECT_TRUE(edgeLeans(img, chips[1], false)) << "Bravo's outline is not cyan";
+}
+
+// Renderer ABI v3 (Phase 3c Task 7): resting the pointer on a bookmark chip for 400 ms shows its card below the chip,
+// with the name, the hint and "Tune here". A quick pass shows nothing.
+TEST(Overlays, ChipHoverCardGolden) {
+    Scene s;
+    ASSERT_NE(s.o.r, nullptr);
+    s.features(ZSR_FEAT_BOOKMARKS);
+    ASSERT_EQ(zsr_set_bookmarks_json(s.o.r, R"([{"name":"Station","frequency":100300000,"hint":"Local news and talk, try WFM"}])"),
+              ZSR_OK)
+        << zsr_last_error();
+    s.frame();
+    const zsr::Rect chip = s.o.impl()->placedRects().bookmarkChips.at(0);
+    ASSERT_GT(chip.w, 0.0f);
+    ASSERT_EQ(pointer(s.o.r, ZSR_PTR_MOVE, chip.x + chip.w / 2, chip.y + chip.h / 2), ZSR_OK);
+    s.o.frame(s.now() + 100 * kMs);
+    EXPECT_EQ(s.o.impl()->placedRects().hoverCard.w, 0.0f) << "not before 400 ms";
+    s.o.frame(s.now() + 300 * kMs);
+    const Image img = s.o.frame(s.now() + 700 * kMs);
+    const zsr::PlacedRects pr = s.o.impl()->placedRects();
+    ASSERT_GT(pr.hoverCard.w, 60.0f);
+    EXPECT_GE(pr.hoverCard.y, chip.bottom()) << "below the chip";
+    EXPECT_NEAR(pr.hoverCard.x, chip.x, 1.0f) << "left-aligned with it";
+    EXPECT_TRUE(inside(pr.tuneButton, pr.hoverCard));
+    EXPECT_TRUE(inside(pr.hoverCard, zsr::Rect{0, 0, kW, kH}));
+    expectMatchesGolden(img, "overlay_chip_card");
 }

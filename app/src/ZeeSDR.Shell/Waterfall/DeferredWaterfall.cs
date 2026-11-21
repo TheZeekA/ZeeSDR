@@ -26,9 +26,13 @@ public sealed class DeferredWaterfall : IWaterfall
     private IWaterfall? real;
     private DisplaySettings? display;
     private string? displayPalette; // the name behind display.Palette when it was applied
-    private IReadOnlyList<Bookmark>? bookmarks;
+    private IReadOnlyList<WaterfallBookmark>? bookmarks;
     private string? bandPlan;
     private bool bandPlanSet;
+    private readonly Dictionary<string, string> vfoLabels = new(StringComparer.Ordinal);
+    private bool? wheelZoom;
+    private double? wheelStep;
+    private bool? animateViews;
 
     public bool IsAttached => real is not null;
 
@@ -82,6 +86,26 @@ public sealed class DeferredWaterfall : IWaterfall
         if (bandPlanSet)
         {
             target.SetBandPlan(bandPlan);
+        }
+
+        foreach (KeyValuePair<string, string> kv in vfoLabels)
+        {
+            target.SetVfoLabel(kv.Key, kv.Value);
+        }
+
+        if (animateViews is { } animate)
+        {
+            target.SetAnimateViews(animate);
+        }
+
+        if (wheelZoom is { } zoom)
+        {
+            target.SetWheelZoom(zoom);
+        }
+
+        if (wheelStep is { } step)
+        {
+            target.SetWheelStep(step);
         }
 
         real = target;
@@ -144,7 +168,7 @@ public sealed class DeferredWaterfall : IWaterfall
         return -1;
     }
 
-    public void SetBookmarks(IReadOnlyList<Bookmark> shown)
+    public void SetBookmarks(IReadOnlyList<WaterfallBookmark> shown)
     {
         ArgumentNullException.ThrowIfNull(shown);
         bookmarks = shown.ToArray();
@@ -185,6 +209,39 @@ public sealed class DeferredWaterfall : IWaterfall
         real?.SnapshotAsync(pngPath) ?? Task.FromResult(new EngineResult(EngineStatus.Unavailable, "The waterfall isn't showing yet."));
 
     public void ResetView() => real?.ResetView();
+
+    public void SetVfoLabel(string vfo, string? label)
+    {
+        ArgumentNullException.ThrowIfNull(vfo);
+        if (label is null)
+        {
+            vfoLabels.Remove(vfo);
+        }
+        else
+        {
+            vfoLabels[vfo] = label;
+        }
+
+        real?.SetVfoLabel(vfo, label);
+    }
+
+    public void SetAnimateViews(bool animate)
+    {
+        animateViews = animate;
+        real?.SetAnimateViews(animate);
+    }
+
+    public void SetWheelZoom(bool zoom)
+    {
+        wheelZoom = zoom;
+        real?.SetWheelZoom(zoom);
+    }
+
+    public void SetWheelStep(double stepHz)
+    {
+        wheelStep = stepHz;
+        real?.SetWheelStep(stepHz);
+    }
 
     /// <summary>The palette's <c>"name"</c>, or null when the JSON is too large, malformed or has none.</summary>
     private static string? NameOf(string? json)

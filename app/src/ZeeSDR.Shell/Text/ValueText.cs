@@ -58,7 +58,7 @@ public static class ValueText
         if (d.Type == SettingType.Frequency || IsHz(d))
         {
             // A frequency, or a number measured in Hz (a snap interval): "100 kHz", not "100000 Hz".
-            return FrequencyText.Short(x);
+            return FrequencyText.Short(x, UiFormat.Culture);
         }
 
         if (d.Type == SettingType.Float && d.Min == 0 && d.Max == 1 && d.Unit.Length == 0)
@@ -68,23 +68,24 @@ public static class ValueText
 
         if (Math.Abs(x) >= MaxPlain)
         {
-            string g = x.ToString("G6", CultureInfo.InvariantCulture).Replace("-", Minus.ToString(), StringComparison.Ordinal);
+            string g = x.ToString("G6", CultureInfo.InvariantCulture).Replace("-", Minus.ToString(), StringComparison.Ordinal).Replace('.', UiFormat.DecimalSeparator);
             return d.Unit.Length > 0 ? g + " " + d.Unit : g;
         }
 
-        int decimals = d.Step > 0 ? (int)Math.Clamp(Math.Ceiling(-Math.Log10(d.Step)), 0, 3) : 1;
-        string text = Number(x, decimals);
+        string text = Number(x, Decimals(d));
         return d.Unit.Length > 0 ? text + " " + d.Unit : text;
+    }
+
+    /// <summary>The decimals a number setting shows (and its number box edits): from its step, 0 to 3, one when it has no step.</summary>
+    public static int Decimals(SettingDescriptor d)
+    {
+        ArgumentNullException.ThrowIfNull(d);
+        return d.Step > 0 ? (int)Math.Clamp(Math.Ceiling(-Math.Log10(d.Step)), 0, 3) : 1;
     }
 
     private static string Number(double x, int decimals)
     {
-        string s = x.ToString("F" + decimals.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-        if (s[0] == '-')
-        {
-            s = s.Any(c => c is >= '1' and <= '9') ? Minus + s[1..] : s[1..];
-        }
-
-        return s;
+        string s = UiNumber.Format(x, decimals, UiFormat.Culture); // the display culture's separator
+        return s.Length > 0 && s[0] == '-' ? Minus + s[1..] : s;
     }
 }

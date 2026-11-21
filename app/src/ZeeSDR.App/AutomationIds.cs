@@ -13,8 +13,11 @@ public static class AutomationIds
     public const string StartButton = "StartButton";
     public const string SourcePicker = "SourcePicker";
     public const string FrequencyBox = "FrequencyBox";
+
+    /// <summary>The RDS station name beside the frequency box (shown in WFM with RDS on, when there is room).</summary>
+    public const string StationName = "StationName";
     public const string ModePicker = "ModePicker";
-    public const string PresetSlot = "PresetSlot";
+    public const string PresetPicker = "PresetPicker";
     public const string TierToggle = "TierToggle";
     public const string PaletteButton = "PaletteButton";
     public const string SidePanelToggle = "SidePanelToggle";
@@ -25,6 +28,11 @@ public static class AutomationIds
     public const string OverflowAdvanced = "OverflowAdvanced";
     public const string OverflowSearch = "OverflowSearch";
 
+    /// <summary>The "More" menu's "What are you listening to?" submenu (the most compact toolbar), and one preset in it.</summary>
+    public const string OverflowPresets = "OverflowPresets";
+
+    public static string OverflowPreset(string id) => "OverflowPreset:" + id;
+
     /// <summary>The frequency box's live preview (<c>→ 7.074 GHz</c>) or its message (<c>Type a frequency like …</c>).</summary>
     public const string FrequencyHint = "FrequencyHint";
 
@@ -32,10 +40,26 @@ public static class AutomationIds
     public const string SidePanel = "SidePanel";
     public const string WaterfallView = "WaterfallView";
 
+    // The five regions F6 cycles through, each a landmark (5a P8): the toolbar, the settings panel, the waterfall area, the decoder output pane and the status bar.
+    public const string RegionToolbar = "RegionToolbar";
+    public const string RegionSidePanel = SidePanel;
+    public const string RegionWaterfall = "RegionWaterfall";
+    public const string RegionOutputPane = "DecoderPane";
+    public const string RegionStatusBar = "StatusBar";
+
     // Inside a setting row (each row is <see cref="Setting"/>): its control, its pin button and its error text.
     public const string SettingControl = "SettingControl";
     public const string SettingPin = "SettingPin";
     public const string SettingError = "SettingError";
+
+    /// <summary>A setting row's ⓘ help button.</summary>
+    public const string SettingHelp = "SettingHelp";
+
+    /// <summary>The help card inside a help flyout (ⓘ, F1).</summary>
+    public const string HelpFlyout = "HelpFlyout";
+
+    /// <summary>A help card's "Related" link to the setting <paramref name="key"/> (same owner).</summary>
+    public static string HelpLink(string key) => "HelpLink:" + key;
 
     /// <summary>A hidden 1×1 text in the waterfall whose name is <c>frames=&lt;n&gt; ingested=&lt;n&gt;</c> (renderer stats, refreshed every second; for the UI tests).</summary>
     public const string Stats = "ZeeSDR.Stats";
@@ -62,8 +86,147 @@ public static class AutomationIds
     public const string BookmarkList = "BookmarkList";
     public const string BookmarkAdd = "BookmarkAdd";
 
+    // Bookmarks section v2 (Phase 3a Task 8).
+    public const string BookmarkListPicker = "BookmarkListPicker";
+    public const string BookmarkListShown = "BookmarkListShown";
+    public const string BookmarkSearch = "BookmarkSearch";
+    public const string BookmarkImport = "BookmarkImport";
+    public const string BookmarkExport = "BookmarkExport";
+    public const string BookmarkMore = "BookmarkMore";
+    public const string BookmarkManageLists = "BookmarkManageLists";
+    public const string BookmarkStarterOffer = "BookmarkStarterOffer";
+    public const string BookmarkEditDialog = "BookmarkEditDialog";
+    public const string BookmarkEditName = "BookmarkEditName";
+    public const string BookmarkEditFrequency = "BookmarkEditFrequency";
+    public const string BookmarkEditSave = "BookmarkEditSave";
+    public const string BookmarkListsDialog = "BookmarkListsDialog";
+    public const string StarterListsDialog = "StarterListsDialog";
+
+    // Find FM stations (Phase 3a Task 14).
+    public const string BookmarkFindStations = "BookmarkFindStations";
+    public const string FindStationsDialog = "FindStationsDialog";
+    public const string FindStationsStart = "FindStationsStart";
+    public const string FindStationsStop = "FindStationsStop";
+    public const string FindStationsProgress = "FindStationsProgress";
+    public const string FindStationsResults = "FindStationsResults";
+    public const string FindStationsSave = "FindStationsSave";
+    public const string FindStationsReplace = "FindStationsReplace";
+
+    // The recorder (Task 12).
+    public const string RecordButton = "RecordButton";
+    public const string OverflowRecord = "OverflowRecord";
+    public const string StatusRecording = "StatusRecording";
+    public const string RecordingsList = "RecordingsList";
+    public const string RecordingsOpenFolder = "RecordingsOpenFolder";
+    public const string RecordingPlay = "RecordingPlay";
+    public const string RecordingPlayInZeeSdr = "RecordingPlayInZeeSdr";
+    // Connections (Phase 3b Task 19).
+    public const string ConnectionsSection = "ConnectionsSection";
+    public const string LanWarningDialog = "LanWarningDialog";
+    public const string LanWarningText = "LanWarningText";
+    public const string LanWarningConfirm = "LanWarningConfirm";
+    public const string LanWarningCancel = "LanWarningCancel";
+
+    public static string ConnectionTool(string owner) => "ConnectionTool:" + owner;
+
+    public static string ConnectionStatus(string owner) => "ConnectionStatus:" + owner;
+
+    public static string ConnectionList(string owner) => "ConnectionList:" + owner;
+
+    public static string ConnectionCopy(string owner) => "ConnectionCopy:" + owner;
+
+    public static string ConnectionAddress(string owner) => "ConnectionAddress:" + owner;
+
+    public static string ConnectionHowTo(string owner) => "ConnectionHowTo:" + owner;
+
+    public static string ConnectionExplain(string owner) => "ConnectionExplain:" + owner;
+
+    public static string ConnectionBandwidth(string owner) => "ConnectionBandwidth:" + owner;
+
+    public static string ConnectionDataRate(string owner) => "ConnectionDataRate:" + owner;
+
+    public static string ConnectionDropped(string owner) => "ConnectionDropped:" + owner;
+    // Decoders (Phase 4a Task 9).
+    public const string DecodersSection = "DecodersSection";
+    public const string DecoderPane = "DecoderPane";
+    public const string PagerNoticeDialog = "PagerNoticeDialog";
+    public const string PagerNoticeText = "PagerNoticeText";
+    public const string PagerNoticeAccept = "PagerNoticeAccept";
+    public const string PagerNoticeCancel = "PagerNoticeCancel";
+
+    public static string DecoderCard(string instance) => "DecoderCard:" + instance;
+
+    public static string DecoderToggle(string instance) => "DecoderToggle:" + instance;
+
+    public static string DecoderMove(string instance) => "DecoderMove:" + instance;
+
+    public static string DecoderStatus(string instance) => "DecoderStatus:" + instance;
+
+    public static string DecoderTab(string instance) => "DecoderTab:" + instance;
+
+    public static string DecoderTable(string instance, string view) => "DecoderTable:" + instance + ":" + view;
+
+    public static string DecoderLog(string instance, string view) => "DecoderLog:" + instance + ":" + view;
+
+    public static string DecoderMeter(string instance, string view) => "DecoderMeter:" + instance + ":" + view;
+    // Receivers (3c).
+    public const string ReceiversBar = "ReceiversBar";
+    public const string ReceiverAdd = "ReceiverAdd";
+    public const string ReceiverRemoveDialog = "ReceiverRemoveDialog";
+
+    public static string Receiver(string name) => "Receiver:" + name;
+
+    public static string ReceiverMute(string name) => "ReceiverMute:" + name;
+
+    public static string ReceiverRemove(string name) => "ReceiverRemove:" + name;
+
+    // Signals (Phase 5a Task 11).
+    public const string SignalsToggle = "SignalsToggle";
+    public const string SignalsSection = "SignalsSection";
+    public const string SignalsList = "SignalsList";
+    public const string SignalsNext = "SignalsNext";
+    public const string SignalsPrevious = "SignalsPrevious";
+    public const string SignalsCount = "SignalsCount";
+    public const string SignalsSectionToggle = "SignalsSectionToggle";
+
+    /// <summary>The hidden text that carries what a screen reader is told after Tune, Next or Previous (raw view).</summary>
+    public const string Announcer = "ZeeSDR.Announcer";
+
+    public static string SignalTune(uint id) => "SignalTune:" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public static string SignalBookmark(uint id) => "SignalBookmark:" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     // About.
     public const string AboutDialog = "AboutDialog";
+    public const string AboutButton = "AboutButton";
+    public const string AboutAuthor = "AboutAuthor";
+    public const string AboutEmail = "AboutEmail";
+    public const string AboutVersion = "AboutVersion";
+    public const string AboutLicences = "AboutLicences";
+    public const string AboutSource = "AboutSource";
+    public const string AboutLogFolder = "AboutLogFolder";
+    public const string AboutCopyDetails = "AboutCopyDetails";
+
+    /// <summary>The window's one first-use TeachingTip (plan P4).</summary>
+    public const string TeachingTip = "TeachingTip";
+
+    // The first-run wizard (plan P7).
+    public const string WizardOverlay = "WizardOverlay";
+    public const string WizardNext = "WizardNext";
+    public const string WizardBack = "WizardBack";
+    public const string WizardSkip = "WizardSkip";
+    public const string WizardFinish = "WizardFinish";
+    public const string WizardChoices = "WizardChoices";
+    public const string WizardFinding = "WizardFinding";
+    public const string WizardNetwork = "WizardNetwork";
+
+    // The driver page and dialog (plan P8).
+    public const string DriverDialog = "DriverDialog";
+    public const string DriverExplanation = "DriverExplanation";
+    public const string DriverInstallButton = "DriverInstallButton";
+    public const string DriverGuidanceButton = "DriverGuidanceButton";
+    public const string DriverGuidance = "DriverGuidance";
+    public const string DriverResult = "DriverResult";
 
     /// <summary>A setting row: <c>"Setting:" + owner + "/" + key</c>.</summary>
     public static string Setting(string owner, string key) => "Setting:" + owner + "/" + key;

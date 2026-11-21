@@ -36,8 +36,11 @@ namespace zsr::gpu {
 constexpr uint32_t kTextDark = 0xE5E7EBFFu;
 constexpr uint32_t kTextLight = 0x1F2937FFu;
 constexpr size_t kTextLayoutCacheSize = 512;  // LRU of IDWriteTextLayouts keyed by (text, font, maxWidth)
-// Untrusted host strings are bounded: chips at most 160 DIP wide, cards at most 260 DIP (both clamped to the target).
-constexpr float kMaxChipDip = 160.0f;
+// Untrusted host strings are bounded (all clamped to the target): VFO chips at most 240 DIP wide (1d: so
+// "WFM · 100.000 MHz · 150 kHz" and "USB · 145.012 500 MHz · 2.8 kHz" are never cut), bookmark chips 160 DIP, cards
+// 260 DIP.
+constexpr float kMaxChipDip = 240.0f;
+constexpr float kMaxBookmarkChipDip = 160.0f;
 constexpr float kMaxCardDip = 260.0f;
 
 // D2D1::ColorF from 0xRRGGBBAA (D2D1::ColorF takes 0xRRGGBB and a separate alpha).
@@ -57,6 +60,7 @@ struct TextFrame {
         float x;  // target x the chip is centred on (VFO: the passband centre; bookmark: its frequency)
         std::string_view text;  // not owned: the host snapshot (bookmarks) or vfoTexts, alive for the frame
         uint32_t accent;  // border colour, 0xRRGGBBAA
+        int priority = 0;  // bookmark chips (ABI v2): placed highest first, then by x (placeChips)
     };
     std::vector<std::string> vfoTexts;  // backing store of the VFO chip texts (filled before the chips are built)
     // VFO chips sit at the top of the spectrum; bookmark chips in up to 2 rows at the top of the waterfall. An empty
@@ -70,6 +74,7 @@ struct TextFrame {
     bool hoverCard = false;
     std::string cardTitle, cardHint;
     float cardX = std::numeric_limits<float>::quiet_NaN();  // the x the card is anchored to (Task 12); NaN = cx
+    Rect cardChip{};  // ABI v3: a bookmark chip's card is placed below (or above) this chip; empty = the band strip
     // Back to a default frame keeping every vector's capacity (and the strings' buffers), so a frame built into a
     // reused TextFrame allocates nothing in steady state.
     void reset();

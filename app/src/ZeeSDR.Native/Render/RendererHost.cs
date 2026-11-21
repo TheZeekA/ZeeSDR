@@ -110,6 +110,12 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
     /// <summary>The GPU device was lost: call <see cref="TryRecover"/> on the owner thread. UI thread.</summary>
     public event Action? DeviceLost;
 
+    /// <summary>
+    /// The wheel over the waterfall asked to tune (renderer ABI 3, ZSR_REQ_TUNE_STEP): the receiver (null for the selected
+    /// one) and the signed notches (up is positive). Raised on the UI thread.
+    /// </summary>
+    public event Action<string?, int>? TuneStepRequested;
+
     /// <summary>Where failures are reported. Default: the engine host's log. Any thread; must not block.</summary>
     public Action<string> Log
     {
@@ -359,7 +365,7 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
     }
 
     /// <inheritdoc/>
-    public void SetBookmarks(IReadOnlyList<Bookmark> shown)
+    public void SetBookmarks(IReadOnlyList<WaterfallBookmark> shown)
     {
         ArgumentNullException.ThrowIfNull(shown);
         if (shown.Count > MaxBookmarks)
@@ -367,27 +373,29 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             SafeLog($"{shown.Count} bookmarks; only the first {MaxBookmarks} are drawn");
         }
 
-        string json = Json(w =>
-        {
-            w.WriteStartArray();
-            for (int i = 0; i < shown.Count && i < MaxBookmarks; i++)
-            {
-                Bookmark b = shown[i];
-                if (b is null || !double.IsFinite(b.FrequencyHz))
-                {
-                    continue;
-                }
-
-                w.WriteStartObject();
-                w.WriteString("name", b.Name ?? "");
-                w.WriteNumber("frequency", b.FrequencyHz);
-                w.WriteEndObject();
-            }
-
-            w.WriteEndArray();
-        });
+        // Hints are sent only while the renderer draws them (ruling B3): renderer ABI 3 draws them as a hover card.
+        string json = WaterfallBookmarkJson.Write(shown, includeHints: DrawsBookmarkHints);
         Quick(r => ZsrApi.zsr_set_bookmarks_json(r, json), "zsr_set_bookmarks_json");
     }
+
+    /// <summary>
+    /// Whether the renderer draws a bookmark chip's hint: renderer ABI 3 shows it in the chip's hover card (it was off
+    /// while a hint was only bytes the renderer parsed and dropped, review minor 1).
+    /// </summary>
+    internal const bool DrawsBookmarkHints = true;
+
+    /// <inheritdoc/>
+    public void SetWheelStep(double stepHz) =>
+        Quick(r => ZsrApi.zsr_set_wheel_step(r, double.IsFinite(stepHz) && stepHz > 0 ? stepHz : 0), "zsr_set_wheel_step");
+
+    private volatile bool animateViews = true;
+
+    /// <inheritdoc/>
+    public void SetAnimateViews(bool animate) => animateViews = animate;
+
+    /// <inheritdoc/>
+    public void SetWheelZoom(bool zoom) =>
+        Quick(r => ZsrApi.zsr_set_wheel_mode(r, zoom ? ZsrConst.WheelZoom : ZsrConst.WheelTune), "zsr_set_wheel_mode");
 
     /// <inheritdoc/>
     public void SetBandPlan(string? bandPlanJson) =>
@@ -489,7 +497,7 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             return;
         }
 
-        Quick(r => ZsrApi.zsr_set_view(r, 0, band, 1), "zsr_set_view");
+        Quick(r => ZsrApi.zsr_set_view(r, 0, band, animateViews ? 1 : 0), "zsr_set_view");
         engine.Worker.PostView(0, band);
     }
 
@@ -625,6 +633,35 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
         HandleRequest(RendererCallbacks.Copy(&copy));
     }
 
+    /// <summary>
+    /// Phase 5a P16: maps the Hz of a tune request (a click on the waterfall) to the Hz to tune to, for snapping a click to a
+    /// found signal. Called on the render thread, so it must be quick and must not block or touch UI state. An exception or
+    /// a result that is not finite leaves the clicked Hz. Unset: no snapping.
+    /// </summary>
+    public Func<double, double>? SnapTune { get; set; }
+
+    private double SnapRequest(double hz)
+    {
+        Func<double, double>? snap = SnapTune;
+        if (snap is null)
+        {
+            return hz;
+        }
+
+        try
+        {
+            double s = snap(hz);
+            return double.IsFinite(s) ? s : hz;
+        }
+#pragma warning disable CA1031 // A failing snap must never lose the click: it tunes where it was made.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            SafeLog("snapping a tune request failed: " + ex.GetType().Name);
+            return hz;
+        }
+    }
+
     // The render thread (via RendererCallbacks), or a test. Routes only: never blocks, never calls zse_* here.
     internal void HandleRequest(RendererRequest q)
     {
@@ -647,7 +684,15 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
                 {
                     string? vfo = q.Vfo.Length == 0 ? null : q.Vfo;
                     double hz = q.A;
-                    engine.TuneVfoAsync(vfo, hz).ContinueWith(t =>
+                    bool exact = q.B == 1; // b = 1: a double-click (renderer ABI 3, beta.6): exactly where it was made, not snapped to the step
+                    double snapped = SnapRequest(hz);
+                    if (snapped != hz)
+                    {
+                        hz = snapped;
+                        exact = true; // a found signal's centre is not moved onto the step grid again
+                    }
+
+                    (exact ? engine.TuneVfoExactAsync(vfo, hz) : engine.TuneVfoAsync(vfo, hz)).ContinueWith(t =>
                     {
                         if (!t.Result.Ok)
                         {
@@ -698,6 +743,31 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
                 {
                     var cursor = (ZsrCursor)(int)q.A;
                     RaiseOnUi(() => CursorRequested, h => h(cursor));
+                }
+
+                break;
+            case ZsrConst.ReqSelectVfo:
+                if (q.Vfo.Length > 0)
+                {
+                    // Renderer ABI 3: a click on a receiver that isn't the selected one; the engine refuses a decoder's VFO,
+                    // and the shell follows the selection through VFO_CHANGED, as for the receivers bar.
+                    string vfo = q.Vfo;
+                    engine.SelectVfoAsync(vfo).ContinueWith(t =>
+                    {
+                        if (!t.Result.Ok)
+                        {
+                            SafeLog($"selecting {vfo}: {t.Result.Status} {t.Result.Message}");
+                        }
+                    }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                }
+
+                break;
+            case ZsrConst.ReqTuneStep:
+                if (double.IsFinite(q.A) && Math.Round(q.A) is double n && n != 0)
+                {
+                    int notches = (int)Math.Clamp(n, -1000, 1000);
+                    string? vfo = q.Vfo.Length == 0 ? null : q.Vfo;
+                    RaiseOnUi(() => TuneStepRequested, h => h(vfo, notches));
                 }
 
                 break;
@@ -761,7 +831,7 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
             case EngineEventType.ViewChanged:
                 if (TryNumbers(e.PayloadJson, "offsetHz", "spanHz", out double off, out double span) && span > 0)
                 {
-                    Quick(r => ZsrApi.zsr_set_view(r, off, span, 1), "zsr_set_view");
+                    Quick(r => ZsrApi.zsr_set_view(r, off, span, animateViews ? 1 : 0), "zsr_set_view");
                 }
 
                 break;
@@ -789,11 +859,17 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
 
                 break;
             case EngineEventType.VfoChanged:
+                bool known = IsKnownVfo(e.Owner);
                 Quick(r => ZsrApi.zsr_apply_vfo_event_json(r, e.PayloadJson), "zsr_apply_vfo_event_json");
                 NoteVfo(e.PayloadJson);
+                if (!known && IsKnownVfo(e.Owner) && StickyLabel(e.Owner) is { } sticky)
+                {
+                    SetLabel(e.Owner, sticky); // I2: a decoder's VFO (re-)appeared: its label comes with it
+                }
+
                 break;
             case EngineEventType.SettingChanged:
-                if (IsKnownVfo(e.Owner) && TryModeLabel(e.PayloadJson, out string? label))
+                if (IsKnownVfo(e.Owner) && StickyLabel(e.Owner) is null && TryModeLabel(e.PayloadJson, out string? label))
                 {
                     SetLabel(e.Owner, label!);
                 }
@@ -844,6 +920,12 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
 
             foreach ((string name, _) in vfos)
             {
+                if (StickyLabel(name) is { } sticky)
+                {
+                    SetLabel(name, sticky);
+                    continue;
+                }
+
                 if (NativeJson.Fetch((byte* b, nuint c, out nuint n) => (int)ZseApi.zse_get_value(name, "mode", b, c, out n),
                         out string mode) == 0 && TryString(mode, out string? label))
                 {
@@ -920,6 +1002,39 @@ public sealed unsafe class RendererHost : IWaterfall, IDisposable
         Interlocked.MemoryBarrier();
         long s2 = Volatile.Read(ref *(long*)slot);
         return s1 == (2 * writeSeq) + 2 && s2 == s1 && double.IsFinite(sr) && sr > 0 ? sr : 0;
+    }
+
+    private readonly Dictionary<string, string> stickyLabels = new(StringComparer.Ordinal); // under stateLock
+
+    /// <inheritdoc/>
+    public void SetVfoLabel(string vfo, string? label)
+    {
+        ArgumentNullException.ThrowIfNull(vfo);
+        lock (stateLock)
+        {
+            if (label is null)
+            {
+                stickyLabels.Remove(vfo);
+            }
+            else
+            {
+                stickyLabels[vfo] = label;
+            }
+        }
+
+        if (label is not null && IsKnownVfo(vfo))
+        {
+            SetLabel(vfo, label);
+        }
+    }
+
+    /// <summary>The fixed label of a VFO (I2), or null.</summary>
+    internal string? StickyLabel(string vfo)
+    {
+        lock (stateLock)
+        {
+            return stickyLabels.TryGetValue(vfo, out string? l) ? l : null;
+        }
     }
 
     private void SetLabel(string vfo, string label) => Quick(r =>

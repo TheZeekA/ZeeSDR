@@ -14,8 +14,13 @@ namespace ZeeSDR.Shell.Tests;
 public class SettingsPanelViewModelTests
 {
     private static readonly TimeSpan Wait = Bounded.Io;
-    private static readonly string[] SourceGroups = ["Device", "Gain"];
-    private static readonly string[] RadioGroups = ["", "Squelch", "Audio", "Noise reduction", "Demodulator", "Signal"];
+    private static readonly string[] SourceGroups = ["", "Device", "Gain"]; // core iq.* first (group "Source", untitled in the Source section), then RTL-SDR's
+
+    private static bool IsCoreIq(SettingId id) => id.Owner == "core" && id.Key.StartsWith("iq.", StringComparison.Ordinal);
+    private static readonly string[] NrLevels = ["Off", "Light", "Medium", "Strong", "Custom"];
+    private static readonly string[] NrOnlyLevel = ["noiseReduction"];
+    private static readonly string[] NrDetail = ["noiseReduction", "hissReduction", "staticBlanker", "trebleCutEnabled", "hissCutDb", "clicksPerSec"];
+    private static readonly string[] RadioGroups = ["", "Reduce hiss & static", "Squelch", "Audio", "Noise reduction", "Demodulator", "Signal"];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -103,7 +108,10 @@ public class SettingsPanelViewModelTests
         p.SelectedSource = "File";
         Assert.AreEqual(Tier.Simple, p.Tier, "the tier follows core/ui.tier");
 
-        string[] shownSections = p.Sections.Where(s => s.IsShown && s.Id != SectionIds.Bookmarks).Select(s => s.Id).ToArray();
+        // Bookmarks and the Recorder hold lists (the bookmarks, the recordings), so they show in Simple too.
+        Assert.IsTrue(Section(p, SectionIds.Recorder).IsShown);
+        Assert.IsFalse(Section(p, SectionIds.Recorder).Groups.Any(g => g.IsShown), "the recorder's settings are all advanced");
+        string[] shownSections = p.Sections.Where(s => s.IsShown && !SectionIds.AlwaysShown(s.Id)).Select(s => s.Id).ToArray();
         CollectionAssert.AreEquivalent(new[] { SectionIds.Radio, SectionIds.Source, SectionIds.Audio }, shownSections);
         Assert.IsFalse(Section(p, SectionIds.General).IsShown, "General holds only advanced settings");
         Assert.IsFalse(Section(p, SectionIds.Display).IsShown, "nothing in Display until app.display is loaded");
@@ -122,7 +130,7 @@ public class SettingsPanelViewModelTests
         Assert.IsNull(p.Find(new SettingId("source.RTL-SDR", "gainMode")), "only the selected source");
 
         // Every shown section has a shown group with a shown row; a hidden one has none.
-        foreach (SectionViewModel s in p.Sections.Where(s => s.Id != SectionIds.Bookmarks))
+        foreach (SectionViewModel s in p.Sections.Where(s => !SectionIds.AlwaysShown(s.Id)))
         {
             Assert.AreEqual(s.Groups.Any(g => g.IsShown && g.Settings.Any(r => r.IsShown)), s.IsShown, s.Id);
         }
@@ -267,7 +275,7 @@ public class SettingsPanelViewModelTests
         SectionViewModel source = Section(p, SectionIds.Source);
         Assert.IsNotNull(p.Find(new SettingId("source.File", "path")));
         Assert.IsNull(p.Find(new SettingId("source.RTL-SDR", "gainMode")));
-        Assert.IsTrue(source.Groups.SelectMany(g => g.Settings).All(r => r.Id.Owner == "source.File"));
+        Assert.IsTrue(source.Groups.SelectMany(g => g.Settings).All(r => r.Id.Owner == "source.File" || IsCoreIq(r.Id)), "the File rows and the core IQ rows (1d)");
 
         p.SelectedSource = "RTL-SDR";
 
@@ -275,9 +283,9 @@ public class SettingsPanelViewModelTests
         SettingViewModel gainMode = p.Find(new SettingId("source.RTL-SDR", "gainMode"))!;
         Assert.IsNotNull(gainMode);
         Assert.IsTrue(gainMode.IsShown);
-        Assert.IsTrue(source.Groups.SelectMany(g => g.Settings).All(r => r.Id.Owner == "source.RTL-SDR"));
+        Assert.IsTrue(source.Groups.SelectMany(g => g.Settings).All(r => r.Id.Owner == "source.RTL-SDR" || IsCoreIq(r.Id)), "the RTL-SDR rows and the core IQ rows (1d)");
         Assert.IsNull(p.Find(new SettingId("source.RTL-SDR", "overloadFraction")), "the status bar shows overload");
-        CollectionAssert.AreEqual(SourceGroups, source.Groups.Select(g => g.Title).ToArray(), "groups in descriptor order");
+        CollectionAssert.AreEqual(SourceGroups, source.Groups.Select(g => g.Title).ToArray(), "groups in descriptor order: " + string.Join(", ", source.Groups.Select(g => g.Title)));
         Assert.IsTrue(source.IsShown);
     }
 
@@ -305,6 +313,46 @@ public class SettingsPanelViewModelTests
         CollectionAssert.AreEqual(RadioGroups, radio.Groups.Select(g => g.Title).ToArray());
     }
 
+    /// <summary>
+    /// "Reduce hiss &amp; static": one plain choice in Simple, right under the radio's own settings; the detail controls and the
+    /// "what it is doing" readouts appear only in Advanced and only once a level is picked (the engine's visibleWhen).
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ReduceHissAndStaticIsOneChoiceInSimpleAndDetailInAdvanced()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        SectionViewModel radio = Section(p, SectionIds.Radio);
+        SettingGroupViewModel group = radio.Groups.Single(g => g.Title == "Reduce hiss & static");
+        Assert.AreEqual(1, radio.Groups.ToList().FindIndex(g => g == group), "second, straight after the radio's own settings");
+        Assert.AreEqual("", group.Header, "the choice is labelled like its group: no second heading");
+
+        SettingViewModel level = group.Settings[0];
+        Assert.AreEqual("noiseReduction", level.Id.Key);
+        Assert.AreEqual("Reduce hiss & static", level.Label);
+        Assert.AreEqual(ControlKind.Choice, level.Kind);
+        CollectionAssert.AreEqual(NrLevels, level.Options.Select(o => o.Label).ToArray());
+        Assert.IsTrue(level.IsShown, "shown in Simple");
+        Assert.AreEqual("\"off\"", level.EngineValue.GetRawText(), "off by default");
+        CollectionAssert.AreEquivalent(
+            NrOnlyLevel,
+            group.Settings.Where(r => r.IsShown).Select(r => r.Id.Key).ToArray(),
+            "nothing else shows in Simple");
+
+        p.Tier = Tier.Advanced;
+        CollectionAssert.AreEquivalent(
+            NrOnlyLevel,
+            group.Settings.Where(r => r.IsShown).Select(r => r.Id.Key).ToArray(),
+            "the detail waits until a level is chosen");
+
+        rig.Engine.Emit(new EngineEvent(EngineEventType.VisibilityChanged, "Radio",
+            "{\"visible\":{\"hissReduction\":true,\"staticBlanker\":true,\"trebleCutEnabled\":true,\"hissCutDb\":true,\"clicksPerSec\":true}}"));
+        CollectionAssert.AreEquivalent(
+            NrDetail,
+            group.Settings.Where(r => r.IsShown).Select(r => r.Id.Key).ToArray());
+        Assert.AreEqual(ControlKind.Slider, group.Settings.Single(r => r.Id.Key == "hissReduction").Kind);
+        Assert.AreEqual(ControlKind.Readout, group.Settings.Single(r => r.Id.Key == "hissCutDb").Kind);
+    }
     /// <summary>
     /// A group named like its first setting shows no header ("Squelch" above a toggle labelled "Squelch" said it twice).
     /// The group keeps its title (it still names the group); only the header goes, and it comes back when another
@@ -338,13 +386,15 @@ public class SettingsPanelViewModelTests
     {
         using var rig = new Rig(TestContext);
         SettingsPanelViewModel p = rig.Panel;
-        CollectionAssert.AreEqual(SectionIds.DefaultOrder.ToArray(), p.Sections.Select(s => s.Id).ToArray());
+        // The fixed sections in their default order, then one per other engine owner (the ABI 3 dump has Recorder and Scanner).
+        string[] owners = [SectionIds.OwnerPrefix + "Scanner"]; // the Recorder has its own fixed section (in DefaultOrder)
+        CollectionAssert.AreEqual(SectionIds.DefaultOrder.Concat(owners).ToArray(), p.Sections.Select(s => s.Id).ToArray());
         Assert.AreEqual("\uE704", Section(p, SectionIds.Radio).Glyph);
         Assert.AreEqual("Radio", Section(p, SectionIds.Radio).Title);
 
         p.MoveSection(0, 2); // Radio after Audio
 
-        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.General];
+        string[] moved = [SectionIds.Source, SectionIds.Audio, SectionIds.Radio, SectionIds.Display, SectionIds.Bookmarks, SectionIds.Signals, SectionIds.Recorder, SectionIds.Decoders, SectionIds.Connections, SectionIds.General, .. owners];
         CollectionAssert.AreEqual(moved, p.Sections.Select(s => s.Id).ToArray());
         CollectionAssert.AreEqual(moved, rig.Store.Current.SectionOrder.Take(moved.Length).ToArray());
 
@@ -370,25 +420,25 @@ public class SettingsPanelViewModelTests
     {
         using var rig = new Rig(TestContext);
         SettingsPanelViewModel p = rig.Panel;
-        rig.Engine.SetSchema("Recorder",
-            "{\"owner\":\"Recorder\",\"settings\":[{\"key\":\"folder\",\"type\":\"string\",\"label\":\"Folder\",\"group\":\"Recorder\"," +
+        rig.Engine.SetSchema("Logbook",
+            "{\"owner\":\"Logbook\",\"settings\":[{\"key\":\"folder\",\"type\":\"string\",\"label\":\"Folder\",\"group\":\"Logbook\"," +
             "\"tier\":\"simple\",\"value\":\"rec\",\"help\":{\"short\":\"Where recordings go.\"}}]}");
 
         rig.Engine.Emit(new EngineEvent(EngineEventType.ModulesChanged, "", "{}"));
-        Bounded.Wait(() => p.Sections.Any(s => s.Title == "Recorder"), Wait, "Recorder section", TestContext.CancellationToken);
+        Bounded.Wait(() => p.Sections.Any(s => s.Title == "Logbook"), Wait, "Logbook section", TestContext.CancellationToken);
 
-        SectionViewModel rec = p.Sections.Single(s => s.Title == "Recorder");
-        Assert.AreEqual(SectionIds.OwnerPrefix + "Recorder", rec.Id);
+        SectionViewModel rec = p.Sections.Single(s => s.Title == "Logbook");
+        Assert.AreEqual(SectionIds.OwnerPrefix + "Logbook", rec.Id);
         Assert.AreEqual("\uE74C", rec.Glyph);
         Assert.AreEqual(p.Sections.Count - 1, p.Sections.IndexOf(rec), "unknown ids are appended");
         Assert.IsTrue(rec.IsShown);
         Assert.AreEqual("", rec.Groups.Single().Title);
-        Assert.AreEqual("rec", p.Find(new SettingId("Recorder", "folder"))!.TextValue);
+        Assert.AreEqual("rec", p.Find(new SettingId("Logbook", "folder"))!.TextValue);
 
-        rig.Engine.Owners.Remove("Recorder");
+        rig.Engine.Owners.Remove("Logbook");
         rig.Engine.Emit(new EngineEvent(EngineEventType.ModulesChanged, "", "{}"));
-        Bounded.Wait(() => !p.Sections.Any(s => s.Title == "Recorder"), Wait, "Recorder section removed", TestContext.CancellationToken);
-        Assert.IsNull(p.Find(new SettingId("Recorder", "folder")));
+        Bounded.Wait(() => !p.Sections.Any(s => s.Title == "Logbook"), Wait, "Logbook section removed", TestContext.CancellationToken);
+        Assert.IsNull(p.Find(new SettingId("Logbook", "folder")));
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
@@ -535,5 +585,150 @@ public class SettingsPanelViewModelTests
 
         CollectionAssert.AreEqual(audioGroups, Section(p, SectionIds.Audio).Groups.Select(g => g.Title).ToArray(), "core's group goes back before the sink's");
         CollectionAssert.AreEqual(before, Layout(p));
+    }
+
+    private sealed class FakeConfirm(bool answer) : Connections.IConfirmService
+    {
+        public List<(string Tool, int Port)> Asked { get; } = [];
+
+        public Task<bool> ConfirmLanAsync(string toolTitle, int port)
+        {
+            Asked.Add((toolTitle, port));
+            return Task.FromResult(answer);
+        }
+    }
+
+    private static readonly SettingId AllowLan = new("Rigctl Server", "allowLan");
+
+    private static string V(Rig rig, string owner, string key) => rig.Engine.GetValueJsonAsync(owner, key).GetAwaiter().GetResult().Value!;
+
+    /// <summary>Ruling I2: a "no" to the LAN warning sends nothing and the row goes back to off.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LanCancelSendsNothing()
+    {
+        using var rig = new Rig(TestContext);
+        var confirm = new FakeConfirm(false);
+        rig.Panel.Lan.Confirm = confirm;
+        SettingViewModel row = rig.Panel.Find(AllowLan)!;
+        row.BoolValue = true;
+        rig.Ui.RunAll();
+        CollectionAssert.AreEqual(new[] { ("Rigctl Server", 4532) }, confirm.Asked);
+        Assert.AreEqual(0, rig.Engine.Calls.Count(c => c.Contains("allowLan", StringComparison.Ordinal)), string.Join(" | ", rig.Engine.Calls));
+        Assert.IsFalse(row.BoolValue, "the toggle snaps back");
+        Assert.IsNull(row.Error, "no error text for a choice");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LanConfirmSendsTrue()
+    {
+        using var rig = new Rig(TestContext);
+        rig.Panel.Lan.Confirm = new FakeConfirm(true);
+        SettingViewModel row = rig.Panel.Find(AllowLan)!;
+        row.BoolValue = true;
+        rig.Ui.RunAll();
+        CollectionAssert.Contains(rig.Engine.Calls.ToList(), "SetValueCoalesced(Rigctl Server, allowLan, true)");
+        Assert.AreEqual("true", V(rig, "Rigctl Server", "allowLan"));
+
+        // Turning it off never asks.
+        var never = new FakeConfirm(false);
+        rig.Panel.Lan.Confirm = never;
+        row.BoolValue = false;
+        rig.Ui.RunAll();
+        Assert.IsEmpty(never.Asked);
+        Assert.AreEqual("false", V(rig, "Rigctl Server", "allowLan"));
+    }
+
+    /// <summary>Security review M1: turning on a server whose "Allow other computers" an earlier session left on asks first, once.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void EnabledWithEarlierLanAsksOnce()
+    {
+        using var rig = new Rig(TestContext);
+        Assert.IsTrue(rig.Engine.SetValueAsync("Rigctl Server", "allowLan", "true").GetAwaiter().GetResult().Ok);
+        rig.Engine.Emit(new EngineEvent(EngineEventType.SettingChanged, "Rigctl Server", "{\"key\":\"allowLan\",\"value\":true}"));
+        rig.Ui.RunAll();
+        var no = new FakeConfirm(false);
+        rig.Panel.Lan.Confirm = no;
+        SettingViewModel enabled = rig.Panel.Find(new SettingId("Rigctl Server", "enabled"))!;
+        enabled.BoolValue = true;
+        rig.Ui.RunAll();
+        Assert.HasCount(1, no.Asked);
+        Assert.AreEqual("false", V(rig, "Rigctl Server", "enabled"), "no: it stays off");
+
+        var yes = new FakeConfirm(true);
+        rig.Panel.Lan.Confirm = yes;
+        enabled.BoolValue = true;
+        rig.Ui.RunAll();
+        Assert.AreEqual("true", V(rig, "Rigctl Server", "enabled"));
+        enabled.BoolValue = false;
+        rig.Ui.RunAll();
+        enabled.BoolValue = true;
+        rig.Ui.RunAll();
+        Assert.HasCount(1, yes.Asked, "confirmed once this session");
+    }
+    /// <summary>
+    /// An owner that registers after load (a stream's output switched to the network audio sink, <c>sink.Radio.Network</c>) is
+    /// guarded like the tools: its rows sit in Audio, its "Allow other computers" asks and is never pinned, and turning it on
+    /// while an earlier session left that on asks first.
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void DynamicNetworkSinkIsGuarded()
+    {
+        using var rig = new Rig(TestContext);
+        const string Sink = "sink.Radio.Network";
+        string[] keys = ["enabled", "allowLan", "host", "port"];
+        SettingDescriptor[] d = [.. rig.Catalog.SettingsOf("Rigctl Server").Where(x => keys.Contains(x.Id.Key))
+            .Select(x => x with { Id = new SettingId(Sink, x.Id.Key), Tier = Tier.Simple })];
+        Assert.IsTrue(d.Any(x => x.Id.Key == "enabled") && d.Any(x => x.Id.Key == "allowLan") && d.Any(x => x.Id.Key == "port"), string.Join(", ", d.Select(x => x.Id.Key)));
+        using var values = JsonDocument.Parse("""{"enabled": false, "allowLan": true, "host": "localhost", "port": 7355}""");
+        rig.Catalog.ReplaceOwner(Sink, d, values.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone()));
+        rig.Ui.RunAll();
+
+        SettingViewModel enabled = rig.Panel.Find(new SettingId(Sink, "enabled")) ?? throw new AssertFailedException("no row for the new owner");
+        Assert.IsTrue(Section(rig.Panel, SectionIds.Audio).Groups.SelectMany(g => g.Settings).Contains(enabled), "next to the stream's output, in Audio");
+        Assert.IsFalse(TierFilter.CanPin(rig.Panel.Find(new SettingId(Sink, "allowLan"))!.Descriptor with { Tier = Tier.Advanced }), "never pinned");
+
+        var no = new FakeConfirm(false);
+        rig.Panel.Lan.Confirm = no;
+        rig.Engine.ClearCalls();
+        enabled.BoolValue = true;
+        rig.Ui.RunAll();
+        CollectionAssert.AreEqual(new[] { (Sink, 7355) }, no.Asked, "an earlier session left it open to other computers");
+        Assert.IsFalse(rig.Engine.Calls.Any(c => c.Contains(Sink, StringComparison.Ordinal)), string.Join(" | ", rig.Engine.Calls));
+
+        Assert.IsTrue(Connections.LanGuard.NeedsConfirmation(new SettingId(Sink, "allowLan"), "true"), "turning its allowLan on asks");
+        Assert.IsTrue(Connections.NetworkOwners.IsGuarded(new SettingId(Sink, "port")), "never set by a preset, an import or a remote");
+    }
+
+    /// <summary>With no confirmation service (tests, a remote), a turn-on is refused.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void LanWithoutConfirmRefused()
+    {
+        using var rig = new Rig(TestContext);
+        rig.Panel.Find(AllowLan)!.BoolValue = true;
+        rig.Ui.RunAll();
+        Assert.AreEqual("false", V(rig, "Rigctl Server", "allowLan"));
+    }
+
+    /// <summary>Ruling I2: allowLan can't be pinned, and a pin stored by hand is ignored.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void PinnedAllowLanRefused()
+    {
+        using var rig = new Rig(TestContext);
+        SettingViewModel row = rig.Panel.Find(AllowLan)!;
+        Assert.IsFalse(row.CanPin);
+        rig.Store.SetPinned(AllowLan, true); // as if written into shell.json
+        SettingsPanelViewModel again = rig.Restart();
+        SettingViewModel after = again.Find(AllowLan)!;
+        Assert.IsFalse(after.IsPinned);
+        Assert.IsTrue(again.Find(new SettingId("Rigctl Server", "port"))!.CanPin, "other Connections settings can be pinned");
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NetworkOwnersInConnections()
+    {
+        using var rig = new Rig(TestContext);
+        Assert.AreSame(Section(rig.Panel, SectionIds.Connections), rig.Panel.Sections.Single(s => s.Groups.Any(g => g.Settings.Any(r => r.Id == AllowLan))));
+        Assert.AreEqual("Connections", Section(rig.Panel, SectionIds.Connections).Title);
+        Assert.IsFalse(Section(rig.Panel, SectionIds.Connections).IsShown, "Advanced only: hidden in Simple");
     }
 }

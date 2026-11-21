@@ -117,7 +117,7 @@ TEST(Interaction, WheelZoomsAroundCursor) {
     it.tick(0.0, c, out);
     EXPECT_EQ(it.view().spanHz, kBand);
     const double fA = pxToHz(750.0, kFull, kW);
-    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f, ZSR_MOD_CTRL), c, out);  // Ctrl: zoom (ABI v3)
     for (int i = 1; i <= 30; ++i) {  // 300 ms
         std::vector<Request> tickOut;
         const View v = it.tick(0.01 * i, c, tickOut);
@@ -197,7 +197,9 @@ TEST(Interaction, DoubleClickTunesSelectedVfo) {
     const auto tunes = ofKind(out, ZSR_REQ_TUNE);
     ASSERT_EQ(tunes.size(), 1u);
     EXPECT_EQ(tunes[0].vfo, "Radio");
-    EXPECT_NEAR(tunes[0].a, kCenter + pxToHz(600.0, kFull, kW), 1e-6);
+    // beta.6: 2.3 px from the VFO's 100 kHz grid, so it lands on 100.2 MHz, exactly (b = 1)
+    EXPECT_DOUBLE_EQ(tunes[0].a, 100200000.0);
+    EXPECT_DOUBLE_EQ(tunes[0].b, 1.0);
     // Two clicks too far apart in time are not a double-click.
     out.clear();
     it.pointer(ev(ZSR_PTR_DOWN, 600.0f, kWfY, 2.0), c, out);
@@ -220,7 +222,9 @@ TEST(Interaction, DoubleClickNoVfoTunesCentre) {
     const auto tunes = ofKind(out, ZSR_REQ_TUNE);
     ASSERT_EQ(tunes.size(), 1u);
     EXPECT_EQ(tunes[0].vfo, "");
-    EXPECT_NEAR(tunes[0].a, kCenter + pxToHz(600.0, kFull, kW), 1e-6);
+    // beta.6: no snap grid: the clicked frequency on a grid finer than a pixel (2048 Hz here)
+    EXPECT_NEAR(tunes[0].a, kCenter + pxToHz(600.0, kFull, kW), 1024.0);
+    EXPECT_DOUBLE_EQ(tunes[0].b, 1.0);
 }
 
 TEST(Interaction, EdgeDragChangesBandwidth) {
@@ -599,7 +603,7 @@ TEST(Interaction, HostEchoOfSentViewIsIgnored) {
     Interaction it;
     std::vector<Request> out;
     it.tick(0.0, c, out);
-    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f, ZSR_MOD_CTRL), c, out);  // Ctrl: zoom (ABI v3)
     it.tick(0.01, c, out);
     it.tick(0.02, c, out);
     const auto views = ofKind(out, ZSR_REQ_VIEW);
@@ -686,7 +690,7 @@ TEST(Interaction, AcknowledgedEchoAllowsGenuineView) {
     Interaction it;
     std::vector<Request> out;
     it.tick(0.0, c, out);
-    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f, ZSR_MOD_CTRL), c, out);  // Ctrl: zoom (ABI v3)
     for (int i = 1; i <= 3; ++i) it.tick(0.01 * i, c, out);
     const auto views = ofKind(out, ZSR_REQ_VIEW);
     ASSERT_GE(views.size(), 3u);
@@ -699,7 +703,7 @@ TEST(Interaction, AcknowledgedEchoAllowsGenuineView) {
     EXPECT_EQ(it.view().offsetHz, v0.offsetHz);
     // After the window: a value sent more than 1 s ago is applied too.
     out.clear();
-    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 1.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 1.0, 120.0f, ZSR_MOD_CTRL), c, out);
     it.tick(1.0, c, out);
     it.tick(1.01, c, out);
     const auto later = ofKind(out, ZSR_REQ_VIEW);
@@ -900,4 +904,308 @@ TEST(Interaction, TuneHereUsesBandCapturedAtPress) {
     const auto tunes = ofKind(out, ZSR_REQ_TUNE);
     ASSERT_EQ(tunes.size(), 1u);
     EXPECT_EQ(tunes[0].a, (99.9e6 + 100.1e6) / 2) << "the TUNE must use the band whose card was clicked";
+}
+
+// ---- Renderer ABI v3 (Phase 3c Task 7) ----
+
+namespace {
+const char* kTwoRadios =
+    R"([{"name":"Radio","offsetHz":-300000,"bandwidthHz":200000,"minBw":1000,"maxBw":400000,"snapInterval":100000,)"
+    R"("reference":1,"bandwidthLocked":false,"selected":true},)"
+    R"({"name":"Radio 2","offsetHz":300000,"bandwidthHz":200000,"minBw":1000,"maxBw":400000,"snapInterval":100000,)"
+    R"("reference":1,"bandwidthLocked":false,"selected":false}])";
+}  // namespace
+
+// Hovering a bookmark chip for 400 ms shows its card; the card's button tunes to the chip's frequency
+TEST(Interaction, ChipHoverShowsCardWithTuneHere) {
+    Fixture f;
+    f.bookmarks.push_back({"Station", 100.3e6, 0x22D3EEFFu, 0, "Local news"});
+    InputContext c = f.ctx();
+    const zsr::Rect chip{600.0f, c.layout.waterfall.y + 4.0f, 70.0f, 20.0f};
+    c.placed.bookmarkChips = {chip};
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_MOVE, 620.0f, chip.y + 10.0f, 0.0), c, out);
+    it.tick(0.1, c, out);
+    EXPECT_EQ(it.hover().region, 0) << "not before 400 ms";
+    EXPECT_TRUE(it.animating()) << "the renderer keeps ticking until the card is due";
+    it.tick(0.45, c, out);  // the timer started at the first tick after the move (0.1 s): 0.35 s so far
+    EXPECT_EQ(it.hover().region, 0);
+    it.tick(0.55, c, out);
+    ASSERT_EQ(it.hover().region, 2) << "the chip card";
+    EXPECT_EQ(it.hover().chipIndex, 0);
+    EXPECT_EQ(it.hover().chipHz, 100.3e6);
+    // The text layer places the card below the chip; on the way to its button the card stays
+    c.placed.hoverCard = {600.0f, chip.bottom() + 4.0f, 200.0f, 80.0f};
+    c.placed.tuneButton = {608.0f, c.placed.hoverCard.y + 50.0f, 80.0f, 24.0f};
+    const zsr::Rect& b = c.placed.tuneButton;
+    for (float k : {0.25f, 0.5f, 0.75f, 1.0f}) {
+        it.pointer(ev(ZSR_PTR_MOVE, 620.0f + (b.x + 10 - 620.0f) * k, chip.y + 10.0f + (b.y + 10 - chip.y - 10.0f) * k, 0.5), c, out);
+        EXPECT_EQ(it.hover().region, 2) << k;
+    }
+    EXPECT_TRUE(it.hover().overTuneButton);
+    out.clear();
+    it.pointer(ev(ZSR_PTR_DOWN, b.x + 12, b.y + 12, 0.6), c, out);
+    it.pointer(ev(ZSR_PTR_UP, b.x + 12, b.y + 12, 0.65), c, out);
+    const auto tunes = ofKind(out, ZSR_REQ_TUNE);
+    ASSERT_EQ(tunes.size(), 1u);
+    EXPECT_EQ(tunes[0].a, 100.3e6);
+    EXPECT_EQ(tunes[0].vfo, "Radio");
+    // Leaving ends the card
+    it.pointer(ev(ZSR_PTR_MOVE, 100.0f, 700.0f, 1.0), c, out);
+    EXPECT_EQ(it.hover().region, 0);
+    // A quick pass over the chip shows nothing
+    it.pointer(ev(ZSR_PTR_MOVE, 620.0f, chip.y + 10.0f, 1.1), c, out);
+    it.tick(1.2, c, out);
+    it.pointer(ev(ZSR_PTR_MOVE, 100.0f, 700.0f, 1.3), c, out);
+    it.tick(2.0, c, out);
+    EXPECT_EQ(it.hover().region, 0);
+}
+
+// A click on another VFO's passband selects it; a drag moves it; a click on the selected VFO does nothing
+TEST(Interaction, ClickOnOtherVfoSendsSelect) {
+    Fixture f;
+    f.vfos = vfosFrom(kTwoRadios);
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    const float x2 = static_cast<float>(hzPx(300000, kFull)), x1 = static_cast<float>(hzPx(-300000, kFull));
+    it.pointer(ev(ZSR_PTR_DOWN, x2, kWfY, 0.1), c, out);
+    it.pointer(ev(ZSR_PTR_MOVE, x2 + 1, kWfY, 0.12), c, out);  // within the drag threshold
+    it.pointer(ev(ZSR_PTR_UP, x2 + 1, kWfY, 0.15), c, out);
+    auto sel = ofKind(out, ZSR_REQ_SELECT_VFO);
+    ASSERT_EQ(sel.size(), 1u);
+    EXPECT_EQ(sel[0].vfo, "Radio 2");
+    EXPECT_EQ(countKind(out, ZSR_REQ_VFO_OFFSET), 0u);
+    // A drag past the threshold moves it instead
+    out.clear();
+    drag(it, c, out, x2, x2 + 60, kWfY, 2.0, 6);
+    settle(it, c, out, 2.1);
+    EXPECT_EQ(countKind(out, ZSR_REQ_SELECT_VFO), 0u);
+    EXPECT_GE(countKind(out, ZSR_REQ_VFO_OFFSET), 1u);
+    // A click on the selected VFO sends nothing
+    out.clear();
+    it.pointer(ev(ZSR_PTR_DOWN, x1, kWfY, 5.0), c, out);
+    it.pointer(ev(ZSR_PTR_UP, x1, kWfY, 5.05), c, out);
+    EXPECT_EQ(countKind(out, ZSR_REQ_SELECT_VFO), 0u);
+    EXPECT_EQ(countKind(out, ZSR_REQ_VFO_OFFSET), 0u);
+}
+
+// A click on another VFO's chip selects it too
+TEST(Interaction, ClickOnOtherVfoChipSendsSelect) {
+    Fixture f;
+    f.vfos = vfosFrom(kTwoRadios);
+    InputContext c = f.ctx();
+    const zsr::Rect chip1{100.0f, c.layout.spectrum.y + 4.0f, 120.0f, 20.0f}, chip2{700.0f, c.layout.spectrum.y + 4.0f, 120.0f, 20.0f};
+    c.placed.vfoChip = chip1;  // the selected VFO's chip
+    c.placed.vfoChips = {chip1, chip2};
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_DOWN, 750.0f, chip2.y + 10, 0.1), c, out);
+    it.pointer(ev(ZSR_PTR_UP, 751.0f, chip2.y + 10, 0.15), c, out);
+    auto sel = ofKind(out, ZSR_REQ_SELECT_VFO);
+    ASSERT_EQ(sel.size(), 1u);
+    EXPECT_EQ(sel[0].vfo, "Radio 2");
+    out.clear();
+    it.pointer(ev(ZSR_PTR_DOWN, 150.0f, chip1.y + 10, 1.0), c, out);
+    it.pointer(ev(ZSR_PTR_UP, 150.0f, chip1.y + 10, 1.05), c, out);
+    EXPECT_EQ(countKind(out, ZSR_REQ_SELECT_VFO), 0u) << "the selected VFO's chip";
+}
+
+// ---- Renderer ABI v3: the wheel tunes (owner request) ----
+
+// The plain wheel tunes the selected receiver by one step per notch: away from the user (positive delta) = higher
+TEST(Interaction, WheelTunesByNotches) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.1, -240.0f), c, out);
+    const auto steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_EQ(steps[0].a, 1.0);
+    EXPECT_EQ(steps[0].vfo, "Radio");
+    EXPECT_EQ(steps[1].a, -2.0);
+    settle(it, c, out, 0.1);
+    EXPECT_EQ(countKind(out, ZSR_REQ_VIEW), 0u) << "the view does not change";
+    EXPECT_EQ(it.view().spanHz, kBand);
+}
+
+// A precision touchpad sends fractions of a notch: they add up, and only whole notches are sent
+TEST(Interaction, WheelTouchpadFractionsAccumulate) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    for (int i = 0; i < 5; ++i) it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.01 * i, 30.0f), c, out);  // 1.25 notches
+    auto steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].a, 1.0);
+    out.clear();
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.1, 90.0f), c, out);  // 0.25 + 0.75 = 1 more
+    steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].a, 1.0);
+    // A change of direction starts over (no leftover from the other way)
+    out.clear();
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.2, 60.0f), c, out);   // +0.5
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.3, -60.0f), c, out);  // reversed: -0.5, not 0
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.4, -60.0f), c, out);  // -1.0
+    steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].a, -1.0);
+}
+
+// Ctrl+wheel zooms (and Shift+wheel and the horizontal wheel pan): no TUNE_STEP
+TEST(Interaction, CtrlWheelZoomsShiftWheelPans) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f, ZSR_MOD_CTRL), c, out);
+    double t = settle(it, c, out, 0.0);
+    EXPECT_NEAR(it.view().spanHz, 1.6384e6, 1.0) << "Ctrl+wheel zoomed in";
+    const View zoomed = it.view();
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, t, -120.0f, ZSR_MOD_SHIFT), c, out);
+    t = settle(it, c, out, t);
+    EXPECT_NE(it.view().offsetHz, zoomed.offsetHz) << "Shift+wheel panned";
+    EXPECT_NEAR(it.view().spanHz, zoomed.spanHz, 1.0);
+    const View panned = it.view();
+    it.pointer(ev(ZSR_PTR_HWHEEL, 750.0f, kWfY, t, -120.0f), c, out);  // left: back from the band edge
+    settle(it, c, out, t);
+    EXPECT_NE(it.view().offsetHz, panned.offsetHz) << "the horizontal wheel panned";
+    EXPECT_EQ(countKind(out, ZSR_REQ_TUNE_STEP), 0u);
+}
+
+// The wheel mode "zoom": the plain wheel zooms and Ctrl+wheel tunes
+TEST(Interaction, WheelModeZoomSwapsTheActions) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    it.setWheelMode(ZSR_WHEEL_ZOOM);
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    const double t = settle(it, c, out, 0.0);
+    EXPECT_NEAR(it.view().spanHz, 1.6384e6, 1.0);
+    EXPECT_EQ(countKind(out, ZSR_REQ_TUNE_STEP), 0u);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, t, 120.0f, ZSR_MOD_CTRL), c, out);
+    ASSERT_EQ(countKind(out, ZSR_REQ_TUNE_STEP), 1u);
+    EXPECT_EQ(ofKind(out, ZSR_REQ_TUNE_STEP)[0].a, 1.0);
+}
+
+// No VFO: TUNE_STEP names no receiver (the host tunes the centre or ignores it); a truncated name sends nothing
+TEST(Interaction, WheelTuneWithoutSelectedVfo) {
+    Fixture f;
+    f.vfos.clear();
+    const InputContext c = f.ctx();
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    const auto steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].vfo, "");
+}
+
+// Owner bug (beta.5, "when you scroll the wheel it doesn't move in real time"): with a wheel step the renderer draws
+// the VFO at the target at once, before the engine's VFO list comes back; TUNE_STEP goes out as always.
+TEST(Interaction, WheelStepMovesTheVfoAtOnce) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    it.setWheelStep(12500);
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.setHostVfos(f.vfos);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.01, 240.0f), c, out);  // two more before the host answers
+    const auto steps = ofKind(out, ZSR_REQ_TUNE_STEP);
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_EQ(steps[0].vfo, "Radio");
+    EXPECT_EQ(steps[0].a, 1.0);
+    EXPECT_EQ(steps[1].a, 2.0);
+    EXPECT_EQ(countKind(out, ZSR_REQ_TUNE), 0u);
+    EXPECT_DOUBLE_EQ(it.displayedVfoOffset("Radio"), 3 * 12500.0) << "drawn there at once";
+    EXPECT_DOUBLE_EQ(it.displayedVfos(f.vfos)[0].geom.offsetHz, 3 * 12500.0);
+    // The host's late echo of the first notch does not pull it back; the final value releases the preview in place
+    std::vector<VfoInfo> echo = f.vfos;
+    echo[0].geom.offsetHz = 12500;
+    it.setHostVfos(echo);
+    EXPECT_DOUBLE_EQ(it.displayedVfoOffset("Radio"), 3 * 12500.0);
+    echo[0].geom.offsetHz = 3 * 12500;
+    it.setHostVfos(echo);
+    it.tick(0.05, c, out);
+    EXPECT_NEAR(it.displayedVfoOffset("Radio"), 3 * 12500.0, 1.0) << "no jump when the host agrees";
+}
+
+// Off the view (the engine would move the band or the view), nothing is drawn ahead of the host
+TEST(Interaction, WheelStepOutsideTheViewWaitsForTheHost) {
+    Fixture f;
+    const InputContext c = f.ctx();
+    Interaction it;
+    it.setWheelStep(2e6);
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    it.setHostVfos(f.vfos);
+    it.pointer(ev(ZSR_PTR_WHEEL, 750.0f, kWfY, 0.0, 120.0f), c, out);
+    EXPECT_EQ(countKind(out, ZSR_REQ_TUNE_STEP), 1u);
+    EXPECT_DOUBLE_EQ(it.displayedVfoOffset("Radio"), 0.0);
+}
+
+// Owner bug (beta.5: "when you double click on a frequency it misses it altogether and is a bit off to one side"):
+// a double-click lands where it was made. Close to the VFO's snap grid (within 4 DIP) it lands on the grid; otherwise
+// on a grid finer than one pixel. TUNE carries b = 1 (exact: the host tunes without snapping). At 1.0x and 1.5x.
+namespace {
+Request doubleClickAt(float x, float dpi) {
+    Fixture f;
+    InputContext c = f.ctx();
+    c.layout = computeLayout(static_cast<int>(1000 * dpi), static_cast<int>(800 * dpi), dpi, 0.3f, true);
+    c.dpiScale = dpi;
+    c.doubleClickPx = 4 * dpi;
+    Interaction it;
+    std::vector<Request> out;
+    it.tick(0.0, c, out);
+    const float y = c.layout.waterfall.y + 50 * dpi;
+    it.pointer(ev(ZSR_PTR_DOWN, x, y, 0.10), c, out);
+    it.pointer(ev(ZSR_PTR_UP, x, y, 0.15), c, out);
+    it.pointer(ev(ZSR_PTR_DOWN, x, y, 0.30), c, out);
+    it.pointer(ev(ZSR_PTR_UP, x, y, 0.35), c, out);
+    const auto t = ofKind(out, ZSR_REQ_TUNE);
+    EXPECT_EQ(t.size(), 1u);
+    return t.empty() ? Request{} : t[0];
+}
+}  // namespace
+
+TEST(Interaction, DoubleClickLandsOnTheClickedFrequency) {
+    // 1.0x: 1000 px over 2.048 MHz = 2048 Hz per pixel; the VFO snaps to 100 kHz
+    Request r = doubleClickAt(623.0f, 1.0f);  // 251.904 kHz above the centre: 48 kHz from the grid, far
+    EXPECT_EQ(r.vfo, "Radio");
+    EXPECT_DOUBLE_EQ(r.b, 1.0) << "exact";
+    EXPECT_DOUBLE_EQ(r.a, 100252000.0) << "the clicked frequency on a 2 kHz grid (one pixel is 2048 Hz)";
+    r = doubleClickAt(600.0f, 1.0f);  // 204.8 kHz: 4.8 kHz (2.3 px) from the 100.2 MHz channel
+    EXPECT_DOUBLE_EQ(r.a, 100200000.0) << "on the snap grid when that is where the click is";
+    EXPECT_DOUBLE_EQ(r.b, 1.0);
+    // 1.5x: 1500 px over 2.048 MHz = 1365 Hz per pixel; the snap distance scales with the DPI too
+    r = doubleClickAt(934.0f, 1.5f);  // 251.221 kHz
+    EXPECT_DOUBLE_EQ(r.a, 100251000.0);
+    r = doubleClickAt(900.0f, 1.5f);  // 204.8 kHz: 4.8 kHz = 3.5 px < 6 px
+    EXPECT_DOUBLE_EQ(r.a, 100200000.0);
+}
+
+// The pixel under the pointer maps to the frequency drawn there: the waterfall and the frequency axis share x
+TEST(Interaction, DoubleClickXMapsLikeTheAxis) {
+    for (float dpi : {1.0f, 1.5f}) {
+        const zsr::Layout l = computeLayout(static_cast<int>(1000 * dpi), static_cast<int>(800 * dpi), dpi, 0.3f, true);
+        EXPECT_EQ(l.waterfall.x, l.freqAxis.x);
+        EXPECT_EQ(l.waterfall.w, l.freqAxis.w);
+        EXPECT_EQ(l.spectrum.x, l.freqAxis.x);
+    }
 }

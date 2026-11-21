@@ -7,7 +7,41 @@ A modern, native Windows software-defined-radio receiver built on the
 feature, a GPU-rendered waterfall, and an interface that explains itself
 to beginners.
 
-**Status:** the headless engine (Phase 0), its C ABI (Phase 1a, see [the handoff](docs/superpowers/phase1a-handoff.md)), the D3D11 waterfall renderer (Phase 1b, see [the handoff](docs/superpowers/phase1b-handoff.md)) and the WinUI 3 shell with its settings UI (Phase 1c, see [the handoff](docs/superpowers/phase1c-handoff.md)) are done; the beginner experience comes next (see [the roadmap](docs/superpowers/plans/ROADMAP.md)). See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
+**Status (2026-11-20):** the headless engine (Phase 0), its C ABI (Phase 1a, see [the handoff](docs/superpowers/phase1a-handoff.md)), the D3D11 waterfall renderer (Phase 1b, see [the handoff](docs/superpowers/phase1b-handoff.md)), the WinUI 3 shell with its settings UI (Phase 1c, see [the handoff](docs/superpowers/phase1c-handoff.md)), the beginner experience (Phase 1d, see [the handoff](docs/superpowers/phase1d-handoff.md)) packaging (Phase 1e, see [the handoff](docs/superpowers/phase1e-handoff.md)), the listening tools (Phase 3a, see [the handoff](docs/superpowers/phase3a-handoff.md)), connectivity (Phase 3b lite, see [the handoff](docs/superpowers/phase3b-handoff.md)) and the first decoders (Phase 4a, see [the handoff](docs/superpowers/phase4a-handoff.md)) are done. See [the roadmap](docs/superpowers/plans/ROADMAP.md) for what comes next. See [the design](docs/superpowers/specs/2026-11-15-zeesdr-design.md).
+
+## Beginner features
+
+- **"What are you listening to?"**: a toolbar picker with task presets (FM broadcast, airband, airport beacons (VOR),
+  shortwave, HF ham SSB, ham 2 m / 70 cm, marine VHF, pagers, PMR446/FRS, weather satellites, ADS-B). A preset changes only its own settings.
+  Shipped presets live in `presets\` next to `ZeeSDR.exe`; add your own as JSON files in `%APPDATA%\ZeeSDR\presets`.
+- **Help everywhere**: every setting has a hover tooltip and an ⓘ button, and F1 opens the same help for the control in focus.
+- **Six TeachingTips and live coaching**: one-time tips introduce the core ideas, and the status bar suggests a fix when the
+  signal clips, the squelch mutes everything or nothing is heard. Advanced, General, Help brings the tips back.
+- **First-run wizard**: checks for an RTL-SDR, offers to install the WinUSB driver (with an explained Windows permission
+  prompt; Zadig steps if you decline) and starts a preset.
+- **rtl_tcp**: pick the RTL-TCP source to listen through an `rtl_tcp` server on this or another PC. Every network wait is
+  bounded and each failure has a plain message.
+
+## Listening tools
+
+- **Station names**: the RDS name beside the frequency, or the name from your own lists when a station sends none.
+- **Bookmark lists**: several coloured lists you can edit, search, show or hide; import and export as CSV, SDR++
+  frequency-manager JSON or ZeeSDR lists; starter channel lists (marine VHF, UHF CB, aviation emergency and more); a New
+  Zealand band plan with plain-language band hints.
+- **Find FM stations**: one sweep of the FM band builds a named list of the stations you can receive.
+- **Recorder**: Record (Ctrl+R) the sound or the raw radio signal (IQ) into `ZeeSDR Recordings`; the status bar shows time
+  and size; the Recordings list plays a file in Windows or, for IQ, back in ZeeSDR.
+- **Scanner**: a band range or a list of channels, with an automatic level.
+- **WSJT-X, Gpredict and fldigi**: the Rigctl Server (Advanced, Connections) lets them tune ZeeSDR on this computer; other
+  computers can connect only after a plain warning.
+- **Decoders**: pager messages (POCSAG, auto speed; shown on screen only, never saved, copied or shared, after a notice
+  about the law) and the direction to an airport's VOR beacon as a compass, in an output pane under the waterfall.
+
+## Installing
+
+Download the installer (`ZeeSDR-<version>-win-x64-setup.exe`) or the portable zip from the releases page. The builds
+are unsigned: on the SmartScreen warning choose **More info**, then **Run anyway**. See [docs/INSTALL.md](docs/INSTALL.md)
+for the RTL-SDR driver, where settings live and how to uninstall.
 
 ## License
 GPLv3. Built on SDR++ by Alexandre Rouma and contributors.
@@ -73,6 +107,21 @@ Where it keeps things:
 
 See [the Phase 1c handoff](docs/superpowers/phase1c-handoff.md) for the design decisions, the screenshots and the
 owner hardware checklist.
+
+### Packaging a release
+
+```powershell
+scripts/package.ps1 -Version 0.1.0   # Release build, self-contained publish, self-test, zip and installer
+```
+
+It writes `out/ZeeSDR-<ver>-win-x64/` (the app folder: .NET, Windows App SDK and VC++ runtimes included),
+`out/ZeeSDR-<ver>-win-x64-portable.zip` and, when Inno Setup 6 is installed
+(`winget install --id JRSoftware.InnoSetup -e --scope user`), `out/ZeeSDR-<ver>-win-x64-setup.exe` from
+`installer/zeesdr.iss`. The published `ZeeSDR.exe` must pass `--self-test` (run from another folder with a fresh
+config root) before anything is zipped. `-NoBuild` reuses the existing build; `-NoSelfTest` and `-NoInstaller` skip
+those steps. Pushing a `v*` tag runs the same script in CI (`.github/workflows/release.yml`) and attaches both files
+to a draft GitHub release. `scripts/make-icon.ps1` regenerates `assets/brand/zeesdr.ico` from the SVGs (it uses
+headless Edge); the ICO is committed.
 
 ### Waterfall renderer and demo
 

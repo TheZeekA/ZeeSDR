@@ -1,0 +1,15 @@
+ZeeSDR - where the source code is
+
+ZeeSDR is free software, released under the GNU General Public License, version 3 or (at your option) any later
+version. The licence is in LICENSE.txt, in the installed folder. ZeeSDR is built on SDR++ by Alexandre Rouma and
+contributors.
+
+The complete corresponding source code of ZeeSDR, and of the third-party libraries built into it, is distributed
+together with this installer, at no charge, as two zip files named ZeeSDR-<version>-source.zip and
+ZeeSDR-<version>-third-party-source.zip. If you pass ZeeSDR on to anyone, you must meet section 6 of the GNU General
+Public License for that copy; the simplest way is to include the same two zip files with it.
+
+The installed folder holds SOURCE.txt (this notice for the exact version, with the build's commit) and
+THIRD-PARTY-NOTICES.txt (the licences of every component ZeeSDR includes).
+
+Note: this is the generic text. Installers built with scripts/package.ps1 show the version-specific SOURCE.txt instead.

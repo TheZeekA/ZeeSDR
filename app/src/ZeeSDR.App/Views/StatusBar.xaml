@@ -1,37 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- The status bar (28 DIP): signal, overload chip, source, CPU, then the message line on the right. -->
+<!-- The status bar (28 DIP): signal, overload chip, source, CPU, the recording indicator (click to stop), then the message line on the right. -->
 <UserControl x:Class="ZeeSDR.App.Views.StatusBar"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:ZeeSDR.App.Localization"
              Height="28"
              AutomationProperties.AutomationId="StatusBar"
-             AutomationProperties.Name="Status bar">
+             AutomationProperties.LandmarkType="Custom"
+             AutomationProperties.LocalizedLandmarkType="{loc:S Key=regions.status}"
+             AutomationProperties.Name="{loc:S Key=statusBar.statusBar}">
     <Grid Padding="12,0" ColumnSpacing="16">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
-        <TextBlock Grid.Column="0" VerticalAlignment="Center" FontFamily="{StaticResource ZsMonoFont}" FontSize="12"
+        <TextBlock Grid.Column="0" VerticalAlignment="Center" FontFamily="{StaticResource ZsMonoFont}" FontSize="{StaticResource ZsCaptionFontSize}"
                    Text="{x:Bind ViewModel.SignalText, Mode=OneWay}"
                    AutomationProperties.AutomationId="StatusSignal" />
         <Border Grid.Column="1" VerticalAlignment="Center" Padding="8,1" CornerRadius="9"
-                Background="{StaticResource ZsMagentaBrush}"
+                Background="{ThemeResource ZsMagentaBrush}"
                 Visibility="{x:Bind ViewModel.OverloadVisible, Mode=OneWay}">
-            <TextBlock Text="Overload" FontSize="12" Foreground="{StaticResource ZsNightBrush}" />
+            <TextBlock Text="{loc:S Key=statusBar.overload}" FontSize="{StaticResource ZsCaptionFontSize}" Foreground="{ThemeResource ZsOnMagentaBrush}" />
         </Border>
-        <TextBlock Grid.Column="2" VerticalAlignment="Center" FontSize="12"
+        <TextBlock Grid.Column="2" VerticalAlignment="Center" FontSize="{StaticResource ZsCaptionFontSize}"
                    Text="{x:Bind ViewModel.SourceText, Mode=OneWay}" />
-        <TextBlock Grid.Column="3" VerticalAlignment="Center" FontFamily="{StaticResource ZsMonoFont}" FontSize="12"
+        <TextBlock Grid.Column="3" VerticalAlignment="Center" FontFamily="{StaticResource ZsMonoFont}" FontSize="{StaticResource ZsCaptionFontSize}"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                    Text="{x:Bind ViewModel.CpuText, Mode=OneWay}" />
-        <TextBlock Grid.Column="4" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12"
-                   TextTrimming="CharacterEllipsis" MaxLines="1"
+        <HyperlinkButton x:Name="RecordingIndicator" Grid.Column="4" VerticalAlignment="Center" Padding="4,0" MinHeight="0"
+                         Visibility="Collapsed" Click="OnRecordingClick"
+                         ToolTipService.ToolTip="{loc:S Key=statusBar.stopRecording}"
+                         AutomationProperties.AutomationId="StatusRecording">
+            <TextBlock x:Name="RecordingText" FontSize="{StaticResource ZsCaptionFontSize}" FontFamily="{StaticResource ZsMonoFont}" Foreground="{ThemeResource ZsRecordBrush}" />
+        </HyperlinkButton>
+        <TextBlock Grid.Column="5" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="{StaticResource ZsCaptionFontSize}"
+                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2" x:Name="MessageText" ToolTipService.ToolTip="{x:Bind ViewModel.Message, Mode=OneWay}"
                    Text="{x:Bind ViewModel.Message, Mode=OneWay}"
                    AutomationProperties.AutomationId="StatusMessage"
                    AutomationProperties.LiveSetting="Polite" />
+        <!-- Always in reach: opens the About box (also in the command palette). -->
+        <HyperlinkButton x:Name="AboutButton" Grid.Column="6" VerticalAlignment="Center" Padding="6,0" MinHeight="0" Content="{loc:S Key=statusBar.about}"
+                         Click="OnAboutClick" ToolTipService.ToolTip="{loc:S Key=statusBar.aboutZeeSDRVersionAuthorLicences}"
+                         AutomationProperties.AutomationId="AboutButton" AutomationProperties.Name="{loc:S Key=about.title}" />
     </Grid>
 </UserControl>

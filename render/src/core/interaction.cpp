@@ -14,6 +14,7 @@ constexpr double kKeyZoomIn = 0.8, kKeyZoomOut = 1.25;
 constexpr double kEchoWindowSec = 1.0;  // a host view equal to a VIEW sent this recently is an echo
 constexpr size_t kMaxSentViews = 4096;  // safety bound only: the deque is sized by the 1 s window
 constexpr double kHoldSec = 1.0;         // a drag preview / splitter override waits this long for the host
+constexpr double kClickSnapPx = 4.0;     // DIP: a double-click this close to the snap grid lands on it (beta.6)
 constexpr double kMaxTickDt = 0.1;      // a long gap between frames (idle) does not jump animations
 constexpr double kVfoSpringTolHz = 0.05;
 constexpr float kMinSplit = 0.1f, kMaxSplit = 0.8f;  // the range zsr_set_display accepts
@@ -226,6 +227,71 @@ void Interaction::tune(double absHz, const InputContext& c, std::vector<Request>
     out.push_back({ZSR_REQ_TUNE, sel ? sel->name : std::string(), absHz, 0});
 }
 
+// Owner bug (beta.5: "when you double click on a frequency it misses it altogether and is a bit off to one side"): the
+// engine rounded the clicked frequency to the VFO's snap interval (50 kHz for AM after the VOR preset, 100 kHz for
+// WFM), up to half an interval away from the click. A double-click now lands where it was made: on the snap grid when
+// that point is within kClickSnapPx of the click (a station on its channel), else on the finest 1-2-5 step that is no
+// coarser than one pixel. It goes out as TUNE with b = 1: "exact", the host tunes without snapping.
+static double clickGridHz(double hzPerPx) {
+    if (!(hzPerPx > 1)) return 1;
+    const double p = std::pow(10.0, std::floor(std::log10(hzPerPx)));
+    for (double m : {5.0, 2.0, 1.0})
+        if (m * p <= hzPerPx) return m * p;
+    return p;
+}
+
+void Interaction::tuneClicked(double absHz, double hzPerPx, const InputContext& c, std::vector<Request>& out) {
+    if (!std::isfinite(absHz) || !(hzPerPx > 0)) return;
+    const VfoInfo* sel = selectedVfo(c);
+    if (sel && sel->nameTruncated) return;  // R27
+    double target = std::round(absHz / clickGridHz(hzPerPx)) * clickGridHz(hzPerPx);
+    if (sel && sel->snapInterval > 0) {
+        const double snapped = std::round(absHz / sel->snapInterval) * sel->snapInterval;
+        if (std::abs(snapped - absHz) <= kClickSnapPx * dpiScale_ * hzPerPx) target = snapped;
+    }
+    out.push_back({ZSR_REQ_TUNE, sel ? sel->name : std::string(), target, 1.0});
+}
+
+// ABI v3: whole notches go out as TUNE_STEP; fractions (precision touchpads) add up, and a change of direction drops
+// the leftover so a reversal answers at once.
+void Interaction::tuneSteps(double notches, const InputContext& c, std::vector<Request>& out) {
+    if (!std::isfinite(notches) || notches == 0) return;
+    if ((notches > 0) != (wheelAcc_ > 0) && wheelAcc_ != 0) wheelAcc_ = 0;
+    wheelAcc_ += notches;
+    const double whole = std::trunc(wheelAcc_);
+    if (whole == 0) return;
+    wheelAcc_ -= whole;
+    const VfoInfo* sel = selectedVfo(c);
+    if (sel && sel->nameTruncated) return;  // R27: never a request for a truncated name
+    if (wheelStepHz_ > 0 && sel && std::isfinite(c.centerHz) && press_.kind == Press::None) {
+        // Owner bug (beta.5): no wait for the engine's round trip. TUNE_STEP goes out as before (the host steps on its own
+        // grid and keeps one tune in flight), and the VFO is shown at once on the same grid while that stays inside the view (no centre retune or view move is expected then: the
+        // engine's normal tuning only moves the VFO). Quick notches build on the preview, not on the late host value.
+        const double shown = displayedVfoOffset(sel->name);
+        const double current = c.centerHz + (std::isfinite(shown) ? shown : sel->geom.offsetHz);
+        const double target = (std::round(current / wheelStepHz_) + whole) * wheelStepHz_;
+        out.push_back({ZSR_REQ_TUNE_STEP, sel->name, whole, 0});
+        const double off = target - c.centerHz, half = sel->geom.bandwidthHz / 2;
+        const View v = currentView();
+        if (off - half >= v.offsetHz - v.spanHz / 2 && off + half <= v.offsetHz + v.spanHz / 2) {
+            previewOn_ = true;
+            previewHeld_ = true;
+            heldSince_ = now_;
+            previewVfo_ = sel->name;
+            previewEdge_ = false;
+            previewOffset_ = off;
+            previewBw_ = sel->geom.bandwidthHz;
+            vfoSentValid_ = true;
+            vfoSentA_ = off;
+            vfoSentB_ = 0;
+            if (auto it = vfoAnims_.find(sel->name); it != vfoAnims_.end()) it->second.spring.reset(off);
+        }
+        else releasePreview();  // the engine moves the band or the view: show what it reports
+        return;
+    }
+    out.push_back({ZSR_REQ_TUNE_STEP, sel ? sel->name : std::string(), whole, 0});
+}
+
 void Interaction::emitVfoPreview(Press kind, std::vector<Request>& out) {
     if (!previewOn_) return;
     const bool edge = kind == Press::VfoEdge;
@@ -276,8 +342,32 @@ void Interaction::updateHover(float x, float y, const InputContext& c) {
             keep = x >= x0 && x <= x1 && y >= y0 && y <= y1;
         }
         if (!keep) hover_ = Hover{};
+    } else if (hover_.region == 2) {
+        // ABI v3 chip card: kept over the chip, and on the way from the chip to the card (the corridor spanning both)
+        const Rect& card = c.placed.hoverCard;
+        const Rect& chip = hover_.chipRect;
+        bool keep = chip.contains(x, y);
+        if (!keep && nonEmpty(card)) {
+            const float x0 = std::min(chip.x, card.x), x1 = std::max(chip.right(), card.right());
+            const float y0 = std::min(chip.y, card.y), y1 = std::max(chip.bottom(), card.bottom());
+            keep = x >= x0 && x <= x1 && y >= y0 && y <= y1;
+        }
+        if (!keep) hover_ = Hover{};
     }
-    hover_.overTuneButton = hover_.region == 1 && nonEmpty(c.placed.tuneButton) && c.placed.tuneButton.contains(x, y);
+    // ABI v3: a bookmark chip under the pointer starts the hover timer (tick() shows its card after kChipHoverSec)
+    if (hover_.region == 0) {
+        int chip = -1;
+        for (size_t i = 0; i < c.placed.bookmarkChips.size(); ++i)
+            if (nonEmpty(c.placed.bookmarkChips[i]) && c.placed.bookmarkChips[i].contains(x, y)) chip = static_cast<int>(i);
+        if (chip != chipPending_) {
+            chipPending_ = chip;
+            chipPendingSince_ = std::numeric_limits<double>::quiet_NaN();  // set by the next tick (tick clock)
+        }
+    } else {
+        chipPending_ = -1;
+    }
+    hover_.overTuneButton = (hover_.region == 1 || hover_.region == 2) && nonEmpty(c.placed.tuneButton) &&
+                            c.placed.tuneButton.contains(x, y);
 }
 
 int Interaction::desiredCursor(const InputContext& c) const {
@@ -293,6 +383,8 @@ int Interaction::desiredCursor(const InputContext& c) const {
     const float x = cursorX_, y = cursorY_;
     if (hover_.overTuneButton) return ZSR_CURSOR_HAND;
     for (const Rect& r : c.placed.bookmarkChips)
+        if (nonEmpty(r) && r.contains(x, y)) return ZSR_CURSOR_HAND;
+    for (const Rect& r : c.placed.vfoChips)  // ABI v3: another VFO's chip selects it
         if (nonEmpty(r) && r.contains(x, y)) return ZSR_CURSOR_HAND;
     if (nonEmpty(c.placed.vfoChip) && c.placed.vfoChip.contains(x, y)) return ZSR_CURSOR_HAND;
     if (nonEmpty(layout_.splitterHit) && layout_.splitterHit.contains(x, y)) return ZSR_CURSOR_SIZE_NS;
@@ -381,11 +473,26 @@ void Interaction::pressDown(float x, float y, double t, uint32_t pointerId, cons
         return -1;
     };
     // Priority: the hover card's button, the card, bookmark chips, the VFO chip, the splitter, VFOs, empty space.
+    // ABI v3: another VFO's chip (index-aligned with the VFO list); -1 for none, or for the selected / a truncated VFO
+    auto otherVfoChipAt = [&]() {
+        if (!c.vfos) return -1;
+        for (size_t i = 0; i < c.placed.vfoChips.size() && i < c.vfos->size(); ++i) {
+            const Rect& r = c.placed.vfoChips[i];
+            if (nonEmpty(r) && r.contains(x, y)) {
+                const VfoInfo& info = (*c.vfos)[i];
+                return info.selected || info.nameTruncated ? -1 : static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
     if (hover_.overTuneButton) {
         p.kind = Press::Button;
-        p.bandStartHz = hover_.bandStartHz;  // the band whose card is shown
+        p.buttonIsChip = hover_.region == 2;
+        p.chipHz = hover_.chipHz;            // the chip whose card is shown (ABI v3) ...
+        p.bandStartHz = hover_.bandStartHz;  // ... or the band whose card is shown
         p.bandEndHz = hover_.bandEndHz;
-    } else if (hover_.region == 1 && nonEmpty(c.placed.hoverCard) && c.placed.hoverCard.contains(x, y)) {
+    } else if ((hover_.region == 1 || hover_.region == 2) && nonEmpty(c.placed.hoverCard) &&
+               c.placed.hoverCard.contains(x, y)) {
         p.kind = Press::Inert;
     } else if (const int chip = chipAt(); chip >= 0) {
         p.kind = Press::Chip;
@@ -394,6 +501,11 @@ void Interaction::pressDown(float x, float y, double t, uint32_t pointerId, cons
             p.chipHz = (*c.bookmarks)[static_cast<size_t>(chip)].hz;
         else
             p.kind = Press::Inert;  // a placed chip without a bookmark (stale rects): nothing to tune to
+    } else if (const int vc = otherVfoChipAt(); vc >= 0) {
+        p.kind = Press::VfoChip;
+        p.vfo = (*c.vfos)[static_cast<size_t>(vc)].name;
+        p.vfoSelected = false;
+        p.vfoChipRect = c.placed.vfoChips[static_cast<size_t>(vc)];
     } else if (nonEmpty(c.placed.vfoChip) && c.placed.vfoChip.contains(x, y)) {
         p.kind = Press::Inert;
     } else if (nonEmpty(layout_.splitterHit) && layout_.splitterHit.contains(x, y)) {
@@ -404,6 +516,7 @@ void Interaction::pressDown(float x, float y, double t, uint32_t pointerId, cons
         if (vi >= 0) {
             const VfoInfo& info = (*c.vfos)[static_cast<size_t>(vi)];
             p.vfo = info.name;
+            p.vfoSelected = info.selected;
             p.startGeom = displayedVfos(*c.vfos)[static_cast<size_t>(vi)].geom;
             p.hzPerPx = w > 0 ? p.startView.spanHz / w : 0.0;
             if (info.nameTruncated) {
@@ -431,7 +544,7 @@ void Interaction::pressDown(float x, float y, double t, uint32_t pointerId, cons
             std::abs(x - lastClickX_) <= half && std::abs(y - lastClickY_) <= half) {
             lastClickValid_ = false;
             if (!truncated && p.startView.spanHz > 0 && w > 0)
-                tune(c.centerHz + pxToHz(x - layout_.freqAxis.x, p.startView, w), c, out);
+                tuneClicked(c.centerHz + pxToHz(x - layout_.freqAxis.x, p.startView, w), p.startView.spanHz / w, c, out);
             p.kind = Press::Inert;  // the second press belongs to the double-click
         } else {
             lastClickValid_ = true;
@@ -505,6 +618,7 @@ void Interaction::pointer(const zsr_pointer_event& e, const InputContext& c, std
         case ZSR_PTR_LEAVE:
             cursorIn_ = false;
             hover_ = Hover{};
+            chipPending_ = -1;
             lastCursor_ = -1;  // sent again when the cursor comes back
             break;
         case ZSR_PTR_WHEEL:
@@ -516,6 +630,8 @@ void Interaction::pointer(const zsr_pointer_event& e, const InputContext& c, std
                 panBySteps(notches);  // tilt right: the content moves left (towards higher frequencies)
             } else if (e.modifiers & ZSR_MOD_SHIFT) {
                 panBySteps(-notches);  // Shift + wheel away from the user: towards lower frequencies
+            } else if ((wheelMode_ == ZSR_WHEEL_TUNE) != ((e.modifiers & ZSR_MOD_CTRL) != 0)) {
+                tuneSteps(notches, c, out);  // ABI v3: the wheel tunes (Ctrl+wheel in the zoom mode)
             } else {
                 zoomBy(wheelZoomFactor(e.wheel_delta), x - layout_.freqAxis.x);
             }
@@ -544,7 +660,12 @@ void Interaction::endPress(bool cancelled, float x, float y, double t, const Inp
             break;
         case Press::VfoBody:
         case Press::VfoEdge:
-            if (!p.dragging) break;
+            if (!p.dragging) {
+                // ABI v3: a click (no drag) on the passband of a VFO that is not the selected one selects it
+                if (!cancelled && p.kind == Press::VfoBody && !p.vfoSelected)
+                    out.push_back({ZSR_REQ_SELECT_VFO, p.vfo, 0, 0});
+                break;
+            }
             if (cancelled) {
                 releasePreview();  // the host's value is shown again
                 break;
@@ -567,9 +688,13 @@ void Interaction::endPress(bool cancelled, float x, float y, double t, const Inp
             out.push_back({ZSR_REQ_SPLIT, std::string(), static_cast<double>(splitValue_), 0});
             break;
         case Press::Button:
-            // The band captured at DOWN, while the button is still under the cursor.
-            if (!cancelled && hover_.overTuneButton && hover_.region == 1)
-                tune((p.bandStartHz + p.bandEndHz) / 2, c, out);
+            // The band (or, ABI v3, the chip) captured at DOWN, while the button is still under the cursor.
+            if (!cancelled && hover_.overTuneButton && (hover_.region == 1 || hover_.region == 2))
+                tune(p.buttonIsChip ? p.chipHz : (p.bandStartHz + p.bandEndHz) / 2, c, out);
+            break;
+        case Press::VfoChip:
+            // ABI v3: released over the chip it was pressed on
+            if (!cancelled && p.vfoChipRect.contains(x, y)) out.push_back({ZSR_REQ_SELECT_VFO, p.vfo, 0, 0});
             break;
         case Press::Chip:
             // Released over the chip it was pressed on: the frequency captured at DOWN.
@@ -670,6 +795,22 @@ View Interaction::tick(double nowSec, const InputContext& c, std::vector<Request
     }
     if (press_.dragging && (press_.kind == Press::VfoBody || press_.kind == Press::VfoEdge))
         emitVfoPreview(press_.kind, out);  // at most one per tick (coalesced)
+    // ABI v3: the chip card, once the pointer has rested on the chip for kChipHoverSec (and is still on it)
+    if (chipPending_ >= 0 && hover_.region == 0 && std::isnan(chipPendingSince_)) chipPendingSince_ = now_;
+    if (chipPending_ >= 0 && hover_.region == 0 && now_ - chipPendingSince_ >= kChipHoverSec) {
+        const size_t i = static_cast<size_t>(chipPending_);
+        if (cursorIn_ && press_.kind == Press::None && i < c.placed.bookmarkChips.size() && c.bookmarks &&
+            i < c.bookmarks->size() && c.placed.bookmarkChips[i].contains(cursorX_, cursorY_)) {
+            hover_.region = 2;
+            hover_.chipIndex = chipPending_;
+            hover_.chipRect = c.placed.bookmarkChips[i];
+            hover_.chipHz = (*c.bookmarks)[i].hz;
+            hover_.chipName = (*c.bookmarks)[i].name;
+            hover_.x = hover_.chipRect.x + hover_.chipRect.w / 2;
+            hover_.y = hover_.chipRect.bottom();
+        }
+        chipPending_ = -1;
+    }
     return v;
 }
 
@@ -683,6 +824,7 @@ bool Interaction::animating() const {
     if (haveView_ && !anim_.settled()) return true;
     for (const auto& [name, a] : vfoAnims_)
         if (!a.spring.settled()) return true;
+    if (chipPending_ >= 0 && hover_.region == 0) return true;  // ABI v3: the chip card is due after kChipHoverSec
     return false;
 }
 

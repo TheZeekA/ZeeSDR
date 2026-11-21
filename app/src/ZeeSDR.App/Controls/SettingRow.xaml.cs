@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using ZeeSDR.App.Services;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.ViewModels;
 using DispatcherQueuePriority = Microsoft.UI.Dispatching.DispatcherQueuePriority;
@@ -49,11 +50,15 @@ public sealed partial class SettingRow : UserControl
     private bool resyncForce;
     private bool updatingPin;
     private DispatcherQueueTimer? flashTimer;
+    private Button? helpButton;
+    private readonly ToolTip rowTip = new();
 
     public SettingRow()
     {
         InitializeComponent();
-        KeyDown += OnKeyDown;
+        rowTip.Opened += OnRowToolTipOpened;
+        ToolTipService.SetToolTip(RootGrid, rowTip);
+        AddHandler(KeyDownEvent, new KeyEventHandler(OnKeyDown), handledEventsToo: true); // F1, even if the control took the key
         Loaded += (_, _) => Subscribe();
         Unloaded += OnUnloaded;
     }
@@ -138,7 +143,10 @@ public sealed partial class SettingRow : UserControl
     /// <summary>Highlights the row in Signal cyan at 20 % for <see cref="FlashTime"/> (a revealed setting).</summary>
     public void Flash()
     {
-        var cyan = (Windows.UI.Color)Application.Current.Resources["ZsCyan"];
+        // The brand cyan, or the system Highlight in high contrast (5a P8).
+        Windows.UI.Color cyan = Services.ContrastWatcher.SystemHighContrast
+            ? Services.ContrastWatcher.ToColor(Services.ContrastWatcher.SystemColors().Highlight)
+            : (Windows.UI.Color)Application.Current.Resources["ZsCyan"];
         RootGrid.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, cyan.R, cyan.G, cyan.B));
         flashTimer ??= DispatcherQueue.CreateTimer();
         flashTimer.Stop();
@@ -307,11 +315,11 @@ public sealed partial class SettingRow : UserControl
         PlaceParts(vm.Kind);
     }
 
-    /// <summary>The label above the control for wide controls; left of it for compact ones.</summary>
+    /// <summary>The label above the control for wide controls (and for every control at large text); left of it for compact ones.</summary>
     private void PlaceParts(ControlKind kind)
     {
-        bool above = kind is ControlKind.Slider or ControlKind.Percent or ControlKind.Choice or ControlKind.Text
-            or ControlKind.File or ControlKind.Frequency;
+        bool above = Services.TextScale.IsLarge || kind is ControlKind.Slider or ControlKind.Percent or ControlKind.Choice or ControlKind.Text
+            or ControlKind.File or ControlKind.Folder or ControlKind.Frequency or ControlKind.Segmented or ControlKind.Readout;
         if (above)
         {
             Grid.SetRow(ControlHost, 1);
@@ -326,7 +334,7 @@ public sealed partial class SettingRow : UserControl
             Grid.SetColumn(ControlHost, 1);
             Grid.SetColumnSpan(ControlHost, 1);
             Grid.SetColumnSpan(LabelPanel, 1);
-            ControlHost.HorizontalAlignment = kind == ControlKind.Segmented ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+            ControlHost.HorizontalAlignment = HorizontalAlignment.Right;
         }
     }
 
@@ -338,12 +346,78 @@ public sealed partial class SettingRow : UserControl
         }
 
         LabelText.Text = vm.Label;
+        string shortHelp = HelpResolver.Resolve(vm.Descriptor, ShellServices.HelpPack).Short;
         AutomationProperties.SetName(this, vm.Label);
-        AutomationProperties.SetHelpText(this, vm.Help.Short);
-        ToolTipService.SetToolTip(LabelText, string.IsNullOrEmpty(vm.Help.Short) ? null : vm.Help.Short);
-        string pinName = vm.IsPinned ? $"Unpin {vm.Label} from Simple" : $"Pin {vm.Label} to Simple";
+        AutomationProperties.SetHelpText(this, shortHelp);
+        UpdateHelpButton(vm, shortHelp);
+        rowTip.Content = vm.Label; // replaced by the full text when it opens
+        string pinName = Localization.S.Fill(vm.IsPinned ? HelpKeys.SettingsUnpinName : HelpKeys.SettingsPinName, ("label", vm.Label));
         AutomationProperties.SetName(PinButton, pinName);
-        ToolTipService.SetToolTip(PinButton, vm.IsPinned ? "Unpin from Simple" : "Pin to Simple: show it in Simple too");
+        ToolTipService.SetToolTip(PinButton, Localization.S.Text(vm.IsPinned ? HelpKeys.SettingsUnpinTip : HelpKeys.SettingsPinTip));
+    }
+
+    /// <summary>The ⓘ button in <c>HelpSlot</c>: shown when the setting has short help (plan P3).</summary>
+    private void UpdateHelpButton(SettingViewModel vm, string shortHelp)
+    {
+        if (shortHelp.Length == 0)
+        {
+            HelpSlot.Content = null;
+            return;
+        }
+
+        if (helpButton is null)
+        {
+            helpButton = new Button
+            {
+                Width = 24,
+                Height = 24,
+                Padding = new Thickness(0),
+                MinWidth = 0,
+                MinHeight = 0,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Content = new FontIcon { Glyph = "", FontSize = 13 },
+            };
+            AutomationProperties.SetAutomationId(helpButton, AutomationIds.SettingHelp);
+            helpButton.Click += OnHelpClick;
+        }
+
+        AutomationProperties.SetName(helpButton, Localization.S.Fill(HelpKeys.SettingsHelpFor, ("label", vm.Label)));
+        ToolTipService.SetToolTip(helpButton, Localization.S.Fill(HelpKeys.SettingsHelpForTip, ("label", vm.Label)));
+        HelpSlot.Content = helpButton;
+    }
+
+    private void OnHelpClick(object sender, RoutedEventArgs e)
+    {
+        if (!UiLifetime.IsClosed && attached is { } vm && ShellServices.HelpPresenter is { } help)
+        {
+            help.Show(vm, this); // beside the row, so the card never covers the row's own control
+        }
+    }
+
+    /// <summary>
+    /// The row's hover text (plan P3): label, short help, then "Now: value — meaning". Built when the tooltip opens, so
+    /// the value is current.
+    /// </summary>
+    public string? BuildTooltipText() =>
+        attached is { } vm ? TooltipText.Build(vm.Descriptor, vm.EngineValue, ShellServices.HelpPack) : null;
+
+    private void OnRowToolTipOpened(object sender, RoutedEventArgs e)
+    {
+        if (UiLifetime.IsClosed || sender is not ToolTip tip)
+        {
+            return;
+        }
+
+        string? text = BuildTooltipText();
+        if (text is null)
+        {
+            tip.IsOpen = false;
+            return;
+        }
+
+        tip.Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 320 };
     }
 
     private void UpdateError()
@@ -406,7 +480,7 @@ public sealed partial class SettingRow : UserControl
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.F1 && attached is { } vm && ShellServices.HelpPresenter is { } help)
+        if (e.Key == VirtualKey.F1 && !UiLifetime.IsClosed && attached is { } vm && ShellServices.HelpPresenter is { } help)
         {
             e.Handled = true;
             help.Show(vm, this);
@@ -489,7 +563,7 @@ public sealed partial class SettingRow : UserControl
         ControlKind.Choice => FindControl<ComboBox>(ControlHost),
         ControlKind.Segmented => FindControl<RadioButtons>(ControlHost),
         ControlKind.Frequency => FindControl<FrequencyBox>(ControlHost),
-        ControlKind.Text or ControlKind.File => FindControl<TextBox>(ControlHost),
+        ControlKind.Text or ControlKind.File or ControlKind.Folder => FindControl<TextBox>(ControlHost),
         _ => null,
     };
 

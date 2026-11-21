@@ -208,6 +208,28 @@ zsr_status zsr_set_vfo_label(zsr_renderer* r, const char* vfo, const char* label
     });
 }
 
+zsr_status zsr_set_wheel_mode(zsr_renderer* r, int32_t mode) {
+    return call("zsr_set_wheel_mode", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (mode != ZSR_WHEEL_TUNE && mode != ZSR_WHEEL_ZOOM) {
+            e = "zsr_set_wheel_mode: mode must be ZSR_WHEEL_TUNE (0) or ZSR_WHEEL_ZOOM (1)";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        x.setWheelMode(mode);
+        return ZSR_OK;
+    });
+}
+
+zsr_status zsr_set_wheel_step(zsr_renderer* r, double stepHz) {
+    return call("zsr_set_wheel_step", r, [&](zsr::gpu::Renderer& x, std::string& e) {
+        if (!std::isfinite(stepHz) || stepHz < 0 || stepHz > 1e9) {
+            e = "zsr_set_wheel_step: stepHz must be finite, 0 (off) or up to 1e9";
+            return ZSR_ERR_INVALID_ARG;
+        }
+        x.setWheelStep(stepHz);
+        return ZSR_OK;
+    });
+}
+
 zsr_status zsr_set_bookmarks_json(zsr_renderer* r, const char* json) {
     return call("zsr_set_bookmarks_json", r, [&](zsr::gpu::Renderer& x, std::string& e) {
         if (!json) {

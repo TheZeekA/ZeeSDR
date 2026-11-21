@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include "../processor.h"
 
 namespace dsp::loop {
@@ -74,6 +75,10 @@ namespace dsp::loop {
                 // Update and clamp gain
                 _gain += (_setPoint - amp) * _rate;
                 if (_gain > _maxGain) { _gain = _maxGain; }
+                // ZeeSDR (crash fix, upstream bug): the gain was clamped only from above, so a loud burst drove it
+                // negative or, with a non-finite sample, to NaN (which fed MM clock recovery). [0, maxGain], and a
+                // non-finite gain starts over
+                if (!(_gain >= 0.0f)) { _gain = std::isfinite(_gain) ? 0.0f : _initGain; }
             }
             return count;
         }

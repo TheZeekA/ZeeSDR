@@ -1,0 +1,22 @@
+{
+  "schema": "zeesdr-bookmarks/1",
+  "generator": "a future field that is ignored",
+  "lists": [
+    {
+      "name": "Marine VHF",
+      "color": "#F59E0B",
+      "description": "Ship channels",
+      "regions": ["NZ", "AU"],
+      "bookmarks": [
+        { "name": "Ch 16", "frequency": 156800000, "bandwidth": 12500, "mode": "NFM", "notes": "Distress and calling" },
+        { "name": "Ch 6", "frequency": 156300000, "bandwidth": 12500, "mode": "NFM" }
+      ]
+    },
+    {
+      "name": "Time",
+      "bookmarks": [
+        { "name": "WWV 10", "frequency": 10000000, "mode": "AM", "extra": 1 }
+      ]
+    }
+  ]
+}

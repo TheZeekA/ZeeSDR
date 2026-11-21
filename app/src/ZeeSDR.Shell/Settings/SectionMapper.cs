@@ -11,15 +11,26 @@ public static class SectionIds
     public const string Audio = "audio";
     public const string Display = "display";
     public const string Bookmarks = "bookmarks";
+    public const string Recorder = "recorder";
+    public const string Connections = "connections";
+    public const string Decoders = "decoders";
+    public const string Signals = "signals";
     public const string General = "general";
     public const string OwnerPrefix = "owner:";
 
     /// <summary>The default section order.</summary>
-    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, General];
+    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, Signals, Recorder, Decoders, Connections, General];
+
+    /// <summary>Sections that hold more than settings (a list), so they show in Simple mode too.</summary>
+    public static bool AlwaysShown(string id) => id is Bookmarks or Signals or Recorder or Decoders;
 }
 
 /// <summary>What the mapper needs to know about the running session.</summary>
-public sealed record SectionContext(string? SelectedSource, IReadOnlySet<string> RadioInstances);
+/// <remarks>
+/// <paramref name="SelectedRadio"/> (3c receivers): only that radio's settings go to the Radio section; the other radios'
+/// map to no section. Null (one receiver, or not known yet) puts every radio in the Radio section, as before.
+/// </remarks>
+public sealed record SectionContext(string? SelectedSource, IReadOnlySet<string> RadioInstances, string? SelectedRadio = null);
 
 /// <summary>Maps a descriptor to the section it appears in (or none). The first matching rule wins.</summary>
 public static class SectionMapper
@@ -55,6 +66,7 @@ public static class SectionMapper
             {
                 "Spectrum" => SectionIds.Display,
                 "Audio" => SectionIds.Audio,
+                "Source" => SectionIds.Source, // core iq.* (DC block, invert IQ, decimation), whatever the source
                 _ => SectionIds.General,
             };
         }
@@ -75,12 +87,52 @@ public static class SectionMapper
             return SectionIds.Display;
         }
 
+        if (owner == AppDecodersSchema.Owner || ZeeSDR.Shell.Decoders.DecoderCatalog.IsDecoderInstance(owner))
+        {
+            return SectionIds.Decoders; // a decoder's rows sit inside its card (Phase 4a P8)
+        }
+
+        if (owner == AppSignalsSchema.Owner)
+        {
+            return SectionIds.Signals; // Phase 5a P16
+        }
+
+        // The Signal Finder's own (advanced) settings sit in the Signals section; its doorbell is not a setting to show.
+        if (owner == ZeeSDR.Shell.Signals.SignalProtocol.Owner)
+        {
+            return key == "seq" ? null : SectionIds.Signals;
+        }
+
+        if (owner == AppHelpSchema.Owner)
+        {
+            return SectionIds.General;
+        }
+
         if (ctx.RadioInstances.Contains(owner))
         {
+            if (ctx.SelectedRadio is { } selected && ctx.RadioInstances.Contains(selected) && owner != selected)
+            {
+                return null; // another receiver: its settings show when it is selected
+            }
+
             return RadioHidden.Contains(key) ? null : SectionIds.Radio;
         }
 
-        return SectionIds.OwnerPrefix + owner;
+        // The network tools sit in Connections under their status cards (P13); a network sink stays in Audio (above).
+        if (ZeeSDR.Shell.Connections.NetworkOwners.Connections.Contains(owner))
+        {
+            return SectionIds.Connections;
+        }
+
+        // Owner bug (0.2.0-beta.4): "Now checking" (the tuned frequency alone) made a working scan look stuck. The scanner's
+        // own sentence ("Doing", its activity readout) says what it is doing; the toolbar already shows the frequency.
+        if (owner == "Scanner" && key == "currentHz")
+        {
+            return null;
+        }
+
+        // The recorder's settings sit under its Recordings list (P8).
+        return owner == "Recorder" ? SectionIds.Recorder : SectionIds.OwnerPrefix + owner;
     }
 
     /// <summary>The section's heading.</summary>
@@ -94,6 +146,10 @@ public static class SectionMapper
             SectionIds.Audio => "Audio",
             SectionIds.Display => "Display",
             SectionIds.Bookmarks => "Bookmarks",
+            SectionIds.Recorder => "Recorder",
+            SectionIds.Connections => "Connections",
+            SectionIds.Decoders => "Decoders",
+            SectionIds.Signals => "Signals",
             SectionIds.General => "General",
             _ when sectionId.StartsWith(SectionIds.OwnerPrefix, StringComparison.Ordinal) => sectionId[SectionIds.OwnerPrefix.Length..],
             _ => sectionId,

@@ -467,6 +467,11 @@ public sealed class BandPlanCatalog
         }
 
         band = new Band(Clip(Str(n)!.Trim(), MaxNameLength), type, lo, hi);
+        if (string.IsNullOrWhiteSpace(hint))
+        {
+            hint = BandHints.For(type, band.Name) ?? ""; // a plan's own hint always wins (3a P4)
+        }
+
         return true;
     }
 
@@ -505,6 +510,9 @@ public sealed class PaletteProvider
         this.actions = actions ?? throw new ArgumentNullException(nameof(actions));
     }
 
+    /// <summary>Actions that change with the state (the decoders' "Turn on the pager decoder"), asked for at every search.</summary>
+    public Func<IEnumerable<PaletteAction>>? DynamicActions { get; set; }
+
     /// <summary>Where an action that throws is logged.</summary>
     public Action<string>? Log { get; set; }
 
@@ -527,7 +535,7 @@ public sealed class PaletteProvider
         PaletteItem? frequency = null;
         if (FrequencyText.TryParse(q, out double hz))
         {
-            frequency = new PaletteItem(PaletteItemKind.Frequency, "Tune to " + FrequencyText.Toolbar(hz), "", "", 0, () => TuneAsync(hz, FrequencyText.Short(hz)));
+            frequency = new PaletteItem(PaletteItemKind.Frequency, "Tune to " + FrequencyText.Toolbar(hz, UiFormat.Culture), "", "", 0, () => TuneAsync(hz, FrequencyText.Short(hz, UiFormat.Culture)));
         }
 
         AddModes(fq, hits);
@@ -662,7 +670,7 @@ public sealed class PaletteProvider
                         continue;
                     }
 
-                    if (!row.Descriptor.Visible || row.Descriptor.ReadOnly)
+                    if (!row.Descriptor.Visible || row.Descriptor.ReadOnly || Connections.LanGuard.IsLanSwitch(row.Descriptor))
                     {
                         return null;
                     }
@@ -728,7 +736,14 @@ public sealed class PaletteProvider
                 foreach (SettingViewModel row in group.Settings)
                 {
                     SettingDescriptor d = row.Descriptor;
-                    if (!d.Visible || d.ReadOnly)
+                    if (!d.Visible || d.ReadOnly || Connections.LanGuard.IsLanSwitch(d)) // "Allow other computers" is never offered here (ruling I2)
+                    {
+                        continue;
+                    }
+
+                    // An action setting that a palette action of the same name does (app.help "Show the tips again") is
+                    // listed once, as the action: choosing it does the thing instead of only showing its row.
+                    if (d.Type == SettingType.Action && actions.Any(a => string.Equals(a.Title, row.Label, StringComparison.Ordinal)))
                     {
                         continue;
                     }
@@ -815,13 +830,49 @@ public sealed class PaletteProvider
 
     private void AddActions(FuzzyQuery q, List<(PaletteItem, int, double)> hits)
     {
-        foreach (PaletteAction a in actions)
+        foreach (PaletteAction a in actions.Concat(DynamicActions?.Invoke() ?? []).Concat(main.Signals.PaletteActions()))
         {
             string search = a.Title + " " + a.Keywords;
             if (ScoreOf(q, a.Title, search) is int s)
             {
                 hits.Add((ActionItem(a), s, 0));
             }
+        }
+
+        foreach (PaletteAction a in BookmarkActions())
+        {
+            if (ScoreOf(q, a.Title, a.Title + " " + a.Keywords) is int s)
+            {
+                hits.Add((ActionItem(a), s, 0));
+            }
+        }
+    }
+
+    /// <summary>The bookmark list commands (Task 7): import, export, starter lists, and show or hide each list.</summary>
+    private IEnumerable<PaletteAction> BookmarkActions()
+    {
+        BookmarksViewModel b = main.Bookmarks;
+        Help.HelpPack h = b.Help;
+        yield return new(h.Text(Help.HelpKeys.BookmarksPaletteImport), "bookmarks list import open csv sdr++ frequency manager stations channels",
+            () => Run(b.RequestImport));
+        yield return new(h.Text(Help.HelpKeys.BookmarksPaletteExport), "bookmarks list export save csv sdr++ backup share",
+            () => Run(b.RequestExport));
+        yield return new(h.Text(Help.HelpKeys.BookmarksPaletteStarter), "bookmarks starter list channels marine cb walkie ready-made",
+            () => Run(b.RequestStarterLists));
+        yield return new(h.Text(Help.HelpKeys.BookmarksPaletteFindStations), "find fm stations scan search radio names rds list sweep",
+            () => Run(b.RequestFindStations));
+        foreach (BookmarkListItem l in b.Lists)
+        {
+            string name = l.Name;
+            string title = h.Text(l.Shown ? Help.HelpKeys.BookmarksPaletteHideList : Help.HelpKeys.BookmarksPaletteShowList)
+                .Replace("{list}", name, StringComparison.Ordinal);
+            yield return new(title, "bookmarks list waterfall labels chips show hide " + name, () => Run(() => b.ToggleShownCommand.Execute(name)));
+        }
+
+        static Task Run(Action a)
+        {
+            a();
+            return Task.CompletedTask;
         }
     }
 
@@ -834,7 +885,7 @@ public sealed class PaletteProvider
             if (ScoreOf(q, title, search) is int s)
             {
                 Bookmark bm = b;
-                hits.Add((new PaletteItem(PaletteItemKind.Bookmark, title, FrequencyText.Short(b.FrequencyHz), search, 5,
+                hits.Add((new PaletteItem(PaletteItemKind.Bookmark, title, FrequencyText.Short(b.FrequencyHz, UiFormat.Culture), search, 5,
                     () => main.Bookmarks.TuneCommand.ExecuteAsync(bm)), s, 0));
             }
         }
@@ -854,7 +905,7 @@ public sealed class PaletteProvider
         {
             cachedPlan = plan;
             cachedBands = [.. plan.Bands.Select(b => new BandInfo(b,
-                Join(b.Type, FrequencyText.Short(b.StartHz) + "–" + FrequencyText.Short(b.EndHz)),
+                Join(b.Type, FrequencyText.Short(b.StartHz, UiFormat.Culture) + "–" + FrequencyText.Short(b.EndHz, UiFormat.Culture)),
                 b.Name + " " + b.Type + " " + BandSynonyms(b.Type)))];
         }
 

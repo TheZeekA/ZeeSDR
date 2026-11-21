@@ -6,3 +6,7 @@ file(GLOB SRC "src/*.cpp")
 include(${SDRPP_MODULE_CMAKE})
 
 target_include_directories(rtl_tcp_source PRIVATE "src/")
+# ZeeSDR: BoundedTcp (src/bounded_tcp.cpp) uses Winsock directly
+if (MSVC)
+    target_link_libraries(rtl_tcp_source PRIVATE ws2_32)
+endif ()
