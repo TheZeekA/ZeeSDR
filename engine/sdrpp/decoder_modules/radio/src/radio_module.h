@@ -521,7 +521,7 @@ private:
             hiss.group = group;
             hiss.label = "Hiss reducer";
             hiss.unit = "%";
-            hiss.type = SettingType::Int;
+            hiss.type = SettingType::Float;
             hiss.min = 0;
             hiss.max = 100;
             hiss.step = 5;
@@ -541,7 +541,7 @@ private:
             blank.group = group;
             blank.label = "Static and crackle remover";
             blank.unit = "%";
-            blank.type = SettingType::Int;
+            blank.type = SettingType::Float;
             blank.min = 0;
             blank.max = 100;
             blank.step = 5;
@@ -576,7 +576,7 @@ private:
             cutHz.group = group;
             cutHz.label = "Treble cut pitch";
             cutHz.unit = "Hz";
-            cutHz.type = SettingType::Int;
+            cutHz.type = SettingType::Float;
             cutHz.min = zeesdr::nr::kMinTrebleCutHz;
             cutHz.max = zeesdr::nr::kMaxTrebleCutHz;
             cutHz.step = 100;
@@ -1040,9 +1040,9 @@ private:
         if (key == "hissReduction" || key == "staticBlanker" || key == "trebleCutHz" || key == "trebleCutEnabled" || key == "autoNotch") {
             if (!nrAllowed || (key == "autoNotch" && nrFamily == zeesdr::nr::Family::Wfm) ||
                 (key == "autoNotch" && nrFamily == zeesdr::nr::Family::Nfm)) { return false; }
-            if (key == "hissReduction") { nrHiss = std::clamp(value.get<int>(), 0, 100); }
-            else if (key == "staticBlanker") { nrBlank = std::clamp(value.get<int>(), 0, 100); }
-            else if (key == "trebleCutHz") { nrCutHz = std::clamp(value.get<int>(), zeesdr::nr::kMinTrebleCutHz, zeesdr::nr::kMaxTrebleCutHz); }
+            if (key == "hissReduction") { nrHiss = std::clamp((int)std::lround(value.get<double>()), 0, 100); }
+            else if (key == "staticBlanker") { nrBlank = std::clamp((int)std::lround(value.get<double>()), 0, 100); }
+            else if (key == "trebleCutHz") { nrCutHz = std::clamp((int)std::lround(value.get<double>()), zeesdr::nr::kMinTrebleCutHz, zeesdr::nr::kMaxTrebleCutHz); }
             else if (key == "trebleCutEnabled") { nrCutOn = value.get<bool>(); }
             else { nrNotch = value.get<bool>(); }
             // Editing one of the advanced values makes the level "Custom": the label must not say Light while it is not

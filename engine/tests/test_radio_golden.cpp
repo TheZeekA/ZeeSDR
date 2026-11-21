@@ -311,10 +311,10 @@ TEST(Radio, SchemaLintClean) {
         {"cwTone", T::Int, A, "mode=='CW'"},
         // Reduce hiss & static (Phase 5b)
         {"noiseReduction", T::Enum, S, "mode=='WFM' || mode=='NFM' || mode=='AM' || mode=='DSB' || mode=='USB' || mode=='LSB'"},
-        {"hissReduction", T::Int, A, nullptr},
-        {"staticBlanker", T::Int, A, nullptr},
+        {"hissReduction", T::Float, A, nullptr},
+        {"staticBlanker", T::Float, A, nullptr},
         {"trebleCutEnabled", T::Bool, A, nullptr},
-        {"trebleCutHz", T::Int, A, nullptr},
+        {"trebleCutHz", T::Float, A, nullptr},
         {"autoNotch", T::Bool, A, nullptr},
         {"hissCutDb", T::Float, A, nullptr},
         {"clicksPerSec", T::Int, A, nullptr},
