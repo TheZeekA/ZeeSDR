@@ -44,7 +44,7 @@ are unsigned: on the SmartScreen warning choose **More info**, then **Run anyway
 for the RTL-SDR driver, where settings live and how to uninstall.
 
 ## License
-GPLv3. Built on SDR++ by Alexandre Rouma and contributors.
+GPLv3. Built on SDR++ by Alexandre Rouma and contributors. An additional permission under GPLv3 section 7 (linking with the Microsoft WinUI, Windows App SDK and .NET runtime components) is in [docs/ADDITIONAL-PERMISSIONS.md](docs/ADDITIONAL-PERMISSIONS.md). Every release bundles the complete corresponding source in a `source` folder (see `README-SOURCE.txt` there).
 
 ## Building
 

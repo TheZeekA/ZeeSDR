@@ -5,9 +5,13 @@ version. The licence is in LICENSE.txt, in the installed folder. ZeeSDR is built
 contributors.
 
 The complete corresponding source code of ZeeSDR, and of the third-party libraries built into it, is distributed
-together with this installer, at no charge, as two zip files named ZeeSDR-<version>-source.zip and
+with this installer, at no charge: it is installed in the source folder inside the program folder (with README-SOURCE.txt,
+which says how to rebuild), as two zip files named ZeeSDR-<version>-source.zip and
 ZeeSDR-<version>-third-party-source.zip. If you pass ZeeSDR on to anyone, you must meet section 6 of the GNU General
 Public License for that copy; the simplest way is to include the same two zip files with it.
+
+An additional permission under GPLv3 section 7 (the Microsoft WinUI, Windows App SDK and .NET runtime components) is in
+ADDITIONAL-PERMISSIONS.txt in the installed folder.
 
 The installed folder holds SOURCE.txt (this notice for the exact version, with the build's commit) and
 THIRD-PARTY-NOTICES.txt (the licences of every component ZeeSDR includes).

@@ -26,8 +26,11 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.Append("later version. ZeeSDR is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY. The licence$nl")
 [void]$sb.Append("text is in LICENSE.txt beside this file.$nl$nl")
 [void]$sb.Append("ZeeSDR is built on SDR++ by Alexandre Rouma and contributors (GPL-3.0).$nl$nl")
+[void]$sb.Append("ZeeSDR's own code also carries an additional permission under section 7 of the GPL, about linking with and$nl")
+[void]$sb.Append("distributing it alongside the Microsoft WinUI, Windows App SDK and .NET runtime components. It is in$nl")
+[void]$sb.Append("ADDITIONAL-PERMISSIONS.txt beside this file.$nl$nl")
 [void]$sb.Append("The complete source code of this version of ZeeSDR, and of the third-party libraries built into it, is offered with$nl")
-[void]$sb.Append("the installer at no charge; SOURCE.txt beside this file says where it is and how to pass it on.$nl$nl")
+[void]$sb.Append("the installer and the portable zip at no charge (in the source folder); SOURCE.txt beside this file says where it is and how to pass it on.$nl$nl")
 [void]$sb.Append("ZeeSDR also includes the components below. Each is listed with its version, licence, homepage and the place$nl")
 [void]$sb.Append("its exact source can be found, followed by its licence text.$nl")
 

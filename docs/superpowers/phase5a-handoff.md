@@ -181,3 +181,21 @@ Built on this branch after the Phase 5a work; rulings, measurements and the owne
   singly) and not touched by this work. Shell 888 passed, 3 skipped; Native 87/87. App UI 115: the full run had 7 failures: six were
   foreground and keyboard flakes (the owner was using the PC; every one passed when rerun singly) and one,
   `SimpleCountUnchanged`, was the Simple row count (8 to 9), fixed in aa95c55f. CPU of the reducer: 0.4 % of one core, optimised build.
+## Owner decisions on the GPL source (recorded 2026-11-21)
+
+- **Source is bundled (GPLv3 section 6(a)).** Every release carries the Corresponding Source: `scripts/package.ps1` builds
+  `ZeeSDR-<ver>-source.zip` and `ZeeSDR-<ver>-third-party-source.zip` before the portable zip and copies them, with a
+  `README-SOURCE.txt` (made from `installer/README-SOURCE.template.txt`: what the zips are, the full commit, how to rebuild,
+  the licences, contact), into `<app folder>\source\`. The installer installs that folder to `{app}\source` and adds a
+  Start-menu entry "ZeeSDR source code". The standalone zips and their `.sha256` files are still produced as release assets.
+  About's "Get the source code" opens the local `source` folder when it exists, else `SOURCE.txt`.
+- **Build check:** `scripts/check-source-bundle.ps1` (run by package.ps1, covered by `SourceBundleCheckTests`) fails the build unless
+  the portable zip holds both source zips (byte-identical to the standalone ones), `README-SOURCE.txt`, `LICENSE.txt`,
+  `ADDITIONAL-PERMISSIONS.txt`, the notices, and `installer/zeesdr.iss` installs `source\*` and has the shortcut. The existing
+  check that COMMIT.txt matches the built commit stays. `-NoSourceZip` skips the installer (an installer must carry its source).
+- **Section 6(b) written offer is not needed:** the source travels with the binary, so there is no three-year offer to keep.
+- **Section 7 additional permission added:** `docs/ADDITIONAL-PERMISSIONS.md` (shipped as `ADDITIONAL-PERMISSIONS.txt`) lets ZeeSDR
+  be linked with and distributed alongside the Microsoft WinUI, Windows App SDK and .NET runtime components. It is referenced from
+  README, THIRD-PARTY-NOTICES.txt (so About's "Open source licences"), SOURCE.txt, README-SOURCE.txt and the About licence text.
+  It covers ZeeSDR's own code only, not SDR++ or other third-party code. **A lawyer should confirm the wording before wide
+  distribution.**

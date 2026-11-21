@@ -258,7 +258,7 @@
     "about.version": "Version {version} (build {commit})",
     "about.versionDev": "Version {version} (development build)",
     "about.licenceTitle": "Free software under the GNU GPL v3",
-    "about.licenceBody": "You're free to use ZeeSDR, share it, look at how it works and change it. If you pass it on, the same freedoms go with it. It comes with no warranty.",
+    "about.licenceBody": "You're free to use ZeeSDR, share it, look at how it works and change it. If you pass it on, the same freedoms go with it. It comes with no warranty. A small extra permission covers the Microsoft parts it runs on; it is listed with the licences.",
     "about.licenceLink": "Read the licence",
     "about.creditTitle": "Built on SDR++ by Alexandre Rouma and contributors.",
     "about.creditBody": "ZeeSDR's radio engine comes from SDR++, the free radio app. Thank you to everyone who built it.",
