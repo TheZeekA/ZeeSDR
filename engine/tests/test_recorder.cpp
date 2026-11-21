@@ -220,6 +220,29 @@ TEST(Recorder, AudioRecordsPlayableWav) {
 }
 
 // Ruling I1: the sizes are rewritten every 2 s while recording.
+// A File source plays at its own sample rate whatever consumes it: with the audio output on "None" nothing else
+// paces the stream, and a 3 s recording once held 5 minutes of signal ("5:00 - 58 MB" in the recordings list).
+TEST(Recorder, FileSourceRecordingMatchesTheClockWithoutAnAudioOutput) {
+    REQUIRE_ENGINE();
+    constexpr const char* kSinkKey = "stream.Radio.sink";
+    const std::string before = moduletest::value("core", kSinkKey);
+    ASSERT_EQ(zse_set_value("core", kSinkKey, "\"None\""), ZSE_OK) << zse_last_error();
+    {
+        RecFixture fx("realtime");
+        ASSERT_EQ(act("start"), ZSE_OK) << zse_last_error();
+        std::this_thread::sleep_for(3s);
+        ASSERT_EQ(act("stop"), ZSE_OK) << zse_last_error();
+        const auto files = wavsIn(fx.dir);
+        ASSERT_EQ(files.size(), 1u);
+        const Wav w = readWav(files[0]);
+        ASSERT_TRUE(finalised(w));
+        const double secs = static_cast<double>(w.dataSize) / (w.rate * w.channels * (w.bits / 8.0));
+        EXPECT_NEAR(secs, 3.0, 1.0) << "the file holds " << secs << " s of signal for 3 s of wall time (" << w.dataSize << " bytes)";
+        EXPECT_NEAR(tel().value("elapsedSec", 0.0), secs, 0.3) << "the readout and the file disagree";
+    }
+    zse_set_value("core", kSinkKey, before.c_str());
+}
+
 TEST(Recorder, HeaderPatchedWhileRecording) {
     REQUIRE_ENGINE();
     RecFixture fx("patch", "baseband");
