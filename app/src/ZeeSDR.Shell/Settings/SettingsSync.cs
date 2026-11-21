@@ -14,6 +14,7 @@ public sealed class SettingsSync : IDisposable
 {
     private const string AppOwnerPrefix = "app.";
     private const string RadioModule = "radio";
+    private const int MaxFetchAttempts = 4;
 
     private readonly IEngineClient engine;
     private readonly SettingsCatalog catalog;
@@ -162,6 +163,21 @@ public sealed class SettingsSync : IDisposable
     /// <summary>Fetches one owner's schema, then its readouts if it has any.</summary>
     private async Task FetchOwnerAsync(string owner, bool removeIfMissing)
     {
+        // A value or visibility event applied while the read was under way may be newer than the reply (they travel
+        // different ways), so such a reply is dropped and the owner read again. Bounded: a busy owner is then taken as read.
+        for (int attempt = 1; ; attempt++)
+        {
+            long revision = catalog.RevisionOf(owner);
+            if (await TryFetchOwnerAsync(owner, removeIfMissing, revision, attempt < MaxFetchAttempts).ConfigureAwait(true))
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>One read of an owner. False (nothing replaced) when events changed it meanwhile and <paramref name="mayRetry"/>.</summary>
+    private async Task<bool> TryFetchOwnerAsync(string owner, bool removeIfMissing, long revision, bool mayRetry)
+    {
         EngineResult<string> schema = await engine.GetSchemaJsonAsync(owner).ConfigureAwait(true);
         if (!schema.Ok || schema.Value is null)
         {
@@ -174,7 +190,7 @@ public sealed class SettingsSync : IDisposable
                 Log?.Invoke($"settings: could not read the schema of '{owner}' ({schema.Status}): {schema.Message}");
             }
 
-            return;
+            return true;
         }
 
         ParsedSchema parsed = SchemaParser.Parse(schema.Value);
@@ -195,12 +211,17 @@ public sealed class SettingsSync : IDisposable
             }
         }
 
+        if (mayRetry && catalog.RevisionOf(owner) != revision)
+        {
+            return false; // an event changed the owner while the reply was on its way: it may be the older of the two
+        }
+
         // The requested name wins over whatever the JSON claims, so a bad schema can't create or overwrite another owner.
         catalog.ReplaceOwner(owner, parsed.Settings, parsed.Values);
 
         if (readouts is null)
         {
-            return;
+            return true;
         }
 
         foreach (SettingDescriptor d in parsed.Settings)
@@ -218,6 +239,8 @@ public sealed class SettingsSync : IDisposable
                 catalog.SetTelemetry(d.Id, now);
             }
         }
+
+        return true;
     }
 
     private Dictionary<string, JsonElement>? ReadTelemetry(string owner, string json)

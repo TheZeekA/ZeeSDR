@@ -20,6 +20,16 @@ public sealed class SettingsCatalog
     private static readonly JsonElement NullValue = ParseConstant("null");
 
     private readonly Dictionary<string, OwnerState> owners = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> revisions = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Counts the values and visibility flips the engine's events have changed for <paramref name="owner"/>. A schema read
+    /// that started at one revision and ends at another may be older than an event applied meanwhile: the reply and the
+    /// event travel different ways, so the reply can be the late one, and replacing the owner with it would undo that event.
+    /// </summary>
+    public long RevisionOf(string owner) => revisions.TryGetValue(owner, out long r) ? r : 0;
+
+    private void Bump(string owner) => revisions[owner] = RevisionOf(owner) + 1;
 
     /// <summary>Raised after every change, on the UI thread, once the catalog is consistent.</summary>
     public event Action<SettingsCatalogChange>? Changed;
@@ -124,6 +134,7 @@ public sealed class SettingsCatalog
         }
 
         o.Values[id.Key] = v.Clone();
+        Bump(id.Owner);
         Raise(new SettingsCatalogChange(SettingsChangeKind.Values, id.Owner, [id.Key]));
         return true;
     }
@@ -171,6 +182,7 @@ public sealed class SettingsCatalog
 
         if (keys.Count > 0)
         {
+            Bump(owner);
             Raise(new SettingsCatalogChange(SettingsChangeKind.Visibility, owner, keys));
         }
     }

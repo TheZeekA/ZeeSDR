@@ -271,6 +271,37 @@ public class SettingsSyncTests
         Assert.AreEqual(-61.5, catalog.TelemetryOf(new SettingId("Radio", "signalDbfs")).GetDouble());
     }
 
+    /// <summary>
+    /// Regression (the self-test's flaky preset-apply): a schema read that was answered before a setting changed reaches
+    /// the shell after that change's own event (the reply goes through the worker and thread-pool hops, the event
+    /// through the pump). It must not put the old value back; the catalog would show it until the next resync.
+    /// </summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public async Task LateSchemaReplyDoesNotUndoANewerChange()
+    {
+        (FakeEngine engine, SettingsCatalog catalog, SettingsSync sync) = await LoadedAsync();
+        using (sync)
+        {
+            var mode = new SettingId("Radio", "mode");
+            Assert.AreEqual("WFM", catalog.ValueOf(mode).GetString());
+
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            engine.SchemaReplyGate = gate.Task;
+            engine.Emit(Evt(EngineEventType.SchemaChanged, "Radio")); // a refetch starts: its snapshot says WFM
+            Bounded.Wait(() => engine.CountCalls("GetSchemaJsonAsync(Radio)") >= 1, Wait, "the refetch started", TestContext.CancellationToken);
+
+            EngineResult r = await Bounded.RunAsync(() => engine.SetValueAsync("Radio", "mode", "\"AM\""), Wait, "set", TestContext.CancellationToken);
+            Assert.IsTrue(r.Ok, r.Message);
+            Bounded.Wait(() => catalog.ValueOf(mode).GetString() == "AM", Wait, "the echo reached the catalog", TestContext.CancellationToken);
+
+            engine.SchemaReplyGate = null; // a later read answers at once
+            gate.SetResult(); // the late reply arrives
+
+            await Task.Delay(500, TestContext.CancellationToken); // let the replies be applied
+            Assert.AreEqual("AM", catalog.ValueOf(mode).GetString(), "the stale reply put WFM back");
+        }
+    }
+
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public async Task ThrowingSubscriberDoesNotAbortResync()
     {
