@@ -291,8 +291,8 @@ if (-not $NoSourceZip) {
 }
 
 # Every runtime resource is in the folder (lists come from the repo and the native build).
-$pc = @{ Stage = $stage; NativeBin = $nativeBin }
-if (-not $NoSourceZip) { $pc.WithSource = $true }
+$pc = @('-Stage', $stage, '-NativeBin', $nativeBin)
+if (-not $NoSourceZip) { $pc += '-WithSource' }
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'check-package-contents.ps1') @pc
 if ($LASTEXITCODE -ne 0) { throw 'check-package-contents.ps1 failed' }
 
