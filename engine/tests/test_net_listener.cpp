@@ -100,6 +100,12 @@ TEST(NetListener, AcceptsAndEchoes) {
     while (got.size() < 5 && c.recvWait(got, 2s) > 0) {}
     EXPECT_EQ(got, "hello");
     ASSERT_TRUE(waitFor([&] { return l.count() == 1; }));
+    // The handler counts its bytes after send() returns, which can be just after the client already has them: wait
+    // for the counter (this raced under parallel load)
+    ASSERT_TRUE(waitFor([&] {
+        auto cs = l.connections();
+        return cs.size() == 1 && cs[0].bytesOut == 5;
+    }));
     auto conns = l.connections();
     ASSERT_EQ(conns.size(), 1u);
     EXPECT_EQ(conns[0].peer.rfind("127.0.0.1:", 0), 0u) << conns[0].peer;

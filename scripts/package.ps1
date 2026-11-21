@@ -204,7 +204,7 @@ foreach ($needle in $commit12, $srcZipName, $depsZipName) {
 
 $required = @('ZeeSDR.exe', 'ZeeSDR.dll', 'zeesdr_core.dll', 'zeesdr_render.dll', 'Microsoft.WinUI.dll', 'coreclr.dll',
     'ZeeSDR.pri', 'App.xbf', 'MainWindow.xbf', 'Assets\zeesdr.ico', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'SOURCE.txt', 'modules\radio.dll', 'modules\file_source.dll', 'modules\rtl_sdr_source.dll',
-    'modules\audio_sink.dll', 'modules\scanner.dll', 'modules\recorder.dll', 'modules\rigctl_server.dll', 'modules\pager_decoder.dll', 'modules\vor_receiver.dll', 'modules\network_sink.dll', 'modules\signal_finder.dll', 'vcruntime140.dll', 'msvcp140.dll',
+    'modules\audio_sink.dll', 'modules\scanner.dll', 'modules\recorder.dll', 'modules\rigctl_server.dll', 'modules\pager_decoder.dll', 'modules\vor_receiver.dll', 'modules\network_sink.dll', 'modules\signal_finder.dll', 'modules\iq_exporter.dll', 'vcruntime140.dll', 'msvcp140.dll',
     'stationlists\marine-vhf.json', 'bandplans\new-zealand.json')
 $absent = @($required | Where-Object { -not (Test-Path (Join-Path $stage $_)) })
 if ($absent.Count) { throw "the published folder lacks: $($absent -join ', ')" }
