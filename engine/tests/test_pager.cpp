@@ -215,7 +215,14 @@ TEST(Pager, DecodesEachBaud) {
     EXPECT_TRUE(waitUntil([] { return telStr("state") == "receiving"; }, 3s)) << tel().dump();
     auto act = callJson("rows", {{"view", "activity"}, {"sinceSeq", 0}});
     ASSERT_FALSE(act["rows"].empty());
-    EXPECT_EQ(act["rows"][0]["cells"][0].get<std::string>().rfind("Message received (", 0), 0u);
+    int received = 0, heard = 0;
+    for (const auto& ar : act["rows"]) {
+        const std::string line = ar["cells"][0].get<std::string>();
+        received += line.rfind("Message received (", 0) == 0;
+        heard += line.rfind("Heard POCSAG at ", 0) == 0;
+    }
+    EXPECT_EQ(received, 3);
+    EXPECT_GE(heard, 1);
     // Privacy: no message text and no address in any event the engine sent (log lines, telemetry, ...)
     for (const auto& e : rec.snapshot()) {
         const std::string s = e.payload.dump();
@@ -225,14 +232,12 @@ TEST(Pager, DecodesEachBaud) {
     }
 }
 
-TEST(Pager, InvertSetting) {
+TEST(Pager, InvertedSignalDecodesWithoutSetting) {
     REQUIRE_ENGINE();
+    // The decoder tries both tone orders itself; the "Swap the two tones" setting is no longer needed
     PagerFixture fx("pg_inv", page(1234567, 3, "INVERTED", false, 1200, 0, 4, true));
-    std::this_thread::sleep_for(2s);  // many loops of the recording
-    EXPECT_TRUE(rows()["rows"].empty()) << "decoded without invert: " << rows().dump();
-    ASSERT_EQ(zse_set_value(kOwner, "invert", "true"), ZSE_OK) << zse_last_error();
-    if (auto h = testHook()) EXPECT_EQ((*h)["runningBlocks"], 7) << "the chains were rebuilt and run";
     EXPECT_TRUE(waitUntil([] { return texts(rows()).count("INVERTED") == 1; }, 20s)) << rows().dump();
+    EXPECT_TRUE(waitUntil([] { return telStr("status").find("1200 baud") != std::string::npos; }, 5s)) << tel().dump();
 }
 
 TEST(Pager, NoiseMakesNoMessages) {

@@ -33,6 +33,7 @@
 #include <zeesdr/view/vfo_registry.h>
 #include "pocsag/decoder.h"
 #include "pocsag/dedupe.h"
+#include "status.h"
 
 SDRPP_MOD_INFO{
     /* Name:            */ "pager_decoder",
@@ -57,8 +58,7 @@ constexpr const char* kStatusGroup = "Status";
 constexpr double kBandwidth = 12500;
 
 constexpr const char* kStatusOff = "The pager decoder is off.";
-constexpr const char* kStatusWaiting = "Listening for pager messages. Tune the decoder onto a channel with short chirping bursts.";
-constexpr const char* kStatusReceiving = "Receiving pager messages.";
+constexpr const char* kStatusWaiting = "Looking for pager signals (POCSAG at 512, 1200 and 2400 baud). Tune the decoder onto a channel with short chirping bursts.";
 constexpr const char* kStatusOutOfBand = "The decoder's frequency is outside what the radio is receiving.";
 
 int64_t unixMs() {
@@ -202,6 +202,8 @@ public:
         messages = 0;
         zeesdr::telemetry().publishNow(name, "messages", 0);  // review M-c
         lastMessageMs = 0;
+        locks = 0; lastLockMs = 0; lastCarrierMs = 0; codewordsCorrected = 0; codewordsFailed = 0; lockBaud = 0; lockSwapped = false; loggedLock = false;
+        carrier.reset();
         {
             std::lock_guard<std::mutex> ml(msgMtx);
             dedupe.clear();
@@ -296,7 +298,8 @@ private:
         else bauds = { std::stoi(baud) };
         splitter = std::make_unique<dsp::routing::Splitter<dsp::complex_t>>(vfo->output);
         for (int b : bauds) {
-            auto chain = std::make_unique<PocsagChain>(b, invert.load(), [this](const pocsag::Message& m, int rate) { onMessage(m, rate); });
+            auto chain = std::make_unique<PocsagChain>(b, invert.load(), [this](const pocsag::Message& m, int rate, bool) { onMessage(m, rate); });
+            chain->onDiag = [this](int rate, bool swapped, int64_t syncs, int64_t corrected, int64_t failed) { onDiag(rate, swapped, syncs, corrected, failed); };
             splitter->bindStream(&chain->in);
             chains.push_back(std::move(chain));
         }
@@ -329,6 +332,21 @@ private:
         zeesdr::publishIfStreaming([&] { zeesdr::telemetry().publish(name, "messages", n); });
     }
 
+    // ---- diagnostics (chain DSP threads): counts only, never content ----
+    void onDiag(int rate, bool swapped, int64_t syncs, int64_t corrected, int64_t failed) {
+        codewordsCorrected += corrected;
+        codewordsFailed += failed;
+        if (syncs > 0) {
+            const int64_t now = unixMs();
+            locks += syncs;
+            lockBaud = rate;
+            lockSwapped = swapped;
+            lastLockMs = now;
+            if (!loggedLock.exchange(true))
+                output.log(std::string("Heard POCSAG at ") + std::to_string(rate) + " baud" + (swapped ? " (tones the other way round)" : ""));
+        }
+    }
+
     // ---- state tick (only while enabled) ----
     // Out of band is judged from telemetry only (ruling M8): while the engine meters VFOs (publishIfStreaming runs),
     // a VFO outside the band has no signalDbfs value.
@@ -341,8 +359,29 @@ private:
             zeesdr::publishIfStreaming([&] { streaming = true; });
             const bool inBand = zeesdr::telemetry().snapshot(name).contains("signalDbfs");
             if (streaming && !inBand) output.setState(dec::State::OutOfBand, kStatusOutOfBand);
-            else if (lastMessageMs.load() && unixMs() - lastMessageMs.load() < 10000) output.setState(dec::State::Receiving, kStatusReceiving);
-            else output.setState(dec::State::Waiting, kStatusWaiting);
+            else {
+                const int64_t now = unixMs();
+                pagerstatus::Snapshot s;
+                s.messages = messages.load();
+                s.locks = locks.load();
+                s.codewordsCorrected = codewordsCorrected.load();
+                s.codewordsFailed = codewordsFailed.load();
+                s.lockBaud = lockBaud.load();
+                s.lockSwapped = lockSwapped.load();
+                s.toneOnlyHidden = !showToneOnly.load();
+                const int64_t lm = lastMessageMs.load(), ll = lastLockMs.load();
+                s.msSinceMessage = lm ? now - lm : -1;
+                s.msSinceLock = ll ? now - ll : -1;
+                // a carrier is judged from the VFO's own level, only while the engine meters VFOs
+                const auto snap = zeesdr::telemetry().snapshot(name);
+                if (streaming && snap.contains("signalDbfs") && snap["signalDbfs"].is_number() &&
+                    carrier.update(snap["signalDbfs"].get<double>()))
+                    lastCarrierMs = now;
+                const int64_t lc = lastCarrierMs.load();
+                s.msSinceCarrier = lc ? now - lc : -1;
+                output.setState(s.msSinceMessage >= 0 && s.msSinceMessage < pagerstatus::kReceivingMs ? dec::State::Receiving : dec::State::Waiting,
+                                pagerstatus::describe(s));
+            }
         }
     }
 
@@ -362,6 +401,10 @@ private:
     std::mutex msgMtx;  // dedupe (chains' DSP threads)
     pocsag::Dedupe dedupe;
     std::atomic<int64_t> messages{ 0 }, lastMessageMs{ 0 };
+    std::atomic<int64_t> locks{ 0 }, lastLockMs{ 0 }, lastCarrierMs{ 0 }, codewordsCorrected{ 0 }, codewordsFailed{ 0 };
+    std::atomic<int> lockBaud{ 0 };
+    std::atomic<bool> lockSwapped{ false }, loggedLock{ false };
+    pagerstatus::CarrierTracker carrier;  // tick thread only
 
     std::mutex tickMtx;
     std::condition_variable tickCv;

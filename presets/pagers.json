@@ -11,5 +11,5 @@
   "stepHz": 12500,
   "deemphasis": "none",
   "decoder": "pager_decoder",
-  "note": "Pager channels differ by country: look for a channel with short bursts of chirping, then turn on the pager decoder. Pager messages are private: it is against the law to use or pass on one you weren't meant to receive."
+  "note": "Pager channels differ by country: look for a channel with short bursts of chirping, then turn on the pager decoder. The decoder reads POCSAG (512, 1200 and 2400 baud); FLEX and encrypted pagers are not supported yet. Pager messages are private: it is against the law to use or pass on one you weren't meant to receive."
 }

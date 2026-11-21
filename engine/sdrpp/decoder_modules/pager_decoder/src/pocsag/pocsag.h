@@ -19,6 +19,7 @@
 //    next sync and dropped if the lock ends first (Phase 3c review). Known limit: a short text without ETX/EOT on
 //    function 1 or 2 whose 7-bit reading happens to be only digits, spaces and '-' in 4-bit form shows as Numbers;
 //  - is pure (no DSP, no logging): bits in, messages out through onMessage.
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -65,8 +66,9 @@ public:
     // Sliced bits (0/1), one per symbol.
     void process(const uint8_t* bits, int count);
 
-    // Counters (decoder thread only)
-    int64_t codewordsCorrected = 0, codewordsFailed = 0;
+    // Counters (written by the decoder thread, read by anyone)
+    std::atomic<int64_t> codewordsCorrected{ 0 }, codewordsFailed{ 0 };
+    std::atomic<int64_t> syncs{ 0 }, confirmedSyncs{ 0 };  // locks found / confirmed by a preamble or a next batch
 
 private:
     enum class Mode { Search, Batch, ExpectSync };
