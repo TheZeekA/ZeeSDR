@@ -89,6 +89,7 @@ public sealed class PresetApplier
             return Failed("There is no radio to set up.");
         }
 
+        Log?.Invoke($"presets: {p.Id}: applying; {State(radio)}");
         // What has been changed so far, for a failure part-way through ("Changed the mode to AM, but couldn't set …").
         var applied = new List<string>();
 
@@ -221,6 +222,7 @@ public sealed class PresetApplier
             }
         }
 
+        Log?.Invoke($"presets: {p.Id}: applied ({result.Outcome}); {State(radio)}");
         ApplyBandPlan();
         AppliedCount++;
         return result with { OfferDecoder = p.Decoder }; // offered, never turned on (P10)
@@ -250,6 +252,12 @@ public sealed class PresetApplier
             Log?.Invoke(d.Ok ? $"presets: {p.Id}: de-emphasis reset to none" : $"presets: {p.Id}: couldn't reset the de-emphasis: {d.Message}");
         }
     }
+
+    /// <summary>One log line of the radio's state, so a report of "no stations after a preset" shows what the radio was left at.</summary>
+    private string State(string radio) => string.Create(CultureInfo.InvariantCulture,
+        $"radio={radio} mode={catalog.ValueOf(new SettingId(radio, "mode"))} bandwidth={catalog.ValueOf(new SettingId(radio, "bandwidth"))} " +
+        $"squelch={catalog.ValueOf(new SettingId(radio, "squelchEnabled"))} nr={catalog.ValueOf(new SettingId(radio, "noiseReduction"))} " +
+        $"tuned={main.TunedHz:0} centre={main.CentreHz:0} switching={main.IsSourceSwitching}");
 
     private string? EffectiveMode(Preset p)
     {

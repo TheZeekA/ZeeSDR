@@ -69,7 +69,8 @@ public sealed record DisplayPrefs
 
     public string MaxFps { get; set; } = "0";
 
-    public string Theme { get; set; } = "system";
+    /// <summary>"light" for a new profile (owner decision); "system" and "dark" stay choices. A saved value is never changed.</summary>
+    public string Theme { get; set; } = "light";
 
     /// <summary>What the plain mouse wheel does over the waterfall: "tune" (Ctrl+wheel zooms) or "zoom" (Ctrl+wheel tunes).</summary>
     public string WheelMode { get; set; } = "tune";

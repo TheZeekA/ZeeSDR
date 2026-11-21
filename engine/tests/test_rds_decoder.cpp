@@ -75,10 +75,10 @@ TEST(RdsDecoder, NewNameAfterResetIsNotMixedWithTheOld) {
     ASSERT_EQ(d.getPSName(true), "STATIONA");
     d.requestReset();
     settle();
-    // The new station's first segment only: the rest of the name is blank, not the old station's characters
+    // The new station's first segment only: no name at all (never partial, never the old station's characters)
     feed(d, psBits(0xD302, "NEWSTATN", 2, {0}));
-    ASSERT_TRUE(d.PSNameValid());
-    EXPECT_EQ(d.getPSName(true), "NE      ");
+    EXPECT_FALSE(d.PSNameValid());
+    EXPECT_EQ(d.getPSName(true), "        ");
     EXPECT_EQ(d.getPSName(false), "        ") << "the complete name waits for the last segment";
     EXPECT_EQ(d.getPICode(), 0xD302);
     feed(d, psBits(0xD302, "NEWSTATN", 2));
@@ -108,9 +108,11 @@ TEST(RdsDecoder, InFlightSamplesAfterResetAreDiscarded) {
     settle();
     EXPECT_FALSE(d.PSNameValid()) << "nothing was decoded during the window";
     feed(d, psBits(0xD302, "NEWSTATN", 2, {1}));
-    ASSERT_TRUE(d.PSNameValid());
-    EXPECT_EQ(d.getPSName(true), "  WS    ") << "only the new station's characters";
+    EXPECT_FALSE(d.PSNameValid()) << "one segment is not a name";
+    EXPECT_EQ(d.getPSName(true), "        ");
     EXPECT_EQ(d.getPICode(), 0xD302);
+    feed(d, psBits(0xD302, "NEWSTATN", 2));
+    EXPECT_EQ(d.getPSName(true), "NEWSTATN");
 }
 
 TEST(RdsDecoder, InjectForTestMakesANameValid) {
@@ -119,6 +121,136 @@ TEST(RdsDecoder, InjectForTestMakesANameValid) {
     ASSERT_TRUE(d.PSNameValid());
     EXPECT_EQ(d.getPSName(true), "TESTNAME");
     EXPECT_EQ(d.getPICode(), 0xC201);
+}
+
+// ---- garbage names (one-letter "RDS names" on stations that send no RDS) ----
+namespace {
+uint32_t rng = 12345;
+uint32_t nextRand() { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
+
+// A group whose blocks carry valid checkwords but random data (the checkword makes them "clean")
+void pushRandomGroup(std::vector<uint8_t>& bits) {
+    pushBlock(bits, static_cast<uint16_t>(nextRand()), kOffA);
+    pushBlock(bits, static_cast<uint16_t>(nextRand() & 0xFFE3), kOffB);  // group type 0
+    pushBlock(bits, static_cast<uint16_t>(nextRand()), kOffC);
+    pushBlock(bits, static_cast<uint16_t>(nextRand()), kOffD);
+}
+
+// Smash the last block pushed: nine spread bit flips, beyond any burst correction
+void smashLastBlock(std::vector<uint8_t>& bits) {
+    for (int k = 0; k < 26; k += 3) bits[bits.size() - 26 + k] ^= 1;
+}
+}  // namespace
+
+TEST(RdsGarbage, NoiseBitsNeverPublishAName) {
+    for (int trial = 0; trial < 20; trial++) {
+        rds::Decoder d;
+        std::vector<uint8_t> bits(200000);
+        for (auto& b : bits) b = nextRand() & 1;
+        feed(d, bits);
+        EXPECT_FALSE(d.PSNameValid()) << "trial " << trial << " name=[" << d.getPSName(true) << "]";
+        EXPECT_EQ(d.getPSName(true).find_first_not_of(' '), std::string::npos);
+    }
+}
+
+TEST(RdsGarbage, RandomButWellFormedGroupsNeverPublishAName) {
+    rds::Decoder d;
+    std::vector<uint8_t> bits;
+    for (int i = 0; i < 4000; i++) pushRandomGroup(bits);
+    feed(d, bits);
+    EXPECT_FALSE(d.PSNameValid()) << "name=[" << d.getPSName(true) << "]";
+}
+
+TEST(RdsGarbage, SingleSegmentIsNotAName) {
+    rds::Decoder d;
+    feed(d, psBits(0xC201, "bN      ", 6, {0}));
+    EXPECT_FALSE(d.PSNameValid());
+    EXPECT_EQ(d.getPSName(true), "        ");
+}
+
+TEST(RdsGarbage, MissingSegmentIsNotAName) {
+    rds::Decoder d;
+    feed(d, psBits(0xC201, "STATIONA", 6, {0, 1, 3}));
+    EXPECT_FALSE(d.PSNameValid());
+}
+
+TEST(RdsGarbage, OneCompleteCycleIsNotEnoughButTwoAre) {
+    rds::Decoder d;
+    feed(d, psBits(0xC201, "STATIONA", 1));
+    EXPECT_FALSE(d.PSNameValid()) << "a name must be seen twice";
+    feed(d, psBits(0xC201, "STATIONA", 1));
+    ASSERT_TRUE(d.PSNameValid());
+    EXPECT_EQ(d.getPSName(true), "STATIONA");
+}
+
+TEST(RdsGarbage, InconsistentRepeatsAreNotPublished) {
+    rds::Decoder d;
+    for (const char* n : {"ALPHA   ", "BRAVO   ", "CHARLIE ", "DELTA   ", "ECHO    "}) feed(d, psBits(0xC201, n, 1));
+    EXPECT_FALSE(d.PSNameValid()) << d.getPSName(true);
+}
+
+TEST(RdsGarbage, NonPrintableCharactersAreRefused) {
+    rds::Decoder d;
+    feed(d, psBits(0xC201, std::string("AB\x01\x02" "CDEF"), 4));
+    EXPECT_FALSE(d.PSNameValid());
+    rds::Decoder d2;
+    feed(d2, psBits(0xC201, std::string("AB\xE9\xFF" "CDEF"), 4));
+    EXPECT_FALSE(d2.PSNameValid());
+}
+
+TEST(RdsGarbage, BlankOneLetterAndLowEntropyNamesAreRefused) {
+    for (const char* n : {"        ", "b       ", "N       ", " M      ", "aaaaaaaa", "ZZ      "}) {
+        rds::Decoder d;
+        feed(d, psBits(0xC201, n, 4));
+        EXPECT_FALSE(d.PSNameValid()) << "[" << n << "] was published";
+    }
+    for (const char* n : {"ZM      ", "BBC R1  ", "2DAY FM ", "KISS 100"}) {
+        rds::Decoder d;
+        feed(d, psBits(0xC201, n, 3));
+        EXPECT_TRUE(d.PSNameValid()) << "[" << n << "] was refused";
+        EXPECT_EQ(d.getPSName(true), n);
+    }
+}
+
+TEST(RdsGarbage, TwoStationsBackToBackNeverMix) {
+    rds::Decoder d;
+    feed(d, psBits(0xC201, "STATIONA", 3));
+    ASSERT_EQ(d.getPSName(true), "STATIONA");
+    // no explicit reset: the PI changed, so the name is relearned from scratch
+    feed(d, psBits(0xD302, "NEWSTATN", 1, {0, 1}));
+    EXPECT_NE(d.getPSName(true), "STATIONA") << "the old name must not survive a PI change";
+    EXPECT_FALSE(d.PSNameValid());
+    feed(d, psBits(0xD302, "NEWSTATN", 3));
+    EXPECT_EQ(d.getPSName(true), "NEWSTATN");
+    d.requestReset();
+    settle();
+    feed(d, psBits(0xE403, "OTHERSTN", 3));
+    EXPECT_EQ(d.getPSName(true), "OTHERSTN");
+}
+
+TEST(RdsGarbage, UncorrectableBlockMidNameIsHandled) {
+    rds::Decoder d;
+    std::vector<uint8_t> bits;
+    for (int cycle = 0; cycle < 4; cycle++)
+        for (int s = 0; s < 4; s++) {
+            pushPsGroup(bits, 0xC201, "STATIONA", s);
+            if (cycle == 1 && s == 2) smashLastBlock(bits);
+        }
+    feed(d, bits);
+    ASSERT_TRUE(d.PSNameValid());
+    EXPECT_EQ(d.getPSName(true), "STATIONA");
+}
+
+TEST(RdsGarbage, ACharacterBlockAlwaysSmashedNeverCompletesTheName) {
+    rds::Decoder d;
+    std::vector<uint8_t> bits;
+    for (int cycle = 0; cycle < 8; cycle++)
+        for (int s = 0; s < 4; s++) {
+            pushPsGroup(bits, 0xC201, "STATIONA", s);
+            if (s == 2) smashLastBlock(bits);
+        }
+    feed(d, bits);
+    EXPECT_FALSE(d.PSNameValid()) << d.getPSName(true);
 }
 
 TEST(RdsDecoder, RetuneWatchNeedsTwoAgreeingSamples) {

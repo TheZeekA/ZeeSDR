@@ -473,6 +473,43 @@ public class FmStationFinderTests
         CollectionAssert.AreEqual((string[])["ONE", "TWO"], run.GetAwaiter().GetResult().Stations.Select(s => s.Name).ToArray());
     }
 
+    /// <summary>Noise decoded as a one-letter or unprintable name is no name: the station keeps its frequency name, never "b" or "N".</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void GarbageNamesAreNotSavedAsStationNames()
+    {
+        using var rig = new FinderRig(TestContext);
+        Task<FinderResult> run = rig.Finder().RunAsync(null, Ct);
+        rig.WaitFor(() => rig.Count("InvokeActionAsync(Scanner, start)") == 1, "the scan to start");
+        foreach ((double hz, string junk) in new[] { (90_000_000d, "b"), (95_000_000d, "N       "), (100_000_000d, "aaaaaaaa") })
+        {
+            rig.Telemetry("Radio", "rdsPI", "null");
+            rig.Telemetry("Radio", "rdsPS", "null");
+            rig.AddHit(hz, -30);
+            rig.Telemetry("Radio", "rdsPI", "\"C201\"");
+            rig.Telemetry("Radio", "rdsPS", "\"" + junk + "\"");
+            int skips = rig.Skips;
+            rig.Pump(() => rig.Skips == skips + 1, "the station " + junk);
+        }
+
+        rig.Telemetry("Scanner", "passes", "1");
+        rig.WaitFor(() => run.IsCompleted, "the finder to end");
+        FoundStation[] found = [.. run.GetAwaiter().GetResult().Stations];
+        CollectionAssert.AreEqual((string[])["90 MHz FM", "95 MHz FM", "100 MHz FM"], found.Select(s => s.Name).ToArray());
+        Assert.IsFalse(found.Any(s => s.FromRds));
+    }
+
+    [TestMethod]
+    public void StationNameRules()
+    {
+        Assert.AreEqual("MORE FM", RdsStationName.Clean(" MORE FM "));
+        Assert.AreEqual("ZM", RdsStationName.Clean("ZM      "));
+        Assert.AreEqual("2DAY FM", RdsStationName.Clean("2DAY FM"));
+        foreach (string? bad in new string?[] { null, "", "        ", "b", " N      ", "aaaaaaaa", "..", "ABCDEFGHI", "AB\u0001CD", "ABéCD", "-- -- --" })
+        {
+            Assert.IsNull(RdsStationName.Clean(bad), "[" + bad + "]");
+        }
+    }
+
     /// <summary>F1: a value that can't be read (so couldn't be put back) means nothing is changed and no scan starts.</summary>
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void UnreadableValueChangesNothing()

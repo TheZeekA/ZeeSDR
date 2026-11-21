@@ -30,6 +30,9 @@ public sealed partial class AboutDialog : ContentDialog
     /// <summary>The GPL source offer beside ZeeSDR.exe (written by package.ps1).</summary>
     public const string SourceFile = "SOURCE.txt";
 
+    /// <summary>The folder with the bundled source zips and README-SOURCE.txt (package.ps1; the installer puts it in the app folder).</summary>
+    public const string SourceFolder = "source";
+
     private readonly ShellComposition c;
     private readonly HelpPack help;
 
@@ -45,12 +48,16 @@ public sealed partial class AboutDialog : ContentDialog
         EmailLink.Content = AboutDetails.ContactEmail;
         EmailLink.NavigateUri = new Uri("mailto:" + AboutDetails.ContactEmail);
         AutomationProperties.SetName(EmailLink, AboutDetails.ContactEmail);
+        ProjectLink.Content = help.Text(HelpKeys.AboutProjectLink);
+        AutomationProperties.SetName(ProjectLink, help.Text(HelpKeys.AboutProjectLink));
         LicenceTitle.Text = help.Text(HelpKeys.AboutLicenceTitle);
         LicenceBody.Text = help.Text(HelpKeys.AboutLicenceBody);
         LicenceLink.Content = help.Text(HelpKeys.AboutLicenceLink);
         CreditTitle.Text = help.Text(HelpKeys.AboutCreditTitle);
         CreditBody.Text = help.Text(HelpKeys.AboutCreditBody);
         CreditLink.Content = help.Text(HelpKeys.AboutCreditLink);
+        AutomationProperties.SetName(CreditLink, help.Text(HelpKeys.AboutCreditLink));
+        AutomationProperties.SetName(CreditTitle, CreditTitle.Text);
         Setup(LicencesButton, HelpKeys.AboutLicences, HelpKeys.AboutLicencesMissing, NoticesFile);
         Setup(SourceButton, HelpKeys.AboutSource, HelpKeys.AboutSourceMissing, SourceFile);
         Setup(LogFolderButton, HelpKeys.AboutLogFolder, null, null);
@@ -94,6 +101,20 @@ public sealed partial class AboutDialog : ContentDialog
         }
     }
 
+    /// <summary>A folder ZeeSDR ships beside its exe, if it is there and a real folder (never a link).</summary>
+    internal static string? ShippedFolder(string name)
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, name);
+        try
+        {
+            return Directory.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0 ? path : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     private void Setup(Button b, string labelKey, string? missingKey, string? file)
     {
         string label = help.Text(labelKey);
@@ -110,7 +131,17 @@ public sealed partial class AboutDialog : ContentDialog
 
     private void OnLicences(object sender, RoutedEventArgs e) => OpenShipped(NoticesFile);
 
-    private void OnSource(object sender, RoutedEventArgs e) => OpenShipped(SourceFile);
+    // The bundled source folder (both source zips and README-SOURCE.txt) when it is there, else the source notice.
+    private void OnSource(object sender, RoutedEventArgs e)
+    {
+        if (ShippedFolder(SourceFolder) is { } folder)
+        {
+            Launch(folder, SourceFolder);
+            return;
+        }
+
+        OpenShipped(SourceFile);
+    }
 
     private void OnLogFolder(object sender, RoutedEventArgs e) => c.OpenLogFolder();
 
@@ -138,6 +169,11 @@ public sealed partial class AboutDialog : ContentDialog
             return;
         }
 
+        Launch(path, name);
+    }
+
+    private void Launch(string path, string name)
+    {
         try
         {
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = "open" })?.Dispose();

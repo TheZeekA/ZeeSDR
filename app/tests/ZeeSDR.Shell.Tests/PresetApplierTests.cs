@@ -318,6 +318,36 @@ public class PresetApplierTests
         int mode = Array.FindIndex(sent, c => c.Contains(", mode,", StringComparison.Ordinal));
         Assert.IsTrue(off >= 0 && mode >= 0 && off < mode, string.Join(" | ", sent));
     }
+    /// <summary>Owner bug (beta.10): FM broadcast after another preset must end exactly as a fresh FM broadcast does.</summary>
+    [TestMethod, Timeout(120000, CooperativeCancellation = true)]
+    public void FmBroadcastAfterAnyPresetEndsLikeAFreshApply()
+    {
+        string[] keys = ["mode", "bandwidth", "snapInterval", "deemphasis", "rds", "squelchEnabled", "noiseBlankerEnabled", "highPass", "noiseReduction", "stereo"];
+        string[] fresh;
+        double freshHz;
+        string[] ids;
+        using (var rig = new PresetRig(TestContext))
+        {
+            Assert.AreEqual(PresetOutcome.Applied, rig.Apply("fm-broadcast").Outcome);
+            fresh = keys.Select(k => k + "=" + rig.ValueOf("Radio", k)).ToArray();
+            freshHz = rig.Main.Main.TunedHz;
+            ids = rig.Presets.All.Where(p => !p.InfoOnly && p.Id != "fm-broadcast").Select(p => p.Id).ToArray();
+        }
+
+        foreach (string id in ids)
+        {
+            using var rig = new PresetRig(TestContext);
+            Assert.AreEqual(PresetOutcome.Applied, rig.Apply(id).Outcome, id);
+            rig.SetRadio("squelchEnabled", "true");
+            rig.SetRadio("noiseReduction", "\"strong\"");
+            Assert.AreEqual(PresetOutcome.Applied, rig.Apply("fm-broadcast").Outcome, id);
+            string[] got = keys.Select(k => k + "=" + rig.ValueOf("Radio", k)).ToArray();
+            CollectionAssert.AreEqual(fresh, got, "after " + id + ": " + string.Join(" | ", rig.Sent()));
+            Assert.IsTrue(rig.Get("fm-broadcast").Covers(rig.Main.Main.TunedHz, "DE"), $"after {id} tuned to {rig.Main.Main.TunedHz}");
+            Assert.AreEqual(freshHz, rig.Main.Main.TunedHz, 1e6, "after " + id);
+        }
+    }
+
     /// <summary>A preset that already matches sends no reset (no needless chatter to the radio).</summary>
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void NoResetIsSentWhenTheRadioAlreadyMatches()
@@ -443,9 +473,11 @@ public class PresetApplierTests
         StringAssert.Contains(r.Message, "bandwidth was left as before");
         Assert.IsFalse(rig.Sent().Any(c => c.Contains("bandwidth", StringComparison.Ordinal)), string.Join(" | ", rig.Sent()));
         CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, snapInterval, 25000)", "the step doesn't depend on the mode");
-        Assert.HasCount(1, log);
-        StringAssert.Contains(log[0], "airband");
-        StringAssert.Contains(log[0], "AM");
+        string[] warnings = log.Where(l => l.Contains("didn't show the mode", StringComparison.Ordinal)).ToArray();
+        Assert.HasCount(1, warnings);
+        StringAssert.Contains(warnings[0], "airband");
+        StringAssert.Contains(warnings[0], "AM");
+        Assert.IsTrue(log.Any(l => l.Contains("presets: airband: applying;", StringComparison.Ordinal)), "the apply logs the radio's state");
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
@@ -501,10 +533,15 @@ public class PresetApplierTests
     {
         using var rig = new PresetRig(TestContext);
 
-        PresetResult r = rig.Apply("adsb");
+        Preset info = PresetCatalog.Parse(
+            "{\"schema\":\"zeesdr-preset/1\",\"id\":\"info\",\"label\":\"Info\",\"description\":\"Just words.\",\"rangesHz\":[[1000000,2000000]],\"infoOnly\":true}",
+            shipped: false, out string? problem)!;
+        Assert.IsNotNull(info, problem);
+
+        PresetResult r = rig.Apply(info);
 
         Assert.AreEqual(PresetOutcome.InfoOnly, r.Outcome);
-        Assert.AreEqual(rig.Get("adsb").Description, r.Message);
+        Assert.AreEqual(info.Description, r.Message);
         Assert.IsEmpty(rig.Engine.Calls);
         Assert.AreEqual(0, rig.Applier.AppliedCount);
         Assert.AreEqual("\"General\"", rig.ValueOf("app.display", "bandPlan"));

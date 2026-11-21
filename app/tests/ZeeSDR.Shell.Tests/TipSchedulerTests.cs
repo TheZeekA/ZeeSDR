@@ -133,6 +133,29 @@ public class TipSchedulerTests
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void ZoomTipFollowsTheWheelMode()
+    {
+        foreach (bool zoom in new[] { false, true })
+        {
+            using var rig = new TipRig(TestContext);
+            rig.Main.Store.Update(a => a.Display = a.Display with { WheelMode = zoom ? "zoom" : "tune" });
+            rig.Start();
+            rig.Tips.Request(TipIds.Zoom);
+            rig.Seconds(25);
+            TipRequest r = rig.Requests.Single(x => x.Id == TipIds.Zoom);
+            if (zoom)
+            {
+                StringAssert.StartsWith(r.Text.Text, "Scroll the mouse wheel over the waterfall to zoom");
+                Assert.Contains("hold Ctrl and scroll to tune", r.Text.Text);
+            }
+            else
+            {
+                StringAssert.StartsWith(r.Text.Text, "Hold Ctrl and scroll the mouse wheel");
+            }
+        }
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ShowsEachTipOnce()
     {
         using var rig = new TipRig(TestContext);

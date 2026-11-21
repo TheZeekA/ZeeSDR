@@ -70,9 +70,9 @@ public class AppDisplaySchemaTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
-    public void DefaultsEqualRendererDefaults()
+    public void DefaultsEqualRendererDefaultsExceptTheLightTheme()
     {
-        var expected = new DisplaySettings(0, true, -110f, -30f, 1f, 0, 0.3f, 0x3E7u, 0.3f, 10f, 0, 0);
+        var expected = new DisplaySettings(0, true, -110f, -30f, 1f, 0, 0.3f, 0x3E7u, 0.3f, 10f, 0, 1); // theme 1: a new profile is light
         Assert.AreEqual(expected, AppDisplaySchema.ToDisplaySettings(DisplayPrefs.Default, Palettes, onBattery: false, lightTheme: false));
     }
 
@@ -93,13 +93,27 @@ public class AppDisplaySchemaTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NewProfilesAreLightAndDarkAndSystemStayChoices()
+    {
+        Assert.AreEqual("light", DisplayPrefs.Default.Theme);
+        Assert.AreEqual("light", new DisplayPrefs().Theme);
+        // Windows being dark does not make a light-default profile dark.
+        Assert.AreEqual(1, AppDisplaySchema.ToDisplaySettings(DisplayPrefs.Default, Palettes, false, lightTheme: false).Theme);
+        Assert.AreEqual(0, AppDisplaySchema.ToDisplaySettings(DisplayPrefs.Default with { Theme = "dark" }, Palettes, false, true).Theme);
+        Assert.AreEqual(0, AppDisplaySchema.ToDisplaySettings(DisplayPrefs.Default with { Theme = "system" }, Palettes, false, false).Theme);
+        CollectionAssert.AreEqual((string[])["system", "dark", "light"], DisplayPrefs.ThemeChoices.ToArray());
+        Assert.AreEqual("system", (DisplayPrefs.Default with { Theme = "system" }).Clamped().Theme, "a saved choice is kept");
+        Assert.AreEqual("dark", (DisplayPrefs.Default with { Theme = "dark" }).Clamped().Theme);
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void ClampedFixesUntrustedValues()
     {
         DisplayPrefs c = (DisplayPrefs.Default with { Contrast = 1e9, MinDb = double.NaN, MaxFps = "7", Theme = "neon", Reduction = "x", Palette = "" }).Clamped();
         Assert.AreEqual(4, c.Contrast);
         Assert.AreEqual(-110, c.MinDb);
         Assert.AreEqual("0", c.MaxFps);
-        Assert.AreEqual("system", c.Theme);
+        Assert.AreEqual("light", c.Theme, "an unknown theme falls back to the default, light");
         Assert.AreEqual("peak", c.Reduction);
         Assert.AreEqual("Aurora", c.Palette);
         DisplayPrefs inverted = (DisplayPrefs.Default with { MinDb = -10, MaxDb = -50 }).Clamped();

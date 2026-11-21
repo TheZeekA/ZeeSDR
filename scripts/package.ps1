@@ -1,12 +1,12 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+﻿# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds a ZeeSDR release: Release build (native + app), a self-contained `dotnet publish` (the .NET runtime, the
 # Windows App SDK runtime and the VC++ runtime all ship app-local), a portable zip and, when Inno Setup 6 is
 # installed, the installer. The published app must pass its own --self-test before anything is zipped.
 #   scripts/package.ps1 [-Version 0.1.0] [-NoBuild] [-NoNative] [-NoSelfTest] [-NoInstaller] [-NoSourceZip] [-AllowDirty] [-Adapter warp]
 # Output (repo out/):
 #   out/ZeeSDR-<ver>-win-x64/                 the published app folder (what the zip and the installer contain)
-#   out/ZeeSDR-<ver>-win-x64-portable.zip
-#   out/ZeeSDR-<ver>-win-x64-setup.exe        only when ISCC.exe is found
+#   out/ZeeSDR-<ver>-win-x64-portable.zip      holds source/ (both source zips + README-SOURCE.txt), checked by scripts/check-source-bundle.ps1
+#   out/ZeeSDR-<ver>-win-x64-setup.exe        only when ISCC.exe is found (installs source/ to {app}/source; not built with -NoSourceZip)
 #   out/ZeeSDR-<ver>-source.zip               git archive of the built commit (GPLv3 source offer, see SOURCE.txt)
 #   out/ZeeSDR-<ver>-third-party-source.zip   the source archives of the bundled libraries (scripts/package-source.ps1)
 #   out/<each artifact>.sha256                "<hex>  <file name>"
@@ -148,6 +148,11 @@ $crtDir = Get-ChildItem (Join-Path $env:VCToolsRedistDir 'x64') -Directory -Filt
     Select-Object -First 1
 if (-not $crtDir) { throw "VC++ CRT redist folder not found under $env:VCToolsRedistDir\x64" }
 Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stage 'LICENSE.txt') -Force
+# The GPLv3 section 7 additional permission (Microsoft WinUI / Windows App SDK / .NET runtime), read by name from the notices.
+Copy-Item (Join-Path $repo 'docs\ADDITIONAL-PERMISSIONS.md') (Join-Path $stage 'ADDITIONAL-PERMISSIONS.txt') -Force
+# The README and the install guide, as plain text beside the exe (the installer and the portable zip carry them).
+Copy-Item (Join-Path $repo 'README.md') (Join-Path $stage 'README.txt') -Force
+Copy-Item (Join-Path $repo 'docs\INSTALL.md') (Join-Path $stage 'INSTALL.txt') -Force
 
 # 4. Check imports: every DLL a shipped exe/DLL imports must be in the folder (or modules\ for a module) or be a
 # Windows system DLL. VC++ runtime DLLs are never taken from System32: they must ship.
@@ -203,7 +208,7 @@ foreach ($needle in $commit12, $srcZipName, $depsZipName) {
 }
 
 $required = @('ZeeSDR.exe', 'ZeeSDR.dll', 'zeesdr_core.dll', 'zeesdr_render.dll', 'Microsoft.WinUI.dll', 'coreclr.dll',
-    'ZeeSDR.pri', 'App.xbf', 'MainWindow.xbf', 'Assets\zeesdr.ico', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'SOURCE.txt', 'modules\radio.dll', 'modules\file_source.dll', 'modules\rtl_sdr_source.dll',
+    'ZeeSDR.pri', 'App.xbf', 'MainWindow.xbf', 'Assets\zeesdr.ico', 'LICENSE.txt', 'ADDITIONAL-PERMISSIONS.txt', 'THIRD-PARTY-NOTICES.txt', 'SOURCE.txt','modules\radio.dll', 'modules\file_source.dll', 'modules\rtl_sdr_source.dll',
     'modules\audio_sink.dll', 'modules\scanner.dll', 'modules\recorder.dll', 'modules\rigctl_server.dll', 'modules\pager_decoder.dll', 'modules\vor_receiver.dll', 'modules\network_sink.dll', 'modules\signal_finder.dll', 'modules\iq_exporter.dll', 'vcruntime140.dll', 'msvcp140.dll',
     'stationlists\marine-vhf.json', 'bandplans\new-zealand.json')
 $absent = @($required | Where-Object { -not (Test-Path (Join-Path $stage $_)) })
@@ -267,24 +272,50 @@ public static class Wav {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
 
-# 6. Portable zip ------------------------------------------------------------------------------------------------
-Write-Step "Portable zip -> $zip"
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-# includeBaseDirectory: the zip unpacks to one ZeeSDR-<ver>-win-x64 folder.
-[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
-$results = @($zip)
-
-# 6b. The GPL source zips, beside the installer and the portable zip (plan P11).
+# 6. The GPL source zips (GPLv3 section 6(a), plan P11): built here, then copied into <app folder>\source\ with README-SOURCE.txt, so
+# the portable zip and the installer carry them; they are also kept as standalone release assets.
+$results = @()
 if (-not $NoSourceZip) {
     Write-Step 'Source zips (GPLv3 source offer)'
     $srcArgs = @{ Version = $Version; OutDir = $outRoot }
     if ($AllowDirty) { $srcArgs.AllowDirty = $true }
     & (Join-Path $PSScriptRoot 'package-source.ps1') @srcArgs
+    $srcDir = Join-Path $stage 'source'
+    New-Item -ItemType Directory -Force $srcDir | Out-Null
+    Copy-Item $srcZip, $depsZip $srcDir -Force
+    $readme = [IO.File]::ReadAllText((Join-Path $repo 'installer\README-SOURCE.template.txt'), [Text.Encoding]::UTF8)
+    $readme = $readme.Replace('{Version}', $Version).Replace('{CommitFull}', $commit).Replace('{SourceZip}', $srcZipName).Replace('{DepsZip}', $depsZipName)
+    $readme = ($readme -replace "`r`n", "`n") -replace "`n", "`r`n"
+    if ($readme -match '\{[A-Za-z]+\}') { throw "README-SOURCE.txt still has an unfilled token: $($Matches[0])" }
+    [IO.File]::WriteAllText((Join-Path $srcDir 'README-SOURCE.txt'), $readme, (New-Object Text.UTF8Encoding($true)))
+}
+
+# Every runtime resource is in the folder (lists come from the repo and the native build).
+$pc = @('-Stage', $stage, '-NativeBin', $nativeBin)
+if (-not $NoSourceZip) { $pc += '-WithSource' }
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'check-package-contents.ps1') @pc
+if ($LASTEXITCODE -ne 0) { throw 'check-package-contents.ps1 failed' }
+
+# 6b. Portable zip -----------------------------------------------------------------------------------------------
+Write-Step "Portable zip -> $zip"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+# includeBaseDirectory: the zip unpacks to one ZeeSDR-<ver>-win-x64 folder.
+[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+$results += $zip
+if (-not $NoSourceZip) {
     $results += $srcZip, $depsZip
+    # The build fails unless the portable zip holds both source zips (identical to the standalone ones), README-SOURCE.txt and the
+    # licence files, and the installer script installs them to {app}\source.
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'check-source-bundle.ps1') -PortableZip $zip -Folder $name `
+        -SourceZip $srcZip -DepsZip $depsZip -InstallerScript (Join-Path $repo 'installer\zeesdr.iss')
+    if ($LASTEXITCODE -ne 0) { throw 'check-source-bundle.ps1: the release does not carry its GPL source (gaps listed above)' }
 }
 
 # 7. Installer ---------------------------------------------------------------------------------------------------
-if (-not $NoInstaller) {
+if (-not $NoInstaller -and $NoSourceZip) {
+    Write-Host "`nNOTE: -NoSourceZip given, so no installer was built (an installer must carry its source zips)." -ForegroundColor Yellow
+}
+elseif (-not $NoInstaller) {
     $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
         "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
     if ($iscc) {

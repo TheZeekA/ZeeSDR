@@ -498,7 +498,7 @@ public sealed class FmStationFinder
 
                 if (e.Key == "rdsPS" && !string.Equals(text, ps, StringComparison.Ordinal))
                 {
-                    ps = text;
+                    ps = RdsStationName.Clean(text); // noise decoded as a one-letter name is no name
                     psSince = now;
                 }
                 else if (e.Key == "rdsPI" && !string.Equals(text, pi, StringComparison.Ordinal))

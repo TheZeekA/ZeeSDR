@@ -31,6 +31,8 @@ public:
         for (int i = 0; i < n; i++) { shape.taps[i] = 1.0f / (float)n; }
         fir.init(NULL, shape);
         recov.init(NULL, samplerate / baudrate, 1e-4, 1.0, 0.05);
+        dcAlpha = 1.0f / (kDcBits * (float)(samplerate / baudrate));
+        dc = 0.0f;
         fir.out.free();
         recov.out.free();
         base_type::init(in);
@@ -39,6 +41,17 @@ public:
     int process(int count, dsp::complex_t* in, uint8_t* out) {
         count = demod.process(count, in, demod.out.readBuf);
         count = fir.process(count, demod.out.readBuf, demod.out.readBuf);
+        // Frequency offset (a transmitter or a cheap dongle a few kHz off the channel centre) shows as a constant added to
+        // the discriminator output; the slicer's threshold is 0, so without this the bits all read alike. A slow
+        // single-pole mean (the tones balance out: the preamble is 1010...) is subtracted before clock recovery.
+        {
+            float* d = demod.out.readBuf;
+            for (int i = 0; i < count; i++) {
+                const float x = (std::max)(-3.0f, (std::min)(3.0f, d[i]));  // a noise click must not drag the mean
+                dc += dcAlpha * (x - dc);
+                d[i] -= dc;
+            }
+        }
         if ((int)soft.size() < count) { soft.resize(count); }
         count = recov.process(count, demod.out.readBuf, soft.data());
         dsp::digital::BinarySlicer::process(count, soft.data(), out);
@@ -55,6 +68,8 @@ public:
     }
 
 private:
+    static constexpr float kDcBits = 32.0f;  // the offset estimate's time constant, in bit lengths
+    float dc = 0.0f, dcAlpha = 0.01f;
     dsp::demod::Quadrature demod;
     dsp::tap<float> shape;
     dsp::filter::FIR<float, float> fir;

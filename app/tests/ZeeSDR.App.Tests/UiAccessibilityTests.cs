@@ -87,6 +87,41 @@ public sealed class UiAccessibilityTests
         Assert.IsEmpty(offenders, "\n" + string.Join("\n", offenders));
     }
 
+    /// <summary>
+    /// Every section starts as its header only (clean for a beginner); the header reports collapsed to UI Automation, has a
+    /// name, and opens when chosen (by the pattern, or by Enter on the focused header). Nothing else opens by itself.
+    /// </summary>
+    [TestMethod]
+    [Timeout(240000, CooperativeCancellation = true)]
+    public void SectionsStartCollapsedAndOpenWhenChosen()
+    {
+        UiSession.RequireDesktop();
+        using UiSession s = UiSession.Start("", TestContext.CancellationToken);
+        UiToolbar.WaitReady(s, expandSections: false);
+        AutomationElement[] sections = [];
+        s.WaitUntil(() => (sections = [.. s.Window.FindAllDescendants().Where(e => e.ControlType != ControlType.ComboBox && e.Patterns.ExpandCollapse.IsSupported
+            && (int)e.Properties.HeadingLevel.ValueOrDefault > 80050)]).Length >= 4, FindTimeout, "the section headers");
+        Thread.Sleep(2000); // nothing may open one later either
+        foreach (AutomationElement section in sections)
+        {
+            Assert.IsFalse(string.IsNullOrWhiteSpace(section.Name), "a section header has a name");
+            Assert.AreEqual(ExpandCollapseState.Collapsed, section.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value, section.Name + " starts collapsed");
+        }
+
+        AutomationElement radio = sections.First(e => e.Name == "Radio");
+        radio.Patterns.ExpandCollapse.Pattern.Expand();
+        s.WaitUntil(() => radio.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value == ExpandCollapseState.Expanded, ReactTimeout, "Radio to open");
+        Assert.AreEqual(sections.Length - 1, sections.Count(e => e.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value == ExpandCollapseState.Collapsed),
+            "opening one leaves the others closed");
+
+        AutomationElement audio = sections.First(e => e.Name == "Audio");
+        BringToFront(s);
+        audio.Focus();
+        Keyboard.Type(VirtualKeyShort.ENTER);
+        s.WaitUntil(() => audio.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value == ExpandCollapseState.Expanded, ReactTimeout, "Audio to open on Enter");
+        Assert.AreEqual(0, s.Close(), "exit code");
+    }
+
     [TestMethod]
     [Timeout(240000, CooperativeCancellation = true)]
     public void TabReachesRequiredControls()

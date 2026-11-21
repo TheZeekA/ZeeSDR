@@ -66,7 +66,7 @@ public sealed class UiDecodersTests
     {
         UiSession.RequireDesktop();
         using UiSession s = UiSession.Start("", TestContext.CancellationToken);
-        UiToolbar.WaitReady(s);
+        UiToolbar.WaitReady(s, expandSections: false);
         AutomationElement section = Section(s);
         Assert.AreEqual(ExpandCollapseState.Collapsed, section.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value, "collapsed by default");
         Expand(s);

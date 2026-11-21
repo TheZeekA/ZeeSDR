@@ -173,10 +173,10 @@ public static class AppDisplaySchema
                 new("120", "120 fps", ""), new("144", "144 fps", "")]);
         Add(s, v, "theme", "Appearance", "Theme", SettingType.Enum, Tier.Advanced, Json(c.Theme), Json(d.Theme),
             new SettingHelp(
-                "Light or dark appearance. System follows Windows.",
-                "Changes the colours of the window, toolbar and panels. The waterfall stays dark in both.",
+                "Light or dark appearance. Light is the default; Same as Windows follows your Windows setting.",
+                "Changes the colours of the window, toolbar and panels, and the frame around the waterfall.",
                 "Only the look changes.",
-                "Pick the one that is easiest on your eyes; Same as Windows follows your Windows setting."),
+                "Pick the one that is easiest on your eyes."),
             options: [new("system", "Same as Windows", ""), new("dark", "Dark", ""), new("light", "Light", "")]);
         Add(s, v, "wheelMode", "Mouse", "Mouse wheel on the waterfall", SettingType.Enum, Tier.Advanced, Json(c.WheelMode), Json(d.WheelMode),
             new SettingHelp(

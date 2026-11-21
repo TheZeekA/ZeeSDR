@@ -16,7 +16,7 @@ public class PresetCatalogTests
     private static readonly string[] ShippedOrder =
     [
         "fm-broadcast", "airband", "vor-beacons", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs",
-        "weather-satellites", "pagers", "adsb",
+        "pagers",
     ];
 
     internal static PresetCatalog LoadShipped()
@@ -124,7 +124,6 @@ public class PresetCatalogTests
             ["hf-ham-ssb"] = ("USB", 2_800, 100, null, null),
             ["shortwave-broadcast"] = ("AM", 8_000, 5_000, null, null),
             ["pmr446-frs"] = ("NFM", 12_500, 6_250, "none", null),     // 12.5 kHz channels, 6.25 kHz raster
-            ["weather-satellites"] = ("WFM", 150_000, 1_000, "none", null),
             ["pagers"] = ("NFM", 12_500, 12_500, "none", null),
         };
         PresetCatalog c = LoadShipped();
@@ -214,10 +213,9 @@ public class PresetCatalogTests
         Assert.IsTrue(pmr.Covers(462_562_500, "US"));
         Assert.IsFalse(pmr.Covers(462_562_500, "DE"));
 
-        Preset adsb = c.Get("adsb")!;
-        Assert.IsTrue(adsb.InfoOnly);
-        Assert.IsNull(adsb.Mode);
-        Assert.IsNull(adsb.TuneHz);
+        Assert.IsNull(c.Get("adsb"), "ZeeSDR cannot decode ADS-B, so there is no preset for it");
+        Assert.IsNull(c.Get("weather-satellites"), "ZeeSDR cannot turn weather satellite signals into pictures, so there is no preset");
+        StringAssert.Contains(c.Get("pagers")!.Description, "POCSAG");
 
         Preset air = c.Get("airband")!;
         Assert.AreEqual("AM", air.Mode);
@@ -228,10 +226,7 @@ public class PresetCatalogTests
         Assert.IsNull(air.Rds, "a preset without the field leaves RDS alone");
 
         Assert.AreEqual(5000, c.Get("ham-2m-70cm")!.StepHz!.For("CA"));
-        Assert.AreEqual("none", c.Get("weather-satellites")!.Deemphasis!.For("US"));
-        StringAssert.Contains(c.Get("weather-satellites")!.Note, "2025");
         StringAssert.Contains(c.Get("hf-ham-ssb")!.Note, "direct sampling");
-        StringAssert.Contains(adsb.Description, "dump1090");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
@@ -276,7 +271,7 @@ public class PresetCatalogTests
         {
             ["fm-broadcast"] = "off", ["airband"] = "light", ["shortwave-broadcast"] = "medium", ["hf-ham-ssb"] = "medium",
             ["marine-vhf"] = "light", ["ham-2m-70cm"] = "light", ["pmr446-frs"] = "light",
-            ["vor-beacons"] = null, ["weather-satellites"] = null, ["pagers"] = null, ["adsb"] = null,
+            ["vor-beacons"] = null, ["pagers"] = null,
         };
         foreach ((string id, string? level) in expected)
         {
@@ -415,7 +410,7 @@ public class PresetCatalogTests
 
         PresetCatalog c = PresetCatalog.Load(ShippedDir, user, log.Add);
 
-        Assert.HasCount(12, c.All);
+        Assert.HasCount(10, c.All);
         Assert.AreEqual("my-repeater", c.All[^1].Id, "user presets come after the shipped ones, whatever their order");
         Assert.IsFalse(c.Get("my-repeater")!.Shipped);
         Assert.AreEqual("FM broadcast", c.Get("fm-broadcast")!.Label);

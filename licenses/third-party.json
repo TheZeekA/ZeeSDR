@@ -7,7 +7,7 @@
       "source": "https://github.com/AlexandreRouma/SDRPlusPlus/tree/ea6f755ac9f746cb05e34238ec5d69e5c5d17da8",
       "kind": "vendored", "paths": [ "engine/sdrpp" ], "files": [],
       "text": "engine/sdrpp/license",
-      "note": "The engine and the radio, file source, RTL-SDR source, RTL-TCP source, audio sink, network sink, recorder, scanner, rigctl server, pager decoder and VOR receiver modules are built from this tree."
+      "note": "Copyright (C) Alexandre Rouma (AlexandreRouma) and the SDR++ contributors, GPLv3. The engine and the radio, file source, RTL-SDR source, RTL-TCP source, audio sink, network sink, recorder, scanner, rigctl server, pager decoder and VOR receiver modules are built from this tree."
     },
     {
       "name": "nlohmann/json (copy vendored in SDR++)", "version": "3.9.0", "spdx": "MIT",

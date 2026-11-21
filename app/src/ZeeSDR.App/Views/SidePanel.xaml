@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!--
-  The settings side panel: one Expander per section (drag a section to reorder it; the order and the open/closed
-  state are saved), groups with a subheader inside, and a SettingRow per setting. The Bookmarks section holds the
+  The settings side panel: one Expander per section (drag a section to reorder it; the order is saved; every section starts
+  collapsed to its header on each launch and opens only when chosen, the open state is not saved), groups with a subheader inside, and a SettingRow per setting. The Bookmarks section holds the
   bookmark list rather than settings (Task 15 fills BookmarksContent).
   Every row is realised (large cache lengths): the panel has at most a few hundred rows, and realised rows keep every
   setting reachable for screen readers, UI Automation and Reveal.

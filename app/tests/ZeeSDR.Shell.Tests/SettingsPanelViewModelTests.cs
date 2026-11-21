@@ -398,13 +398,13 @@ public class SettingsPanelViewModelTests
         CollectionAssert.AreEqual(moved, p.Sections.Select(s => s.Id).ToArray());
         CollectionAssert.AreEqual(moved, rig.Store.Current.SectionOrder.Take(moved.Length).ToArray());
 
-        Section(p, SectionIds.Audio).IsExpanded = false;
-        Assert.IsFalse(rig.Store.Current.SectionExpanded[SectionIds.Audio]);
+        Section(p, SectionIds.Audio).IsExpanded = true; // opened by the user: not saved
+        Assert.IsEmpty(rig.Store.Current.SectionExpanded);
 
         SettingsPanelViewModel again = rig.Restart();
         CollectionAssert.AreEqual(moved, again.Sections.Select(s => s.Id).ToArray());
-        Assert.IsFalse(Section(again, SectionIds.Audio).IsExpanded);
-        Assert.IsTrue(Section(again, SectionIds.Radio).IsExpanded);
+        Assert.IsFalse(Section(again, SectionIds.Audio).IsExpanded, "always collapsed at start");
+        Assert.IsFalse(Section(again, SectionIds.Radio).IsExpanded);
 
         // Reveal expands the section and asks the view to scroll.
         SettingViewModel? revealed = null;
@@ -413,6 +413,42 @@ public class SettingsPanelViewModelTests
         again.Reveal(id);
         Assert.AreSame(again.Find(id), revealed);
         Assert.IsTrue(Section(again, SectionIds.Audio).IsExpanded);
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void EverySectionStartsCollapsed()
+    {
+        using var rig = new Rig(TestContext);
+        Assert.IsNotEmpty(rig.Panel.Sections);
+        foreach (SectionViewModel s in rig.Panel.Sections)
+        {
+            Assert.IsFalse(s.IsExpanded, s.Id + " starts collapsed");
+        }
+
+        // An old file that saved sections open is ignored: always collapsed at start.
+        rig.Store.Update(a => a.SectionExpanded[SectionIds.Radio] = true);
+        SettingsPanelViewModel again = rig.Restart();
+        Assert.IsTrue(again.Sections.All(s => !s.IsExpanded));
+    }
+
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void SectionsOpenOnlyOnADeliberateActionAndTheyAreIndependent()
+    {
+        using var rig = new Rig(TestContext);
+        SettingsPanelViewModel p = rig.Panel;
+        Assert.IsTrue(p.OpenSection(SectionIds.Bookmarks));
+        Assert.IsTrue(Section(p, SectionIds.Bookmarks).IsExpanded);
+        Assert.IsFalse(Section(p, SectionIds.Radio).IsExpanded, "opening one leaves the others alone");
+
+        Assert.IsTrue(p.OpenSection(SectionIds.Radio));
+        Assert.IsTrue(Section(p, SectionIds.Bookmarks).IsExpanded, "more than one can be open");
+        Assert.IsFalse(p.OpenSection("no-such-section"));
+
+        // A reorder, a tier change or a catalog refresh never opens (or closes) anything.
+        p.MoveSection(0, 1);
+        Assert.IsTrue(Section(p, SectionIds.Radio).IsExpanded);
+        Assert.IsFalse(Section(p, SectionIds.Audio).IsExpanded);
+        Assert.IsEmpty(rig.Store.Current.SectionExpanded, "the open state is not saved");
     }
 
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]

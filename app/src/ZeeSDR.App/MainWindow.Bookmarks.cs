@@ -67,6 +67,10 @@ public sealed partial class MainWindow
         {
             await ShowDialogAsync(dialog).ConfigureAwait(true);
             await dialog.Running.ConfigureAwait(true); // the restore after a close mid-sweep
+            if (dialog.Saved)
+            {
+                Composition.Panel.OpenSection(Shell.Settings.SectionIds.Bookmarks); // show the user where their stations went
+            }
         }
 #pragma warning disable CA1031 // A failed dialog is logged; it must not stop the next one from opening.
         catch (Exception e)

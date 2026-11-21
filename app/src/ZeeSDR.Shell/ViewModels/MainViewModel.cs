@@ -11,6 +11,7 @@ using ZeeSDR.Shell.Bookmarks;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Palette;
+using ZeeSDR.Shell.Scanning;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Signals;
 using ZeeSDR.Shell.Storage;
@@ -159,6 +160,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Connections = new ConnectionsViewModel(engine, catalog, this, time);
         Decoders = new DecodersViewModel(engine, this, catalog, store, waterfall, ui, time);
         Receivers = new ReceiversViewModel(engine, this, catalog);
+        Gain = new GainToolbarViewModel(engine, catalog, this, ui, time);
+        Squelch = new SquelchToolbarViewModel(engine, catalog, this, ui, time);
         Signals = new SignalsViewModel(engine, this, catalog, store, ui, time);
         // Enabled exactly when RunState says Start or Stop (CanStartStop), not also by whether a previous click is still
         // executing: SOURCE_STARTED can make the button read "Stop" before zse_start has returned, and a disabled "Stop"
@@ -457,6 +460,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>The receivers (3c): at most four radios; the Radio section follows the selected one.</summary>
     public ReceiversViewModel Receivers { get; }
 
+    /// <summary>The toolbar's gain control (Auto switch and slider), over the selected source's gain settings.</summary>
+    public GainToolbarViewModel Gain { get; }
+
+    /// <summary>The toolbar squelch control (switch and slider), over the selected radio squelch settings.</summary>
+    public SquelchToolbarViewModel Squelch { get; }
+
     /// <summary>Starts the stopped source or stops the running one. Ignored while starting, stopping or switching.</summary>
     public IAsyncRelayCommand StartStopCommand => startStop;
 
@@ -484,6 +493,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             return new StartupResult(false, "ZeeSDR couldn't read the radio's settings", ex.Message);
         }
+
+        // Push the saved (or default) display now, so the renderer does not show its dark defaults while the source loads.
+        ApplyDisplay();
 
         await LoadSourcesAsync().ConfigureAwait(true);
 
@@ -759,7 +771,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         waterfall.ApplyDisplay(display);
-        waterfall.SetWheelZoom(prefs.Clamped().WheelMode == "zoom");
+        bool wheelZoom = prefs.Clamped().WheelMode == "zoom";
+        waterfall.SetWheelZoom(wheelZoom);
+        Status.SetWheelZoom(wheelZoom);
         string plan = prefs.BandPlan;
         string? json = plan == NoBandPlan ? null : BandPlanJson?.Invoke(plan);
         if (!bandPlanPushed || !string.Equals(json, lastBandPlanJson, StringComparison.Ordinal))
@@ -850,6 +864,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Decoders.Dispose();
         Signals.Dispose();
         Receivers.Dispose();
+        Gain.Dispose();
+        Squelch.Dispose();
         Status.Dispose();
     }
 
@@ -1329,7 +1345,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             catalog.ValueOf(new SettingId(v.Name, "mode")) is { ValueKind: JsonValueKind.String } m && m.GetString() == "WFM" &&
             catalog.ValueOf(new SettingId(v.Name, "rds")).ValueKind == JsonValueKind.True)
         {
-            name = RdsText(catalog.TelemetryOf(new SettingId(v.Name, "rdsPS")));
+            name = catalog.TelemetryOf(new SettingId(v.Name, "rdsPS")) is { ValueKind: JsonValueKind.String } ps ? RdsStationName.Clean(ps.GetString()) : null;
             text = name is null ? null : RdsText(catalog.TelemetryOf(new SettingId(v.Name, "rdsRT")));
         }
 

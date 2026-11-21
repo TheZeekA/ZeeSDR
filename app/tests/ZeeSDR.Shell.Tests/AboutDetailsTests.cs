@@ -22,6 +22,8 @@ public class AboutDetailsTests
         StringAssert.Contains(text, @"Log folder: %LOCALAPPDATA%\ZeeSDR\logs");
         Assert.DoesNotContain(Environment.UserName, text.Replace(AboutDetails.ContactEmail, "").Replace(AboutDetails.Author, ""), "never the user name (the author's own contact line aside)");
         StringAssert.Contains(text, "Developed by Teddy Jones, teddyjones@outlook.co.nz");
+        StringAssert.Contains(text, "ZeeSDR is built on SDR++ by Alexandre Rouma (AlexandreRouma) and its contributors. https://github.com/AlexandreRouma/SDRPlusPlus");
+        StringAssert.Contains(text, "ZeeSDR on GitHub: https://github.com/TheZeekA/ZeeSDR");
 
         string dev = AboutDetails.Text(new AppVersion("0.5.0", null), "3", "3", new Version(10, 0, 26300, 0), "Arm64",
             CultureInfo.InvariantCulture, CultureInfo.InvariantCulture, selfTest: true, customConfigRoot: true);

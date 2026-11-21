@@ -47,18 +47,13 @@
             <TextBlock x:Name="AuthorText" Style="{StaticResource BodyStrongTextBlockStyle}" IsTextSelectionEnabled="True"
                        AutomationProperties.AutomationId="AboutAuthor" />
             <HyperlinkButton x:Name="EmailLink" Padding="0" AutomationProperties.AutomationId="AboutEmail" />
+            <HyperlinkButton x:Name="ProjectLink" NavigateUri="https://github.com/TheZeekA/ZeeSDR" Padding="0" AutomationProperties.AutomationId="AboutProjectLink" />
         </StackPanel>
 
         <StackPanel Spacing="4">
             <TextBlock x:Name="LicenceTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
             <TextBlock x:Name="LicenceBody" TextWrapping="Wrap" />
             <HyperlinkButton x:Name="LicenceLink" NavigateUri="https://www.gnu.org/licenses/gpl-3.0.html" Padding="0" />
-        </StackPanel>
-
-        <StackPanel Spacing="4">
-            <TextBlock x:Name="CreditTitle" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
-            <TextBlock x:Name="CreditBody" TextWrapping="Wrap" />
-            <HyperlinkButton x:Name="CreditLink" NavigateUri="https://github.com/AlexandreRouma/SDRPlusPlus" Padding="0" />
         </StackPanel>
 
         <!-- The four actions: two rows of two, so long translations still fit the dialog's width. -->
@@ -78,6 +73,15 @@
         </Grid>
 
         <TextBlock x:Name="CopiedText" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+
+        <!-- The credit to SDR++, near the bottom where it is easy to see. -->
+        <StackPanel Spacing="4">
+            <TextBlock x:Name="CreditTitle" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                       AutomationProperties.AutomationId="AboutCredit" />
+            <TextBlock x:Name="CreditBody" TextWrapping="Wrap" />
+            <HyperlinkButton x:Name="CreditLink" NavigateUri="https://github.com/AlexandreRouma/SDRPlusPlus" Padding="0"
+                             AutomationProperties.AutomationId="AboutCreditLink" />
+        </StackPanel>
 
         <TextBlock x:Name="AbiText" Style="{StaticResource CaptionTextBlockStyle}" FontFamily="{StaticResource ZsMonoFont}"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True" />

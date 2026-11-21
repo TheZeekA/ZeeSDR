@@ -66,7 +66,7 @@ public sealed class UiOnboardingTests
         UiSession.RequireDesktop();
         string root = Root("{\"firstRunCompleted\":true,\"sidePanelOpen\":false,\"tipsSeen\":[\"tune\",\"vfo\",\"zoom\",\"mode\"]}");
         using UiSession s = UiSession.Start("", TestContext.CancellationToken, root, onboarding: true);
-        UiToolbar.WaitReady(s);
+        UiToolbar.WaitReady(s, expandSections: false);
         AutomationElement mode = s.Find(AutomationIds.ModePicker, FindTimeout);
         UiToolbar.ChooseInList(s, mode, "AM", "the mode picker");
 

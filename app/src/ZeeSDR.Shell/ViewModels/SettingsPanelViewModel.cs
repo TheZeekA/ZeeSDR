@@ -166,6 +166,22 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         RevealRequested?.Invoke(r.Vm);
     }
 
+    /// <summary>
+    /// Opens the section <paramref name="sectionId"/> on purpose (a feature that just put something there, such as the
+    /// stations the finder saved). Sections start collapsed on every launch and open only on a deliberate action; the open
+    /// state is not saved. False when there is no such section.
+    /// </summary>
+    public bool OpenSection(string sectionId)
+    {
+        if (!sections.TryGetValue(sectionId, out SectionViewModel? s))
+        {
+            return false;
+        }
+
+        s.IsExpanded = true;
+        return true;
+    }
+
     /// <summary>Raises <see cref="AdvancedRevealRequested"/> for an advanced setting chosen while in Simple.</summary>
     public void RevealAdvanced(SettingId id)
     {
@@ -206,11 +222,6 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         disposed = true;
         catalog.Changed -= OnCatalogChanged;
         sync.Resynced -= OnResynced;
-        foreach (SectionViewModel s in sections.Values)
-        {
-            s.PropertyChanged -= OnSectionPropertyChanged;
-        }
-
         foreach (Row r in rows.Values)
         {
             r.Vm.PinToggled -= OnPinToggled;
@@ -494,7 +505,6 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
         if (r.Section.Groups.Count == 0 && r.Section.Id.StartsWith(SectionIds.OwnerPrefix, StringComparison.Ordinal))
         {
             sections.Remove(r.Section.Id);
-            r.Section.PropertyChanged -= OnSectionPropertyChanged;
             Sections.Remove(r.Section);
         }
     }
@@ -503,10 +513,9 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
     {
         var section = new SectionViewModel(id, SectionMapper.TitleOf(id), SectionViewModel.GlyphOf(id))
         {
-            IsExpanded = store.Current.SectionExpanded.TryGetValue(id, out bool expanded) ? expanded : id is not (SectionIds.Decoders or SectionIds.Signals), // Decoders (4a P8) and Signals (off until asked for) start collapsed
+            IsExpanded = false, // every section starts collapsed to its header and opens only when chosen; not saved (5a: beginner-friendly start)
             IsShown = SectionIds.AlwaysShown(id),
         };
-        section.PropertyChanged += OnSectionPropertyChanged;
         sections[id] = section;
 
         // Saved order first; a section the saved order does not know goes last.
@@ -536,18 +545,6 @@ public sealed class SettingsPanelViewModel : ObservableObject, IDisposable
 
     private static string GroupTitle(string sectionId, string group) =>
         string.Equals(group, SectionMapper.TitleOf(sectionId), StringComparison.Ordinal) ? "" : group;
-
-    private void OnSectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (sender is SectionViewModel s && e.PropertyName == nameof(SectionViewModel.IsExpanded))
-        {
-            bool expanded = s.IsExpanded;
-            if (!store.Current.SectionExpanded.TryGetValue(s.Id, out bool saved) || saved != expanded)
-            {
-                store.Update(a => a.SectionExpanded[s.Id] = expanded);
-            }
-        }
-    }
 
     private void OnPinToggled(SettingViewModel vm, bool pin)
     {

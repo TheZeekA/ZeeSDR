@@ -6,7 +6,7 @@
     "aircraft": "Aircraft and airports. Listen with AM; conversations are short, so let the scanner wait for them.",
     "marine": "Ships and harbours. Use NFM; the channels are 25 kHz apart and channel 16 is for calling and distress.",
     "amateur": "Licensed radio amateurs. Voice is NFM on VHF and UHF, and USB or LSB on shortwave.",
-    "satellite": "Satellites. Weather satellites send pictures that need a decoder; most signals here are data.",
+    "satellite": "Satellites. Weather satellites send pictures that ZeeSDR can't decode yet; most signals here are data.",
     "utility": "Services such as time signals, weather and pagers. Many are data; try AM or USB for voice.",
     "military": "Military use. Mostly encrypted or data, so there is usually nothing to listen to.",
     "comms": "Two-way radio such as CB and business radio. Try NFM, or AM on 27 MHz CB.",

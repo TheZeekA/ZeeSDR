@@ -12,3 +12,7 @@
 - To regenerate it:
   `zeesdr_module_tests --gtest_filter=Pager.FixtureDecodesThroughFileSource --write-fixture`
 - Used by `Pager.FixtureDecodesThroughFileSource`, and later by the app self-test step `pager-decode`.
+
+## Real recordings
+There are none. Every pager test uses synthetic baseband made by `engine/tests/support/pocsag_encoder.h`. The first
+verification against a real paging channel is still open (owner [HW] item P1).

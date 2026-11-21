@@ -201,6 +201,9 @@ public static class AutomationIds
     public const string AboutButton = "AboutButton";
     public const string AboutAuthor = "AboutAuthor";
     public const string AboutEmail = "AboutEmail";
+    public const string AboutProjectLink = "AboutProjectLink";
+    public const string AboutCredit = "AboutCredit";
+    public const string AboutCreditLink = "AboutCreditLink";
     public const string AboutVersion = "AboutVersion";
     public const string AboutLicences = "AboutLicences";
     public const string AboutSource = "AboutSource";

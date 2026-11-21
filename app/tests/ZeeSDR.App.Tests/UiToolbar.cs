@@ -17,11 +17,33 @@ internal static class UiToolbar
     private static readonly TimeSpan FindTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MenuTimeout = TimeSpan.FromSeconds(10);
 
-    /// <summary>Waits until the engine has started: the Start button (which never collapses) is enabled then.</summary>
-    public static void WaitReady(UiSession s)
+    /// <summary>
+    /// Waits until the engine has started: the Start button (which never collapses) is enabled then. Sections start
+    /// collapsed, so unless <paramref name="expandSections"/> is false every section is opened too (most tests drive rows inside them).
+    /// </summary>
+    public static void WaitReady(UiSession s, bool expandSections = true)
     {
         AutomationElement start = s.Find(AutomationIds.StartButton, FindTimeout);
         s.WaitUntil(() => start.IsEnabled, TimeSpan.FromSeconds(60), "the engine to start (Start enabled)");
+        if (expandSections)
+        {
+            ExpandAllSections(s);
+        }
+    }
+
+    /// <summary>Opens every shown section of the settings panel (the headers are level 2 headings with an expand/collapse pattern).</summary>
+    public static void ExpandAllSections(UiSession s)
+    {
+        AutomationElement[] sections = [];
+        s.WaitUntil(() => (sections = [.. s.Window.FindAllDescendants().Where(e => e.ControlType != ControlType.ComboBox && e.Patterns.ExpandCollapse.IsSupported
+            && (int)e.Properties.HeadingLevel.ValueOrDefault > 80050)]).Length >= 4, FindTimeout, "the section headers");
+        foreach (AutomationElement section in sections)
+        {
+            if (section.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value == ExpandCollapseState.Collapsed)
+            {
+                section.Patterns.ExpandCollapse.Pattern.Expand();
+            }
+        }
     }
 
     /// <summary>The toolbar's Simple|Advanced toggle when it is shown, else null (it is in the "More" menu).</summary>
@@ -45,6 +67,7 @@ internal static class UiToolbar
                 FindTimeout, $"the '{name}' choice");
             item!.Patterns.SelectionItem.Pattern.Select();
             s.WaitUntil(() => item.Patterns.SelectionItem.Pattern.IsSelected.Value, FindTimeout, $"'{name}' to be selected");
+            ExpandAllSections(s); // a section Advanced adds (General) starts collapsed too
             return;
         }
 
@@ -64,6 +87,7 @@ internal static class UiToolbar
         }
 
         s.WaitUntil(() => IsTierSelected(s, name), FindTimeout, $"'{name}' to be selected in the More menu");
+        ExpandAllSections(s); // a section Advanced adds (General) starts collapsed too
     }
 
     /// <summary>True when <paramref name="name"/> ("Simple" or "Advanced") is the selected tier, wherever the choice is shown.</summary>
@@ -142,9 +166,14 @@ internal static class UiToolbar
         {
             item.Patterns.Invoke.Pattern.Invoke();
         }
-        else
+        else if (item.Patterns.SelectionItem.IsSupported)
         {
             item.Patterns.SelectionItem.Pattern.Select();
+        }
+        else
+        {
+            // The submenu's radio items report the Toggle pattern; picking an unchecked one is a toggle.
+            item.Patterns.Toggle.Pattern.Toggle();
         }
     }
 
@@ -210,7 +239,7 @@ internal static class UiToolbar
 
     private static AutomationElement? FindCheckedPreset(UiSession s)
     {
-        foreach (string id in new[] { "custom", "fm-broadcast", "airband", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs", "weather-satellites", "pagers", "adsb" })
+        foreach (string id in new[] { "custom", "fm-broadcast", "airband", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs", "pagers" })
         {
             if (FindMenuItem(s, AutomationIds.OverflowPreset(id)) is { } item
                 && ((item.Patterns.SelectionItem.IsSupported && item.Patterns.SelectionItem.Pattern.IsSelected.ValueOrDefault)

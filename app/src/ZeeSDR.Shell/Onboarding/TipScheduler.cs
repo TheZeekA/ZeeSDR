@@ -162,7 +162,7 @@ public sealed class TipScheduler : IDisposable
         }
 
         openFellBack = true;
-        TipText t = help.Tip(id);
+        TipText t = TipFor(id);
         ShowRequested?.Invoke(new TipRequest(id, TipTargets.SidePanelToggle, new TipText(t.Title, help.Text(HelpKeys.TipFallbackPrefix) + t.Text), true));
     }
 
@@ -242,7 +242,16 @@ public sealed class TipScheduler : IDisposable
             StopPoll();
         }
 
-        ShowRequested?.Invoke(new TipRequest(id, Target(id), help.Tip(id), false));
+        ShowRequested?.Invoke(new TipRequest(id, Target(id), TipFor(id), false));
+    }
+
+    /// <summary>The tip's text; the zoom tip follows the wheel mode (the pack's entry is the tune-mode wording).</summary>
+    private TipText TipFor(string id)
+    {
+        TipText t = help.Tip(id);
+        return id == TipIds.Zoom && store.Current.Display.Clamped().WheelMode == "zoom"
+            ? new TipText(t.Title, help.Text(HelpKeys.TipZoomWheelZoom))
+            : t;
     }
 
     private void EnsurePoll()

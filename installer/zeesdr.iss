@@ -67,11 +67,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: filesandordirs; Name: "{app}\modules"
 
 [Files]
-Source: "{#AppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; The GPL source (GPLv3 section 6(a)): ZeeSDR-<ver>-source.zip, ZeeSDR-<ver>-third-party-source.zip and README-SOURCE.txt go to {app}\source.
+; package.ps1 fails the build unless this line, the Start-menu entry below and the files in the stage folder are all there.
+Source: "{#AppSourceDir}\source\*"; DestDir: "{app}\source"; Flags: ignoreversion
+Source: "{#AppSourceDir}\*"; DestDir: "{app}"; Excludes: "source\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\ZeeSDR"; Filename: "{app}\ZeeSDR.exe"; WorkingDir: "{app}"; Comment: "Software-defined radio receiver"
 Name: "{autodesktop}\ZeeSDR"; Filename: "{app}\ZeeSDR.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\ZeeSDR source code"; Filename: "{app}\source"; Comment: "The complete corresponding source code (GPLv3)"
 
 [Run]
 ; runasoriginaluser: the app starts as the signed-in user, not with the installer's admin rights.

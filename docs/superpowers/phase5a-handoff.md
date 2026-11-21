@@ -181,3 +181,119 @@ Built on this branch after the Phase 5a work; rulings, measurements and the owne
   singly) and not touched by this work. Shell 888 passed, 3 skipped; Native 87/87. App UI 115: the full run had 7 failures: six were
   foreground and keyboard flakes (the owner was using the PC; every one passed when rerun singly) and one,
   `SimpleCountUnchanged`, was the Simple row count (8 to 9), fixed in aa95c55f. CPU of the reducer: 0.4 % of one core, optimised build.
+## Owner decisions on the GPL source (recorded 2026-11-21)
+
+- **Source is bundled (GPLv3 section 6(a)).** Every release carries the Corresponding Source: `scripts/package.ps1` builds
+  `ZeeSDR-<ver>-source.zip` and `ZeeSDR-<ver>-third-party-source.zip` before the portable zip and copies them, with a
+  `README-SOURCE.txt` (made from `installer/README-SOURCE.template.txt`: what the zips are, the full commit, how to rebuild,
+  the licences, contact), into `<app folder>\source\`. The installer installs that folder to `{app}\source` and adds a
+  Start-menu entry "ZeeSDR source code". The standalone zips and their `.sha256` files are still produced as release assets.
+  About's "Get the source code" opens the local `source` folder when it exists, else `SOURCE.txt`.
+- **Build check:** `scripts/check-source-bundle.ps1` (run by package.ps1, covered by `SourceBundleCheckTests`) fails the build unless
+  the portable zip holds both source zips (byte-identical to the standalone ones), `README-SOURCE.txt`, `LICENSE.txt`,
+  `ADDITIONAL-PERMISSIONS.txt`, the notices, and `installer/zeesdr.iss` installs `source\*` and has the shortcut. The existing
+  check that COMMIT.txt matches the built commit stays. `-NoSourceZip` skips the installer (an installer must carry its source).
+- **Section 6(b) written offer is not needed:** the source travels with the binary, so there is no three-year offer to keep.
+- **Section 7 additional permission added:** `docs/ADDITIONAL-PERMISSIONS.md` (shipped as `ADDITIONAL-PERMISSIONS.txt`) lets ZeeSDR
+  be linked with and distributed alongside the Microsoft WinUI, Windows App SDK and .NET runtime components. It is referenced from
+  README, THIRD-PARTY-NOTICES.txt (so About's "Open source licences"), SOURCE.txt, README-SOURCE.txt and the About licence text.
+  It covers ZeeSDR's own code only, not SDR++ or other third-party code. **A lawyer should confirm the wording before wide
+  distribution.**
+- **About box links (owner request):** a "ZeeSDR on GitHub" link (https://github.com/TheZeekA/ZeeSDR) sits under the Developed-by line,
+  and the SDR++ credit ("ZeeSDR is built on SDR++ by Alexandre Rouma (AlexandreRouma) and its contributors.", link "SDR++ on GitHub")
+  is near the bottom. Both URLs are in Copy details, README-SOURCE.txt (and the README for the project page); the notices
+  carry SDR++'s copyright line and its GPLv3 text. **The ZeeSDR repository is private for now, so that link 404s for anyone else
+  until it is made public** (nothing to code). "Get the source code" still opens the local `source\` folder (the source that
+  matches the build), falling back to SOURCE.txt.
+
+## Owner decision: the side panel starts collapsed (recorded 2026-11-21)
+
+- **Request:** "When you open the app can we have all the options on the left not fully expanded unless selected."
+- **Behaviour:** every section of the left panel (Radio, Source, Audio, Display, Bookmarks, Signals, Recorder, Decoders, Connections,
+  General and any engine-owned section) starts as its header only on every launch. A section opens when the user chooses its header
+  (click, Enter or Space, or the expand/collapse pattern for assistive technology) or when a feature opens it on purpose:
+  `SettingsPanelViewModel.Reveal` (command palette, help links, notifications, first-run wizard results) and the new
+  `OpenSection` (Find FM stations opens Bookmarks once stations are saved). Several sections may be open at once.
+- **Not saved:** the open state is no longer persisted (`SectionExpanded` stays in `shell.json` only so older files still load; it is
+  ignored and not written). The section **order** is still saved.
+- **Nothing essential is hidden:** Start/Stop, frequency, mode, tier and presets are in the toolbar; the Radio section holds
+  bandwidth, squelch, volume and noise reduction, one click away. The receivers bar lives inside the Radio section, so it too waits for a click.
+- **Spurious opening:** the only code that sets `IsExpanded = true` is `Reveal`/`OpenSection` (user-initiated) and the self-test, which
+  saves and restores the state. The "Bookmarks section expanding by itself" report was the Expander showing a state its view-model
+  didn't have in a recycled container; `SidePanel` re-syncs the Expander from the view-model on container change and load (kept).
+- **No header summary lines** (such as "Scanner: off"): there is no cheap, already-localised summary per section, so none was added.
+- **Accessibility:** unchanged mechanism (an `Expander`, whose header button exposes the expanded/collapsed state, name, heading level 2
+  and context menu); WinUI honours the system animation setting, so reduced motion gives no animation.
+- **Tests:** Shell `EverySectionStartsCollapsed`, `SectionsOpenOnlyOnADeliberateActionAndTheyAreIndependent`, and the persistence test now
+  asserts nothing is saved; App UI `SectionsStartCollapsedAndOpenWhenChosen` plus the rewritten Bookmarks tests. UI tests open the
+  sections they drive through `UiToolbar.WaitReady` (which expands all unless told not to) and `SetTier`.
+
+## Owner decision: gain on the toolbar (recorded 2026-11-21)
+
+- **What:** a compact gain control sits between the mode picker and the Record button: an "Auto" toggle (default on) and, only while
+  Auto is off, a slider with the gain in dB and its value ("27.7 dB"). Tooltip: "Turn down if strong stations smear across the screen;
+  turn up if everything looks flat." (the Auto toggle's tooltip says what Auto does first). Names, tooltip and access key (A) are help-pack
+  strings (`gain.*`, `accessKeys.gain`). The slider is a normal WinUI slider (arrow keys, Home/End), the toggle is a toggle button.
+- **Single source of truth:** `GainToolbarViewModel` (`MainViewModel.Gain`) holds no gain state of its own. It reads the selected
+  source's `gainMode` and `gain` from the settings catalog (the values the side panel's Gain rows show) and writes them to the engine;
+  catalog echoes update the toolbar and the panel together. A write is skipped when the value is within half a step of the current one
+  (the slider echoing a snapped value), and the engine's echo is ignored for 300 ms after a drag so the thumb does not jump.
+- **Range from the source:** minimum and maximum come from the source's own `gain` descriptor (the RTL-SDR reports its tuner's table
+  ends and the descriptor follows a device change). Arrow keys move a fiftieth of the range (about 1 dB), at least the descriptor's step;
+  the engine snaps the value to the tuner's nearest real step. The tuner's individual gain steps are not exposed to the shell, so the
+  slider is continuous between the ends rather than a list of the exact steps; exposing the table would need an engine-side addition.
+- **No gain control:** a source without both `gainMode` (auto and manual) and `gain` (a File source) hides the control
+  (`IsAvailable` false, `UnavailableText` "This source has no gain control.").
+- **Presets:** presets never write `gain` or `gainMode` (unit test `PresetsNeverWriteTheGain` applies every shipped preset).
+- **Narrow windows:** the control is the last thing to go into the More menu. The toolbar now has 8 steps (0 to 7): at step 6 the slider
+  narrows to 80 DIP and drops the dB text; at step 7 the control moves into More as "Automatic gain" (checkable), "Lower gain" and
+  "Higher gain". With Auto on (the default) the control is one 56 DIP button, so the existing 1024 px layouts are not pushed further.
+  The self-test's `ToolbarProblem` also checks the gain control is on the toolbar or in More.
+- **Tests:** Shell `GainToolbarViewModelTests` (6: default and range from the source, auto/manual writes, sync from the engine/panel and
+  back with no feedback writes, hidden for File, a changed range, presets); App UI `UiGainTests.AutoSwitchShowsTheSliderAndFollowsThePanel`.
+
+## Owner decision: squelch next to gain, and visible labels (recorded 2026-11-21)
+
+- **What:** a squelch control sits right after the gain control: an On/Off switch (default off) and, only while the squelch is on, a
+  slider with the level in dB ("-85 dB"). Both groups now carry visible text labels, "Gain" and "Squelch", in front of their controls
+  (help-pack strings `gain.label`, `squelch.label`), not only tooltips and automation names. Tooltip: "Squelch silences the radio when
+  no station is strong enough. Raise it until the hiss stops; lower it if you miss quiet stations." Narrator names: "Gain, automatic"
+  (the Auto switch; `gain.autoName` changed from "Automatic gain"), "Squelch on or off", "Squelch level". Access key Q for the squelch
+  switch (A stays on gain).
+- **Single source of truth:** `SquelchToolbarViewModel` (`MainViewModel.Squelch`) holds no state of its own. It reads the selected
+  radio's (`SelectedVfo`, else the first radio instance, the same owner the presets use) `squelchEnabled` and `squelchLevel` from the
+  catalog and writes them to the engine; echoes update the toolbar and the Radio section's rows together. The same 300 ms echo
+  suppression and half-step skip as gain. The range comes from the radio's `squelchLevel` descriptor (-100 to 0 dB; arrow keys move 2 dB).
+- **Hidden where the Radio section hides it:** `IsAvailable` follows the `squelchEnabled` descriptor's visibility (the engine hides it
+  in CW, for example; WFM, NFM, AM, USB, LSB and DSB show it). The slider additionally follows the `squelchLevel` row's own visibility,
+  so a tone (CTCSS) squelch type keeps the switch but shows no slider (the level means nothing there).
+- **Presets:** a preset's `squelch` field, and the reset to off when it names none, go through the engine as before; the toolbar only
+  reflects the catalog and writes nothing while a preset applies (`PresetsSetTheSwitchAndTheToolbarNeverWritesDuringThem`).
+- **Narrow windows:** the toolbar now has 9 steps (0 to 8). The "Gain" and "Squelch" labels hide at step 5 (with Record going into More);
+  the sliders narrow to 80 DIP and drop their dB text at step 6; at step 7 the squelch control moves into More ("Squelch on/off"
+  checkable, "Lower squelch", "Higher squelch"), before gain, which moves at step 8 (unchanged items, now one step later). The
+  self-test's `ToolbarProblem` checks the squelch control is on the toolbar or in More. Both groups live in one `GainSquelchGroup`
+  panel in grid column 7 (no column renumbering). With the squelch off the control is the label and one 48 DIP button.
+- **Fake engine:** `FakeEngine` now also re-evaluates `visibleWhen` when `squelchEnabled` or `squelchMode` change (as the real engine
+  does), not only `mode`.
+- **Tests:** Shell `SquelchToolbarViewModelTests` (11: labels and names from the pack, default and range from the radio, switch and
+  slider writes with the panel row following, sync from the panel without writing back, hidden in CW and back, slider hidden for a tone
+  squelch, a changed range, presets); App UI `UiGainTests.SquelchSwitchShowsTheSliderAndFollowsThePanel`; the gain UI test expects
+  "Gain, automatic" and the label (which at the 1024 DIP test width may already be hidden by step 5).
+- **Not verified:** pseudo-locale and 200% text scaling were not looked at by eye; the visual width of the labelled groups at 1024 DIP
+  was not measured (the self-test and the full UI suite check for clipping).
+
+## Owner decision: light theme by default (recorded 2026-11-21)
+
+- **What:** `DisplayPrefs.Default.Theme` (and so the `app.display/theme` schema default) is now `light`; it was `system`. A new profile
+  starts light whatever Windows is set to. Dark and Same as Windows stay in Settings, Advanced, Appearance, Theme.
+- **Saved settings:** an explicit saved value (`system`, `dark` or `light`) is kept. The old implicit default `system` is stored the same
+  way as a deliberate choice of it, so the two cannot be told apart and existing profiles are left alone (a profile file without a theme
+  gets the new default).
+- **Already light-ready:** the brand resource dictionaries, the waterfall renderer's theme flag (follows the shown theme), the caption
+  buttons, About dialog and the first-run wizard already had light variants (the wizard overlay uses the theme-independent night
+  scrim), so no asset changes were needed. High contrast is unaffected (it maps from the system colours). The Theme row's help text no
+  longer says the waterfall stays dark.
+- **Tests:** `NewProfilesAreLightAndDarkAndSystemStayChoices`; the clamp test now expects an unknown theme to fall back to light.
+- **Not verified:** a by-eye pass of every light-theme surface (focus visuals, disabled states, the D3D11 chrome) was not done; the
+  existing light variants are the ones that shipped for the Light choice.

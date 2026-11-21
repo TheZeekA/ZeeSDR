@@ -627,6 +627,25 @@ public class MainViewModelTests
         Assert.IsTrue(rig.Waterfall.WheelZoom);
     }
 
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void TheDefaultTipFollowsTheWheelMode()
+    {
+        using var rig = new MainRig(TestContext);
+        rig.Init();
+        rig.Main.ApplyDisplay();
+        Assert.AreEqual("Tip: scroll on the waterfall to tune; hold Ctrl and scroll to zoom", rig.Main.Status.Message);
+
+        rig.Store.Update(a => a.Display = a.Display with { WheelMode = "zoom" });
+        rig.Main.ApplyDisplay();
+        Assert.AreEqual("Tip: scroll on the waterfall to zoom; hold Ctrl and scroll to tune", rig.Main.Status.Message, "changes while showing");
+
+        rig.Main.Status.PostMessage("busy", StatusPriority.Info, null);
+        rig.Store.Update(a => a.Display = a.Display with { WheelMode = "tune" });
+        rig.Main.ApplyDisplay();
+        Assert.AreEqual("busy", rig.Main.Status.Message, "another message is left alone");
+        Assert.AreEqual(StatusBarViewModel.DefaultTipFor(false), rig.Main.Status.CurrentTip);
+    }
+
     private static string Vfo(string name, double offset, double snap, bool selected, bool selectable = true) =>
         $"{{\"name\":\"{name}\",\"offsetHz\":{offset.ToString(CultureInfo.InvariantCulture)},\"bandwidthHz\":12500.0,\"minBw\":1000.0,\"maxBw\":250000.0," +
         $"\"snapInterval\":{snap.ToString(CultureInfo.InvariantCulture)},\"reference\":1,\"bandwidthLocked\":false,\"selected\":{(selected ? "true" : "false")}" +
@@ -1060,6 +1079,8 @@ public class MainViewModelTests
         Assert.IsNull(m.StationName, "a blank name");
         rig.Engine.Emit(Rds("rdsPS", "null"));
         Assert.IsNull(m.StationName, "no name");
+        rig.Engine.Emit(Rds("rdsPS", "\"b       \""));
+        Assert.IsNull(m.StationName, "a one-letter name is noise");
 
         rig.Engine.Emit(Rds("rdsPS", "\"MORE FM\""));
         Assert.AreEqual("MORE FM", m.StationName);

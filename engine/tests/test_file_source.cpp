@@ -413,3 +413,30 @@ TEST(FileSource, OnlyLocalDrivePathsOpenAtStartup) {
         EXPECT_FALSE(zeesdr::isLocalDrivePath(p)) << p;
     }
 }
+
+// ---- the playback clock (pacer.h): a file plays at its own sample rate, whatever consumes it ----
+#include "pacer.h"
+
+TEST(FilePacer, WaitsUntilTheSamplesAreDue) {
+    using namespace std::chrono;
+    zeesdr::Pacer p(1000.0);  // 1000 samples a second
+    const auto t0 = steady_clock::now();
+    EXPECT_EQ(duration_cast<milliseconds>(p.sleepFor(100, t0)).count(), 100) << "100 samples are 100 ms of signal";
+    EXPECT_EQ(duration_cast<milliseconds>(p.sleepFor(100, t0 + 100ms)).count(), 100) << "on time: the next 100 ms";
+    EXPECT_EQ(duration_cast<milliseconds>(p.sleepFor(100, t0 + 350ms)).count(), 0) << "50 ms late: no sleep";
+    EXPECT_EQ(duration_cast<milliseconds>(p.sleepFor(100, t0 + 360ms)).count(), 40) << "back on the clock";
+}
+
+TEST(FilePacer, AStallIsNotMadeUpWithABurst) {
+    using namespace std::chrono;
+    zeesdr::Pacer p(1000.0);
+    const auto t0 = steady_clock::now();
+    p.sleepFor(100, t0);
+    EXPECT_EQ(p.sleepFor(100, t0 + 5s).count(), 0) << "stalled 5 s: restarts the clock";
+    EXPECT_EQ(duration_cast<milliseconds>(p.sleepFor(100, t0 + 5s)).count(), 100) << "then plays at real time again";
+}
+
+TEST(FilePacer, BadRateIsSafe) {
+    zeesdr::Pacer p(0.0);
+    EXPECT_GE(p.sleepFor(10, std::chrono::steady_clock::now()).count(), 0);
+}

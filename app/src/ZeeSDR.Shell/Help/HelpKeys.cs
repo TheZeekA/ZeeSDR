@@ -226,6 +226,7 @@ public static class HelpKeys
     public const string AboutCreditTitle = "about.creditTitle";
     public const string AboutCreditBody = "about.creditBody";
     public const string AboutCreditLink = "about.creditLink";
+    public const string AboutProjectLink = "about.projectLink";
     public const string AboutAuthor = "about.author";
     public const string AboutLicences = "about.licences";
     public const string AboutLicencesMissing = "about.licencesMissing";
@@ -296,6 +297,33 @@ public static class HelpKeys
     public const string ToolbarMore = "toolbar.more";
     public const string ToolbarSettingsShown = "toolbar.settingsShown";
     public const string ToolbarMode = "toolbar.mode";
+
+    // Gain on the toolbar.
+    public const string GainName = "gain.name";
+    public const string GainAuto = "gain.auto";
+    public const string GainAutoName = "gain.autoName";
+    public const string GainSliderName = "gain.sliderName";
+    public const string GainTip = "gain.tip";
+    public const string GainAutoTip = "gain.autoTip";
+    public const string GainValue = "gain.value";
+    public const string GainUnavailable = "gain.unavailable";
+    public const string GainLower = "gain.lower";
+    public const string GainHigher = "gain.higher";
+    public const string GainLabel = "gain.label";
+
+    // Squelch on the toolbar.
+    public const string SquelchName = "squelch.name";
+    public const string SquelchLabel = "squelch.label";
+    public const string SquelchSwitchName = "squelch.switchName";
+    public const string SquelchSliderName = "squelch.sliderName";
+    public const string SquelchOn = "squelch.on";
+    public const string SquelchOff = "squelch.off";
+    public const string SquelchTip = "squelch.tip";
+    public const string SquelchValue = "squelch.value";
+    public const string SquelchUnavailable = "squelch.unavailable";
+    public const string SquelchOverflowOnOff = "squelch.overflowOnOff";
+    public const string SquelchLower = "squelch.lower";
+    public const string SquelchHigher = "squelch.higher";
     public const string ToolbarStationName = "toolbar.stationName";
     public const string ToolbarSource = "toolbar.source";
     public const string ToolbarStart = "toolbar.start";
@@ -486,6 +514,9 @@ public static class HelpKeys
 
     // The status bar's sentences.
     public const string StatusDefaultTip = "status.defaultTip";
+    public const string StatusDefaultTipZoom = "status.defaultTipZoom";
+    /// <summary>The zoom tip's body when the plain wheel zooms (the tip pack entry is the tune-mode wording).</summary>
+    public const string TipZoomWheelZoom = "tips.zoomWheelZoom";
     public const string StatusSignalNone = "status.signalNone";
     public const string StatusSignal = "status.signal";
     public const string StatusSignalSnr = "status.signalSnr";
@@ -555,6 +586,8 @@ public static class HelpKeys
         [BookmarksPaletteHideList] = ["list"],
         [FinderFallbackName] = ["freq"],
         [FinderFound] = ["n"],
+        [GainValue] = ["db"],
+        [SquelchValue] = ["db"],
         [FinderChecking] = ["freq"],
         [FinderSaved] = ["n"],
         [FinderSummary] = ["n", "named"],
