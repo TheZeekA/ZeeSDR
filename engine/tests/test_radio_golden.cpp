@@ -821,6 +821,30 @@ namespace {
 nlohmann::json radioValue(const char* key) { return nlohmann::json::parse(moduletest::value(kRadio, key)); }
 }  // namespace
 
+TEST(Radio, NoiseReductionCustomPickedDirectlyStartsFromRealValues) {
+    REQUIRE_ENGINE();
+    for (const char* mode : { "NFM", "WFM", "AM", "USB" }) {
+        ASSERT_EQ(setRadio("mode", js(mode)), ZSE_OK) << zse_last_error();
+        ASSERT_EQ(setRadio("noiseReduction", js("off")), ZSE_OK) << zse_last_error();
+        // The all-zero state a fresh install is in (edits while Off never change the level)
+        ASSERT_EQ(setRadio("hissReduction", "0"), ZSE_OK);
+        ASSERT_EQ(setRadio("staticBlanker", "0"), ZSE_OK);
+        ASSERT_EQ(setRadio("trebleCutEnabled", "false"), ZSE_OK);
+        ASSERT_EQ(setRadio("noiseReduction", js("custom")), ZSE_OK) << zse_last_error();
+        EXPECT_EQ(radioValue("noiseReduction"), "custom") << mode;
+        // Custom with no slider touched must already do something (it starts from the Medium settings)
+        EXPECT_GT(radioValue("hissReduction").get<double>(), 0) << mode;
+        EXPECT_GT(radioValue("staticBlanker").get<double>(), 0) << mode;
+        EXPECT_TRUE(visible("hissReduction")) << mode << ": the controls show at once";
+        // Custom reached from a named level keeps that level's values
+        ASSERT_EQ(setRadio("noiseReduction", js("strong")), ZSE_OK);
+        const auto strongHiss = radioValue("hissReduction");
+        ASSERT_EQ(setRadio("noiseReduction", js("custom")), ZSE_OK);
+        EXPECT_EQ(radioValue("hissReduction"), strongHiss) << mode;
+        ASSERT_EQ(setRadio("noiseReduction", js("off")), ZSE_OK);
+    }
+}
+
 TEST(Radio, NoiseReductionLevelsApplyPersistAndFollowTheMode) {
     REQUIRE_ENGINE();
     ASSERT_EQ(setRadio("mode", js("NFM")), ZSE_OK) << zse_last_error();
