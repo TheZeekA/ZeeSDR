@@ -227,3 +227,27 @@ Built on this branch after the Phase 5a work; rulings, measurements and the owne
 - **Tests:** Shell `EverySectionStartsCollapsed`, `SectionsOpenOnlyOnADeliberateActionAndTheyAreIndependent`, and the persistence test now
   asserts nothing is saved; App UI `SectionsStartCollapsedAndOpenWhenChosen` plus the rewritten Bookmarks tests. UI tests open the
   sections they drive through `UiToolbar.WaitReady` (which expands all unless told not to) and `SetTier`.
+
+## Owner decision: gain on the toolbar (recorded 2026-11-21)
+
+- **What:** a compact gain control sits between the mode picker and the Record button: an "Auto" toggle (default on) and, only while
+  Auto is off, a slider with the gain in dB and its value ("27.7 dB"). Tooltip: "Turn down if strong stations smear across the screen;
+  turn up if everything looks flat." (the Auto toggle's tooltip says what Auto does first). Names, tooltip and access key (A) are help-pack
+  strings (`gain.*`, `accessKeys.gain`). The slider is a normal WinUI slider (arrow keys, Home/End), the toggle is a toggle button.
+- **Single source of truth:** `GainToolbarViewModel` (`MainViewModel.Gain`) holds no gain state of its own. It reads the selected
+  source's `gainMode` and `gain` from the settings catalog (the values the side panel's Gain rows show) and writes them to the engine;
+  catalog echoes update the toolbar and the panel together. A write is skipped when the value is within half a step of the current one
+  (the slider echoing a snapped value), and the engine's echo is ignored for 300 ms after a drag so the thumb does not jump.
+- **Range from the source:** minimum and maximum come from the source's own `gain` descriptor (the RTL-SDR reports its tuner's table
+  ends and the descriptor follows a device change). Arrow keys move a fiftieth of the range (about 1 dB), at least the descriptor's step;
+  the engine snaps the value to the tuner's nearest real step. The tuner's individual gain steps are not exposed to the shell, so the
+  slider is continuous between the ends rather than a list of the exact steps; exposing the table would need an engine-side addition.
+- **No gain control:** a source without both `gainMode` (auto and manual) and `gain` (a File source) hides the control
+  (`IsAvailable` false, `UnavailableText` "This source has no gain control.").
+- **Presets:** presets never write `gain` or `gainMode` (unit test `PresetsNeverWriteTheGain` applies every shipped preset).
+- **Narrow windows:** the control is the last thing to go into the More menu. The toolbar now has 8 steps (0 to 7): at step 6 the slider
+  narrows to 80 DIP and drops the dB text; at step 7 the control moves into More as "Automatic gain" (checkable), "Lower gain" and
+  "Higher gain". With Auto on (the default) the control is one 56 DIP button, so the existing 1024 px layouts are not pushed further.
+  The self-test's `ToolbarProblem` also checks the gain control is on the toolbar or in More.
+- **Tests:** Shell `GainToolbarViewModelTests` (6: default and range from the source, auto/manual writes, sync from the engine/panel and
+  back with no feedback writes, hidden for File, a changed range, presets); App UI `UiGainTests.AutoSwitchShowsTheSliderAndFollowsThePanel`.

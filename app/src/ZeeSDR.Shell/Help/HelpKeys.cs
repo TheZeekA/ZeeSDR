@@ -297,6 +297,18 @@ public static class HelpKeys
     public const string ToolbarMore = "toolbar.more";
     public const string ToolbarSettingsShown = "toolbar.settingsShown";
     public const string ToolbarMode = "toolbar.mode";
+
+    // Gain on the toolbar.
+    public const string GainName = "gain.name";
+    public const string GainAuto = "gain.auto";
+    public const string GainAutoName = "gain.autoName";
+    public const string GainSliderName = "gain.sliderName";
+    public const string GainTip = "gain.tip";
+    public const string GainAutoTip = "gain.autoTip";
+    public const string GainValue = "gain.value";
+    public const string GainUnavailable = "gain.unavailable";
+    public const string GainLower = "gain.lower";
+    public const string GainHigher = "gain.higher";
     public const string ToolbarStationName = "toolbar.stationName";
     public const string ToolbarSource = "toolbar.source";
     public const string ToolbarStart = "toolbar.start";
@@ -556,6 +568,7 @@ public static class HelpKeys
         [BookmarksPaletteHideList] = ["list"],
         [FinderFallbackName] = ["freq"],
         [FinderFound] = ["n"],
+        [GainValue] = ["db"],
         [FinderChecking] = ["freq"],
         [FinderSaved] = ["n"],
         [FinderSummary] = ["n", "named"],

@@ -124,6 +124,7 @@ public sealed partial class MainWindow : Window
         WireBookmarks(bookmarks, picker);
         Waterfall.Composition = Composition; // before it loads: it creates the renderer once startup has finished
         Main.PropertyChanged += OnMainChanged;
+        AttachGain();
         Main.Sources.CollectionChanged += OnSourcesChanged;
         Main.Notifications.Visible.CollectionChanged += OnNotificationsChanged;
         Composition.Catalog.Changed += OnCatalogChanged;
@@ -785,7 +786,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>The most compact toolbar step (see <see cref="ApplyToolbarStep"/>).</summary>
-    private const int MostCompactToolbar = 6;
+    private const int MostCompactToolbar = 7;
 
     /// <summary>The drag area the title bar always keeps (its column's MinWidth).</summary>
     private const double MinDragWidth = 32;
@@ -856,7 +857,7 @@ public sealed partial class MainWindow : Window
     /// 0 everything; 1 without the "ZeeSDR" name; 2 the Simple|Advanced toggle moves into the "More" menu; 3 the search
     /// button moves there too and the source and mode pickers narrow; 4 Start shows only its icon (its name and tooltip
     /// still say Start or Stop) and the frequency box narrows to what its longest text needs; 5
-    /// Record moves into the "More" menu (Ctrl+R still works); 6 the preset picker moves there too, as a submenu. The preset picker narrows from step 3. An 800 DIP window needs 6.
+    /// Record moves into the "More" menu (Ctrl+R still works); 6 the preset picker moves there too, as a submenu and the gain slider narrows and loses its dB text; 7 the gain control moves there too (Auto, Lower, Higher), the last thing to go. The preset picker narrows from step 3. An 800 DIP window needs 7 with a manual gain, else 6.
     /// </summary>
     private void ApplyToolbarStep(int step)
     {
@@ -878,6 +879,7 @@ public sealed partial class MainWindow : Window
         bool recorder = Main.Recorder.IsAvailable;
         RecordButton.Visibility = recorder && step < 5 ? Visibility.Visible : Visibility.Collapsed;
         OverflowRecord.Visibility = recorder && step >= 5 ? Visibility.Visible : Visibility.Collapsed;
+        ApplyGainStep(step);
     }
 
     /// <summary>The toolbar controls, left to right (the self-test checks their bounds).</summary>
@@ -885,7 +887,7 @@ public sealed partial class MainWindow : Window
     [
         (SidePanelToggle, "the settings-panel button"), (Brand, "the ZeeSDR name"), (StartButton, "the Start button"),
         (SourcePicker, "the source picker"), (FrequencyBox, "the frequency box"), (StationLabel, "the station name"),
-        (ModePicker, "the mode picker"), (RecordButton, "the Record button"), (PresetPicker, "the preset picker"), (TierToggle, "the Simple|Advanced toggle"), (PaletteButton, "the search button"),
+        (ModePicker, "the mode picker"), (GainPanel, "the gain control"), (RecordButton, "the Record button"), (PresetPicker, "the preset picker"), (TierToggle, "the Simple|Advanced toggle"), (PaletteButton, "the search button"),
         (ToolbarOverflow, "the More button"),
     ];
 
@@ -958,6 +960,11 @@ public sealed partial class MainWindow : Window
         if (PresetPicker.Visibility != Visibility.Visible && !(more && OverflowPresets.Visibility == Visibility.Visible))
         {
             return $"the preset choice is neither on the toolbar nor in the More menu (step {ToolbarStep})";
+        }
+
+        if (Main.Gain.IsAvailable && GainPanel.Visibility != Visibility.Visible && !(more && OverflowGainAuto.Visibility == Visibility.Visible))
+        {
+            return $"the gain control is neither on the toolbar nor in the More menu (step {ToolbarStep})";
         }
 
         return null;

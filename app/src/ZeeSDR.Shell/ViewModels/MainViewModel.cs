@@ -159,6 +159,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Connections = new ConnectionsViewModel(engine, catalog, this, time);
         Decoders = new DecodersViewModel(engine, this, catalog, store, waterfall, ui, time);
         Receivers = new ReceiversViewModel(engine, this, catalog);
+        Gain = new GainToolbarViewModel(engine, catalog, this, ui, time);
         Signals = new SignalsViewModel(engine, this, catalog, store, ui, time);
         // Enabled exactly when RunState says Start or Stop (CanStartStop), not also by whether a previous click is still
         // executing: SOURCE_STARTED can make the button read "Stop" before zse_start has returned, and a disabled "Stop"
@@ -456,6 +457,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The receivers (3c): at most four radios; the Radio section follows the selected one.</summary>
     public ReceiversViewModel Receivers { get; }
+
+    /// <summary>The toolbar's gain control (Auto switch and slider), over the selected source's gain settings.</summary>
+    public GainToolbarViewModel Gain { get; }
 
     /// <summary>Starts the stopped source or stops the running one. Ignored while starting, stopping or switching.</summary>
     public IAsyncRelayCommand StartStopCommand => startStop;
@@ -850,6 +854,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Decoders.Dispose();
         Signals.Dispose();
         Receivers.Dispose();
+        Gain.Dispose();
         Status.Dispose();
     }
 
