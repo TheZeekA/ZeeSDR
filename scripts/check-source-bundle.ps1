@@ -15,8 +15,13 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $problems = New-Object System.Collections.Generic.List[string]
 
+# Windows PowerShell 5.1's CreateFromDirectory writes backslash entry names; accept either separator.
+function Find-Entry($zip, [string]$name) {
+    $zip.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq $name } | Select-Object -First 1
+}
+
 function Get-EntryHash($zip, [string]$name) {
-    $e = $zip.GetEntry($name)
+    $e = Find-Entry $zip $name
     if (-not $e) { return $null }
     $s = $e.Open()
     try { return (([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($s))) -replace '-', '').ToLowerInvariant() }
@@ -34,9 +39,9 @@ try {
         if ($h -ne $want) { $problems.Add("$entry in the portable zip differs from the standalone $leaf") }
     }
     foreach ($need in 'source/README-SOURCE.txt', 'SOURCE.txt', 'LICENSE.txt', 'ADDITIONAL-PERMISSIONS.txt', 'THIRD-PARTY-NOTICES.txt') {
-        if (-not $z.GetEntry("$Folder/$need")) { $problems.Add("$(Split-Path -Leaf $PortableZip) does not contain $Folder/$need") }
+        if (-not (Find-Entry $z "$Folder/$need")) { $problems.Add("$(Split-Path -Leaf $PortableZip) does not contain $Folder/$need") }
     }
-    $readme = $z.GetEntry("$Folder/source/README-SOURCE.txt")
+    $readme = Find-Entry $z "$Folder/source/README-SOURCE.txt"
     if ($readme) {
         $rd = New-Object IO.StreamReader($readme.Open())
         $text = $rd.ReadToEnd(); $rd.Dispose()

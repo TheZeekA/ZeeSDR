@@ -21,9 +21,11 @@ public class SourceBundleCheckTests
 
     private string Readme() => $"source {Src} {Deps}\r\n  {commit}\r\nteddyjones@outlook.co.nz ADDITIONAL-PERMISSIONS\r\n";
 
-    private static void Entry(ZipArchive z, string name, byte[] data)
+    private bool backslashNames;
+
+    private void Entry(ZipArchive z, string name, byte[] data)
     {
-        using Stream s = z.CreateEntry(name).Open();
+        using Stream s = z.CreateEntry(backslashNames ? name.Replace((char)47, (char)92) : name).Open();
         s.Write(data);
     }
 
@@ -101,6 +103,19 @@ public class SourceBundleCheckTests
         {
             (int code, string output) = Run(dir, portable, null);
             Assert.AreEqual(1, code, output);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [TestMethod]
+    public void AcceptsBackslashEntryNamesAsWindowsPowerShellWritesThem()
+    {
+        backslashNames = true;
+        (string dir, string portable) = Build();
+        try
+        {
+            (int code, string output) = Run(dir, portable, Iss);
+            Assert.AreEqual(0, code, output);
         }
         finally { Directory.Delete(dir, true); }
     }
