@@ -34,8 +34,8 @@ if ($NativeBin) {
         Get-ChildItem $NativeBin -Filter '*.dll' -File | Where-Object { $_.Name -notmatch '^gtest' } | ForEach-Object { Need $_.Name }
     }
 }
-foreach ($m in 'radio', 'file_source', 'rtl_sdr_source', 'audio_sink', 'scanner', 'recorder', 'rigctl_server', 'pager_decoder', 'vor_receiver',
-    'network_sink', 'signal_finder', 'iq_exporter') { Need "modules\$m.dll" }
+foreach ($m in 'radio', 'file_source', 'rtl_sdr_source', 'audio_sink', 'scanner', 'recorder', 'rigctl_server', 'pager_decoder', 'vor_receiver', 'meteor_demodulator',
+    'network_sink', 'signal_finder', 'iq_exporter', 'sstv_decoder', 'aprs_decoder') { Need "modules\$m.dll" }
 
 # Licence and notice files, the source offer, and the docs a user reads. Palettes are compiled into zeesdr_render.dll
 # (render/cmake/embed_palettes.cmake) and the engine's res\ folder (colormaps, fonts, icons, themes) is never read by

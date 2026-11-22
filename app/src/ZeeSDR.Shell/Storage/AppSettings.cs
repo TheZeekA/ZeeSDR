@@ -72,6 +72,15 @@ public sealed partial class AppSettings
     /// <summary><c>app.decoders/followRadio</c>: decoders follow the frequency you listen to (P12).</summary>
     public bool DecodersFollowRadio { get; set; } = true;
 
+    /// <summary><c>app.decoders/autoSavePictures</c>: finished decoder pictures (Meteor, SSTV) are saved as PNG files (Phase 4b).</summary>
+    public bool AutoSavePictures { get; set; } = true;
+
+    /// <summary><c>app.decoders/picturesFolder</c>: where pictures go; empty means <c>%USERPROFILE%\ZeeSDR Recordings\Pictures</c> (Phase 4b).</summary>
+    public string PicturesFolder { get; set; } = "";
+
+    /// <summary>The APRS notice was accepted with "I understand" (Phase 4b Q8); the self-test never sets it (4a I5).</summary>
+    public bool AprsNoticeAccepted { get; set; }
+
     /// <summary><c>app.signals/snapClicks</c>: a double-click near a found signal tunes to its centre (Phase 5a P16).</summary>
     public bool SignalsSnapClicks { get; set; } = true;
 
@@ -105,6 +114,7 @@ public sealed partial class AppSettings
         SectionOrder = Distinct(SectionOrder);
         TipsSeen = Distinct(TipsSeen);
         CoachingMuted = Distinct(CoachingMuted).Take(MaxCoachingMuted).ToList();
+        PicturesFolder = PicturesFolder is not null && Settings.FolderPath.Problem(PicturesFolder) is null ? PicturesFolder : "";
         LastPreset = LastPreset is not null && PresetId().IsMatch(LastPreset) ? LastPreset : null;
         SectionExpanded = SectionExpanded is null ? [] : SectionExpanded.Take(MaxListItems).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         var pins = new List<PinnedSetting>();

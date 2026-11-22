@@ -12,7 +12,7 @@ using namespace zeesdr;
 
 namespace {
 
-const char* const kDecoderModuleNames[] = {"pager_decoder", "meteor_demodulator", "vor_receiver"};
+const char* const kDecoderModuleNames[] = {"pager_decoder", "meteor_demodulator", "vor_receiver", "sstv_decoder", "aprs_decoder"};
 
 bool isDecoder(const std::string& module) {
     return std::any_of(std::begin(kDecoderModuleNames), std::end(kDecoderModuleNames), [&](const char* d) { return module == d; });

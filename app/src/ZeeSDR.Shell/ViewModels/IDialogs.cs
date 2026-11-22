@@ -11,6 +11,12 @@ public interface IDialogs
     Task<bool?> ShowPagerNoticeAsync();
 
     /// <summary>
+    /// The notice before APRS positions and messages are first shown (Phase 4b Q8); the answers are those of
+    /// <see cref="ShowPagerNoticeAsync"/>. A dialog host that has no APRS notice refuses (false), so APRS stays off.
+    /// </summary>
+    Task<bool?> ShowAprsNoticeAsync() => Task.FromResult<bool?>(false);
+
+    /// <summary>
     /// Asks before removing receiver <paramref name="name"/> while <paramref name="usedBy"/> ("the recording", "the scan")
     /// uses it (3c receivers). True removes it.
     /// </summary>

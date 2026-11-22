@@ -244,6 +244,31 @@ public class DecoderOutputClientTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void DrainFetchesTheRowsFlushedAtTheEnd()
+    {
+        using var rig = new Rig(TestContext, "{\"protocol\":1,\"title\":\"Pictures\",\"views\":[{\"id\":\"ch1\",\"kind\":\"image\",\"title\":\"Channel 1\",\"width\":4,\"format\":\"gray8\"}]}");
+        int height = 10;
+        rig.Engine.Methods[(Owner, "image")] = p =>
+        {
+            using JsonDocument d = JsonDocument.Parse(p!);
+            int from = d.RootElement.GetProperty("fromRow").GetInt32();
+            int count = Math.Max(0, height - from);
+            byte[] px = new byte[count * 4];
+            return new EngineResult<string>(EngineStatus.Ok, "",
+                $"{{\"generation\":1,\"width\":4,\"height\":{height},\"format\":\"gray8\",\"fromRow\":{from},\"rowCount\":{count},\"data\":\"{Convert.ToBase64String(px)}\"}}");
+        };
+        int rows = 0;
+        rig.Client.ImageArrived += (_, c) => rows += c.RowCount;
+        rig.Start();
+        rig.WaitFor(() => rows == 10, "the first rows");
+
+        height = 25; // the module flushes 15 more rows while it turns off; no doorbell is heard
+        Task drain = rig.Client.DrainAsync(TimeSpan.FromSeconds(5));
+        rig.WaitFor(() => drain.IsCompleted, "the drain");
+        Assert.AreEqual(25, rows, "the drain delivered the flushed rows before it returned");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void ProtocolMismatchStartsFalse()
     {
         using var rig = new Rig(TestContext, DecoderProtocolTests.Fixture("describe-pager.json").Replace("\"protocol\": 1", "\"protocol\": 2", StringComparison.Ordinal));
@@ -265,6 +290,28 @@ public class DecoderOutputClientTests
         rig.Ring(2);
         rig.WaitFor(() => rig.Log.Any(l => l.Contains("failed", StringComparison.Ordinal)), "a failed fetch logged");
         Assert.IsFalse(rig.Log.Any(l => l.Contains("SECRET", StringComparison.Ordinal)), string.Join(" | ", rig.Log));
+    }
+
+    /// <summary>Phase 4b: APRS callsigns, positions and comments are as private as pager text (never in the log or a row's text form).</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NeverLogsSensitiveAprsRows()
+    {
+        using var rig = new Rig(TestContext);
+        var seen = new List<string>();
+        rig.Client.RowsArrived += (_, b, _) => seen.AddRange(b.Rows.Select(r => r.ToString() + " " + b));
+        rig.Start();
+        rig.Add("N0CALL-9>APRS,WIDE1-1:!4903.50N/07201.75W-APRSCOMMENT test");
+        rig.Add("ZL0TST>N0CALL::ZL0TST   :APRSMESSAGE hello{1");
+        rig.Ring(2);
+        rig.WaitFor(() => seen.Count == 2, "the rows");
+        rig.Engine.FailNext("CallAsync", EngineStatus.Internal, "N0CALL APRSCOMMENT in an error");
+        rig.Ring(3);
+        rig.WaitFor(() => rig.Log.Any(l => l.Contains("failed", StringComparison.Ordinal)), "a failed fetch logged");
+        foreach (string secret in new[] { "N0CALL", "ZL0TST", "APRSCOMMENT", "APRSMESSAGE", "4903", "07201" })
+        {
+            Assert.IsFalse(rig.Log.Any(l => l.Contains(secret, StringComparison.Ordinal)), secret + " in the log: " + string.Join(" | ", rig.Log));
+            Assert.IsFalse(seen.Any(s => s.Contains(secret, StringComparison.Ordinal)), secret + " in a row's text form");
+        }
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

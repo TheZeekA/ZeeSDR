@@ -285,6 +285,20 @@ public class PresetApplierTests
         CollectionAssert.Contains(rig.Sent(), "SetValueAsync(Radio, snapInterval, 25000)");
     }
 
+    /// <summary>Phase 4b: the ISS picture and APRS presets tune and offer their decoder; nothing is ever turned on.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void NewDecoderPresetsOnlyOffer()
+    {
+        using var rig = new PresetRig(TestContext);
+        PresetResult sstv = rig.Apply("iss-sstv");
+        Assert.AreEqual(PresetOutcome.Applied, sstv.Outcome, sstv.Message);
+        Assert.AreEqual("sstv_decoder", sstv.OfferDecoder);
+        PresetResult aprs = rig.Apply("aprs-nz");
+        Assert.AreEqual(PresetOutcome.Applied, aprs.Outcome, aprs.Message);
+        Assert.AreEqual("aprs_decoder", aprs.OfferDecoder);
+        Assert.AreEqual(0, rig.Engine.CountCalls("EnableInstanceAsync"), "a preset only offers a decoder: " + string.Join(" | ", rig.Sent()));
+    }
+
     /// <summary>"Reduce hiss &amp; static": a preset sets its level, and the next preset that names none puts it back to Off.</summary>
     [TestMethod, Timeout(45000, CooperativeCancellation = true)]
     public void ApplyingAPresetSetsAndThenResetsTheNoiseReductionLevel()

@@ -480,14 +480,17 @@ const BundledModule kBundledModules[] = {
     {"rigctl_server.dll", "rigctl_server", "Rigctl Server", true},
     {"pager_decoder.dll", "pager_decoder", "Pager Decoder", false},
     {"vor_receiver.dll", "vor_receiver", "VOR Receiver", false},
+    {"meteor_demodulator.dll", "meteor_demodulator", "Meteor Decoder", false},
     {"network_sink.dll", "network_sink", "Network Sink", true},
     {"signal_finder.dll", "signal_finder", "Signal Finder", false},
     {"iq_exporter.dll", "iq_exporter", "IQ Exporter", true},
+    {"sstv_decoder.dll", "sstv_decoder", "SSTV Decoder", false},
+    {"aprs_decoder.dll", "aprs_decoder", "APRS Decoder", false},
 };
 
 // Modules whose instances always start off at launch (Phase 4a ruling B2): Engine::init rewrites their "enabled" to
 // false, so a decoder left on last time never starts by itself.
-const char* const kDecoderModules[] = {"pager_decoder", "meteor_demodulator", "vor_receiver"};
+const char* const kDecoderModules[] = {"pager_decoder", "meteor_demodulator", "vor_receiver", "sstv_decoder", "aprs_decoder"};
 
 // Config "modules" entries name files case-insensitively (Windows).
 bool sameFileName(const std::string& a, const std::string& b) {

@@ -1,0 +1,16 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "iss-sstv",
+  "order": 95,
+  "label": "ISS pictures (SSTV)",
+  "description": "Still pictures that the International Space Station sends by radio during special events.",
+  "rangesHz": [[144000000, 148000000]],
+  "tuneHz": 145800000,
+  "mode": "NFM",
+  "bandwidthHz": 12500,
+  "stepHz": 12500,
+  "deemphasis": "none",
+  "decoder": "sstv_decoder",
+  "wizard": false,
+  "note": "ISS picture events: pictures are sent only during announced events, usually a few days a year. Look up the dates on the ARISS or AMSAT-NZ websites, then turn on the SSTV decoder a few minutes before a pass."
+}

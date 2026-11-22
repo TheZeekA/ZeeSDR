@@ -274,20 +274,27 @@ public sealed class DecoderMeterViewModel : ObservableObject
 }
 
 /// <summary>
-/// One enabled decoder's tab in the output pane: its title, state and status, and its table, log and meter views
-/// (image views are 4b). It follows a <see cref="DecoderOutputClient"/>. UI thread only.
+/// One enabled decoder's tab in the output pane: its title, state and status, and its table, log, meter and image views
+/// (4b: pictures, and the Meteor colour composite). It follows a <see cref="DecoderOutputClient"/>. UI thread only.
 /// </summary>
 public sealed class DecoderTabViewModel : ObservableObject, IDisposable
 {
+    /// <summary>The id of the composed colour view.</summary>
+    public const string ColourView = "colour";
+
     private readonly DecoderOutputClient client;
+    private readonly Dictionary<string, long> imageGeneration = new(StringComparer.Ordinal);
+    private string mode = "";
     private bool disposed;
 
-    public DecoderTabViewModel(DecoderInfo info, DecoderOutputClient client, HelpPack help, TimeProvider time, IUiDispatcher ui, TimeZoneInfo? zone = null)
+    public DecoderTabViewModel(DecoderInfo info, DecoderOutputClient client, HelpPack help, TimeProvider time, IUiDispatcher ui, TimeZoneInfo? zone = null,
+        PictureSaver? saver = null, Func<bool>? autoSave = null)
     {
         Info = info ?? throw new ArgumentNullException(nameof(info));
         this.client = client ?? throw new ArgumentNullException(nameof(client));
         ArgumentNullException.ThrowIfNull(help);
         Title = client.Description?.Title ?? info.Instance;
+        bool sstv = info.HelpPrefix == "sstv";
         foreach (DecoderView v in client.Description?.Views ?? [])
         {
             object? vm = v.Kind switch
@@ -295,7 +302,9 @@ public sealed class DecoderTabViewModel : ObservableObject, IDisposable
                 DecoderViewKind.Table => new DecoderTableViewModel(v, help, time, ui, zone),
                 DecoderViewKind.Log => new DecoderLogViewModel(v),
                 DecoderViewKind.Meter => new DecoderMeterViewModel(v),
-                _ => null, // image views: Phase 4b
+                DecoderViewKind.Image when saver is not null => new DecoderImageViewModel(v, info.HelpPrefix, sstv ? () => mode : () => v.Id, help, saver,
+                    autoSave ?? (() => true), time, ui),
+                _ => null,
             };
             if (vm is not null)
             {
@@ -303,6 +312,16 @@ public sealed class DecoderTabViewModel : ObservableObject, IDisposable
             }
         }
 
+        if (saver is not null && Image(ColourComposer.BlueChannelView) is { } blue && Image(ColourComposer.GreenChannelView) is { } green
+            && blue.Width == green.Width && blue.Format == PixelFormat.Gray8 && green.Format == PixelFormat.Gray8)
+        {
+            // The Meteor colour picture is built here from two channels (Q4.4); it is an image view of its own.
+            var view = new DecoderView(ColourView, DecoderViewKind.Image, help.Text("decoders.colour.title"), false, [], 0, blue.Width, PixelFormat.Rgb8,
+                Math.Max(blue.View.MaxHeight, green.View.MaxHeight), null, new Dictionary<string, string>());
+            Views.Add(new DecoderImageViewModel(view, info.HelpPrefix, () => ColourView, help, saver, autoSave ?? (() => true), time, ui));
+        }
+
+        client.ImageArrived += OnImage;
         client.RowsArrived += OnRows;
         client.ViewReset += OnReset;
         client.StateChanged += OnState;
@@ -325,10 +344,17 @@ public sealed class DecoderTabViewModel : ObservableObject, IDisposable
 
     public DecoderLogViewModel? Log(string viewId) => Views.OfType<DecoderLogViewModel>().FirstOrDefault(t => t.View.Id == viewId);
 
+    public DecoderImageViewModel? Image(string viewId) => Views.OfType<DecoderImageViewModel>().FirstOrDefault(t => t.View.Id == viewId);
+
     /// <summary>A telemetry update of this decoder: the client's doorbell and state, and the meters.</summary>
     public void OnTelemetry(string key, JsonElement v)
     {
         client.OnTelemetry(key, v);
+        if (key == "mode" && v.ValueKind == JsonValueKind.String)
+        {
+            mode = DecoderText.Clean(v.GetString(), 40); // the SSTV mode names the saved file
+        }
+
         foreach (DecoderMeterViewModel m in Views.OfType<DecoderMeterViewModel>())
         {
             m.OnTelemetry(key, v);
@@ -357,9 +383,13 @@ public sealed class DecoderTabViewModel : ObservableObject, IDisposable
         }
 
         disposed = true;
+        client.ImageArrived -= OnImage;
         client.RowsArrived -= OnRows;
         client.ViewReset -= OnReset;
         client.StateChanged -= OnState;
+        // every picture with rows is saved before the decoder is gone: all writes start, then one wait with one deadline
+        DecoderImageViewModel.WaitForWrites([.. Views.OfType<DecoderImageViewModel>().ToList().SelectMany(i => i.BeginDispose())]);
+
         foreach (DecoderTableViewModel t in Views.OfType<DecoderTableViewModel>())
         {
             t.Dispose(); // every row goes with the tab (memory only)
@@ -392,6 +422,46 @@ public sealed class DecoderTabViewModel : ObservableObject, IDisposable
     {
         Table(v.Id)?.Clear();
         Log(v.Id)?.Clear();
+        if (Image(v.Id) is { } img)
+        {
+            imageGeneration.Remove(v.Id);
+            img.Clear();
+            if (v.Id is ColourComposer.BlueChannelView or ColourComposer.GreenChannelView)
+            {
+                Image(ColourView)?.Clear();
+            }
+        }
+    }
+
+    private void OnImage(DecoderView v, ImageChunk c)
+    {
+        if (disposed || Image(v.Id) is not { } img)
+        {
+            return;
+        }
+
+        imageGeneration[v.Id] = c.Generation;
+        img.Append(c);
+        if (v.Id is ColourComposer.BlueChannelView or ColourComposer.GreenChannelView)
+        {
+            Compose();
+        }
+    }
+
+    /// <summary>Adds the rows both channels now have to the colour picture, only while their generations agree.</summary>
+    private void Compose()
+    {
+        if (Image(ColourView) is not { } colour || Image(ColourComposer.BlueChannelView) is not { } blue || Image(ColourComposer.GreenChannelView) is not { } green
+            || !imageGeneration.TryGetValue(blue.View.Id, out long gb) || !imageGeneration.TryGetValue(green.View.Id, out long gg) || gb != gg)
+        {
+            return;
+        }
+
+        byte[]? rgb = ColourComposer.Compose(blue.Pixels.Span, blue.Height, green.Pixels.Span, green.Height, blue.Width, colour.Height, out int rows);
+        if (rgb is not null && rows > 0)
+        {
+            colour.Append(new ImageChunk(gb, blue.Width, Math.Max(blue.Height, green.Height), PixelFormat.Rgb8, colour.Height, rows, rgb));
+        }
     }
 
     private void OnState()

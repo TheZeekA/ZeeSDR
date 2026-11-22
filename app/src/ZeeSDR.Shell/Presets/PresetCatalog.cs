@@ -36,7 +36,7 @@ public sealed partial class PresetCatalog
 
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
     {
-        "schema", "id", "order", "label", "description", "rangesHz", "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "squelch", "noiseReduction", "decoder", "note", "infoOnly",
+        "schema", "id", "order", "label", "description", "rangesHz", "tuneHz", "mode", "bandwidthHz", "stepHz", "deemphasis", "rds", "squelch", "noiseReduction", "decoder", "note", "infoOnly", "wizard",
     };
 
     private static readonly HashSet<string> Modes = new(StringComparer.Ordinal) { "WFM", "NFM", "AM", "DSB", "USB", "LSB", "CW", "RAW" };
@@ -364,6 +364,17 @@ public sealed partial class PresetCatalog
             };
         }
 
+        bool inWizard = true;
+        if (props.TryGetValue("wizard", out JsonElement wz))
+        {
+            inWizard = wz.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => throw new PresetFormatException("wizard must be true or false"),
+            };
+        }
+
         if (!props.TryGetValue("rangesHz", out JsonElement rangesEl))
         {
             throw new PresetFormatException("rangesHz is missing");
@@ -505,6 +516,7 @@ public sealed partial class PresetCatalog
             NoiseReduction = noiseReduction,
             Decoder = decoder,
             IgnoredDecoder = ignored,
+            InWizard = inWizard,
         };
     }
 

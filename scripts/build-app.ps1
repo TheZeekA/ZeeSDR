@@ -21,8 +21,24 @@ Push-Location $repo
 try {
     if (-not $NoNative) {
         . (Join-Path $PSScriptRoot 'devshell.ps1')
-        if (-not (Test-Path "build/all-x64-$cfg/build.ninja")) {
-            cmake --preset "all-x64-$cfg"
+        # sccache (when installed; ZEESDR_NO_SCCACHE=1 opts out) caches compiler output across build trees, so a fresh
+        # tree or a switched branch recompiles only what changed. MSVC needs embedded debug info (/Z7) for it to work.
+        $cacheArgs = @()
+        if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
+            # winget adds sccache to PATH only for new sessions; look in its package folder too.
+            $wg = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+            $exe = if (Test-Path $wg) { Get-ChildItem $wg -Filter sccache.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+            if ($exe) { $env:Path += ";$($exe.DirectoryName)" }
+        }
+        if ((Get-Command sccache -ErrorAction SilentlyContinue) -and -not $env:ZEESDR_NO_SCCACHE) {
+            if (-not $env:SCCACHE_CACHE_SIZE) { $env:SCCACHE_CACHE_SIZE = '20G' }
+            $cacheArgs = @('-DCMAKE_C_COMPILER_LAUNCHER=sccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache',
+                '-DCMAKE_POLICY_DEFAULT_CMP0141=NEW', '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded')
+        }
+        $cacheFile = "build/all-x64-$cfg/CMakeCache.txt"
+        $hasLauncher = (Test-Path $cacheFile) -and (Select-String -Path $cacheFile -Pattern '^CMAKE_CXX_COMPILER_LAUNCHER:STRING=sccache' -Quiet)
+        if (-not (Test-Path "build/all-x64-$cfg/build.ninja") -or ($cacheArgs.Count -gt 0 -and -not $hasLauncher)) {
+            cmake --preset "all-x64-$cfg" @cacheArgs
             if ($LASTEXITCODE -ne 0) { throw "cmake --preset all-x64-$cfg failed ($LASTEXITCODE)" }
         }
         cmake --build "build/all-x64-$cfg" -j $Jobs

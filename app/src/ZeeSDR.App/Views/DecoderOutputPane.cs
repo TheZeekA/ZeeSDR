@@ -182,6 +182,21 @@ public sealed class DecoderOutputPane : UserControl
             views.Children.Add(e);
         }
 
+        var images = t.Views.OfType<DecoderImageViewModel>().ToList();
+        if (images.Count > 0)
+        {
+            // The pictures take the room (Phase 4b): the first column, ahead of any log.
+            var pictures = new DecoderImagesView(t.Instance, images, help);
+            views.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+            foreach (UIElement child in views.Children)
+            {
+                Grid.SetColumn((FrameworkElement)child, Grid.GetColumn((FrameworkElement)child) + 1);
+            }
+
+            Grid.SetColumn(pictures, 0);
+            views.Children.Add(pictures);
+        }
+
         return g;
     }
 
@@ -208,21 +223,27 @@ public sealed class DecoderOutputPane : UserControl
 }
 
 /// <summary>
-/// The notice before pager messages are first shown (Phase 4a P4): the help pack's <c>pager.notice.*</c> copy, "I
-/// understand" or Cancel (the default, for Enter and Escape). Opened through <c>DialogGate</c> by the window.
+/// A notice before sensitive decoded content is first shown (pager messages, Phase 4a P4; APRS, Phase 4b Q8): the help pack's
+/// copy, "I understand" or Cancel (the default, for Enter and Escape). Opened through <c>DialogGate</c> by the window.
 /// </summary>
-public sealed class PagerNoticeDialog : ContentDialog
+public abstract class DecoderNoticeDialog : ContentDialog
 {
-    public PagerNoticeDialog(Shell.Help.HelpPack help)
+    private readonly string acceptId;
+    private readonly string cancelId;
+
+    protected DecoderNoticeDialog(Shell.Help.HelpPack help, (string Title, string Body, string Accept, string Cancel) keys,
+        (string Dialog, string Text, string Accept, string Cancel) ids)
     {
         ArgumentNullException.ThrowIfNull(help);
-        Title = help.Text(Shell.Help.HelpKeys.PagerNoticeTitle);
-        PrimaryButtonText = help.Text(Shell.Help.HelpKeys.PagerNoticeAccept);
-        CloseButtonText = help.Text(Shell.Help.HelpKeys.PagerNoticeCancel);
+        acceptId = ids.Accept;
+        cancelId = ids.Cancel;
+        Title = help.Text(keys.Title);
+        PrimaryButtonText = help.Text(keys.Accept);
+        CloseButtonText = help.Text(keys.Cancel);
         DefaultButton = ContentDialogButton.Close;
-        AutomationProperties.SetAutomationId(this, AutomationIds.PagerNoticeDialog);
-        var body = new TextBlock { Text = help.Text(Shell.Help.HelpKeys.PagerNoticeBody), TextWrapping = TextWrapping.Wrap, MaxWidth = 460 };
-        AutomationProperties.SetAutomationId(body, AutomationIds.PagerNoticeText);
+        AutomationProperties.SetAutomationId(this, ids.Dialog);
+        var body = new TextBlock { Text = help.Text(keys.Body), TextWrapping = TextWrapping.Wrap, MaxWidth = 460 };
+        AutomationProperties.SetAutomationId(body, ids.Text);
         Content = body;
         Opened += (_, _) => NameButtons(this);
     }
@@ -237,11 +258,11 @@ public sealed class PagerNoticeDialog : ContentDialog
             {
                 if (b.Name == "PrimaryButton" || Equals(b.Content, PrimaryButtonText))
                 {
-                    AutomationProperties.SetAutomationId(b, AutomationIds.PagerNoticeAccept);
+                    AutomationProperties.SetAutomationId(b, acceptId);
                 }
                 else if (b.Name == "CloseButton" || Equals(b.Content, CloseButtonText))
                 {
-                    AutomationProperties.SetAutomationId(b, AutomationIds.PagerNoticeCancel);
+                    AutomationProperties.SetAutomationId(b, cancelId);
                 }
             }
 
@@ -249,3 +270,13 @@ public sealed class PagerNoticeDialog : ContentDialog
         }
     }
 }
+
+/// <summary>The notice before pager messages are first shown (Phase 4a P4): the <c>pager.notice.*</c> copy.</summary>
+public sealed class PagerNoticeDialog(Shell.Help.HelpPack help) : DecoderNoticeDialog(help,
+    (Shell.Help.HelpKeys.PagerNoticeTitle, Shell.Help.HelpKeys.PagerNoticeBody, Shell.Help.HelpKeys.PagerNoticeAccept, Shell.Help.HelpKeys.PagerNoticeCancel),
+    (AutomationIds.PagerNoticeDialog, AutomationIds.PagerNoticeText, AutomationIds.PagerNoticeAccept, AutomationIds.PagerNoticeCancel));
+
+/// <summary>The notice before APRS positions and messages are first shown (Phase 4b Q8): the <c>aprs.notice.*</c> copy.</summary>
+public sealed class AprsNoticeDialog(Shell.Help.HelpPack help) : DecoderNoticeDialog(help,
+    (Shell.Help.HelpKeys.AprsNoticeTitle, Shell.Help.HelpKeys.AprsNoticeBody, Shell.Help.HelpKeys.AprsNoticeAccept, Shell.Help.HelpKeys.AprsNoticeCancel),
+    (AutomationIds.AprsNoticeDialog, AutomationIds.AprsNoticeText, AutomationIds.AprsNoticeAccept, AutomationIds.AprsNoticeCancel));

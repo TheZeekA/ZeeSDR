@@ -168,6 +168,46 @@ public sealed class DecoderOutputClient : IDisposable
         _ = Task.Run(RoundsAsync);
     }
 
+    /// <summary>
+    /// One last fetch round that is complete when this returns: waits for a round that is running, runs one more, and waits
+    /// until what it raised has been delivered on the UI thread. Gives up after <paramref name="timeout"/>. Used when a
+    /// decoder turns off, so rows the module flushed on the way out are not lost.
+    /// </summary>
+    public async Task DrainAsync(TimeSpan timeout)
+    {
+        lock (gate)
+        {
+            if (disposed || Description is null)
+            {
+                return;
+            }
+        }
+
+        long start = time.GetTimestamp();
+        Ring();
+        while (true)
+        {
+            lock (gate)
+            {
+                if (!running || disposed)
+                {
+                    break;
+                }
+            }
+
+            if (time.GetElapsedTime(start) > timeout)
+            {
+                return;
+            }
+
+            await Task.Delay(5).ConfigureAwait(true);
+        }
+
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ui.Post(() => delivered.TrySetResult());
+        await Task.WhenAny(delivered.Task, Task.Delay(timeout)).ConfigureAwait(true);
+    }
+
     public void Dispose()
     {
         lock (gate)
