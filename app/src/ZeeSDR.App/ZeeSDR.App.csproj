@@ -46,6 +46,9 @@
     <!-- Phase 3a P4: the starter channel lists (<exe>\stationlists) and ZeeSDR's own band plans beside SDR++'s (<exe>\bandplans). -->
     <Content Include="..\..\..\stationlists\*.json" Link="stationlists\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\..\bandplans\*.json" Link="bandplans\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Phase 4c: the satellite catalog, the bundled orbit snapshot and the city list (<exe>\satellites). -->
+    <Content Include="..\..\..\satellites\*.json" Link="satellites\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\satellites\tle-snapshot.txt" Link="satellites\tle-snapshot.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- Phase 4a: the synthetic pager recording for the self-test step pager-decode (ruling I5). Never published or packaged. -->
     <None Include="..\..\..\test-data\decoders\pocsag-synthetic-48k.wav" Link="selftest\pocsag-synthetic-48k.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
     <None Include="SelfTest/pseudo-audit-allowlist.txt" Link="selftest/pseudo-audit-allowlist.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />

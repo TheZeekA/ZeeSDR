@@ -570,6 +570,16 @@ public static class HelpKeys
     public const string WaterfallA11yType = "waterfall.a11yType";
     public const string RegionsOutput = "regions.output";
 
+    // Satellites (Phase 4c): the data banner and its notices.
+    public const string SatellitesNoData = "satellites.noData";
+    public const string SatellitesBanner = "satellites.banner";
+    public const string SatellitesAgeToday = "satellites.age.today";
+    public const string SatellitesAgeOne = "satellites.age.one";
+    public const string SatellitesAgeMany = "satellites.age.many";
+    public const string SatellitesStaleNotice = "satellites.stale.notice";
+    public const string SatellitesStaleWarning = "satellites.stale.warning";
+    public const string SatellitesClockWrong = "satellites.clockWrong";
+
     /// <summary>
     /// Pack keys built at run time from a prefix and a code (never named by a constant), so the dead-key lint
     /// (<c>LocalisationLint.XamlKeysExist</c>) accepts them.
@@ -579,6 +589,8 @@ public static class HelpKeys
     private static readonly Dictionary<string, string[]> TokenMap = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         [DriverExplain] = ["device"],
+        [SatellitesBanner] = ["date", "age"],
+        [SatellitesAgeMany] = ["n"],
         [RecordingsPlay] = ["name"],
         [RecordingsPlayInZeeSdr] = ["name"],
         [SettingsBrowseFor] = ["label"],
