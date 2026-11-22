@@ -113,6 +113,7 @@ public sealed partial class MainWindow : Window
         WireConnections();
         WireDecoders();
         WireSignals();
+        WireSatellites();
         WireReceivers();
         Palette.ViewModel = Composition.Palette;
         Palette.Log = s => Composition.Log.Warn(s);
@@ -302,6 +303,7 @@ public sealed partial class MainWindow : Window
         }
 
         closing = true;
+        Composition.Satellites.SetSectionVisible(false); // the countdown stops before the window goes
         if (Composition.StopActiveSweep is { } stopSweep)
         {
             try
@@ -1375,6 +1377,7 @@ public sealed partial class MainWindow : Window
         ThumbColumn.Width = new GridLength(open ? 6 : 0);
         SidePanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         SidePanelThumb.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSatellitesVisible();
     }
 
     private void ToggleSidePanel()

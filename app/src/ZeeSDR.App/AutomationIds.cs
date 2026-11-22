@@ -207,6 +207,34 @@ public static class AutomationIds
 
     public static string ReceiverRemove(string name) => "ReceiverRemove:" + name;
 
+    // Satellites (Phase 4c Tasks 6 to 8).
+    public const string SatellitesSection = "SatellitesSection";
+    public const string SatellitesLatitude = "SatellitesLatitude";
+    public const string SatellitesLongitude = "SatellitesLongitude";
+    public const string SatellitesSetLocation = "SatellitesSetLocation";
+    public const string SatellitesClearLocation = "SatellitesClearLocation";
+    public const string SatellitesCity = "SatellitesCity";
+    public const string SatellitesLocationError = "SatellitesLocationError";
+    public const string SatellitesBanner = "SatellitesBanner";
+    public const string SatellitesNotice = "SatellitesNotice";
+    public const string SatellitesUpdate = "SatellitesUpdate";
+    public const string SatellitesUpdateStatus = "SatellitesUpdateStatus";
+    public const string SatellitesEmpty = "SatellitesEmpty";
+    public const string SatellitesList = "SatellitesList";
+    public const string SatellitesPasses = "SatellitesPasses";
+    public const string SatelliteUpdateDialog = "SatelliteUpdateDialog";
+    public const string SatelliteUpdateNoteText = "SatelliteUpdateNoteText";
+    public const string SatelliteUpdateAccept = "SatelliteUpdateAccept";
+    public const string SatelliteUpdateCancel = "SatelliteUpdateCancel";
+    public const string SkyTrack = "SkyTrack";
+    public const string SkyTrackSummary = "SkyTrackSummary";
+    public const string SkyTrackTable = "SkyTrackTable";
+
+    public static string SatelliteRow(int norad) => "SatelliteRow:" + norad.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public static string SatellitePass(int norad, DateTime aosUtc) =>
+        "SatellitePass:" + norad.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + aosUtc.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+
     // Signals (Phase 5a Task 11).
     public const string SignalsToggle = "SignalsToggle";
     public const string SignalsSection = "SignalsSection";

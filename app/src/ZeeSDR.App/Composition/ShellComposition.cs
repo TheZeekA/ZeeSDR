@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -16,6 +17,7 @@ using ZeeSDR.Shell.Import;
 using ZeeSDR.Shell.Onboarding;
 using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Presets;
+using ZeeSDR.Shell.Satellites;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.ViewModels;
@@ -189,6 +191,13 @@ public sealed class ShellComposition
         AppBackends.Register(AppSignalsSchema.Owner, Main.Signals.Settings);
         AppBackends.Register(AppSatellitesSchema.Owner, Main.SatelliteSettings);
         Main.SatelliteSettings.Log = s => Log.Info(s);
+        SatelliteHttp = UpdatePolicy.CreateHandler(); // creating the handler connects to nothing; only the confirmed button press sends
+        SatelliteCatalogData = SatelliteCatalog.LoadFile(Path.Combine(ShippedSatellitesDir, "satellites.json"), s => Log.Info("satellites: " + s));
+        string satelliteCache = Path.Combine(Paths.Root, "satellites", TleSnapshot.CacheFileName);
+        Satellites = new SatellitesViewModel(new EngineSatellitePredictor(Engine), Main.SatelliteSettings, Store,
+            new TleUpdater(SatelliteHttp, satelliteCache, () => SatelliteCatalogData.ActiveNorads, Time, s => Log.Info("satellites: " + s)),
+            SatelliteCatalogData, CityCatalog.LoadFile(Path.Combine(ShippedSatellitesDir, "cities.json"), s => Log.Info("satellites: " + s)),
+            new SatellitePaths(ShippedSatellitesDir, satelliteCache), Ui, Time, s => Log.Info("satellites: " + s));
         Main.Signals.Log = s => Log.Info(s);
         Coach = new Coach(Main, Catalog, Store, HelpPack, Ui, Time)
         {
@@ -345,6 +354,16 @@ public sealed class ShellComposition
 
     /// <summary>The shipped presets' folder: <c>&lt;exe&gt;\presets</c>.</summary>
     public static string ShippedPresetsDir => Path.Combine(AppContext.BaseDirectory, "presets");
+
+    /// <summary>The satellite catalog, the bundled orbit snapshot and the city list (Phase 4c).</summary>
+    public static string ShippedSatellitesDir => Path.Combine(AppContext.BaseDirectory, "satellites");
+
+    /// <summary>The Satellites section (Phase 4c).</summary>
+    public SatellitesViewModel Satellites { get; }
+
+    private SatelliteCatalog SatelliteCatalogData { get; }
+
+    private HttpMessageHandler SatelliteHttp { get; }
 
     /// <summary>
     /// Under <c>--self-test</c>, every setting a control has sent a value for since startup, in order (at most
@@ -812,6 +831,8 @@ public sealed class ShellComposition
         DriverSetup.Dispose();
         Installer.Dispose();
         PresetPicker?.Dispose();
+        Satellites.Dispose();
+        SatelliteHttp.Dispose();
         Main.Dispose();
         Panel.Dispose();
         Sync.Dispose();

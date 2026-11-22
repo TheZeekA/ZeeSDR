@@ -61,6 +61,7 @@ public sealed class TleUpdater
     private readonly object gate = new();
     private DateTimeOffset? notBefore;
     private bool running;
+    private bool lastWasUpdate;
 
     /// <param name="handler">The HTTP handler (a fake in tests; <see cref="UpdatePolicy.CreateHandler"/> in the app). Not disposed here.</param>
     /// <param name="cachePath">The user's cache file.</param>
@@ -102,6 +103,11 @@ public sealed class TleUpdater
         DateTimeOffset now = time.GetUtcNow();
         lock (gate)
         {
+            if (!running && lastWasUpdate && notBefore is { } done && now < done)
+            {
+                return new UpdateResult(UpdateOutcome.AlreadyUpToDate, UpdateFailure.None);
+            }
+
             if (running || (notBefore is { } nb && now < nb))
             {
                 return new UpdateResult(UpdateOutcome.TooSoon, UpdateFailure.None);
@@ -124,6 +130,7 @@ public sealed class TleUpdater
                     ? UpdatePolicy.MinInterval
                     : UpdatePolicy.RetryAfterNetworkFailure;
                 notBefore = time.GetUtcNow() + hold;
+                lastWasUpdate = result.Outcome == UpdateOutcome.Updated;
             }
 
             return result;
