@@ -8,7 +8,10 @@ namespace ZeeSDR.Shell.Satellites;
 
 /// <summary>One pass of a satellite over the observer, as the <c>Satellite Predictor</c> module reports it (all times UTC).</summary>
 public sealed record SatellitePass(int Norad, DateTime AosUtc, DateTime LosUtc, DateTime TcaUtc, double MaxElevation, double AosAzimuth, double LosAzimuth,
-    double TcaAzimuth, int DurationSeconds, bool InProgress);
+    double TcaAzimuth, int DurationSeconds, bool InProgress, bool Daylight = false, bool Truncated = false);
+
+/// <summary>The module's <c>passes</c> answer: the passes, whether the 200-pass cap cut the list, and the module's own plain note (old orbit data, stopped early), if any.</summary>
+public sealed record PassList(IReadOnlyList<SatellitePass> Passes, bool Capped, string? Note);
 
 /// <summary>A point of a pass track: seconds from the track's start, azimuth and elevation in degrees.</summary>
 public readonly record struct TrackPoint(double OffsetSeconds, double Azimuth, double Elevation);
@@ -17,7 +20,7 @@ public readonly record struct TrackPoint(double OffsetSeconds, double Azimuth, d
 public sealed record LookResult(double Azimuth, double Elevation, double RangeKm, double RangeRateKmPerS, double DopplerHz, bool Sunlit);
 
 /// <summary>The module's <c>load</c> answer.</summary>
-public sealed record LoadSummary(int Accepted, int Rejected);
+public sealed record LoadSummary(int Accepted, int Rejected, bool Unchanged = false);
 
 /// <summary>
 /// The <c>Satellite Predictor</c> engine module as the shell uses it (the method contract of the Phase 4c plan). The real
@@ -25,14 +28,17 @@ public sealed record LoadSummary(int Accepted, int Rejected);
 /// </summary>
 public interface ISatellitePredictor
 {
-    /// <summary>Makes sure the module can answer (turns its instance on when it is off). Not-found means the engine has no such module.</summary>
+    /// <summary>
+    /// Checks that the engine has the module. It does not switch anything on: the module answers <c>zse_call</c> while disabled
+    /// (it has no thread, VFO or block). Not-found means the engine has no such module.
+    /// </summary>
     Task<EngineResult> EnsureReadyAsync();
 
     Task<EngineResult<LoadSummary>> LoadAsync(string tleText);
 
     Task<EngineResult> SetObserverAsync(ObserverLocation location);
 
-    Task<EngineResult<IReadOnlyList<SatellitePass>>> PassesAsync(IReadOnlyList<int> ids, DateTime fromUtc, int hours, int minElevation);
+    Task<EngineResult<PassList>> PassesAsync(IReadOnlyList<int> ids, DateTime fromUtc, int hours, int minElevation);
 
     Task<EngineResult<IReadOnlyList<TrackPoint>>> TrackAsync(int id, DateTime fromUtc, DateTime toUtc, int stepSeconds);
 
@@ -69,7 +75,7 @@ public sealed class EngineSatellitePredictor : ISatellitePredictor
             return new EngineResult(EngineStatus.NotFound, "no satellite predictor in this engine");
         }
 
-        return inst.Enabled ? EngineResult.Success : await engine.EnableInstanceAsync(inst.Instance, true).ConfigureAwait(false);
+        return EngineResult.Success;
     }
 
     public async Task<EngineResult<LoadSummary>> LoadAsync(string tleText)
@@ -81,7 +87,7 @@ public sealed class EngineSatellitePredictor : ISatellitePredictor
             w.WriteNumber("maxSats", 64);
         });
         EngineResult<string> r = await engine.CallAsync(Owner, "load", p).ConfigureAwait(false);
-        return Parse(r, root => new LoadSummary(Int(root, "accepted"), Int(root, "rejected")));
+        return Parse(r, root => new LoadSummary(Int(root, "accepted"), Int(root, "rejected"), Flag(root, "unchanged")));
     }
 
     public async Task<EngineResult> SetObserverAsync(ObserverLocation location)
@@ -96,7 +102,7 @@ public sealed class EngineSatellitePredictor : ISatellitePredictor
         return new EngineResult(r.Status, r.Message);
     }
 
-    public async Task<EngineResult<IReadOnlyList<SatellitePass>>> PassesAsync(IReadOnlyList<int> ids, DateTime fromUtc, int hours, int minElevation)
+    public async Task<EngineResult<PassList>> PassesAsync(IReadOnlyList<int> ids, DateTime fromUtc, int hours, int minElevation)
     {
         ArgumentNullException.ThrowIfNull(ids);
         string p = Build(w =>
@@ -113,7 +119,7 @@ public sealed class EngineSatellitePredictor : ISatellitePredictor
             w.WriteNumber("minElevation", Math.Clamp(minElevation, 0, 60));
         });
         EngineResult<string> r = await engine.CallAsync(Owner, "passes", p).ConfigureAwait(false);
-        return Parse<IReadOnlyList<SatellitePass>>(r, root =>
+        return Parse(r, root =>
         {
             var list = new List<SatellitePass>();
             if (root.TryGetProperty("passes", out JsonElement arr) && arr.ValueKind == JsonValueKind.Array)
@@ -124,13 +130,14 @@ public sealed class EngineSatellitePredictor : ISatellitePredictor
                         && TryParseIso(Str(e, "tca"), out DateTime tca) && los > aos)
                     {
                         list.Add(new SatellitePass(Int(e, "id"), aos, los, tca, Num(e, "maxEl"), Num(e, "aosAz"), Num(e, "losAz"), Num(e, "tcaAz"),
-                            Int(e, "durationS"), e.TryGetProperty("inProgress", out JsonElement ip) && ip.ValueKind == JsonValueKind.True));
+                            Int(e, "durationS"), Flag(e, "inProgress"), Flag(e, "daylight"), Flag(e, "truncated")));
                     }
                 }
             }
 
             list.Sort((a, b) => a.AosUtc.CompareTo(b.AosUtc));
-            return list;
+            string? note = Str(root, "note");
+            return new PassList(list, Flag(root, "capped"), string.IsNullOrWhiteSpace(note) ? null : note.Length > 300 ? note[..300] : note);
         });
     }
 
@@ -173,7 +180,7 @@ public sealed class EngineSatellitePredictor : ISatellitePredictor
         });
         EngineResult<string> r = await engine.CallAsync(Owner, "look", p).ConfigureAwait(false);
         return Parse(r, root => new LookResult(Num(root, "az"), Num(root, "el"), Num(root, "rangeKm"), Num(root, "rangeRateKmS"), Num(root, "dopplerHz"),
-            root.TryGetProperty("sunlit", out JsonElement s) && s.ValueKind == JsonValueKind.True));
+            Flag(root, "sunlit")));
     }
 
     private static string Build(Action<Utf8JsonWriter> body)
@@ -216,6 +223,8 @@ public sealed class EngineSatellitePredictor : ISatellitePredictor
             return new EngineResult<T>(EngineStatus.Internal, "unexpected reply", default);
         }
     }
+
+    private static bool Flag(JsonElement e, string name) => e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.True;
 
     private static string? Str(JsonElement e, string name) => e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 

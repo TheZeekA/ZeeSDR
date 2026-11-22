@@ -27,6 +27,8 @@ internal sealed class FakeSatellitePredictor : ISatellitePredictor
 
     public List<(IReadOnlyList<int> Ids, DateTime From, int Hours, int MinElevation)> PassCalls { get; } = [];
 
+    public string? PassesNote { get; set; }
+
     public int LoadAccepts { get; set; } = int.MaxValue;
 
     public string[] Calls
@@ -79,7 +81,7 @@ internal sealed class FakeSatellitePredictor : ISatellitePredictor
         return Task.FromResult(EngineResult.Success);
     }
 
-    public Task<EngineResult<IReadOnlyList<SatellitePass>>> PassesAsync(IReadOnlyList<int> ids, DateTime fromUtc, int hours, int minElevation)
+    public Task<EngineResult<PassList>> PassesAsync(IReadOnlyList<int> ids, DateTime fromUtc, int hours, int minElevation)
     {
         Record("passes");
         lock (gate)
@@ -87,7 +89,7 @@ internal sealed class FakeSatellitePredictor : ISatellitePredictor
             PassCalls.Add((ids, fromUtc, hours, minElevation));
         }
 
-        return Task.FromResult(new EngineResult<IReadOnlyList<SatellitePass>>(EngineStatus.Ok, "", PassesFunc(ids, fromUtc, hours, minElevation)));
+        return Task.FromResult(new EngineResult<PassList>(EngineStatus.Ok, "", new PassList(PassesFunc(ids, fromUtc, hours, minElevation), false, PassesNote)));
     }
 
     public Task<EngineResult<IReadOnlyList<TrackPoint>>> TrackAsync(int id, DateTime fromUtc, DateTime toUtc, int stepSeconds)

@@ -439,7 +439,7 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
 
             AppSettings s = store.Current;
             int[] ids = data.Records.Select(r => r.Norad).Where(id => catalog.Get(id) is not null).Distinct().Take(32).ToArray();
-            EngineResult<IReadOnlyList<SatellitePass>> result = await predictor.PassesAsync(ids, now.UtcDateTime, s.SatellitePassHours, s.SatelliteMinElevation).ConfigureAwait(true);
+            EngineResult<PassList> result = await predictor.PassesAsync(ids, now.UtcDateTime, s.SatellitePassHours, s.SatelliteMinElevation).ConfigureAwait(true);
             if (disposed || gen != generation)
             {
                 return;
@@ -453,7 +453,7 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
             }
 
             var rows = new List<PassRowViewModel>();
-            foreach (SatellitePass pass in result.Value.OrderBy(p => p.AosUtc))
+            foreach (SatellitePass pass in result.Value.Passes.OrderBy(p => p.AosUtc))
             {
                 SatelliteInfo? info = catalog.Get(pass.Norad);
                 if (info is null)
@@ -461,8 +461,8 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
                     continue;
                 }
 
-                bool daylight = false;
-                if (info.Decode == DecodeKind.Pictures)
+                bool daylight = pass.Daylight;
+                if (info.Decode == DecodeKind.Pictures && !daylight)
                 {
                     EngineResult<LookResult> look = await predictor.LookAsync(pass.Norad, pass.TcaUtc, 0).ConfigureAwait(true);
                     if (disposed || gen != generation)
@@ -480,6 +480,12 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
             string empty = rows.Count == 0
                 ? TextTemplate.Fill(Text(HelpKeys.SatellitesEmptyNoPasses), ("hours", s.SatellitePassHours.ToString(UiFormat.Culture)), ("el", s.SatelliteMinElevation.ToString(UiFormat.Culture)))
                 : "";
+            if (result.Value.Note is { Length: > 0 } engineNote)
+            {
+                // The module's own plain sentence ("orbit data too old", "Stopped early"): shown with the list, never hidden.
+                empty = empty.Length == 0 ? engineNote : empty + " " + engineNote;
+            }
+
             SetPasses(rows, empty);
             if (rows.Count > 0)
             {
