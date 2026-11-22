@@ -582,6 +582,19 @@ public static class HelpKeys
     public const string SatellitesLocationNotNumber = "satellites.location.notNumber";
     public const string SatellitesLocationLatRange = "satellites.location.latRange";
     public const string SatellitesLocationLonRange = "satellites.location.lonRange";
+    public const string SatellitesUpdateNote = "satellites.update.note";
+    public const string SatellitesUpdateDone = "satellites.update.done";
+    public const string SatellitesUpdateFresh = "satellites.update.fresh";
+    public const string SatellitesUpdateTooSoon = "satellites.update.tooSoon";
+    public const string SatellitesUpdateNoDate = "satellites.update.noDate";
+    public const string SatellitesUpdateNoNetwork = "satellites.update.noNetwork";
+    public const string SatellitesUpdateTimeout = "satellites.update.timeout";
+    public const string SatellitesUpdateCertificate = "satellites.update.certificate";
+    public const string SatellitesUpdateRefused = "satellites.update.refused";
+    public const string SatellitesUpdateUnexpected = "satellites.update.unexpected";
+    public const string SatellitesUpdateTooLarge = "satellites.update.tooLarge";
+    public const string SatellitesUpdateNoUsable = "satellites.update.noUsable";
+    public const string SatellitesUpdateSaveFailed = "satellites.update.saveFailed";
 
     /// <summary>
     /// Pack keys built at run time from a prefix and a code (never named by a constant), so the dead-key lint
@@ -594,6 +607,15 @@ public static class HelpKeys
         [DriverExplain] = ["device"],
         [SatellitesBanner] = ["date", "age"],
         [SatellitesAgeMany] = ["n"],
+        [SatellitesUpdateDone] = ["n"],
+        [SatellitesUpdateNoNetwork] = ["date"],
+        [SatellitesUpdateTimeout] = ["date"],
+        [SatellitesUpdateCertificate] = ["date"],
+        [SatellitesUpdateRefused] = ["date"],
+        [SatellitesUpdateUnexpected] = ["date"],
+        [SatellitesUpdateTooLarge] = ["date"],
+        [SatellitesUpdateNoUsable] = ["date"],
+        [SatellitesUpdateSaveFailed] = ["date"],
         [RecordingsPlay] = ["name"],
         [RecordingsPlayInZeeSdr] = ["name"],
         [SettingsBrowseFor] = ["label"],
