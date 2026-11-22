@@ -33,6 +33,7 @@ public sealed class SatellitesSection : UserControl
     private readonly StackPanel passes = new() { Spacing = 6 };
     private readonly SkyTrackView sky;
     private readonly List<(PassRowViewModel Row, PropertyChangedEventHandler Handler)> subscriptions = [];
+    private readonly Dictionary<PassRowViewModel, Button> passButtons = [];
     private bool rebuildQueued;
     private bool syncingCity;
 
@@ -272,6 +273,7 @@ public sealed class SatellitesSection : UserControl
 
         subscriptions.Clear();
         passes.Children.Clear();
+        passButtons.Clear();
         var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
         foreach (PassRowViewModel row in vm.Passes)
         {
@@ -297,11 +299,21 @@ public sealed class SatellitesSection : UserControl
             AutomationProperties.SetAutomationId(button, AutomationIds.SatellitePass(row.Pass.Norad, row.Pass.AosUtc));
             AutomationProperties.SetName(button, row.Summary);
             PassRowViewModel captured = row;
+            passButtons[captured] = button;
             button.Click += (_, _) =>
             {
                 if (!UiLifetime.IsClosed)
                 {
                     vm.SelectedPass = captured;
+                    ShowSelection();
+                    // The sky plot and the Tune and start buttons sit below the list; scroll to them so the click visibly does something.
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!UiLifetime.IsClosed)
+                        {
+                            sky.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.1 });
+                        }
+                    });
                 }
             };
             PropertyChangedEventHandler handler = (_, e) =>
@@ -318,6 +330,19 @@ public sealed class SatellitesSection : UserControl
             row.PropertyChanged += handler;
             subscriptions.Add((row, handler));
             passes.Children.Add(button);
+        }
+
+        ShowSelection();
+    }
+
+    /// <summary>Marks the selected pass with an accent border (theme brushes, so high contrast follows the system).</summary>
+    private void ShowSelection()
+    {
+        foreach ((PassRowViewModel row, Button b) in passButtons)
+        {
+            bool on = ReferenceEquals(row, vm.SelectedPass);
+            b.BorderThickness = new Thickness(on ? 3 : 1);
+            b.BorderBrush = (Brush)Application.Current.Resources[on ? "AccentFillColorDefaultBrush" : "ControlStrokeColorDefaultBrush"];
         }
     }
 }
