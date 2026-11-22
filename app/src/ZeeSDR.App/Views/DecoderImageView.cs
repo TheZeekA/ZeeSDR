@@ -42,6 +42,7 @@ public sealed class DecoderImagesView : UserControl
             Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         };
         AutomationProperties.SetAutomationId(tabs, AutomationIds.DecoderImageTabs(instance));
+        tabs.SelectionChanged += (_, _) => UpdateActive();
         Content = new Grid { Children = { tabs, empty } };
         foreach (DecoderImageViewModel vm in images)
         {
@@ -96,12 +97,28 @@ public sealed class DecoderImagesView : UserControl
         {
             tabs.SelectedItem = tabs.TabItems[0];
         }
+
+        UpdateActive();
+    }
+
+    /// <summary>Only the selected tab's picture is converted and drawn; the others catch up when they are selected.</summary>
+    private void UpdateActive()
+    {
+        foreach (TabViewItem item in shown.Values)
+        {
+            if (item.Content is ImagePage page)
+            {
+                page.SetActive(ReferenceEquals(item, tabs.SelectedItem));
+            }
+        }
     }
 
     /// <summary>One picture with its buttons.</summary>
     private sealed class ImagePage : UserControl
     {
         private const int RefreshDelayMs = 200;
+        private const int MaxRefreshDelayMs = 1500;
+        private const int BitmapStepRows = 256;
 
         private readonly DecoderImageViewModel vm;
         private readonly Image image = new() { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -111,6 +128,8 @@ public sealed class DecoderImagesView : UserControl
         private int convertedRows;
         private int epoch;
         private bool refreshing;
+        private bool active;
+        private WriteableBitmap? bitmap;
 
         public ImagePage(string instance, DecoderImageViewModel vm, HelpPack help)
         {
@@ -164,7 +183,18 @@ public sealed class DecoderImagesView : UserControl
                 vm.Cleared -= OnCleared;
                 vm.PropertyChanged -= OnChanged;
             };
-            if (vm.Height > 0)
+        }
+
+        /// <summary>The page of the selected tab draws; the others only remember how far they are. Selecting brings a page up to date.</summary>
+        public void SetActive(bool value)
+        {
+            if (active == value)
+            {
+                return;
+            }
+
+            active = value;
+            if (active && vm.Height > convertedRows)
             {
                 _ = RefreshAsync();
             }
@@ -195,7 +225,7 @@ public sealed class DecoderImagesView : UserControl
 
         private void OnRows(int from, int count)
         {
-            if (!UiLifetime.IsClosed)
+            if (!UiLifetime.IsClosed && active)
             {
                 _ = RefreshAsync();
             }
@@ -206,12 +236,15 @@ public sealed class DecoderImagesView : UserControl
             epoch++;
             convertedRows = 0;
             bgra = [];
+            bitmap = null;
             image.Source = null;
         }
 
         /// <summary>
-        /// Converts the rows that arrived since the last refresh to BGRA on the thread pool, then rebuilds the bitmap; rows
-        /// that arrive within 200 ms of each other are done together, and one refresh runs at a time.
+        /// Converts the rows that arrived since the last refresh to BGRA on the thread pool and writes only those rows into
+        /// the bitmap, which is replaced only when the picture outgrows it (it grows in steps of <see cref="BitmapStepRows"/>
+        /// rows; the unwritten rest is transparent). Rows that arrive close together are done together, the wait grows with
+        /// the picture's size, and one refresh runs at a time. Only the selected tab does this.
         /// </summary>
         private async Task RefreshAsync()
         {
@@ -223,8 +256,9 @@ public sealed class DecoderImagesView : UserControl
             refreshing = true;
             try
             {
-                await Task.Delay(RefreshDelayMs).ConfigureAwait(true);
-                while (!UiLifetime.IsClosed && vm.Height > convertedRows)
+                long pixels = (long)vm.Width * Math.Max(vm.Height, 1);
+                await Task.Delay((int)Math.Clamp(RefreshDelayMs + pixels / 4000, RefreshDelayMs, MaxRefreshDelayMs)).ConfigureAwait(true);
+                while (!UiLifetime.IsClosed && active && vm.Height > convertedRows)
                 {
                     int mine = epoch;
                     int from = convertedRows;
@@ -246,14 +280,26 @@ public sealed class DecoderImagesView : UserControl
 
                     Buffer.BlockCopy(part, 0, bgra, from * w * 4, part.Length);
                     convertedRows = to;
-                    var bmp = new WriteableBitmap(w, to);
-                    using (Stream s = bmp.PixelBuffer.AsStream())
+                    if (bitmap is null || bitmap.PixelHeight < to)
                     {
-                        s.Write(bgra, 0, need);
+                        // a new, larger bitmap: written whole this once (rows beyond the picture stay transparent)
+                        int capacity = (to + BitmapStepRows - 1) / BitmapStepRows * BitmapStepRows;
+                        bitmap = new WriteableBitmap(w, capacity);
+                        using (Stream s = bitmap.PixelBuffer.AsStream())
+                        {
+                            s.Write(bgra, 0, need);
+                        }
+
+                        image.Source = bitmap;
+                    }
+                    else
+                    {
+                        using Stream s = bitmap.PixelBuffer.AsStream();
+                        s.Position = (long)from * w * 4;
+                        s.Write(part, 0, part.Length);
                     }
 
-                    bmp.Invalidate();
-                    image.Source = bmp;
+                    bitmap.Invalidate();
                 }
             }
             finally
