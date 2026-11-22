@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using ZeeSDR.Shell.Decoders;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Presets;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.ViewModels;
@@ -27,19 +28,41 @@ public class DecodersViewModelTests
 
         public Task<bool> ConfirmRemoveReceiverAsync(string name, string usedBy) => Task.FromResult(Answer == true);
 
+        public int AprsShown { get; private set; }
+
         public Task<bool?> ShowPagerNoticeAsync()
         {
             Shown++;
             return Task.FromResult(Answer);
         }
+
+        public Task<bool?> ShowAprsNoticeAsync()
+        {
+            AprsShown++;
+            return Task.FromResult(Answer);
+        }
     }
 
-    /// <summary>A started rig whose engine has the pager decoder (off), speaking protocol 1 with scripted rows.</summary>
-    private static MainRig Rig(TestContext tc, List<string>? rows = null)
+    private const string Aprs = "APRS Decoder";
+
+    /// <summary>
+    /// A started rig whose engine has the pager decoder (off), speaking protocol 1 with scripted rows; with
+    /// <paramref name="newDecoders"/> also the Meteor, SSTV and APRS decoders (off, the pager's description stands in for theirs).
+    /// </summary>
+    private static MainRig Rig(TestContext tc, List<string>? rows = null, bool newDecoders = false)
     {
         var rig = new MainRig(tc, e =>
         {
             e.Instances[Pager] = ("pager_decoder", false);
+            if (newDecoders)
+            {
+                foreach ((string name, string module) in new[] { ("Meteor Decoder", "meteor_demodulator"), ("SSTV Decoder", "sstv_decoder"), (Aprs, "aprs_decoder") })
+                {
+                    e.Instances[name] = (module, false);
+                    e.Methods[(name, "describe")] = _ => new(EngineStatus.Ok, "", DecoderProtocolTests.Fixture("describe-pager.json"));
+                }
+            }
+
             e.Methods[(Pager, "describe")] = _ => new(EngineStatus.Ok, "", DecoderProtocolTests.Fixture("describe-pager.json"));
             e.Methods[(Pager, "rows")] = p =>
             {
@@ -137,6 +160,103 @@ public class DecodersViewModelTests
         rig.Complete(d.TurnOffAsync(d.Cards[0]));
         rig.Store.Update(s => s.PagerNoticeAccepted = false);
         Assert.IsFalse(rig.Complete(d.TurnOnAsync(d.Cards[0])), "no dialog service: never on without the notice");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AprsNoticeDeclinedStaysOff()
+    {
+        using MainRig rig = Rig(TestContext, newDecoders: true);
+        DecodersViewModel d = rig.Main.Decoders;
+        DecoderCardViewModel aprs = d.Card(Aprs)!;
+        var no = new FakeDialogs(false);
+        d.Dialogs = no;
+        Assert.IsFalse(rig.Complete(d.TurnOnAsync(aprs)));
+        Assert.AreEqual((1, 0), (no.AprsShown, no.Shown), "the APRS notice, not the pager one");
+        Assert.AreEqual(0, rig.Engine.CountCalls("EnableInstanceAsync"), "Cancel sends nothing");
+        Assert.IsFalse(rig.Store.Current.AprsNoticeAccepted);
+
+        // a pager notice accepted earlier does not stand in for the APRS one
+        rig.Store.Update(s => s.PagerNoticeAccepted = true);
+        Assert.IsFalse(rig.Complete(d.TurnOnAsync(aprs)));
+        Assert.AreEqual(2, no.AprsShown);
+
+        var yes = new FakeDialogs(true);
+        d.Dialogs = yes;
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(aprs)));
+        Assert.IsTrue(rig.Store.Current.AprsNoticeAccepted);
+        rig.Complete(d.TurnOffAsync(aprs));
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(aprs)));
+        Assert.AreEqual(1, yes.AprsShown, "the second turn-on shows no notice");
+
+        // no dialog service: never on without the notice
+        d.Dialogs = null;
+        rig.Complete(d.TurnOffAsync(aprs));
+        rig.Store.Update(s => s.AprsNoticeAccepted = false);
+        Assert.IsFalse(rig.Complete(d.TurnOnAsync(aprs)));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AprsSelfTestAcceptanceIsNeverSaved()
+    {
+        using MainRig rig = Rig(TestContext, newDecoders: true);
+        DecodersViewModel d = rig.Main.Decoders;
+        var dialogs = new FakeDialogs(false);
+        d.Dialogs = dialogs;
+        d.AcceptNoticeForSelfTest();
+        Assert.IsTrue(rig.Complete(d.TurnOnAsync(d.Card(Aprs)!)), "the self-test stands in for the notice");
+        Assert.AreEqual(0, dialogs.AprsShown);
+        Assert.IsFalse(rig.Store.Current.AprsNoticeAccepted, "nothing is saved");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NewDecoderCardsCarryTheirCopy()
+    {
+        using MainRig rig = Rig(TestContext, newDecoders: true);
+        DecodersViewModel d = rig.Main.Decoders;
+        CollectionAssert.AreEqual((string[])[Pager, "Meteor Decoder", "SSTV Decoder", Aprs], d.Cards.Select(c => c.Instance).ToArray());
+
+        DecoderCardViewModel meteor = d.Card("Meteor Decoder")!;
+        Assert.AreEqual("Weather satellite pictures", meteor.Title);
+        Assert.AreEqual("Turns the signal of a passing Russian Meteor-M weather satellite into a picture of the clouds below it.", meteor.Summary);
+        StringAssert.StartsWith(meteor.Badge, "Experimental", "the card stays Experimental until a real pass works");
+        StringAssert.Contains(meteor.HelpText, "No picture is normal on a low pass");
+        StringAssert.Contains(meteor.HelpText, "pass-prediction website");
+        StringAssert.Contains(meteor.HelpText, "turn the decoder on a few minutes before, and leave it");
+        Assert.IsNull(meteor.InfoText);
+
+        DecoderCardViewModel sstv = d.Card("SSTV Decoder")!;
+        Assert.AreEqual("Receives still pictures that the International Space Station sends by radio during special events.", sstv.Summary);
+        Assert.IsNull(sstv.Badge);
+        StringAssert.Contains(sstv.InfoText, "Pictures from other stations may show people");
+        StringAssert.Contains(sstv.HelpText, "slow-scan television");
+        StringAssert.Contains(sstv.HelpText, "145.800 MHz");
+
+        DecoderCardViewModel aprs = d.Card(Aprs)!;
+        Assert.AreEqual("Shows the positions and short messages that amateur radio operators broadcast on 144.575 MHz.", aprs.Summary);
+        Assert.IsNull(aprs.Badge);
+        StringAssert.Contains(aprs.HelpText, "a ham radio system that broadcasts positions and short messages");
+        StringAssert.Contains(aprs.HelpText, "can't be copied or saved");
+
+        DecoderCardViewModel pager = d.Card(Pager)!;
+        Assert.IsTrue(pager.Badge is null && pager.InfoText is null && pager.HelpText is null, "the pager card is unchanged");
+        Assert.AreEqual(0, rig.Engine.CountCalls("EnableInstanceAsync"), "showing cards turns nothing on");
+        Assert.AreEqual("sstv_decoder", DecoderCatalog.ByInstance("SSTV Decoder")!.Module);
+        Assert.AreEqual("iss-sstv", DecoderCatalog.ByModule("sstv_decoder")!.PresetId);
+        Assert.AreEqual("aprs-nz", DecoderCatalog.ByModule("aprs_decoder")!.PresetId);
+        Assert.IsNull(DecoderCatalog.ByModule("meteor_demodulator")!.PresetId, "no weather-satellite preset (owner ruling)");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void AprsNoticeCopyIsThePlansWording()
+    {
+        HelpPack h = HelpPack.Embedded;
+        Assert.AreEqual("I understand", h.Text(HelpKeys.AprsNoticeAccept));
+        Assert.AreEqual("Cancel", h.Text(HelpKeys.AprsNoticeCancel));
+        string body = h.Text(HelpKeys.AprsNoticeBody);
+        StringAssert.StartsWith(body, "APRS is a radio system that hobbyists use to broadcast their position and short messages.");
+        StringAssert.EndsWith(body, "Please don't pass on messages or locations you pick up.");
+        StringAssert.Contains(body, "never saves it");
+        Assert.AreEqual("Pager messages are private.", h.Text(HelpKeys.PagerNoticeBody)[..27], "the pager wording is the 4a wording");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

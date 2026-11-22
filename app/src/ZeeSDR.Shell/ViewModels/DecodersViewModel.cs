@@ -35,6 +35,9 @@ public sealed class DecoderCardViewModel : ObservableObject
         this.help = help;
         Title = help.Text(info.HelpPrefix + ".title");
         Summary = help.Text(info.HelpPrefix + ".summary");
+        Badge = info.Experimental ? help.Text(info.HelpPrefix + ".experimental") : null;
+        InfoText = TryText(info.HelpPrefix + ".info");
+        HelpText = TryText(info.HelpPrefix + ".help");
         ToggleCommand = new AsyncRelayCommand(() => isOn ? turnOff(this) : turnOn(this), () => !busy);
         MoveCommand = new AsyncRelayCommand(() => move(this), () => isOn && !busy);
     }
@@ -46,6 +49,17 @@ public sealed class DecoderCardViewModel : ObservableObject
     public string Title { get; }
 
     public string Summary { get; }
+
+    /// <summary>"Experimental: ..." for a decoder not yet confirmed with a real signal (Meteor), else null.</summary>
+    public string? Badge { get; }
+
+    /// <summary>A line that is always shown (the SSTV note that pictures may show people), or null.</summary>
+    public string? InfoText { get; }
+
+    /// <summary>What it shows, what you need, how to start and why you might see nothing; null when the pack has none for this decoder.</summary>
+    public string? HelpText { get; }
+
+    public string HelpHeader => help.Text(HelpKeys.DecodersHelpHeader);
 
     public bool IsOn
     {
@@ -102,6 +116,18 @@ public sealed class DecoderCardViewModel : ObservableObject
     public IAsyncRelayCommand ToggleCommand { get; }
 
     public IAsyncRelayCommand MoveCommand { get; }
+
+    private string? TryText(string key)
+    {
+        try
+        {
+            return help.Text(key);
+        }
+        catch (KeyNotFoundException)
+        {
+            return null;
+        }
+    }
 
     internal bool Busy
     {
@@ -223,7 +249,7 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
 
             if (found.Enabled && !card.IsOn)
             {
-                if (card.Info.NeedsNotice && !store.Current.PagerNoticeAccepted && !noticeForSession)
+                if (NoticeNeeded(card.Info))
                 {
                     // Review M-6: on without the notice ever accepted (another program, an old config): turned off, not shown.
                     await engine.EnableInstanceAsync(card.Instance, false).ConfigureAwait(true);
@@ -278,6 +304,10 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
             })]));
     }
 
+    /// <summary>True while a decoder with a first-use notice (pager, APRS) has not had it accepted, and the self-test has not stood in for it.</summary>
+    private bool NoticeNeeded(DecoderInfo info) =>
+        info.NeedsNotice && !noticeForSession && !(info.IsAprs ? store.Current.AprsNoticeAccepted : store.Current.PagerNoticeAccepted);
+
     /// <summary>Turns a decoder on (see the class remarks). Returns true when it is on.</summary>
     public async Task<bool> TurnOnAsync(DecoderCardViewModel card)
     {
@@ -291,9 +321,11 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
         try
         {
             card.Error = null;
-            if (card.Info.NeedsNotice && !store.Current.PagerNoticeAccepted && !noticeForSession)
+            if (NoticeNeeded(card.Info))
             {
-                bool? accepted = Dialogs is { } d ? await d.ShowPagerNoticeAsync().ConfigureAwait(true) : false;
+                bool? accepted = Dialogs is { } d
+                    ? await (card.Info.IsAprs ? d.ShowAprsNoticeAsync() : d.ShowPagerNoticeAsync()).ConfigureAwait(true)
+                    : false;
                 if (accepted is null)
                 {
                     card.Error = help.Text(HelpKeys.DecodersDialogBusy); // review M-10: another window is open
@@ -305,7 +337,14 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
                     return false; // Cancel: nothing sent
                 }
 
-                store.Update(s => s.PagerNoticeAccepted = true);
+                if (card.Info.IsAprs)
+                {
+                    store.Update(s => s.AprsNoticeAccepted = true);
+                }
+                else
+                {
+                    store.Update(s => s.PagerNoticeAccepted = true);
+                }
             }
 
             EngineResult on = await engine.EnableInstanceAsync(card.Instance, true).ConfigureAwait(true);

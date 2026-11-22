@@ -153,6 +153,16 @@ public static class AutomationIds
     public const string PagerNoticeText = "PagerNoticeText";
     public const string PagerNoticeAccept = "PagerNoticeAccept";
     public const string PagerNoticeCancel = "PagerNoticeCancel";
+    public const string AprsNoticeDialog = "AprsNoticeDialog";
+    public const string AprsNoticeText = "AprsNoticeText";
+    public const string AprsNoticeAccept = "AprsNoticeAccept";
+    public const string AprsNoticeCancel = "AprsNoticeCancel";
+
+    public static string DecoderBadge(string instance) => "DecoderBadge:" + instance;
+
+    public static string DecoderInfo(string instance) => "DecoderInfo:" + instance;
+
+    public static string DecoderHelp(string instance) => "DecoderHelp:" + instance;
 
     public static string DecoderCard(string instance) => "DecoderCard:" + instance;
 
@@ -186,7 +196,6 @@ public static class AutomationIds
     public static string DecoderImageSave(string instance, string view) => "DecoderImageSave:" + instance + ":" + view;
 
     public static string DecoderImageMessage(string instance, string view) => "DecoderImageMessage:" + instance + ":" + view;
-
     // Receivers (3c).
     public const string ReceiversBar = "ReceiversBar";
     public const string ReceiverAdd = "ReceiverAdd";

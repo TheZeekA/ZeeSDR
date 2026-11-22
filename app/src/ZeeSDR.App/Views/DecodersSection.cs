@@ -72,6 +72,9 @@ public sealed class DecodersSection : UserControl
         private readonly Button toggle = new();
         private readonly Button move = new();
         private readonly Button offer = new();
+        private readonly TextBlock badge = new() { TextWrapping = TextWrapping.Wrap };
+        private readonly TextBlock info = new() { TextWrapping = TextWrapping.Wrap };
+        private readonly Expander more = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
         private readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap };
 
@@ -87,6 +90,19 @@ public sealed class DecodersSection : UserControl
             toggle.Command = c.ToggleCommand;
             move.Command = c.MoveCommand;
             move.Content = c.MoveText;
+            badge.Text = c.Badge ?? "";
+            badge.Visibility = c.Badge is null ? Visibility.Collapsed : Visibility.Visible;
+            badge.Foreground = (Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+            badge.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            AutomationProperties.SetAutomationId(badge, AutomationIds.DecoderBadge(c.Instance));
+            info.Text = c.InfoText ?? "";
+            info.Visibility = c.InfoText is null ? Visibility.Collapsed : Visibility.Visible;
+            info.Foreground = Secondary;
+            AutomationProperties.SetAutomationId(info, AutomationIds.DecoderInfo(c.Instance));
+            more.Visibility = c.HelpText is null ? Visibility.Collapsed : Visibility.Visible;
+            more.Header = c.HelpHeader;
+            more.Content = new TextBlock { Text = c.HelpText ?? "", TextWrapping = TextWrapping.Wrap, Foreground = Secondary };
+            AutomationProperties.SetAutomationId(more, AutomationIds.DecoderHelp(c.Instance));
             offer.Command = c.ToggleCommand;
             offer.Content = c.OfferText;
             offer.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
@@ -107,7 +123,9 @@ public sealed class DecodersSection : UserControl
                     Children =
                     {
                         new TextBlock { Text = c.Title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] },
+                        badge,
                         new TextBlock { Text = c.Summary, TextWrapping = TextWrapping.Wrap, Foreground = Secondary },
+                        info, more,
                         offer, buttons, status, error,
                     },
                 },

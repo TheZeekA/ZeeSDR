@@ -267,6 +267,28 @@ public class DecoderOutputClientTests
         Assert.IsFalse(rig.Log.Any(l => l.Contains("SECRET", StringComparison.Ordinal)), string.Join(" | ", rig.Log));
     }
 
+    /// <summary>Phase 4b: APRS callsigns, positions and comments are as private as pager text (never in the log or a row's text form).</summary>
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NeverLogsSensitiveAprsRows()
+    {
+        using var rig = new Rig(TestContext);
+        var seen = new List<string>();
+        rig.Client.RowsArrived += (_, b, _) => seen.AddRange(b.Rows.Select(r => r.ToString() + " " + b));
+        rig.Start();
+        rig.Add("N0CALL-9>APRS,WIDE1-1:!4903.50N/07201.75W-APRSCOMMENT test");
+        rig.Add("ZL0TST>N0CALL::ZL0TST   :APRSMESSAGE hello{1");
+        rig.Ring(2);
+        rig.WaitFor(() => seen.Count == 2, "the rows");
+        rig.Engine.FailNext("CallAsync", EngineStatus.Internal, "N0CALL APRSCOMMENT in an error");
+        rig.Ring(3);
+        rig.WaitFor(() => rig.Log.Any(l => l.Contains("failed", StringComparison.Ordinal)), "a failed fetch logged");
+        foreach (string secret in new[] { "N0CALL", "ZL0TST", "APRSCOMMENT", "APRSMESSAGE", "4903", "07201" })
+        {
+            Assert.IsFalse(rig.Log.Any(l => l.Contains(secret, StringComparison.Ordinal)), secret + " in the log: " + string.Join(" | ", rig.Log));
+            Assert.IsFalse(seen.Any(s => s.Contains(secret, StringComparison.Ordinal)), secret + " in a row's text form");
+        }
+    }
+
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void NullOutSeqIgnoredAndSourceEventsFetch()
     {

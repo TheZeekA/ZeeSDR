@@ -16,7 +16,7 @@ public class PresetCatalogTests
     private static readonly string[] ShippedOrder =
     [
         "fm-broadcast", "airband", "vor-beacons", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs",
-        "pagers",
+        "pagers", "iss-sstv", "aprs-nz",
     ];
 
     internal static PresetCatalog LoadShipped()
@@ -125,6 +125,8 @@ public class PresetCatalogTests
             ["shortwave-broadcast"] = ("AM", 8_000, 5_000, null, null),
             ["pmr446-frs"] = ("NFM", 12_500, 6_250, "none", null),     // 12.5 kHz channels, 6.25 kHz raster
             ["pagers"] = ("NFM", 12_500, 12_500, "none", null),
+            ["iss-sstv"] = ("NFM", 12_500, 12_500, "none", null),      // 145.800 MHz, 12.5 kHz raster
+            ["aprs-nz"] = ("NFM", 12_500, 12_500, "none", null),       // 144.575 MHz, 12.5 kHz raster
         };
         PresetCatalog c = LoadShipped();
         var problems = new List<string>();
@@ -271,7 +273,7 @@ public class PresetCatalogTests
         {
             ["fm-broadcast"] = "off", ["airband"] = "light", ["shortwave-broadcast"] = "medium", ["hf-ham-ssb"] = "medium",
             ["marine-vhf"] = "light", ["ham-2m-70cm"] = "light", ["pmr446-frs"] = "light",
-            ["vor-beacons"] = null, ["pagers"] = null,
+            ["vor-beacons"] = null, ["pagers"] = null, ["iss-sstv"] = null, ["aprs-nz"] = null,
         };
         foreach ((string id, string? level) in expected)
         {
@@ -300,6 +302,24 @@ public class PresetCatalogTests
         Refused(Json(",\"rds\":1"), "rds must be true or false");
         Refused(Json(",\"rds\":null"), "rds must be true or false");
         Refused(Json(",\"infoOnly\":true,\"rds\":true"), "infoOnly preset can't set rds");
+    }
+
+    /// <summary>Phase 4b: <c>"wizard": false</c> keeps a preset out of the first-run choices only.</summary>
+    [TestMethod, Timeout(45000, CooperativeCancellation = true)]
+    public void WizardFlagParsesAndTheNewDecoderPresetsStayOutOfTheWizard()
+    {
+        Assert.IsTrue(PresetCatalog.Parse(Json(), false, out _)!.InWizard, "in the wizard unless it says otherwise");
+        Assert.IsFalse(PresetCatalog.Parse(Json(",\"wizard\":false"), false, out _)!.InWizard);
+        Refused(Json(",\"wizard\":\"no\""), "wizard must be true or false");
+        PresetCatalog c = LoadShipped();
+        string[] outOfWizard = [.. c.All.Where(p => !p.InWizard).Select(p => p.Id)];
+        CollectionAssert.AreEqual((string[])["iss-sstv", "aprs-nz"], outOfWizard);
+        Assert.AreEqual("sstv_decoder", c.Get("iss-sstv")!.Decoder);
+        Assert.AreEqual("aprs_decoder", c.Get("aprs-nz")!.Decoder);
+        Assert.AreEqual(145_800_000, c.Get("iss-sstv")!.TuneHz!.Default);
+        Assert.AreEqual(144_575_000, c.Get("aprs-nz")!.TuneHz!.Default);
+        Assert.IsNull(c.All.FirstOrDefault(p => p.Decoder == "meteor_demodulator"), "no weather-satellite preset until a real pass works");
+        StringAssert.Contains(c.Get("iss-sstv")!.Note, "ARISS or AMSAT-NZ");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
@@ -410,7 +430,7 @@ public class PresetCatalogTests
 
         PresetCatalog c = PresetCatalog.Load(ShippedDir, user, log.Add);
 
-        Assert.HasCount(10, c.All);
+        Assert.HasCount(12, c.All);
         Assert.AreEqual("my-repeater", c.All[^1].Id, "user presets come after the shipped ones, whatever their order");
         Assert.IsFalse(c.Get("my-repeater")!.Shipped);
         Assert.AreEqual("FM broadcast", c.Get("fm-broadcast")!.Label);

@@ -31,6 +31,12 @@ public sealed record Preset(string Id, int Order, string Label, string Descripti
     /// <summary>A <c>decoder</c> the file named that ZeeSDR doesn't know (ignored; the catalog logs it).</summary>
     public string? IgnoredDecoder { get; init; }
 
+    /// <summary>
+    /// False (<c>"wizard": false</c>) keeps the preset out of the first-run wizard's choices (Phase 4b: the ISS picture and
+    /// APRS presets are for people who already know what they want). It stays in the picker and the palette.
+    /// </summary>
+    public bool InWizard { get; init; } = true;
+
     /// <summary>True when <paramref name="hz"/> lies inside one of the preset's ranges for <paramref name="region"/>.</summary>
     public bool Covers(double hz, string region) => Ranges.For(region).Any(r => r.Contains(hz));
 }

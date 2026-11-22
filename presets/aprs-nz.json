@@ -1,0 +1,16 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "aprs-nz",
+  "order": 100,
+  "label": "Amateur positions and messages (APRS)",
+  "description": "Positions and short messages that radio amateurs broadcast on 144.575 MHz, the New Zealand APRS channel.",
+  "rangesHz": [[144000000, 148000000]],
+  "tuneHz": 144575000,
+  "mode": "NFM",
+  "bandwidthHz": 12500,
+  "stepHz": 12500,
+  "deemphasis": "none",
+  "decoder": "aprs_decoder",
+  "wizard": false,
+  "note": "APRS is busy in cities and quiet in the country. Turn on the APRS decoder to see what it hears. It reads one packet at a time and keeps nothing once you turn it off."
+}

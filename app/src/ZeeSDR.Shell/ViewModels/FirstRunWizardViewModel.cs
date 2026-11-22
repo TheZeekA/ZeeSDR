@@ -90,7 +90,7 @@ public sealed class FirstRunWizardViewModel : ObservableObject, IDisposable
 
         Choices =
         [
-            .. presets.All.Where(p => !p.InfoOnly).Select(p => new PresetItem(p.Id, p.Label, p.Description, IsCustom: false)),
+            .. presets.All.Where(p => !p.InfoOnly && p.InWizard).Select(p => new PresetItem(p.Id, p.Label, p.Description, IsCustom: false)),
             new PresetItem(PresetItem.CustomId, help.Text(HelpKeys.PresetJustExplore), "", IsCustom: true),
         ];
         chosen = Choices.FirstOrDefault(c => c.Id == "fm-broadcast") ?? Choices[0];

@@ -307,3 +307,18 @@
 - Mic-E is decoded from the destination field per chapter 10 as the planner reads it; the test vector was built by hand from those rules (no published example was available to check against offline), so Mic-E in particular needs a real packet from the [HW] batch to be called working. Weather is shown as plain text under its kind.
 
 **Evidence (Review Focus 5).** Independent: the CRC check value and the two APRS101 position examples. Self-made: the AFSK round trips, the HDLC stuffing and the Mic-E vector. A real hear on 144.575 MHz is the final check ([HW]).
+
+## Implementation notes: Tasks 6 and 7, the shell lane (2026-11-22)
+
+**What shipped.**
+- Pictures (Task 6): `DecoderImageViewModel` (a growing buffer per image view, Fit / Actual size, Turn upside down, Save picture...), `DecoderImagesView` (one tab per non-empty image view, built in code, pixel conversion and PNG encoding on the thread pool), `PngEncoder` (zlib from the framework, no new package), `PictureSaver`, `ColourComposer`, and the advanced `app.decoders` settings `autoSavePictures` and `picturesFolder` (the folder control, same rules as the Recorder's folder).
+- Cards (Task 7): the Meteor card stays labelled Experimental (no weather-satellite preset, owner ruling); an ISS SSTV card with the always-visible "pictures may show people" line; an APRS card with the first-use notice (`AprsNoticeAccepted`, the pager notice's pattern, Cancel sends nothing, a self-test's acceptance is never saved). Every card has a "What do I need?" help text (what it shows, what you need, how to start, why you might see nothing). Presets `iss-sstv.json` and `aprs-nz.json` only offer their decoder.
+
+**Deviations from the plan text.**
+- The picture is saved after 120 s without a new row only when it has at least 64 rows; the same minimum applies at a generation change and at turn-off. Automatic saves keep the picture as it arrived; a manual Save keeps Turn upside down.
+- Turn-off waits (at most 10 s) for the file, so a picture is on disk before the decoder goes; a file is written under a temporary name and moved into place, so a closed app never leaves half a picture under the real name.
+- Meteor channel views are `ch1` to `ch6` for APIDs 64 to 69. The colour picture (R = G = channel 2, B = channel 1) is a seventh image view made by the tab, built only while both channels are of the same generation and aligned by row index.
+- Presets carry a new optional `"wizard": false` key (`Preset.InWizard`) so the two new presets are in the picker and the palette but not in the first-run wizard (the wizard still offers ten choices).
+- The two UI tests the plan lists (`UiDecoders.CloseWhileSavingExitsCleanly`, `UiDecoders.SensitiveAprsTableHasNoCopyOrSave`) are not written yet: the UI suite runs only on release candidates. The APRS table uses the same sensitive table control as the pager's (no selection, no context menu, no Copy), which the existing pager UI test covers.
+- `DecoderOutputClient.NeverLogsSensitiveRows` is extended by `NeverLogsSensitiveAprsRows` (reserved test callsigns, a position, a comment, a failed fetch).
+- Not run on hardware or in the UI: the picture view is built and compiled but its look (Fit, rotation, tab changes while a pass arrives) is for the owner's check.
