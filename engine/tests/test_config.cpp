@@ -484,18 +484,20 @@ TEST(Config, AddsMissingBundledModules) {
     // rigctl server (3b; its instance exists, but it listens only once the user turns it on), then the pager decoder
     // and the VOR receiver (4a; their instances are added turned off), then the network sink (3c; it only offers the
     // "Network" sound output, which sends nothing until the user turns it on), then the Signal Finder (5a; turned off), then the IQ exporter (3c; sends nothing until the user turns it on)
-    ASSERT_GE(c["modules"].size(), 11u);
-    EXPECT_EQ(c["modules"][c["modules"].size() - 11], "rtl_tcp_source.dll") << "appended after the user's own list";
-    EXPECT_EQ(c["modules"][c["modules"].size() - 10], "recorder.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 9], "scanner.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 8], "rigctl_server.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 7], "pager_decoder.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 6], "vor_receiver.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 5], "meteor_demodulator.dll");  // Phase 4b: the Meteor picture decoder, added turned off
-    EXPECT_EQ(c["modules"][c["modules"].size() - 4], "network_sink.dll");
-    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "signal_finder.dll");  // Phase 5a: ZeeSDR own module, added turned off
-    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "iq_exporter.dll");
-    EXPECT_EQ(c["modules"].back(), "sstv_decoder.dll");  // Phase 4b: the SSTV picture decoder (ZeeSDR own), added turned off
+    ASSERT_GE(c["modules"].size(), 12u);
+    EXPECT_EQ(c["modules"][c["modules"].size() - 12], "rtl_tcp_source.dll") << "appended after the user's own list";
+    EXPECT_EQ(c["modules"][c["modules"].size() - 11], "recorder.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 10], "scanner.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 9], "rigctl_server.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 8], "pager_decoder.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 7], "vor_receiver.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 6], "meteor_demodulator.dll");  // Phase 4b: the Meteor picture decoder, added turned off
+    EXPECT_EQ(c["modules"][c["modules"].size() - 5], "network_sink.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 4], "signal_finder.dll");  // Phase 5a: ZeeSDR own module, added turned off
+    EXPECT_EQ(c["modules"][c["modules"].size() - 3], "iq_exporter.dll");
+    EXPECT_EQ(c["modules"][c["modules"].size() - 2], "sstv_decoder.dll");
+    EXPECT_EQ(c["modules"].back(), "aprs_decoder.dll");  // Phase 4b: the SSTV picture and APRS packet decoders (ZeeSDR own), added turned off
+    EXPECT_EQ(c["moduleInstances"]["APRS Decoder"], (json{{"module", "aprs_decoder"}, {"enabled", false}}));
     EXPECT_EQ(c["moduleInstances"]["SSTV Decoder"], (json{{"module", "sstv_decoder"}, {"enabled", false}}));
     EXPECT_EQ(c["moduleInstances"]["IQ Exporter"], (json{{"module", "iq_exporter"}, {"enabled", true}}));
     EXPECT_EQ(c["moduleInstances"]["Signal Finder"], (json{{"module", "signal_finder"}, {"enabled", false}}));

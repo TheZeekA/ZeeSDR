@@ -220,7 +220,7 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
         std::ifstream f(configFile);
         ASSERT_NO_THROW(f >> conf);
     }
-    EXPECT_EQ(conf["modules"], nlohmann::json({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll", "recorder.dll", "scanner.dll", "rigctl_server.dll", "pager_decoder.dll", "vor_receiver.dll", "meteor_demodulator.dll", "network_sink.dll", "signal_finder.dll", "iq_exporter.dll", "sstv_decoder.dll"}));
+    EXPECT_EQ(conf["modules"], nlohmann::json({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll", "recorder.dll", "scanner.dll", "rigctl_server.dll", "pager_decoder.dll", "vor_receiver.dll", "meteor_demodulator.dll", "network_sink.dll", "signal_finder.dll", "iq_exporter.dll", "sstv_decoder.dll", "aprs_decoder.dll"}));
     // Migration step turns string instances into {module, enabled}
     EXPECT_EQ(conf["moduleInstances"]["Radio"]["module"], "radio");
     EXPECT_EQ(conf["moduleInstances"]["Radio"]["enabled"], true);
@@ -239,7 +239,7 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
 TEST(EngineInit, ModuleListIncludesSignalFinder) {
     const auto def = zeesdr::config::defaultConfig();
     ASSERT_TRUE(def["modules"].is_array());
-    EXPECT_EQ(def["modules"][def["modules"].size() - 3], "signal_finder.dll");  // the IQ exporter (3c) and the SSTV decoder (4b) are bundled after it
+    EXPECT_EQ(def["modules"][def["modules"].size() - 4], "signal_finder.dll");  // the IQ exporter (3c), the SSTV and APRS decoders (4b) are bundled after it
     EXPECT_EQ(def["moduleInstances"]["Signal Finder"]["module"], "signal_finder");
     EXPECT_EQ(def["moduleInstances"]["Signal Finder"]["enabled"], false);
 }
