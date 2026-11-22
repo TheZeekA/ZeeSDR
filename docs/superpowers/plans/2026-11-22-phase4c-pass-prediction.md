@@ -252,7 +252,7 @@ Errors are `{"error": "<plain sentence>"}` with the usual engine status. Time st
 
 ## Appendix: catalog sources (Task 4, checked 2026-11-22)
 
-Each frequency below was read from the SatNOGS DB public API (`https://db.satnogs.org/api/transmitters/?satellite__norad_cat_id=<n>`, only records with status active and alive), and the satellite's recent activity from the AMSAT status page (`https://status.amsat.org/`, daily report counts). The orbit data comes from CelesTrak (`GROUP=STATIONS`, `AMATEUR`, `WEATHER`, one request each, 2026-11-22); every listed satellite has a current record (epoch 21 Nov 2026).
+Each frequency below was read from the SatNOGS DB public API (`https://db.satnogs.org/api/transmitters/?satellite__norad_cat_id=<n>`, only records with status active and alive), and the satellite's recent activity from the AMSAT status page (`https://status.amsat.org/`, daily report counts). The orbit data in `satellites/tle-snapshot.txt` is real CelesTrak data: one HTTPS GET per group (`GROUP=STATIONS`, `AMATEUR`, `WEATHER`, `FORMAT=TLE`, User-Agent ZeeSDR) made with curl on 2026-11-22, then filtered to the catalog's NORAD numbers by the same logic as `scripts/make-tle-snapshot.ps1` (run by hand in a shell rather than through the script; no element was typed or generated). Every listed satellite has a record (epoch 21 Nov 2026); all 14 lines pass the length 69 and checksum test.
 
 | NORAD | Satellite | Downlink used (SatNOGS record) | Activity cross-check |
 |---|---|---|---|
