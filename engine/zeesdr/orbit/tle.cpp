@@ -130,6 +130,13 @@ int tleChecksum(std::string_view line) {
 }
 
 TleError parseTle(std::string_view l1, std::string_view l2, std::string_view name, Tle& out, const TleParseOptions& opt) {
+    // trailing blanks and tabs after column 69 are not part of the line (many sources pad them); the rest stays strict
+    auto rtrim = [](std::string_view s) {
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
+        return s;
+    };
+    l1 = rtrim(l1);
+    l2 = rtrim(l2);
     if (TleError e = checkLine(l1, '1', opt.verifyChecksum); e != TleError::Ok) return e;
     if (TleError e = checkLine(l2, '2', opt.verifyChecksum); e != TleError::Ok) return e;
     if (name.size() > 24) return TleError::BadName;

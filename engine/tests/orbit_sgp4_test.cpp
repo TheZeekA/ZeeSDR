@@ -227,7 +227,15 @@ TEST(Tle, RejectsControlCharsAndLongLines) {
     high[12] = static_cast<char>(0xC3);
     EXPECT_EQ(parseTle(kL1, high, "", t), TleError::BadCharacter);
     // length
-    EXPECT_EQ(parseTle(std::string(kL1) + " ", kL2, "", t), TleError::LineLength);
+    EXPECT_EQ(parseTle(std::string(kL1) + " ", kL2, "", t), TleError::Ok) << "trailing blanks are trimmed";
+    EXPECT_EQ(parseTle(std::string(kL1) + " \t  ", std::string(kL2) + "\t", "", t), TleError::Ok) << "so are trailing tabs";
+    EXPECT_EQ(parseTle(std::string(kL1) + "x", kL2, "", t), TleError::LineLength) << "other extra characters are not";
+    EXPECT_EQ(parseTle(std::string(kL1).substr(0, 68) + " ", kL2, "", t), TleError::LineLength) << "a short line padded with blanks stays short";
+    EXPECT_EQ(parseTle(std::string(" ") + std::string(kL1).substr(0, 68), kL2, "", t), TleError::LineNumber) << "leading blanks are not trimmed";
+    {
+        TleTextResult padded = parseTleText(std::string(kL1) + "   \n" + kL2 + "\t\n", 64);
+        EXPECT_EQ(padded.accepted, 1);
+    }
     EXPECT_EQ(parseTle(std::string(kL1).substr(0, 68), kL2, "", t), TleError::LineLength);
     EXPECT_EQ(parseTle(kL1, std::string(5000, '2'), "", t), TleError::LineLength);
     // text-level: a 1 MiB blob, a line of 100 000 characters and an over-long name line never produce a record

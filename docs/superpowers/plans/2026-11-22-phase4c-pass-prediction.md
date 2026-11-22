@@ -277,6 +277,8 @@ use the plan's literals 1e-5 km and 1e-8 km/s. The full set passes, so no near-e
   allows (resonant orbits such as geostationary ones: more than 60 days from the epoch; all others: about 19 years) gives
   no passes for that satellite and a `note` sentence "Satellite N: orbit data too old for this satellite." One call stops
   after 5 seconds and returns what it has with a note ("Stopped early: ...").
+- `load` and TLE parsing: trailing spaces and tabs after the 69 columns of a line are ignored (padded sources); everything else
+  stays strict (a short line, other extra characters, leading blanks are still refused).
 - `look.dopplerHz` is `downlinkHz * (-rangeRate / c)`; `downlinkHz` is 0..1e11 (0 or absent gives 0).
 - `track`: `stepS` a whole number 5..60, span at most 6 hours and at most 720 points (721 refused).
 - `load`: `maxSats` a whole number 1..64 (default 64); records beyond it and duplicate catalogue numbers (the newer epoch
