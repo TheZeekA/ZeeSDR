@@ -161,6 +161,8 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
     /// <summary>The notification that offers a preset's decoder (<see cref="ShowOffer"/>).</summary>
     public const string OfferNotificationId = "decoder-offer";
 
+    private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(3);
+
     private readonly IEngineClient engine;
     private readonly MainViewModel main;
     private readonly AppSettingsStore store;
@@ -392,7 +394,7 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            await StopClientAsync(card).ConfigureAwait(true);
+            await StopClientAsync(card, drain: true).ConfigureAwait(true);
             card.IsOn = false;
             Follower.Forget(card.Instance);
         }
@@ -508,15 +510,19 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
         Pane.Add(new DecoderTabViewModel(card.Info, client, help, time, ui, Zone, Saver, () => store.Current.AutoSavePictures));
     }
 
-    private Task StopClientAsync(DecoderCardViewModel card)
+    /// <summary>Removes the tab and the client; with <paramref name="drain"/>, one last fetch first (the module flushed its picture while turning off).</summary>
+    private async Task StopClientAsync(DecoderCardViewModel card, bool drain = false)
     {
+        if (drain && clients.TryGetValue(card.Instance, out DecoderOutputClient? last))
+        {
+            await last.DrainAsync(DrainTimeout).ConfigureAwait(true);
+        }
+
         Pane.Remove(card.Instance);
         if (clients.Remove(card.Instance, out DecoderOutputClient? c))
         {
             c.Dispose();
         }
-
-        return Task.CompletedTask;
     }
 
     private void OnTelemetry(SettingId id, JsonElement v)

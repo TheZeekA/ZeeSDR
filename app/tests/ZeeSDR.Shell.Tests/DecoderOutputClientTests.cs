@@ -244,6 +244,31 @@ public class DecoderOutputClientTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void DrainFetchesTheRowsFlushedAtTheEnd()
+    {
+        using var rig = new Rig(TestContext, "{\"protocol\":1,\"title\":\"Pictures\",\"views\":[{\"id\":\"ch1\",\"kind\":\"image\",\"title\":\"Channel 1\",\"width\":4,\"format\":\"gray8\"}]}");
+        int height = 10;
+        rig.Engine.Methods[(Owner, "image")] = p =>
+        {
+            using JsonDocument d = JsonDocument.Parse(p!);
+            int from = d.RootElement.GetProperty("fromRow").GetInt32();
+            int count = Math.Max(0, height - from);
+            byte[] px = new byte[count * 4];
+            return new EngineResult<string>(EngineStatus.Ok, "",
+                $"{{\"generation\":1,\"width\":4,\"height\":{height},\"format\":\"gray8\",\"fromRow\":{from},\"rowCount\":{count},\"data\":\"{Convert.ToBase64String(px)}\"}}");
+        };
+        int rows = 0;
+        rig.Client.ImageArrived += (_, c) => rows += c.RowCount;
+        rig.Start();
+        rig.WaitFor(() => rows == 10, "the first rows");
+
+        height = 25; // the module flushes 15 more rows while it turns off; no doorbell is heard
+        Task drain = rig.Client.DrainAsync(TimeSpan.FromSeconds(5));
+        rig.WaitFor(() => drain.IsCompleted, "the drain");
+        Assert.AreEqual(25, rows, "the drain delivered the flushed rows before it returned");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void ProtocolMismatchStartsFalse()
     {
         using var rig = new Rig(TestContext, DecoderProtocolTests.Fixture("describe-pager.json").Replace("\"protocol\": 1", "\"protocol\": 2", StringComparison.Ordinal));
