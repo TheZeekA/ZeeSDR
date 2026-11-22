@@ -198,6 +198,8 @@ public sealed class ShellComposition
             new TleUpdater(SatelliteHttp, satelliteCache, () => SatelliteCatalogData.ActiveNorads, Time, s => Log.Info("satellites: " + s)),
             SatelliteCatalogData, CityCatalog.LoadFile(Path.Combine(ShippedSatellitesDir, "cities.json"), s => Log.Info("satellites: " + s)),
             new SatellitePaths(ShippedSatellitesDir, satelliteCache), Ui, Time, s => Log.Info("satellites: " + s));
+        satelliteRadio = new MainSatelliteRadio(Main, Engine, () => PresetPicker, () => Presets);
+        Satellites.AttachRadio(satelliteRadio);
         Main.Signals.Log = s => Log.Info(s);
         Coach = new Coach(Main, Catalog, Store, HelpPack, Ui, Time)
         {
@@ -360,6 +362,8 @@ public sealed class ShellComposition
 
     /// <summary>The Satellites section (Phase 4c).</summary>
     public SatellitesViewModel Satellites { get; }
+
+    private MainSatelliteRadio? satelliteRadio;
 
     private SatelliteCatalog SatelliteCatalogData { get; }
 
@@ -832,6 +836,7 @@ public sealed class ShellComposition
         Installer.Dispose();
         PresetPicker?.Dispose();
         Satellites.Dispose();
+        satelliteRadio?.Detach();
         SatelliteHttp.Dispose();
         Main.Dispose();
         Panel.Dispose();

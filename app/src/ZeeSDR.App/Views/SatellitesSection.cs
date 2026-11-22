@@ -115,6 +115,12 @@ public sealed class SatellitesSection : UserControl
                 sky,
             },
         };
+        if (vm.Actions is { } pa)
+        {
+            var panel = (StackPanel)Content;
+            panel.Children.Add(Heading(vm.Text(HelpKeys.SatellitesTuneTitle)));
+            panel.Children.Add(new SatellitePassActions(pa, vm.Text));
+        }
 
         latitude.TextChanged += (_, _) =>
         {

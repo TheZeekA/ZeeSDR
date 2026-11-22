@@ -229,6 +229,15 @@ public static class AutomationIds
     public const string SkyTrack = "SkyTrack";
     public const string SkyTrackSummary = "SkyTrackSummary";
     public const string SkyTrackTable = "SkyTrackTable";
+    public const string SatellitesTuneActions = "SatellitesTuneActions";
+    public const string SatellitesDownlink = "SatellitesDownlink";
+    public const string SatellitesTuneStart = "SatellitesTuneStart";
+    public const string SatellitesTuneNow = "SatellitesTuneNow";
+    public const string SatellitesTuneStatus = "SatellitesTuneStatus";
+    public const string SatellitesDopplerSwitch = "SatellitesDopplerSwitch";
+    public const string SatellitesDopplerStatus = "SatellitesDopplerStatus";
+    public const string SatellitesDopplerStop = "SatellitesDopplerStop";
+    public const string SatellitesDopplerResume = "SatellitesDopplerResume";
 
     public static string SatelliteRow(int norad) => "SatelliteRow:" + norad.ToString(System.Globalization.CultureInfo.InvariantCulture);
 

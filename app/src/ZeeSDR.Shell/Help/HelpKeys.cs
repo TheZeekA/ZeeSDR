@@ -662,6 +662,35 @@ public static class HelpKeys
     public const string SatellitesCompassSW = "satellites.compass.sw";
     public const string SatellitesCompassW = "satellites.compass.w";
     public const string SatellitesCompassNW = "satellites.compass.nw";
+    public const string SatellitesTuneTitle = "satellites.tune.title";
+    public const string SatellitesTuneSelect = "satellites.tune.select";
+    public const string SatellitesTuneActionsName = "satellites.tune.actionsName";
+    public const string SatellitesTuneButton = "satellites.tune.button";
+    public const string SatellitesTuneButtonHelp = "satellites.tune.buttonHelp";
+    public const string SatellitesTuneNow = "satellites.tune.now";
+    public const string SatellitesTuneNowHelp = "satellites.tune.nowHelp";
+    public const string SatellitesTuneReady = "satellites.tune.ready";
+    public const string SatellitesTuneDone = "satellites.tune.done";
+    public const string SatellitesTuneDoneDoppler = "satellites.tune.doneDoppler";
+    public const string SatellitesTuneNotRunning = "satellites.tune.notRunning";
+    public const string SatellitesTuneFileSource = "satellites.tune.fileSource";
+    public const string SatellitesTuneRetired = "satellites.tune.retired";
+    public const string SatellitesTuneFailed = "satellites.tune.failed";
+    public const string SatellitesDownlinkChoice = "satellites.downlink.choice";
+    public const string SatellitesDownlinkChoiceName = "satellites.downlink.choiceName";
+    public const string SatellitesDopplerSwitch = "satellites.doppler.switch";
+    public const string SatellitesDopplerSwitchHelp = "satellites.doppler.switchHelp";
+    public const string SatellitesDopplerWaiting = "satellites.doppler.waiting";
+    public const string SatellitesDopplerChip = "satellites.doppler.chip";
+    public const string SatellitesDopplerPaused = "satellites.doppler.paused";
+    public const string SatellitesDopplerEnded = "satellites.doppler.ended";
+    public const string SatellitesDopplerOutOfBand = "satellites.doppler.outOfBand";
+    public const string SatellitesDopplerRadioStopped = "satellites.doppler.radioStopped";
+    public const string SatellitesDopplerFailed = "satellites.doppler.failed";
+    public const string SatellitesDopplerStopped = "satellites.doppler.stopped";
+    public const string SatellitesDopplerStop = "satellites.doppler.stop";
+    public const string SatellitesDopplerResume = "satellites.doppler.resume";
+    public const string SatellitesDopplerStatusName = "satellites.doppler.statusName";
 
     /// <summary>
     /// Pack keys built at run time from a prefix and a code (never named by a constant), so the dead-key lint
@@ -680,6 +709,13 @@ public static class HelpKeys
         [SatellitesCityLabel] = ["name", "region"],
         [SatellitesEmptyNoPasses] = ["hours", "el"],
         [SatellitesEngineProblem] = ["reason"],
+        [SatellitesTuneReady] = ["countdown"],
+        [SatellitesTuneDone] = ["freq"],
+        [SatellitesTuneDoneDoppler] = ["freq"],
+        [SatellitesTuneFailed] = ["reason"],
+        [SatellitesDownlinkChoice] = ["label", "freq"],
+        [SatellitesDopplerChip] = ["shift"],
+        [SatellitesDopplerFailed] = ["reason"],
         [SatellitesDownlinkLine] = ["label", "freq", "flag"],
         [SatellitesPassMaxEl] = ["el"],
         [SatellitesPassTimes] = ["aos", "los"],

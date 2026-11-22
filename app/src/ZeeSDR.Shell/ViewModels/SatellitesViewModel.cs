@@ -326,6 +326,25 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
     /// <summary>Raised when the selected pass changes (the sky view loads its track).</summary>
     public event Action<PassRowViewModel?>? SelectedPassChanged;
 
+    /// <summary>"Tune and start" and Doppler following for the selected pass (Task 9). Null until the app gives the section a radio.</summary>
+    public PassActions? Actions { get; private set; }
+
+    /// <summary>Gives the section the radio it can tune. Creates the Doppler follower (idle until a pass is started).</summary>
+    public void AttachRadio(ISatelliteRadio radio)
+    {
+        ArgumentNullException.ThrowIfNull(radio);
+        if (Actions is not null || disposed)
+        {
+            return;
+        }
+
+        var follower = new DopplerFollower(predictor, radio, time, Text, log);
+        Actions = new PassActions(radio, follower, catalog, time, ui, Text);
+        SelectedPassChanged += Actions.SetPass;
+        Actions.SetPass(selected);
+        OnPropertyChanged(nameof(Actions));
+    }
+
     /// <summary>True while the one-second countdown timer exists. It exists only while the section is shown and has passes.</summary>
     public bool TimerActive => timer is not null;
 
@@ -549,6 +568,7 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
         }
 
         disposed = true;
+        Actions?.Dispose(); // stops a Doppler session
         updateCts?.Cancel(); // an update in flight stops (the request is aborted, nothing is saved)
         settings.Changed -= OnSettingsChanged;
         StopTimer();

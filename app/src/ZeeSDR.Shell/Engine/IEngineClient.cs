@@ -50,6 +50,9 @@ public interface IEngineClient
 
     Task<EngineResult> TuneVfoAsync(string? vfo, double hz);
 
+    /// <summary>As <see cref="TuneVfoAsync"/> without snapping to the VFO's step (<c>zse_tune_vfo_exact</c>): a Doppler correction lands where it was computed.</summary>
+    Task<EngineResult> TuneVfoExactAsync(string? vfo, double hz);
+
     /// <summary>
     /// Phase 4a (ruling I1): moves <paramref name="vfo"/> to <paramref name="offsetHz"/> from the centre frequency
     /// (<c>zse_vfo_set_offset</c>). Never retunes the centre, unlike <see cref="TuneVfoAsync"/>.

@@ -479,9 +479,12 @@ internal sealed class FakeEngine : IEngineClient
             ? g.ContinueWith(_ => TuneVfoNow(vfo, hz), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).Unwrap()
             : TuneVfoNow(vfo, hz);
 
-    private Task<EngineResult> TuneVfoNow(string? vfo, double hz)
+    /// <summary>Like zse_tune_vfo_exact: the same move without snapping to the VFO's step; recorded as <c>TuneVfoExactAsync</c>.</summary>
+    public Task<EngineResult> TuneVfoExactAsync(string? vfo, double hz) => TuneVfoNow(vfo, hz, exact: true);
+
+    private Task<EngineResult> TuneVfoNow(string? vfo, double hz, bool exact = false)
     {
-        if (Begin("TuneVfoAsync", vfo ?? "(selected)", hz.ToString("R", CultureInfo.InvariantCulture)) is { } f)
+        if (Begin(exact ? "TuneVfoExactAsync" : "TuneVfoAsync", vfo ?? "(selected)", hz.ToString("R", CultureInfo.InvariantCulture)) is { } f)
         {
             return Task.FromResult(f);
         }
@@ -513,7 +516,7 @@ internal sealed class FakeEngine : IEngineClient
             }
 
             double snap = found["snapInterval"]?.GetValue<double>() ?? 0;
-            double target = snap > 0 ? Math.Round(hz / snap) * snap : hz;
+            double target = snap > 0 && !exact ? Math.Round(hz / snap) * snap : hz;
             double offset = target - CenterHz;
             if (Math.Abs(offset) > EffectiveSampleRate / 2.0)
             {
