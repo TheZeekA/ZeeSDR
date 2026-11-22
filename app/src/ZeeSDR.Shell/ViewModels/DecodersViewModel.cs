@@ -159,6 +159,7 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
         this.time = time ?? throw new ArgumentNullException(nameof(time));
         help = main.Help;
         Pane = new DecoderOutputPaneViewModel(store) { Help = help };
+        Saver = new PictureSaver(help, () => store.Current.PicturesFolder, log: s => Log?.Invoke(s));
         Settings = new AppDecodersBackend(store, catalog);
         Follower = new DecoderFollower(engine, main, () => store.Current.DecodersFollowRadio, StopFollowing,
             () => Cards.Where(c => c.IsOn).Select(c => c.Instance), time, ui);
@@ -169,6 +170,9 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
     public ObservableCollection<DecoderCardViewModel> Cards { get; } = [];
 
     public DecoderOutputPaneViewModel Pane { get; }
+
+    /// <summary>Saves decoder pictures (Meteor, SSTV) into the pictures folder.</summary>
+    public PictureSaver Saver { get; }
 
     /// <summary>The <c>app.decoders</c> backend (the app registers it for the panel).</summary>
     public AppDecodersBackend Settings { get; }
@@ -462,7 +466,7 @@ public sealed class DecodersViewModel : ObservableObject, IDisposable
             return; // no protocol 1 (logged): the card still works, without a tab
         }
 
-        Pane.Add(new DecoderTabViewModel(card.Info, client, help, time, ui, Zone));
+        Pane.Add(new DecoderTabViewModel(card.Info, client, help, time, ui, Zone, Saver, () => store.Current.AutoSavePictures));
     }
 
     private Task StopClientAsync(DecoderCardViewModel card)

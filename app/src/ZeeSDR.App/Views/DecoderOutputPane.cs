@@ -182,6 +182,21 @@ public sealed class DecoderOutputPane : UserControl
             views.Children.Add(e);
         }
 
+        var images = t.Views.OfType<DecoderImageViewModel>().ToList();
+        if (images.Count > 0)
+        {
+            // The pictures take the room (Phase 4b): the first column, ahead of any log.
+            var pictures = new DecoderImagesView(t.Instance, images, help);
+            views.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+            foreach (UIElement child in views.Children)
+            {
+                Grid.SetColumn((FrameworkElement)child, Grid.GetColumn((FrameworkElement)child) + 1);
+            }
+
+            Grid.SetColumn(pictures, 0);
+            views.Children.Add(pictures);
+        }
+
         return g;
     }
 

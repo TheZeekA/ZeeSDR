@@ -169,6 +169,24 @@ public static class AutomationIds
     public static string DecoderLog(string instance, string view) => "DecoderLog:" + instance + ":" + view;
 
     public static string DecoderMeter(string instance, string view) => "DecoderMeter:" + instance + ":" + view;
+
+    // Decoder pictures (Phase 4b Task 6).
+    public static string DecoderImageTabs(string instance) => "DecoderImageTabs:" + instance;
+
+    public static string DecoderImageTab(string instance, string view) => "DecoderImageTab:" + instance + ":" + view;
+
+    public static string DecoderImage(string instance, string view) => "DecoderImage:" + instance + ":" + view;
+
+    public static string DecoderImageFit(string instance, string view) => "DecoderImageFit:" + instance + ":" + view;
+
+    public static string DecoderImageActual(string instance, string view) => "DecoderImageActual:" + instance + ":" + view;
+
+    public static string DecoderImageRotate(string instance, string view) => "DecoderImageRotate:" + instance + ":" + view;
+
+    public static string DecoderImageSave(string instance, string view) => "DecoderImageSave:" + instance + ":" + view;
+
+    public static string DecoderImageMessage(string instance, string view) => "DecoderImageMessage:" + instance + ":" + view;
+
     // Receivers (3c).
     public const string ReceiversBar = "ReceiversBar";
     public const string ReceiverAdd = "ReceiverAdd";

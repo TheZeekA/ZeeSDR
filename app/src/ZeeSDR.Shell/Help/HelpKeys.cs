@@ -460,6 +460,15 @@ public static class HelpKeys
     public const string DecodersResizeOutput = "decoders.resizeOutput";
     public const string DecodersSectionName = "decoders.sectionName";
     public const string DecodersNoneInstalled = "decoders.noneInstalled";
+    public const string DecodersPictureSaved = "decoders.picture.saved";
+    public const string DecodersPictureFailed = "decoders.picture.failed";
+    public const string DecodersColourTitle = "decoders.colour.title";
+    public const string DecodersImageFit = "decoders.image.fit";
+    public const string DecodersImageActual = "decoders.image.actual";
+    public const string DecodersImageRotate = "decoders.image.rotate";
+    public const string DecodersImageSave = "decoders.image.save";
+    public const string DecodersImageEmpty = "decoders.image.empty";
+    public const string DecodersImageName = "decoders.image.name";
     public const string ConnectionsProgramsOf = "connections.programsOf";
     public const string ConnectionsCopyAddressOf = "connections.copyAddressOf";
     public const string ConnectionsDisconnectAllOf = "connections.disconnectAllOf";
@@ -613,6 +622,9 @@ public static class HelpKeys
         [ReceiversUnmute] = ["name"],
         [ReceiversSelect] = ["name"],
         [DecodersOffForPreset] = ["title"],
+        [DecodersPictureSaved] = ["file"],
+        [DecodersPictureFailed] = ["folder"],
+        [DecodersImageName] = ["title"],
         [AboutVersion] = ["commit", "version"],
         [AboutVersionDev] = ["version"],
         [AboutAbi] = ["engine", "renderer"],

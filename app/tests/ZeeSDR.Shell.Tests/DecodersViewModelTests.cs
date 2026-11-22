@@ -474,13 +474,22 @@ public class DecodersViewModelTests
     {
         var current = new Storage.AppSettings();
         (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppDecodersSchema.Build(current);
-        SettingDescriptor follow = s.Single();
-        Assert.AreEqual(Tier.Advanced, follow.Tier);
-        Assert.IsFalse(string.IsNullOrEmpty(follow.Help.Short));
-        Assert.IsFalse(string.IsNullOrEmpty(follow.Help.Detail));
-        Assert.IsFalse(string.IsNullOrEmpty(follow.Help.Effect));
-        Assert.IsFalse(string.IsNullOrEmpty(follow.Help.WhenToChange));
+        CollectionAssert.AreEqual((string[])[AppDecodersSchema.FollowRadioKey, AppDecodersSchema.AutoSaveKey, AppDecodersSchema.PicturesFolderKey],
+            s.Select(d => d.Id.Key).ToArray(), "followRadio, then the two picture settings (Phase 4b)");
+        foreach (SettingDescriptor d in s)
+        {
+            Assert.AreEqual(Tier.Advanced, d.Tier, d.Id.ToString());
+            Assert.IsFalse(string.IsNullOrEmpty(d.Help.Short), d.Id.ToString());
+            Assert.IsFalse(string.IsNullOrEmpty(d.Help.Detail), d.Id.ToString());
+            Assert.IsFalse(string.IsNullOrEmpty(d.Help.Effect), d.Id.ToString());
+            Assert.IsFalse(string.IsNullOrEmpty(d.Help.WhenToChange), d.Id.ToString());
+        }
+
+        SettingDescriptor follow = s[0];
+        Assert.AreEqual(SettingType.Folder, s[2].Type);
         Assert.AreEqual("true", v[AppDecodersSchema.FollowRadioKey].GetRawText());
+        Assert.AreEqual("true", v[AppDecodersSchema.AutoSaveKey].GetRawText());
+        Assert.AreEqual("\"\"", v[AppDecodersSchema.PicturesFolderKey].GetRawText());
         var ctx = new SectionContext("File", new HashSet<string> { "Radio" });
         Assert.AreEqual(SectionIds.Decoders, SectionMapper.Map(follow, ctx));
         Assert.AreEqual(SectionIds.Decoders, SectionMapper.Map(follow with { Id = new SettingId(Pager, "baud") }, ctx), "a decoder's own rows sit in its card");
@@ -491,5 +500,40 @@ public class DecodersViewModelTests
         Assert.AreEqual(600d, hostile.DecoderPaneHeight);
         Assert.IsTrue(hostile.PagerNoticeAccepted);
         Assert.IsFalse(hostile.DecodersFollowRadio);
+
+        var badFolder = new Storage.AppSettings { PicturesFolder = "relative\\path" };
+        badFolder.Sanitize();
+        Assert.AreEqual("", badFolder.PicturesFolder, "a folder that can never be used is forgotten");
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void PictureSettingsAreCheckedAndSaved()
+    {
+        using MainRig rig = Rig(TestContext);
+        AppDecodersBackend b = rig.Main.Decoders.Settings;
+        EngineResult r = default;
+        var folder = new SettingId(AppDecodersSchema.Owner, AppDecodersSchema.PicturesFolderKey);
+        var auto = new SettingId(AppDecodersSchema.Owner, AppDecodersSchema.AutoSaveKey);
+
+        b.Set(folder, "\"relative\"", x => r = x);
+        Assert.AreEqual(EngineStatus.InvalidArg, r.Status);
+        StringAssert.Contains(r.Message, "full path");
+        Assert.AreEqual("", rig.Store.Current.PicturesFolder, "a refused folder is not saved");
+
+        b.Set(folder, "\"D:\\\\Radio\\\\Pictures\"", x => r = x);
+        Assert.IsTrue(r.Ok);
+        Assert.AreEqual(@"D:\Radio\Pictures", rig.Store.Current.PicturesFolder);
+        Assert.AreEqual(@"D:\Radio\Pictures", rig.Main.Decoders.Saver.Folder);
+        b.Set(folder, "\"\"", x => r = x);
+        Assert.AreEqual(ZeeSDR.Shell.Decoders.PictureSaver.DefaultFolder, rig.Main.Decoders.Saver.Folder, "empty is the default folder");
+
+        Assert.IsTrue(rig.Store.Current.AutoSavePictures);
+        b.Set(auto, "false", x => r = x);
+        Assert.IsTrue(r.Ok);
+        Assert.IsFalse(rig.Store.Current.AutoSavePictures);
+        b.Set(auto, "\"yes\"", x => r = x);
+        Assert.AreEqual(EngineStatus.TypeMismatch, r.Status);
+        b.Set(folder, "7", x => r = x);
+        Assert.AreEqual(EngineStatus.TypeMismatch, r.Status);
     }
 }
