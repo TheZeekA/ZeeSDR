@@ -21,7 +21,7 @@
       {"label": "Weather pictures (LRPT), alternate channel", "hz": 137100000, "mode": "RAW", "doppler": "off", "note": "Used when 137.900 MHz is busy."}
     ],
     "decode": "pictures", "decoder": "meteor_demodulator", "preset": null,
-    "why": "Experimental: ZeeSDR can turn the slower 72 000 symbols-a-second weather picture signal into pictures. When the satellite sends its faster 80 000 mode, ZeeSDR cannot decode it yet. Passes high in the sky (30 degrees or more) give the best pictures.",
+    "why": "Experimental: this satellite usually sends its faster 80 000 symbols-a-second mode, which ZeeSDR cannot decode yet, so you will often get no picture. ZeeSDR can turn the slower 72 000 mode into pictures when it is used. Passes high in the sky (30 degrees or more) give the best pictures.",
     "verifiedOn": "2026-11-22", "retired": false
   },
   {
@@ -32,7 +32,7 @@
       {"label": "Weather pictures (LRPT), alternate channel", "hz": 137100000, "mode": "RAW", "doppler": "off", "note": "Used when 137.900 MHz is busy."}
     ],
     "decode": "pictures", "decoder": "meteor_demodulator", "preset": null,
-    "why": "Experimental: ZeeSDR can turn the slower 72 000 symbols-a-second weather picture signal into pictures. When the satellite sends its faster 80 000 mode, ZeeSDR cannot decode it yet. Passes high in the sky (30 degrees or more) give the best pictures.",
+    "why": "Experimental: this satellite usually sends its faster 80 000 symbols-a-second mode, which ZeeSDR cannot decode yet, so you will often get no picture. ZeeSDR can turn the slower 72 000 mode into pictures when it is used. Passes high in the sky (30 degrees or more) give the best pictures.",
     "verifiedOn": "2026-11-22", "retired": false
   },
   {
