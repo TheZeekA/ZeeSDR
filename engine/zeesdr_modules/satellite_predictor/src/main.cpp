@@ -2,7 +2,7 @@
 // ZeeSDR-own Satellite Predictor module (Phase 4c Task 3): a thin wrapper that exposes the pure orbit library
 // (engine/zeesdr/orbit: TLE parser, SGP4/SDP4, look angles, Doppler, pass finder) through zse_call.
 //
-// It has no VFO, no DSP block, no thread and no setting rows, so it costs nothing. The constructor registers the methods
+// It has no VFO, no DSP block, no thread and no settings to change (two read-only status rows), so it costs nothing. The constructor registers the methods
 // (like every ZeeSDR module), so they answer even while the module instance is switched off: the shell does not need to
 // enable it first. The set of orbits and the observer's place live in memory only; the TLE text is not kept after parsing,
 // and neither the text nor the place is ever logged (log lines carry counts only).
@@ -92,13 +92,34 @@ struct Entry {
     int64_t epochUnix = 0;
 };
 
+// Read-only status rows only: the module has nothing to configure (the place and the data live in the shell).
+std::vector<zeesdr::SettingDescriptor> makeDescriptors() {
+    std::vector<zeesdr::SettingDescriptor> out;
+    auto readout = [&](const char* key, const char* label, zeesdr::SettingType type, const char* shortHelp) {
+        zeesdr::SettingDescriptor d;
+        d.key = key;
+        d.group = "Satellite predictor";
+        d.label = label;
+        d.type = type;
+        d.tier = zeesdr::Tier::Advanced;
+        d.readOnly = true;
+        d.help.shortText = shortHelp;
+        out.push_back(d);
+    };
+    readout("orbitCount", "Satellites loaded", zeesdr::SettingType::Int, "How many satellite orbits are loaded for pass prediction.");
+    readout("newestEpoch", "Newest orbit data", zeesdr::SettingType::String, "The date of the newest orbit data loaded (UTC).");
+    return out;
+}
+
 }  // namespace
 
 class SatellitePredictorModule : public ModuleManager::Instance {
 public:
     explicit SatellitePredictorModule(std::string instanceName) : name(std::move(instanceName)) {
-        ownerRegistered = zeesdr::settings().registerOwner(name, {}, [](const std::string&, json&) { return false; });
+        ownerRegistered = zeesdr::settings().registerOwner(name, makeDescriptors(), [](const std::string&, json&) { return false; });
         if (!ownerRegistered) return;
+        zeesdr::settings().setFromModule(name, "orbitCount", 0);
+        zeesdr::settings().setFromModule(name, "newestEpoch", "");
         auto& m = zeesdr::methods();
         m.registerMethod(name, "load", [this](const json& p, json& r) { return doLoad(p, r); });
         m.registerMethod(name, "setObserver", [this](const json& p, json& r) { return doSetObserver(p, r); });
@@ -169,6 +190,10 @@ private:
             sats = std::move(fresh);
             newestIso = newest;
             oldestIso = oldest;
+        }
+        if (accepted > 0) {
+            zeesdr::settings().setFromModule(name, "orbitCount", accepted);
+            zeesdr::settings().setFromModule(name, "newestEpoch", newest);
         }
         flog::info("Satellite Predictor: loaded {0} orbits, {1} rejected", accepted, rejected);  // counts only
         r = { { "accepted", accepted }, { "rejected", rejected }, { "newest", newest }, { "oldest", oldest }, { "ids", ids } };

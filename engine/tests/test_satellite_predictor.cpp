@@ -409,9 +409,10 @@ TEST(SatPredictor, ToggleWhileCallingNoDeadlock) {
 
 TEST(Lint, SatellitePredictorOwnerClean) {
     REQUIRE_ENGINE();
-    // no setting rows (settings for this feature live in the shell); whatever it has is lint clean
+    // nothing to configure engine-side (settings for this feature live in the shell): only read-only status rows, lint clean
     const auto descs = zeesdr::settings().descriptors(kOwner);
-    EXPECT_TRUE(descs.empty());
+    ASSERT_EQ(descs.size(), 2u);
+    for (const auto& d : descs) EXPECT_TRUE(d.readOnly) << d.key;
     for (const auto& e : zeesdr::lintOwner(kOwner, descs)) ADD_FAILURE() << e.key << ": " << e.message;
     EXPECT_TRUE(zeesdr::settings().hasOwner(kOwner));
     EXPECT_TRUE(zeesdr::methods().hasOwner(kOwner));
