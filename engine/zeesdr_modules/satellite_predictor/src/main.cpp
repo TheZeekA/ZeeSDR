@@ -16,6 +16,7 @@
 #include <core.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <mutex>
@@ -47,6 +48,7 @@ namespace orb = zeesdr::orbit;
 constexpr size_t kMaxText = orb::kMaxTleText;  // 256 KiB
 constexpr int kMaxSatsCap = 64;
 constexpr size_t kMaxIdsPerCall = 32;
+constexpr int kPassesBudgetMs = 5000;  // one passes call stops after this long and returns what it has
 constexpr size_t kMaxTrackPoints = 720;
 constexpr double kMaxTrackSeconds = 6 * 3600.0;
 
@@ -228,14 +230,23 @@ private:
             orb::Pass pass;
         };
         std::vector<Item> items;
-        bool failed = false;
+        bool failed = false, stopped = false;
+        std::string oldNote;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kPassesBudgetMs);
         for (const Entry& e : chosen) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                stopped = true;
+                break;
+            }
             orb::PassQuery q;
             q.fromUnix = static_cast<double>(from);
             q.hours = hours;
             q.minElevationDeg = minEl;
+            q.shouldStop = [deadline] { return std::chrono::steady_clock::now() >= deadline; };
             const orb::PassResult res = orb::findPasses(e.sat, *obs, q);
-            failed = failed || res.propagationFailed;
+            if (res.tooOld) oldNote += " Satellite " + std::to_string(e.id) + ": orbit data too old for this satellite.";
+            else failed = failed || res.propagationFailed;
+            stopped = stopped || res.stopped;
             for (const orb::Pass& pa : res.passes) items.push_back({ e.id, pa });
         }
         std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.pass.aosUnix < b.pass.aosUnix; });
@@ -259,7 +270,10 @@ private:
                             { "daylight", pa.daylight } });
         }
         r = { { "passes", arr } };
-        if (failed) r["note"] = "Some times could not be calculated for at least one satellite.";
+        std::string note = oldNote;
+        if (failed) note += " Some times could not be calculated for at least one satellite.";
+        if (stopped) note += " Stopped early: the calculation took too long, so some passes may be missing.";
+        if (!note.empty()) r["note"] = note.substr(1);
         return ZSE_OK;
     }
 

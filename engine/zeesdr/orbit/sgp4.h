@@ -65,6 +65,10 @@ struct Satellite {
 
 // The largest |time since epoch| (minutes) the propagator accepts (about 19 years: the published set goes to 1.8 million).
 constexpr double kMaxTsinceMin = 1.0e7;
+// Resonant deep-space orbits (irez != 0, such as geostationary and Molniya) integrate their resonance terms in 720-minute
+// steps from the epoch on every call, so the cost grows with |t|. They are only meaningful for a short time anyway: beyond
+// 60 days from the epoch the propagator returns TimeOutOfRange for them.
+constexpr double kMaxResonantTsinceMin = 60.0 * 1440.0;
 
 // Fills `sat` from a parsed TLE. False when the elements cannot start an orbit (sat.initStatus says why).
 bool sgp4Init(const Tle& tle, Satellite& sat);

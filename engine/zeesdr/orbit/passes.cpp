@@ -11,11 +11,19 @@ struct Sampler {
     const Satellite& sat;
     const Observer& obs;
     bool failed = false;
+    bool tooOld = false;
+    bool stopped = false;
+    const std::function<bool()>* stopFn = nullptr;
+    unsigned evals = 0;
     // Elevation at a Unix time; a time that cannot be computed counts as far below the horizon.
     double el(double unixT, LookAngles* out = nullptr) {
         LookAngles l;
-        if (lookAt(sat, obs, julianFromUnix(unixT), l) != SgpStatus::Ok) {
+        if (stopFn && *stopFn && (++evals & 255u) == 0 && (*stopFn)()) stopped = true;
+        if (stopped) return -90.0;
+        const SgpStatus st = lookAt(sat, obs, julianFromUnix(unixT), l);
+        if (st != SgpStatus::Ok) {
             failed = true;
+            if (st == SgpStatus::TimeOutOfRange) tooOld = true;
             return -90.0;
         }
         if (out) *out = l;
@@ -73,6 +81,7 @@ PassResult findPasses(const Satellite& sat, const Observer& obs, const PassQuery
         return res;
     }
     Sampler s{sat, obs};
+    s.stopFn = &q.shouldStop;
     const double hours = std::clamp(q.hours, 0.0, kMaxPassWindowHours);
     const double t0 = q.fromUnix;
     const double tEnd = t0 + hours * 3600.0;
@@ -83,6 +92,11 @@ PassResult findPasses(const Satellite& sat, const Observer& obs, const PassQuery
 
     double t = t0;
     double e = s.el(t);
+    if (s.tooOld) {  // the orbit data is too old even for the first moment: nothing to scan
+        res.propagationFailed = true;
+        res.tooOld = true;
+        return res;
+    }
     bool above = e >= minEl;
     bool inProgress = above;
     double aos = t0;
@@ -113,6 +127,7 @@ PassResult findPasses(const Satellite& sat, const Observer& obs, const PassQuery
         if (tn > tHard) break;
         if (!above && t >= tEnd) break;  // nothing new may start after the window
         const double en = s.el(tn);
+        if (s.stopped) break;
         if (!above && en >= minEl) {
             // a rise between t and tn (only a rise before the window's end starts a pass)
             if (t < tEnd) {
@@ -139,7 +154,9 @@ PassResult findPasses(const Satellite& sat, const Observer& obs, const PassQuery
         t = tn;
         e = en;
     }
-    if (above && !res.truncated) {
+    res.stopped = s.stopped;
+    res.tooOld = s.tooOld;
+    if (above && !res.truncated && !s.stopped) {
         // still above when the scan ended (only the hard stop 45 minutes past the window can do this): close it there
         finish(t);
     }

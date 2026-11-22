@@ -8,6 +8,7 @@
 #include <zeesdr/orbit/passes.h>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <limits>
 #include <string>
@@ -389,4 +390,60 @@ TEST(Sun, DaylightFlagMatchesKnownNoonAndMidnight) {
     }
     EXPECT_GT(day, 3);
     EXPECT_GT(night, 3) << "a full day has both daylight and night passes";
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Resonant (geostationary-like) orbits: the resonance integrator restarts from the epoch on every call, so stale data is refused
+
+// An equatorial observer under the satellite at a time (the longitude with the highest elevation, 1 degree steps)
+Observer underSat(const Satellite& s, double unixT) {
+    double best = -91.0, bestLon = 0.0;
+    for (int lon = -180; lon < 180; lon++) {
+        LookAngles l;
+        if (lookAt(s, makeObserver(0.0, lon, 0.0), julianFromUnix(unixT), l) == SgpStatus::Ok && l.elDeg > best) {
+            best = l.elDeg;
+            bestLon = lon;
+        }
+    }
+    return makeObserver(0.0, bestLon, 0.0);
+}
+
+TEST(Passes, StaleResonantOrbitReturnsQuicklyWithTooOld) {
+    const Satellite geo = equatorialSat(1.0027, 0.1);
+    ASSERT_EQ(geo.method, 'd');
+    ASSERT_NE(geo.irez, 0) << "a one-revolution-a-day orbit is resonant";
+    const Observer o = makeObserver(0.0, 0.0, 0.0);
+    double r[3], v[3];
+    EXPECT_EQ(sgp4Propagate(geo, 59.0 * 1440.0, r, v), SgpStatus::Ok);
+    EXPECT_EQ(sgp4Propagate(geo, 61.0 * 1440.0, r, v), SgpStatus::TimeOutOfRange);
+    EXPECT_EQ(sgp4Propagate(geo, -61.0 * 1440.0, r, v), SgpStatus::TimeOutOfRange);
+    // more than five years after the epoch
+    const double stale = epochUnix() + 6.0 * 365.25 * 86400.0;
+    const auto t0 = std::chrono::steady_clock::now();
+    const PassResult res = passesFor(geo, o, stale, 72.0, 5.0);
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    EXPECT_LT(secs, 0.5);
+    EXPECT_TRUE(res.passes.empty());
+    EXPECT_TRUE(res.tooOld);
+    EXPECT_TRUE(res.propagationFailed);
+    // within the limit it still works (the observer sits under the satellite)
+    const PassResult fresh = passesFor(geo, underSat(geo, epochUnix() + 86400.0), epochUnix() + 86400.0, 24.0, 5.0);
+    EXPECT_FALSE(fresh.tooOld);
+    EXPECT_EQ(fresh.passes.size(), 1u);
+}
+
+TEST(Passes, ShouldStopEndsTheScanEarly) {
+    const Satellite s = equatorialSat();
+    const Observer o = makeObserver(0.0, 0.0, 0.0);
+    PassQuery q;
+    q.fromUnix = epochUnix();
+    q.hours = 72.0;
+    q.minElevationDeg = 10.0;
+    int asked = 0;
+    q.shouldStop = [&asked] { return ++asked >= 3; };
+    const PassResult res = findPasses(s, o, q);
+    EXPECT_TRUE(res.stopped);
+    const PassResult full = passesFor(s, o, epochUnix(), 72.0, 10.0);
+    EXPECT_FALSE(full.stopped);
+    EXPECT_LT(res.passes.size(), full.passes.size());
 }

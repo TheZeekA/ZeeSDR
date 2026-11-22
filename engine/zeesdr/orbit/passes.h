@@ -3,6 +3,7 @@
 // AOS ("acquisition of signal") is when it rises, LOS ("loss of signal") when it sets. Pure: the window is a parameter,
 // no clock is read, nothing is kept between calls.
 #pragma once
+#include <functional>
 #include <vector>
 #include "frames.h"
 
@@ -26,9 +27,14 @@ struct PassQuery {
     double hours = 24;            // clamped to 0..kMaxPassWindowHours
     double minElevationDeg = 0;   // the height that counts as above the horizon
     size_t maxPasses = kMaxPassesPerCall;
+    // Optional: asked every few hundred propagations; true makes the scan stop and return what it has (the caller owns the
+    // clock, this library has none). Used to bound the total work of a call.
+    std::function<bool()> shouldStop;
 };
 
 struct PassResult {
+    bool stopped = false;         // shouldStop asked for an early end
+    bool tooOld = false;          // a time was out of range for the model (stale orbit data)
     std::vector<Pass> passes;     // sorted by AOS
     bool truncated = false;       // stopped at maxPasses
     bool propagationFailed = false;  // at least one time could not be computed (decayed or invalid orbit); those times count as below the horizon

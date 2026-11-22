@@ -597,6 +597,7 @@ SgpStatus sgp4Propagate(const Satellite& s, double t, double r[3], double v[3]) 
     v[0] = v[1] = v[2] = 0.0;
     if (!s.valid) return s.initStatus == SgpStatus::Ok ? SgpStatus::NotInitialised : s.initStatus;
     if (!std::isfinite(t) || std::fabs(t) > kMaxTsinceMin) return SgpStatus::TimeOutOfRange;
+    if (s.irez != 0 && std::fabs(t) > kMaxResonantTsinceMin) return SgpStatus::TimeOutOfRange;  // the resonance integrator restarts from the epoch on every call
 
     const double vkmpersec = kRe * kXke / 60.0;
     // secular gravity and atmospheric drag
