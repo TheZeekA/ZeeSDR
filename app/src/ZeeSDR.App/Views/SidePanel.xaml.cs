@@ -33,6 +33,8 @@ public sealed partial class SidePanel : UserControl
     private ContentControl? decodersHost;
     private UIElement? decodersContent;
     private ContentControl? signalsHost;
+    private ContentControl? satellitesHost;
+    private UIElement? satellitesContent;
     private UIElement? signalsContent;
     private ContentControl? connectionsHost;
     private UIElement? connectionsContent;
@@ -105,6 +107,22 @@ public sealed partial class SidePanel : UserControl
             if (receiversHost is not null)
             {
                 receiversHost.Content = value;
+            }
+        }
+    }
+
+    public static Visibility WhenSatellites(string? sectionId) => sectionId == SectionIds.Satellites ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>What the Satellites section shows above its rows (location, data, list and passes); nothing until it is set.</summary>
+    public UIElement? SatellitesContent
+    {
+        get => satellitesContent;
+        set
+        {
+            satellitesContent = value;
+            if (satellitesHost is not null)
+            {
+                satellitesHost.Content = value;
             }
         }
     }
@@ -320,6 +338,20 @@ public sealed partial class SidePanel : UserControl
 
             receiversHost = host;
             host.Content = receiversContent;
+        }
+    }
+
+    private void OnSatellitesHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContentControl host && host.Visibility == Visibility.Visible)
+        {
+            if (satellitesHost is not null && !ReferenceEquals(satellitesHost, host))
+            {
+                satellitesHost.Content = null; // a recycled section: one element can't have two parents
+            }
+
+            satellitesHost = host;
+            host.Content = satellitesContent;
         }
     }
 

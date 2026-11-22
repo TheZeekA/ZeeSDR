@@ -247,7 +247,8 @@ public class HelpCoverageTests
         var gaps = new List<string>();
         (IReadOnlyList<SettingDescriptor> signals, _) = AppSignalsSchema.Build(new ZeeSDR.Shell.Storage.AppSettings());
         (IReadOnlyList<SettingDescriptor> decoders, _) = AppDecodersSchema.Build(new ZeeSDR.Shell.Storage.AppSettings());
-        foreach (SettingDescriptor d in TierFilterTests.Fixture().Concat(display).Concat(signals).Concat(decoders))
+        (IReadOnlyList<SettingDescriptor> satellites, _) = AppSatellitesSchema.Build(new ZeeSDR.Shell.Storage.AppSettings());
+        foreach (SettingDescriptor d in TierFilterTests.Fixture().Concat(display).Concat(signals).Concat(decoders).Concat(satellites))
         {
             if (d.ReadOnly || d.Type == SettingType.Action)
             {

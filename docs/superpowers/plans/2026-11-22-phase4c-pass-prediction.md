@@ -296,3 +296,18 @@ use the plan's literals 1e-5 km and 1e-8 km/s. The full set passes, so no near-e
 **Not done / left for later.** Polar motion, nutation and leap seconds are ignored (documented, far below TLE accuracy).
 Real-sky agreement (the [HW] ISS check) is still the owner's. The review, bug-hunt and security pass over
 `engine/zeesdr/orbit/` named in Task 3 is for the controller to run.
+## Appendix: catalog sources (Task 4, checked 2026-11-22)
+
+Each frequency below was read from the SatNOGS DB public API (`https://db.satnogs.org/api/transmitters/?satellite__norad_cat_id=<n>`, only records with status active and alive), and the satellite's recent activity from the AMSAT status page (`https://status.amsat.org/`, daily report counts). The orbit data in `satellites/tle-snapshot.txt` is real CelesTrak data: one HTTPS GET per group (`GROUP=STATIONS`, `AMATEUR`, `WEATHER`, `FORMAT=TLE`, User-Agent ZeeSDR) made with curl on 2026-11-22, then filtered to the catalog's NORAD numbers by the same logic as `scripts/make-tle-snapshot.ps1` (run by hand in a shell rather than through the script; no element was typed or generated). Every listed satellite has a record (epoch 21 Nov 2026); all 14 lines pass the length 69 and checksum test.
+
+| NORAD | Satellite | Downlink used (SatNOGS record) | Activity cross-check |
+|---|---|---|---|
+| 25544 | ISS | 145.800 MHz FM voice ("Mode V/V FM"), 145.800 MHz SSTV ("Mode V Imaging", updated 2025-10), 145.825 MHz APRS ("Mode V APRS") | AMSAT status: ISS [FM] has the most reports |
+| 57166 | Meteor-M N2-3 | LRPT 137.900 MHz and 137.100 MHz, 72 and 80 kbps records both listed | CelesTrak WEATHER group lists it |
+| 59051 | Meteor-M N2-4 | LRPT 137.900 MHz and 137.100 MHz, 72 and 80 kbps records both listed | CelesTrak WEATHER group lists it |
+| 27607 | SO-50 | 436.795 MHz FM ("Mode V/U FM Voice CTCSS 67.0 Hz"; SatNOGS record dates from 2019) | AMSAT status: many daily reports |
+| 44909 | RS-44 | transponder 435.610 to 435.670 MHz USB (centre 435.640) | AMSAT status: many daily reports |
+| 24278 | FO-29 | transponder 435.800 to 435.900 MHz USB (centre 435.850) | AMSAT status: many daily reports |
+| 7530 | AO-7 | mode B transponder 145.925 to 145.975 MHz USB (centre 145.950) | AMSAT status: many daily reports |
+
+Left out because they could not be confirmed as working: **AO-91** (AMSAT status shows only a handful of reports) and **AO-95** (not on the AMSAT status page; SatNOGS data from 2019). Retired list: NOAA 15, 18 and 19 (APT ended in 2025, as ranked in the 4a plan). The 80 kbps Meteor mode is not decoded by ZeeSDR (4b), and the catalog says so. The owner's [HW] listening still confirms each downlink; the catalog's `verifiedOn` dates are 2026-11-22.

@@ -116,6 +116,10 @@
                                 <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
                                                 Visibility="{x:Bind views:SidePanel.WhenSignals(Id)}"
                                                 Loaded="OnSignalsHostLoaded" />
+                                <!-- The Satellites section (Phase 4c Task 7), above its advanced rows. -->
+                                <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
+                                                Visibility="{x:Bind views:SidePanel.WhenSatellites(Id)}"
+                                                Loaded="OnSatellitesHostLoaded" />
                                 <ItemsControl ItemsSource="{x:Bind Groups}" IsTabStop="False">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:SettingGroupViewModel">

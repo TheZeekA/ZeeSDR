@@ -1,0 +1,96 @@
+[
+  {
+    "norad": 25544, "name": "International Space Station", "aka": "ISS",
+    "downlinks": [
+      {"label": "Crew voice (FM)", "hz": 145800000, "mode": "NFM", "doppler": "default", "decode": "listen",
+       "note": "Voice is heard only when the crew talk to schools or amateurs, which is not often."},
+      {"label": "Pictures (SSTV)", "hz": 145800000, "mode": "NFM", "doppler": "default",
+       "note": "Pictures are sent only during announced events, usually a few days a year."},
+      {"label": "Packets (APRS)", "hz": 145825000, "mode": "NFM", "doppler": "default", "decode": "decoder", "decoder": "aprs_decoder",
+       "note": "Short digital messages that amateurs send through the station, when its packet radio is switched on."}
+    ],
+    "decode": "decoder", "decoder": "sstv_decoder", "preset": "iss-sstv",
+    "why": "ZeeSDR can show the ISS's pictures (SSTV) and its packet messages (APRS) with a decoder, but only while the station is sending them. Its voice you can only listen to.",
+    "verifiedOn": "2026-11-22", "retired": false
+  },
+  {
+    "norad": 57166, "name": "Meteor-M N2-3", "aka": "Russian weather satellite",
+    "downlinks": [
+      {"label": "Weather pictures (LRPT)", "hz": 137900000, "mode": "RAW", "doppler": "off",
+       "note": "Sometimes sent on 137.100 MHz instead."},
+      {"label": "Weather pictures (LRPT), alternate channel", "hz": 137100000, "mode": "RAW", "doppler": "off", "note": "Used when 137.900 MHz is busy."}
+    ],
+    "decode": "pictures", "decoder": "meteor_demodulator", "preset": null,
+    "why": "Experimental: this satellite usually sends its faster 80 000 symbols-a-second mode, which ZeeSDR cannot decode yet, so you will often get no picture. ZeeSDR can turn the slower 72 000 mode into pictures when it is used. Passes high in the sky (30 degrees or more) give the best pictures.",
+    "verifiedOn": "2026-11-22", "retired": false
+  },
+  {
+    "norad": 59051, "name": "Meteor-M N2-4", "aka": "Russian weather satellite",
+    "downlinks": [
+      {"label": "Weather pictures (LRPT)", "hz": 137900000, "mode": "RAW", "doppler": "off",
+       "note": "Sometimes sent on 137.100 MHz instead."},
+      {"label": "Weather pictures (LRPT), alternate channel", "hz": 137100000, "mode": "RAW", "doppler": "off", "note": "Used when 137.900 MHz is busy."}
+    ],
+    "decode": "pictures", "decoder": "meteor_demodulator", "preset": null,
+    "why": "Experimental: this satellite usually sends its faster 80 000 symbols-a-second mode, which ZeeSDR cannot decode yet, so you will often get no picture. ZeeSDR can turn the slower 72 000 mode into pictures when it is used. Passes high in the sky (30 degrees or more) give the best pictures.",
+    "verifiedOn": "2026-11-22", "retired": false
+  },
+  {
+    "norad": 27607, "name": "SO-50", "aka": "SaudiSat 1C, amateur FM repeater",
+    "downlinks": [
+      {"label": "FM voice repeater", "hz": 436795000, "mode": "NFM", "doppler": "default",
+       "note": "It only switches on when a ground station sends it a signal, so it is often silent."}
+    ],
+    "decode": "listen", "decoder": null, "preset": null,
+    "why": "Listen only: amateurs talk to each other through this satellite. You can hear them, but an RTL-SDR cannot transmit, so you cannot join in.",
+    "verifiedOn": "2026-11-22", "retired": false
+  },
+  {
+    "norad": 44909, "name": "RS-44", "aka": "DOSAAF-85, amateur linear transponder",
+    "downlinks": [
+      {"label": "Linear transponder (upper sideband)", "hz": 435640000, "mode": "USB", "doppler": "optional",
+       "note": "The band runs from 435.610 to 435.670 MHz; a signal moves across it as the satellite passes."}
+    ],
+    "decode": "listen", "decoder": null, "preset": null,
+    "why": "Listen only: many amateurs share this satellite's band. You can hear them in single sideband mode, but an RTL-SDR cannot transmit.",
+    "verifiedOn": "2026-11-22", "retired": false
+  },
+  {
+    "norad": 24278, "name": "FO-29", "aka": "JAS-2, amateur linear transponder",
+    "downlinks": [
+      {"label": "Linear transponder (upper sideband)", "hz": 435850000, "mode": "USB", "doppler": "optional",
+       "note": "The band runs from 435.800 to 435.900 MHz. The satellite is often switched to digital mode, when you hear only data."}
+    ],
+    "decode": "listen", "decoder": null, "preset": null,
+    "why": "Listen only: amateurs talk through this satellite when its voice mode is on. You can hear them in single sideband mode, but an RTL-SDR cannot transmit.",
+    "verifiedOn": "2026-11-22", "retired": false
+  },
+  {
+    "norad": 7530, "name": "AO-7", "aka": "OSCAR 7, amateur linear transponder",
+    "downlinks": [
+      {"label": "Linear transponder, mode B (upper sideband)", "hz": 145950000, "mode": "USB", "doppler": "optional",
+       "note": "The band runs from 145.925 to 145.975 MHz. AO-7 switches between modes on a schedule, so this band is silent on some days."}
+    ],
+    "decode": "listen", "decoder": null, "preset": null,
+    "why": "Listen only: this very old amateur satellite is still working. You can hear the amateurs who use it in single sideband mode, but an RTL-SDR cannot transmit.",
+    "verifiedOn": "2026-11-22", "retired": false
+  },
+  {
+    "norad": 25338, "name": "NOAA 15", "aka": "weather picture satellite",
+    "downlinks": [], "decode": "none", "decoder": null, "preset": null,
+    "why": "NOAA's analogue picture satellites (APT, around 137 MHz) have stopped sending, so ZeeSDR no longer lists them.",
+    "verifiedOn": "2026-11-22", "retired": true
+  },
+  {
+    "norad": 28654, "name": "NOAA 18", "aka": "weather picture satellite",
+    "downlinks": [], "decode": "none", "decoder": null, "preset": null,
+    "why": "NOAA's analogue picture satellites (APT, around 137 MHz) have stopped sending, so ZeeSDR no longer lists them.",
+    "verifiedOn": "2026-11-22", "retired": true
+  },
+  {
+    "norad": 33591, "name": "NOAA 19", "aka": "weather picture satellite",
+    "downlinks": [], "decode": "none", "decoder": null, "preset": null,
+    "why": "NOAA's analogue picture satellites (APT, around 137 MHz) have stopped sending, so ZeeSDR no longer lists them.",
+    "verifiedOn": "2026-11-22", "retired": true
+  }
+]

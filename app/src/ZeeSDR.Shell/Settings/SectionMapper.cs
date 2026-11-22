@@ -15,14 +15,15 @@ public static class SectionIds
     public const string Connections = "connections";
     public const string Decoders = "decoders";
     public const string Signals = "signals";
+    public const string Satellites = "satellites";
     public const string General = "general";
     public const string OwnerPrefix = "owner:";
 
     /// <summary>The default section order.</summary>
-    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, Signals, Recorder, Decoders, Connections, General];
+    public static IReadOnlyList<string> DefaultOrder { get; } = [Radio, Source, Audio, Display, Bookmarks, Signals, Recorder, Decoders, Satellites, Connections, General];
 
     /// <summary>Sections that hold more than settings (a list), so they show in Simple mode too.</summary>
-    public static bool AlwaysShown(string id) => id is Bookmarks or Signals or Recorder or Decoders;
+    public static bool AlwaysShown(string id) => id is Bookmarks or Signals or Recorder or Decoders or Satellites;
 }
 
 /// <summary>What the mapper needs to know about the running session.</summary>
@@ -92,6 +93,11 @@ public static class SectionMapper
             return SectionIds.Decoders; // a decoder's rows sit inside its card (Phase 4a P8)
         }
 
+        if (owner == AppSatellitesSchema.Owner)
+        {
+            return SectionIds.Satellites; // Phase 4c
+        }
+
         if (owner == AppSignalsSchema.Owner)
         {
             return SectionIds.Signals; // Phase 5a P16
@@ -149,6 +155,7 @@ public static class SectionMapper
             SectionIds.Recorder => "Recorder",
             SectionIds.Connections => "Connections",
             SectionIds.Decoders => "Decoders",
+            SectionIds.Satellites => "Satellites",
             SectionIds.Signals => "Signals",
             SectionIds.General => "General",
             _ when sectionId.StartsWith(SectionIds.OwnerPrefix, StringComparison.Ordinal) => sectionId[SectionIds.OwnerPrefix.Length..],

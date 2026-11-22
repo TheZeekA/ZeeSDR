@@ -163,6 +163,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Gain = new GainToolbarViewModel(engine, catalog, this, ui, time);
         Squelch = new SquelchToolbarViewModel(engine, catalog, this, ui, time);
         Signals = new SignalsViewModel(engine, this, catalog, store, ui, time);
+        SatelliteSettings = new AppSatellitesBackend(store, catalog);
         // Enabled exactly when RunState says Start or Stop (CanStartStop), not also by whether a previous click is still
         // executing: SOURCE_STARTED can make the button read "Stop" before zse_start has returned, and a disabled "Stop"
         // would contradict its label. Such a click waits on the source gate, so it is queued behind the start, not lost;
@@ -437,6 +438,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>The Decoders section and the decoder output pane (Phase 4a P7, P8).</summary>
     public DecodersViewModel Decoders { get; }
 
+    /// <summary>The <c>app.satellites</c> settings (location, lowest pass, window, UTC): Phase 4c.</summary>
+    public AppSatellitesBackend SatelliteSettings { get; }
+
     /// <summary>The Signal Finder: the found-signals list, waterfall chips, click snapping, next and previous (Phase 5a P16).</summary>
     public SignalsViewModel Signals { get; }
 
@@ -523,6 +527,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         RefreshHelpOwner();
         RefreshDecodersOwner();
         RefreshSignalsOwner();
+        RefreshSatellitesOwner();
         ApplyDisplay();
         PushBookmarks(force: true);
         _ = Decoders.RefreshAsync(); // the cards (a read only: loading sends nothing)
@@ -800,6 +805,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppDecodersSchema.Build(store.Current);
         catalog.ReplaceOwner(AppDecodersSchema.Owner, s, v);
+    }
+
+    /// <summary>Adds (or refreshes) the <c>app.satellites</c> owner (Phase 4c).</summary>
+    public void RefreshSatellitesOwner()
+    {
+        (IReadOnlyList<SettingDescriptor> s, IReadOnlyDictionary<string, JsonElement> v) = AppSatellitesSchema.Build(store.Current);
+        catalog.ReplaceOwner(AppSatellitesSchema.Owner, s, v);
     }
 
     /// <summary>Adds (or refreshes) the <c>app.signals</c> owner (Phase 5a P16).</summary>
