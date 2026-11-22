@@ -261,6 +261,153 @@ public class DecoderImageTests
     }
 
     [TestMethod, Timeout(20000, CooperativeCancellation = true)]
+    public void ImageNameUsesTheLabelFromThePictureStart()
+    {
+        string root = TempFolder();
+        try
+        {
+            string mode = "PD120";
+            var time = new FakeTimeProvider();
+            var ui = new QueueDispatcher();
+            using var vm = new DecoderImageViewModel(Gray, "sstv", () => mode, HelpPack.Embedded, Saver(root), () => true, time, ui);
+            vm.Append(Chunk(0, 70));
+            mode = ""; // the picture ended: the decoder's mode is empty again
+            time.Advance(DecoderImageViewModel.IdleTime + TimeSpan.FromSeconds(1));
+            Bounded.Wait(() => { ui.RunAll(); return Directory.GetFiles(root, "*.png").Length == 1; }, Bounded.Io, "the idle save", TestContext.CancellationToken);
+            StringAssert.EndsWith(Path.GetFileName(Directory.GetFiles(root, "*.png")[0]), "_PD120.png");
+
+            vm.Clear();
+            mode = "Martin M1"; // the next picture starts, and its mode is already known when the old one is saved on Clear
+            vm.Append(Chunk(0, 70));
+            mode = "Robot36";
+            vm.Clear();
+            Bounded.Wait(() => { ui.RunAll(); return Directory.GetFiles(root, "*.png").Length == 2; }, Bounded.Io, "the generation save", TestContext.CancellationToken);
+            Assert.IsTrue(Directory.GetFiles(root, "*.png").Any(f => f.EndsWith("_Martin_M1.png", StringComparison.Ordinal)),
+                string.Join(" | ", Directory.GetFiles(root, "*.png")));
+        }
+        finally
+        {
+            Delete(root);
+        }
+    }
+
+    [TestMethod, Timeout(20000, CooperativeCancellation = true)]
+    public void ImageSaveResultOfAClearedPictureIsIgnored()
+    {
+        string root = TempFolder();
+        using var release = new ManualResetEventSlim(false);
+        try
+        {
+            var saver = new PictureSaver(HelpPack.Embedded, () =>
+            {
+                release.Wait(Bounded.Io);
+                return root;
+            }, () => new DateTime(2026, 11, 22, 14, 30, 5));
+            using DecoderImageViewModel vm = Image(saver, new FakeTimeProvider(), new QueueDispatcher(), auto: true);
+            vm.Append(Chunk(0, 80));
+            Task save = vm.SaveAsync();
+            vm.Clear(); // a new picture starts while the old one is being written
+            release.Set();
+            Assert.IsTrue(save.Wait(Bounded.Io));
+            Assert.IsNull(vm.Message, "the cleared picture's save sentence is not shown");
+            vm.Append(Chunk(0, 80));
+            vm.Dispose(); // the new picture is still due: savedRows did not carry over from the old one
+            Bounded.Wait(() => Directory.GetFiles(root, "*.png").Length >= 1, Bounded.Io, "the files", TestContext.CancellationToken);
+        }
+        finally
+        {
+            release.Set();
+            Delete(root);
+        }
+    }
+
+    [TestMethod, Timeout(20000, CooperativeCancellation = true)]
+    public void ImageDisposeWaitsForAManualSaveInFlight()
+    {
+        string root = TempFolder();
+        using var release = new ManualResetEventSlim(false);
+        try
+        {
+            var saver = new PictureSaver(HelpPack.Embedded, () =>
+            {
+                release.Wait(Bounded.Io);
+                return root;
+            }, () => new DateTime(2026, 11, 22, 14, 30, 5));
+            var vm = Image(saver, new FakeTimeProvider(), new QueueDispatcher(), auto: false);
+            vm.Append(Chunk(0, 5));
+            Task save = vm.SaveAsync();
+            Task dispose = Task.Run(vm.Dispose);
+            Thread.Sleep(300);
+            Assert.IsFalse(dispose.IsCompleted, "Dispose waits for the write that is in flight");
+            release.Set();
+            Assert.IsTrue(dispose.Wait(Bounded.Io));
+            Assert.HasCount(1, Directory.GetFiles(root, "*.png"), "the manual save is on disk when Dispose returns");
+            Assert.IsTrue(save.Wait(Bounded.Io));
+        }
+        finally
+        {
+            release.Set();
+            Delete(root);
+        }
+    }
+
+    [TestMethod, Timeout(20000, CooperativeCancellation = true)]
+    public void TabDisposeStartsEveryWriteBeforeWaiting()
+    {
+        string root = TempFolder();
+        using var release = new ManualResetEventSlim(false);
+        int started = 0;
+        try
+        {
+            var saver = new PictureSaver(HelpPack.Embedded, () =>
+            {
+                Interlocked.Increment(ref started);
+                release.Wait(Bounded.Io);
+                return root;
+            }, () => new DateTime(2026, 11, 22, 14, 30, 5));
+            var time = new FakeTimeProvider();
+            var ui = new QueueDispatcher();
+            DecoderImageViewModel[] vms = [Image(saver, time, ui), Image(saver, time, ui), Image(saver, time, ui)];
+            foreach (DecoderImageViewModel v in vms)
+            {
+                v.Append(Chunk(0, 70));
+            }
+
+            Task[][] waits = [.. vms.Select(v => v.BeginDispose())];
+            Bounded.Wait(() => Volatile.Read(ref started) == 3, Bounded.Io, "all three writes to start together", TestContext.CancellationToken);
+            release.Set();
+            DecoderImageViewModel.WaitForWrites([.. waits.SelectMany(w => w)]);
+            Assert.HasCount(3, Directory.GetFiles(root, "*.png"));
+        }
+        finally
+        {
+            release.Set();
+            Delete(root);
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void PictureSaverSweepsStaleTemporaryFiles()
+    {
+        string root = TempFolder();
+        try
+        {
+            string stale = Path.Combine(root, "old.part");
+            string fresh = Path.Combine(root, "new.part");
+            File.WriteAllText(stale, "x");
+            File.WriteAllText(fresh, "x");
+            File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddHours(-2));
+            Assert.IsTrue(Saver(root).Save([1], "meteor", "ch1").Ok);
+            Assert.IsFalse(File.Exists(stale), "a leftover from a killed run is removed");
+            Assert.IsTrue(File.Exists(fresh), "a recent one may be a write in progress");
+        }
+        finally
+        {
+            Delete(root);
+        }
+    }
+
+    [TestMethod, Timeout(20000, CooperativeCancellation = true)]
     public void ImageManualSaveKeepsTheTurn()
     {
         string root = TempFolder();

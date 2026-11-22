@@ -43,6 +43,8 @@ public sealed class DecoderImageViewModel : ObservableObject, IDisposable
     private bool fit = true;
     private bool saving;
     private bool disposed;
+    private int generation;
+    private string pictureLabel = "";
     private string? message;
 
     public DecoderImageViewModel(DecoderView view, string prefix, Func<string> label, HelpPack help, PictureSaver saver, Func<bool> autoSave,
@@ -134,6 +136,11 @@ public sealed class DecoderImageViewModel : ObservableObject, IDisposable
 
         Buffer.BlockCopy(c.Pixels, 0, buffer, c.FromRow * Width * bpp, (int)need);
         int before = rows;
+        if (before == 0 || pictureLabel.Length == 0)
+        {
+            pictureLabel = label(); // the name belongs to the picture's start (an SSTV mode is gone again when it ends)
+        }
+
         rows = Math.Max(rows, end);
         OnPropertyChanged(nameof(Height));
         if (before == 0)
@@ -159,6 +166,8 @@ public sealed class DecoderImageViewModel : ObservableObject, IDisposable
         buffer = [];
         rows = 0;
         savedRows = 0;
+        generation++;
+        pictureLabel = "";
         OnPropertyChanged(nameof(Height));
         OnPropertyChanged(nameof(IsEmpty));
         SaveCommand.NotifyCanExecuteChanged();
@@ -178,11 +187,14 @@ public sealed class DecoderImageViewModel : ObservableObject, IDisposable
         byte[] snap = buffer.AsSpan(0, rows * Width * BytesPerPixel).ToArray();
         int n = rows;
         bool turn = rotate;
-        string lbl = label();
+        string lbl = PictureLabel();
+        int gen = generation;
         try
         {
-            PictureSaveResult r = await Task.Run(() => Write(snap, n, turn, lbl)).ConfigureAwait(true);
-            if (!disposed)
+            Task<PictureSaveResult> write = Task.Run(() => Write(snap, n, turn, lbl));
+            Track(write);
+            PictureSaveResult r = await write.ConfigureAwait(true);
+            if (!disposed && gen == generation) // a picture cleared meanwhile has nothing to record
             {
                 Message = r.Message;
                 if (r.Ok)
@@ -198,31 +210,11 @@ public sealed class DecoderImageViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void Dispose()
+    public void Dispose() => WaitForWrites(BeginDispose());
+
+    /// <summary>Waits for the writes that <see cref="BeginDispose"/> returned, all under one shared deadline.</summary>
+    internal static void WaitForWrites(Task[] waits)
     {
-        if (disposed)
-        {
-            return;
-        }
-
-        idleTimer?.Dispose();
-        idleTimer = null;
-        Task[] waits;
-        lock (pending)
-        {
-            waits = [.. pending];
-        }
-
-        if (DueForAutoSave())
-        {
-            byte[] snap = buffer.AsSpan(0, rows * Width * BytesPerPixel).ToArray();
-            int n = rows;
-            string lbl = label();
-            Task t = Task.Run(() => Write(snap, n, false, lbl));
-            waits = [.. waits, t];
-        }
-
-        disposed = true;
         try
         {
             Task.WaitAll(waits, ExitWait); // the picture is on disk before the decoder is gone
@@ -231,9 +223,51 @@ public sealed class DecoderImageViewModel : ObservableObject, IDisposable
         {
             // Write never throws; nothing to report
         }
+    }
 
+    /// <summary>
+    /// Stops the picture and starts its last write without waiting. Returns every write that is not finished (the ones in
+    /// flight, a manual save included, and this one) so several pictures can be waited for together.
+    /// </summary>
+    internal Task[] BeginDispose()
+    {
+        if (disposed)
+        {
+            return [];
+        }
+
+        idleTimer?.Dispose();
+        idleTimer = null;
+        Task[] waits;
+        lock (pending)
+        {
+            waits = [.. pending.Where(p => !p.IsCompleted)];
+        }
+
+        if (DueForAutoSave())
+        {
+            byte[] snap = buffer.AsSpan(0, rows * Width * BytesPerPixel).ToArray();
+            int n = rows;
+            string lbl = PictureLabel();
+            Task t = Task.Run(() => Write(snap, n, false, lbl));
+            waits = [.. waits, t];
+        }
+
+        disposed = true;
         buffer = [];
         rows = 0;
+        return waits;
+    }
+
+    private string PictureLabel() => pictureLabel.Length > 0 ? pictureLabel : label();
+
+    private void Track(Task t)
+    {
+        lock (pending)
+        {
+            pending.RemoveAll(p => p.IsCompleted);
+            pending.Add(t);
+        }
     }
 
     private bool DueForAutoSave() => rows >= MinAutoSaveRows && rows > savedRows && autoSave();
@@ -248,7 +282,7 @@ public sealed class DecoderImageViewModel : ObservableObject, IDisposable
         byte[] snap = buffer.AsSpan(0, rows * Width * BytesPerPixel).ToArray();
         int n = rows;
         savedRows = n;
-        string lbl = label();
+        string lbl = PictureLabel();
         Task t = Task.Run(() =>
         {
             PictureSaveResult r = Write(snap, n, false, lbl);
@@ -260,11 +294,7 @@ public sealed class DecoderImageViewModel : ObservableObject, IDisposable
                 }
             });
         });
-        lock (pending)
-        {
-            pending.RemoveAll(p => p.IsCompleted);
-            pending.Add(t);
-        }
+        Track(t);
     }
 
     private PictureSaveResult Write(byte[] pixels, int n, bool turn, string lbl)

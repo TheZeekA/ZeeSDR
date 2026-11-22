@@ -18,6 +18,7 @@ public sealed record PictureSaveResult(bool Ok, string? Path, string Message);
 public sealed class PictureSaver
 {
     private const int MaxNameTries = 99;
+    private static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(10);
 
     private readonly HelpPack help;
     private readonly Func<string?> folderSetting;
@@ -54,6 +55,7 @@ public sealed class PictureSaver
         try
         {
             Directory.CreateDirectory(folder);
+            SweepStale(folder);
             string stem = Clean(prefix) + "_" + now().ToString("yyyy-MM-dd_HH-mm", CultureInfo.InvariantCulture) + (label.Length > 0 ? "_" + Clean(label) : "");
             string tmp = Path.Combine(folder, stem + "." + Guid.NewGuid().ToString("N")[..8] + ".part");
             try
@@ -99,6 +101,26 @@ public sealed class PictureSaver
         {
             log?.Invoke("pictures: could not save (" + e.GetType().Name + ")");
             return Failed(folder);
+        }
+    }
+
+    /// <summary>Deletes temporary files an earlier run left behind (it was killed mid-write); recent ones may be a write in progress.</summary>
+    private void SweepStale(string folder)
+    {
+        try
+        {
+            DateTime limit = DateTime.UtcNow - StaleAfter;
+            foreach (string f in Directory.EnumerateFiles(folder, "*.part"))
+            {
+                if (File.GetLastWriteTimeUtc(f) < limit)
+                {
+                    File.Delete(f);
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log?.Invoke("pictures: could not sweep old temporary files (" + e.GetType().Name + ")");
         }
     }
 

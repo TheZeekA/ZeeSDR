@@ -387,10 +387,8 @@ public sealed class DecoderTabViewModel : ObservableObject, IDisposable
         client.RowsArrived -= OnRows;
         client.ViewReset -= OnReset;
         client.StateChanged -= OnState;
-        foreach (DecoderImageViewModel i in Views.OfType<DecoderImageViewModel>())
-        {
-            i.Dispose(); // a picture with rows is saved before the decoder is gone
-        }
+        // every picture with rows is saved before the decoder is gone: all writes start, then one wait with one deadline
+        DecoderImageViewModel.WaitForWrites([.. Views.OfType<DecoderImageViewModel>().ToList().SelectMany(i => i.BeginDispose())]);
 
         foreach (DecoderTableViewModel t in Views.OfType<DecoderTableViewModel>())
         {
