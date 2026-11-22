@@ -127,3 +127,11 @@ cmake --install build/windows-x64-debug --prefix <dir> --component engine
 find_package(ZeeSDREngine 0.1 CONFIG REQUIRED)   # with CMAKE_PREFIX_PATH=<dir>
 target_link_libraries(myapp PRIVATE zeesdr::abi)
 ```
+
+## Faster rebuilds with sccache (optional)
+
+If [sccache](https://github.com/mozilla/sccache) is installed (`winget install Mozilla.sccache`), `scripts/build-app.ps1`
+uses it automatically: compiler output is cached across build trees and branches, so a clean rebuild of the native
+engine drops from about 3 minutes to about 30 seconds when nothing changed. The first build after installing it
+reconfigures once (MSVC then uses embedded debug info, `/Z7`). Set `ZEESDR_NO_SCCACHE=1` to turn it off, and
+`SCCACHE_CACHE_SIZE` (default 20G) to change the cache size.
