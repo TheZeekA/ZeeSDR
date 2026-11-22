@@ -95,6 +95,13 @@
 
 ---
 
+## Owner decisions (2026-11-22, delegated to the maintainers' judgment)
+
+1. **Three requests** (STATIONS, AMATEUR, WEATHER) approved, only on a button press, stopping on the first failure and never within 2 hours of the last fetch. One host: celestrak.org.
+2. **Network note** approved as written above (it is plain, says what connects and that nothing about the user is sent).
+3. **SGP4 is written from the published equations** (Spacetrack Report #3 and the public Vallado et al. paper) and checked against the published verification vectors; no third-party reference code is copied, so no licence question arises. Keep a note of the sources in the code header.
+4. **Satellite list** ships only with frequencies and NORAD numbers re-checked against public listings (SatNOGS DB, AMSAT, WMO OSCAR) during Task 4, each with its source in the appendix; anything unverifiable is left out, not guessed. Decode flags stay honest: Meteor-M 80k modes say "not yet decodable".
+5. The stretch pass reminder (Task 10) is in only if it can be done without a background process; otherwise drop it.
 ## Shared contracts
 
 **Method contract (`Satellite Predictor`, `zse_call`, JSON; Lane N implements, Lane S's fake stub mirrors).** All inputs are validated; all arrays bounded; no method keeps the observer location beyond the call unless `setObserver` is used (kept in memory only, never logged).
