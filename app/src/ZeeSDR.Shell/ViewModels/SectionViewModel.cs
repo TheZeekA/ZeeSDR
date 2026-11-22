@@ -56,6 +56,7 @@ public sealed class SectionViewModel : ObservableObject
         SectionIds.Recorder => "\uE7C8",
         SectionIds.Connections => "\uE968",
         SectionIds.Decoders => "\uE9D9",
+        SectionIds.Satellites => "\uE774",
         SectionIds.Signals => "\uE774",
         SectionIds.General => "\uE713",
         _ => "\uE74C",

@@ -579,6 +579,9 @@ public static class HelpKeys
     public const string SatellitesStaleNotice = "satellites.stale.notice";
     public const string SatellitesStaleWarning = "satellites.stale.warning";
     public const string SatellitesClockWrong = "satellites.clockWrong";
+    public const string SatellitesLocationNotNumber = "satellites.location.notNumber";
+    public const string SatellitesLocationLatRange = "satellites.location.latRange";
+    public const string SatellitesLocationLonRange = "satellites.location.lonRange";
 
     /// <summary>
     /// Pack keys built at run time from a prefix and a code (never named by a constant), so the dead-key lint

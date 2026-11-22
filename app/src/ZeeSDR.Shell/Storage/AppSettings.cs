@@ -87,6 +87,26 @@ public sealed partial class AppSettings
     /// <summary><c>app.signals/showOnWaterfall</c>: found signals are marked on the waterfall (Phase 5a P16).</summary>
     public bool SignalsShowOnWaterfall { get; set; } = true;
 
+    /// <summary>
+    /// <c>app.satellites</c> latitude in degrees, rounded to 2 decimals, or null when not set (Phase 4c D8). Private data: never logged,
+    /// never sent anywhere. The location counts as set only when latitude and longitude are both present.
+    /// </summary>
+    public double? SatelliteLatitude { get; set; }
+
+    /// <summary><c>app.satellites</c> longitude in degrees, rounded to 2 decimals, or null (see <see cref="SatelliteLatitude"/>).</summary>
+    public double? SatelliteLongitude { get; set; }
+
+    /// <summary><c>app.satellites/minElevation</c>: the lowest pass worth listing, in degrees above the horizon (0–60, default 10).</summary>
+    public int SatelliteMinElevation { get; set; } = DefaultSatelliteMinElevation;
+
+    /// <summary><c>app.satellites/passHours</c>: how far ahead passes are listed (12, 24 or 48; default 24).</summary>
+    public int SatellitePassHours { get; set; } = 24;
+
+    /// <summary><c>app.satellites/showUtc</c>: pass times in UTC instead of local time.</summary>
+    public bool SatelliteShowUtc { get; set; }
+
+    public const int DefaultSatelliteMinElevation = 10;
+
     /// <summary>The decoder output pane's height under the waterfall (Phase 4a P7), 120–600 DIP.</summary>
     public double DecoderPaneHeight { get; set; } = DefaultDecoderPaneHeight;
 
@@ -111,6 +131,10 @@ public sealed partial class AppSettings
             Window = null;
         }
 
+        SatelliteMinElevation = Math.Clamp(SatelliteMinElevation, 0, 60);
+        SatellitePassHours = SatellitePassHours is 12 or 24 or 48 ? SatellitePassHours : 24;
+        SatelliteLatitude = SatelliteLatitude is { } la && double.IsFinite(la) && Math.Abs(la) <= 90 ? ZeeSDR.Shell.Satellites.ObserverLocation.Round(la) : null;
+        SatelliteLongitude = SatelliteLongitude is { } lo && double.IsFinite(lo) && Math.Abs(lo) <= 180 ? ZeeSDR.Shell.Satellites.ObserverLocation.Round(lo) : null;
         SectionOrder = Distinct(SectionOrder);
         TipsSeen = Distinct(TipsSeen);
         CoachingMuted = Distinct(CoachingMuted).Take(MaxCoachingMuted).ToList();

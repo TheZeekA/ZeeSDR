@@ -187,6 +187,8 @@ public sealed class ShellComposition
         AppBackends.Register(AppDecodersSchema.Owner, Main.Decoders.Settings);
         Main.Decoders.Log = s => Log.Info(s);
         AppBackends.Register(AppSignalsSchema.Owner, Main.Signals.Settings);
+        AppBackends.Register(AppSatellitesSchema.Owner, Main.SatelliteSettings);
+        Main.SatelliteSettings.Log = s => Log.Info(s);
         Main.Signals.Log = s => Log.Info(s);
         Coach = new Coach(Main, Catalog, Store, HelpPack, Ui, Time)
         {
