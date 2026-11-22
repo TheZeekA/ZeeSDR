@@ -43,7 +43,7 @@ public enum UpdateFailure
 }
 
 /// <summary>The result of <see cref="TleUpdater.UpdateAsync"/>. <see cref="Accepted"/> counts catalog satellites saved.</summary>
-public sealed record UpdateResult(UpdateOutcome Outcome, UpdateFailure Failure, int Accepted = 0);
+public sealed record UpdateResult(UpdateOutcome Outcome, UpdateFailure Failure, int Accepted = 0, bool AfterFirstRequest = false);
 
 /// <summary>
 /// The opt-in fetch of fresh orbit data (plan D1, D2, Task 6). It runs only when <see cref="UpdateAsync"/> is called, which only the
@@ -73,6 +73,7 @@ public sealed class TleUpdater
         wanted = wantedNorads ?? throw new ArgumentNullException(nameof(wantedNorads));
         this.time = time ?? throw new ArgumentNullException(nameof(time));
         this.log = log ?? throw new ArgumentNullException(nameof(log));
+        notBefore = ReadHold();
     }
 
     /// <summary>
@@ -94,6 +95,11 @@ public sealed class TleUpdater
             return new UpdateResult(UpdateOutcome.Cancelled, UpdateFailure.None);
         }
 
+        if (ct.IsCancellationRequested)
+        {
+            return new UpdateResult(UpdateOutcome.Cancelled, UpdateFailure.None);
+        }
+
         return await UpdateAsync(ct).ConfigureAwait(false);
     }
 
@@ -103,6 +109,11 @@ public sealed class TleUpdater
         DateTimeOffset now = time.GetUtcNow();
         lock (gate)
         {
+            if (notBefore is { } stale && stale - now > UpdatePolicy.MinInterval)
+            {
+                notBefore = null; // the clock was set back: a hold is never longer than two hours
+            }
+
             if (!running && lastWasUpdate && notBefore is { } done && now < done)
             {
                 return new UpdateResult(UpdateOutcome.AlreadyUpToDate, UpdateFailure.None);
@@ -113,7 +124,7 @@ public sealed class TleUpdater
                 return new UpdateResult(UpdateOutcome.TooSoon, UpdateFailure.None);
             }
 
-            if (CacheAge(now) is { } age && age < UpdatePolicy.MinInterval)
+            if (CacheAge(now) is { } age && age >= TimeSpan.Zero && age < UpdatePolicy.MinInterval) // a cache from the future is no cooldown
             {
                 return new UpdateResult(UpdateOutcome.AlreadyUpToDate, UpdateFailure.None);
             }
@@ -126,11 +137,17 @@ public sealed class TleUpdater
             UpdateResult result = await RunAsync(ct).ConfigureAwait(false);
             lock (gate)
             {
-                TimeSpan hold = result.Outcome == UpdateOutcome.Updated || result.Failure is UpdateFailure.ServerRefused or UpdateFailure.Unexpected or UpdateFailure.TooLarge
-                    ? UpdatePolicy.MinInterval
-                    : UpdatePolicy.RetryAfterNetworkFailure;
+                // Two hours after a success, after the server answered badly, and after any failure once a request has been made
+                // in this run; only a failure of the very first request that never reached the site may retry after a minute.
+                bool longHold = result.Outcome == UpdateOutcome.Updated || result.AfterFirstRequest
+                    || result.Failure is UpdateFailure.ServerRefused or UpdateFailure.Unexpected or UpdateFailure.TooLarge;
+                TimeSpan hold = longHold ? UpdatePolicy.MinInterval : UpdatePolicy.RetryAfterNetworkFailure;
                 notBefore = time.GetUtcNow() + hold;
                 lastWasUpdate = result.Outcome == UpdateOutcome.Updated;
+                if (longHold && result.Outcome != UpdateOutcome.Updated)
+                {
+                    WriteHold(notBefore.Value); // survives a restart; a success is covered by the cache file's age
+                }
             }
 
             return result;
@@ -141,6 +158,35 @@ public sealed class TleUpdater
             {
                 running = false;
             }
+        }
+    }
+
+    private string HoldPath => cachePath + ".hold";
+
+    private DateTimeOffset? ReadHold()
+    {
+        try
+        {
+            string? text = AtomicFile.ReadAllTextBounded(HoldPath, 64);
+            DateTimeOffset now = time.GetUtcNow();
+            return text is not null && DateTimeOffset.TryParse(text.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out DateTimeOffset d)
+                && d > now && d - now <= UpdatePolicy.MinInterval ? d : null; // a past or absurdly distant time is ignored
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private void WriteHold(DateTimeOffset until)
+    {
+        try
+        {
+            AtomicFile.WriteAllText(HoldPath, until.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log("Satellite data update: the wait time could not be saved.");
         }
     }
 
@@ -160,16 +206,18 @@ public sealed class TleUpdater
     {
         var downloaded = new List<TleRecord>();
         using var client = new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+        int made = 0;
         foreach (string group in UpdatePolicy.Groups)
         {
             (string? text, UpdateFailure failure) = await FetchAsync(client, group, ct).ConfigureAwait(false);
+            made++;
             if (text is null)
             {
                 log($"Satellite data update stopped: {failure}.");
-                return ct.IsCancellationRequested ? new UpdateResult(UpdateOutcome.Cancelled, UpdateFailure.None) : new UpdateResult(UpdateOutcome.Failed, failure);
+                return ct.IsCancellationRequested ? new UpdateResult(UpdateOutcome.Cancelled, UpdateFailure.None) : new UpdateResult(UpdateOutcome.Failed, failure, 0, made > 1);
             }
 
-            downloaded.AddRange(TleText.Parse(text, out _));
+            downloaded.AddRange(TleText.Parse(text, out _, time.GetUtcNow()));
         }
 
         IReadOnlySet<int> keep = wanted();
@@ -177,11 +225,11 @@ public sealed class TleUpdater
         if (filtered.Count == 0)
         {
             log("Satellite data update: the download had no usable satellites.");
-            return new UpdateResult(UpdateOutcome.Failed, UpdateFailure.NoUsableData);
+            return new UpdateResult(UpdateOutcome.Failed, UpdateFailure.NoUsableData, 0, true);
         }
 
         // Keep an earlier cached record when it is newer than the download (it never is in practice; cheap to be safe).
-        foreach (TleRecord old in TleText.Parse(ReadCache(), out _).Where(r => keep.Contains(r.Norad)))
+        foreach (TleRecord old in TleText.Parse(ReadCache(), out _, time.GetUtcNow()).Where(r => keep.Contains(r.Norad)))
         {
             int i = filtered.FindIndex(r => r.Norad == old.Norad);
             if (i < 0)
@@ -210,7 +258,7 @@ public sealed class TleUpdater
             if (!ok)
             {
                 log("Satellite data update: the engine did not accept the download.");
-                return new UpdateResult(UpdateOutcome.Failed, UpdateFailure.NoUsableData);
+                return new UpdateResult(UpdateOutcome.Failed, UpdateFailure.NoUsableData, 0, true);
             }
         }
 
@@ -221,7 +269,7 @@ public sealed class TleUpdater
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             log("Satellite data update: the file could not be saved.");
-            return new UpdateResult(UpdateOutcome.Failed, UpdateFailure.SaveFailed);
+            return new UpdateResult(UpdateOutcome.Failed, UpdateFailure.SaveFailed, 0, true);
         }
 
         log($"Satellite data updated: {filtered.Count} satellites.");

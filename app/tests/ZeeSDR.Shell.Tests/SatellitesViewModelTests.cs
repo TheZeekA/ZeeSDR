@@ -377,7 +377,7 @@ public class SatellitesViewModelTests
             var sb = new System.Text.StringBuilder();
             foreach (TleRecord t in bundled.Records.Where(t => t.Name.StartsWith("METEOR", StringComparison.Ordinal) == weather))
             {
-                sb.Append(t.Name).Append('\n').Append(SatTestData.WithEpoch(t.Line1, "26330.50000000")).Append('\n').Append(t.Line2).Append('\n');
+                sb.Append(t.Name).Append('\n').Append(SatTestData.WithEpoch(t.Line1, "26326.50000000")).Append('\n').Append(t.Line2).Append('\n');
             }
 
             return Task.FromResult(StubHandler.Text(sb.ToString()));
@@ -388,7 +388,7 @@ public class SatellitesViewModelTests
         Assert.AreEqual(3, r.Http.Calls);
         StringAssert.StartsWith(r.Vm.UpdateStatus, "Satellite data updated for");
         Assert.IsTrue(r.Vm.Data.CacheUsed);
-        StringAssert.Contains(r.Vm.DataBanner, "26 Nov 2026");
+        StringAssert.Contains(r.Vm.DataBanner, "22 Nov 2026");
         Assert.IsTrue(r.Predictor.Count("load") > loadsBefore, "the engine got the new data");
         Assert.IsFalse(r.Vm.IsUpdating);
 
@@ -398,6 +398,26 @@ public class SatellitesViewModelTests
         Assert.AreEqual("Your satellite data is already up to date.", r.Vm.UpdateStatus);
     }
 
+    [TestMethod, Timeout(60000, CooperativeCancellation = true)]
+    public async Task DisposeCancelsAnUpdateInFlight()
+    {
+        using var r = new Rig();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        r.Http.Respond = async (_, ct) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+        r.Vm.ConfirmUpdate = _ => Task.FromResult(true);
+        Task run = r.Vm.UpdateCommand.ExecuteAsync(null);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.IsFalse(run.IsCompleted);
+        r.Vm.Dispose();
+        await run.WaitAsync(TimeSpan.FromSeconds(20)); // the request was aborted, not waited out
+        Assert.AreEqual(1, r.Http.Calls);
+        Assert.IsFalse(File.Exists(Path.Combine(r.Paths.Root, "satellites", TleSnapshot.CacheFileName)), "nothing is saved");
+    }
     [TestMethod, Timeout(60000, CooperativeCancellation = true)]
     public void LocationTextsAndCityPicker()
     {

@@ -137,6 +137,24 @@ public class TleTextTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void EpochsMoreThanTwoDaysAheadAreRejected()
+    {
+        var now = new DateTimeOffset(2026, 11, 22, 0, 0, 0, TimeSpan.Zero); // day 326.0
+        string Rec(string epoch) => "A\n" + SatTestData.WithEpoch(SatTestData.Iss1, epoch) + "\n" + SatTestData.Iss2;
+        Assert.HasCount(1, TleText.Parse(Rec("26327.90000000"), out int ok, now), "1.9 days ahead is believable");
+        Assert.AreEqual(0, ok);
+        Assert.IsEmpty(TleText.Parse(Rec("26328.10000000"), out int bad, now), "2.1 days ahead is not");
+        Assert.AreEqual(1, bad);
+        Assert.IsEmpty(TleText.Parse(Rec("26360.00000000"), out _, now));
+        Assert.HasCount(1, TleText.Parse(Rec("26360.00000000"), out _), "without a clock there is no check");
+        Assert.HasCount(1, TleText.Parse(Rec("26100.00000000"), out _, now), "old data is the staleness check's business");
+
+        string dir = TestPaths.NewTempDir("future");
+        File.WriteAllText(Path.Combine(dir, "c.txt"), Rec("26340.50000000"));
+        TleData d = TleSnapshot.Load(Path.Combine(SatTestData.Dir, "tle-snapshot.txt"), Path.Combine(dir, "c.txt"), _ => { }, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(now));
+        Assert.IsFalse(d.CacheUsed, "a cache with a future epoch is ignored");
+    }
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void YearRule()
     {
         string l1 = SatTestData.WithEpoch(SatTestData.Iss1, "98001.50000000");

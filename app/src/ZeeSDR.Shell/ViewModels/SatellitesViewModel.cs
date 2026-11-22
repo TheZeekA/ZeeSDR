@@ -147,6 +147,7 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
     private bool disposed;
     private bool updating;
     private bool computing;
+    private CancellationTokenSource? updateCts;
     private ITimer? timer;
     private int generation;
     private DateTimeOffset lastCompute;
@@ -542,6 +543,7 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
         }
 
         disposed = true;
+        updateCts?.Cancel(); // an update in flight stops (the request is aborted, nothing is saved)
         settings.Changed -= OnSettingsChanged;
         StopTimer();
     }
@@ -549,7 +551,7 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
     /// <summary>Reads the bundled snapshot and the cache (off the UI thread) and hands the newest records to the engine.</summary>
     internal async Task LoadDataAsync()
     {
-        TleData loaded = await Task.Run(() => TleSnapshot.Load(paths.Snapshot, paths.CacheFile, log)).ConfigureAwait(true);
+        TleData loaded = await Task.Run(() => TleSnapshot.Load(paths.Snapshot, paths.CacheFile, log, time)).ConfigureAwait(true);
         if (disposed)
         {
             return;
@@ -600,13 +602,14 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
             return;
         }
 
+        updateCts = new CancellationTokenSource();
         IsUpdating = true;
         OnPropertyChanged(nameof(UpdateButtonText));
         UpdateStatus = "";
         trialRan = false;
         try
         {
-            UpdateResult result = await updater.UpdateWithConfirmationAsync(confirm, Help).ConfigureAwait(true);
+            UpdateResult result = await updater.UpdateWithConfirmationAsync(confirm, Help, updateCts.Token).ConfigureAwait(true);
             if (disposed)
             {
                 return;

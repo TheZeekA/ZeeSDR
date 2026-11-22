@@ -19,11 +19,17 @@ public static class TleText
     /// <summary>The most lines looked at.</summary>
     public const int MaxLines = 6000;
 
+    /// <summary>An orbit epoch further ahead than this is not believable (a bad clock or bad data).</summary>
+    public const double MaxFutureDays = 2;
+
     private const int LineLength = 69;
     private const int MaxName = 24;
 
-    /// <summary>Parses TLE text (a name line, then lines 1 and 2; <c>#</c> lines are comments). <paramref name="rejected"/> counts the bad records.</summary>
-    public static List<TleRecord> Parse(string? text, out int rejected)
+    /// <summary>
+    /// Parses TLE text (a name line, then lines 1 and 2; <c>#</c> lines are comments). <paramref name="rejected"/> counts the bad records.
+    /// With <paramref name="now"/> set, a record whose epoch is more than <see cref="MaxFutureDays"/> days ahead of it is rejected too.
+    /// </summary>
+    public static List<TleRecord> Parse(string? text, out int rejected, DateTimeOffset? now = null)
     {
         rejected = 0;
         var result = new List<TleRecord>();
@@ -53,7 +59,7 @@ public static class TleText
                 string l1 = line;
                 string l2 = i + 1 < lines.Length ? lines[i + 1].TrimEnd('\r') : "";
                 i++;
-                TleRecord? rec = Make(name, l1, l2);
+                TleRecord? rec = Make(name, l1, l2, now);
                 if (rec is null)
                 {
                     rejected++;
@@ -124,7 +130,7 @@ public static class TleText
             out DateTime d) ? d : null;
     }
 
-    private static TleRecord? Make(string? name, string l1, string l2)
+    private static TleRecord? Make(string? name, string l1, string l2, DateTimeOffset? now)
     {
         if (!Valid(l1, '1') || !Valid(l2, '2'))
         {
@@ -163,6 +169,11 @@ public static class TleText
 
         int year = yy < 57 ? 2000 + yy : 1900 + yy;
         DateTime epoch = new DateTime(year, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(day - 1);
+        if (now is { } clock && (epoch - clock.UtcDateTime).TotalDays > MaxFutureDays)
+        {
+            return null;
+        }
+
         return new TleRecord(clean, l1, l2, norad, epoch);
     }
 

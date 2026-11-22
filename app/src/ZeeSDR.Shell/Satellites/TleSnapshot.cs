@@ -22,11 +22,11 @@ public static class TleSnapshot
     public const string CacheFileName = "tle-cache.txt";
 
     /// <summary>Reads the bundled file, then the cache, and keeps the newest record of each satellite. Never throws.</summary>
-    public static TleData Load(string bundledPath, string cachePath, Action<string> log)
+    public static TleData Load(string bundledPath, string cachePath, Action<string> log, TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(log);
-        (List<TleRecord> bundled, DateTime? bundledDate) = Read(bundledPath, log, "bundled");
-        (List<TleRecord> cached, DateTime? cacheDate) = Read(cachePath, log, "cached");
+        (List<TleRecord> bundled, DateTime? bundledDate) = Read(bundledPath, log, "bundled", null); // the shipped file is trusted: a wrong PC clock must not hide it
+        (List<TleRecord> cached, DateTime? cacheDate) = Read(cachePath, log, "cached", time);
         var best = new Dictionary<int, (TleRecord Rec, bool FromCache)>();
         foreach (TleRecord r in bundled)
         {
@@ -56,7 +56,7 @@ public static class TleSnapshot
         return new TleData(records, date, newest, cacheUsed);
     }
 
-    private static (List<TleRecord> Records, DateTime? Date) Read(string path, Action<string> log, string what)
+    private static (List<TleRecord> Records, DateTime? Date) Read(string path, Action<string> log, string what, TimeProvider? time)
     {
         try
         {
@@ -66,7 +66,7 @@ public static class TleSnapshot
                 return ([], null);
             }
 
-            List<TleRecord> recs = TleText.Parse(text, out int rejected);
+            List<TleRecord> recs = TleText.Parse(text, out int rejected, time?.GetUtcNow());
             if (recs.Count == 0)
             {
                 log($"The {what} satellite data has no usable records.");

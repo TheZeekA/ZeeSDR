@@ -536,4 +536,86 @@ public class TleUpdaterTests
             Assert.IsFalse(s.Contains('{', StringComparison.Ordinal));
         }
     }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public async Task CacheFromTheFutureIsNoCooldown()
+    {
+        var r = new Rig();
+        File.WriteAllText(r.Cache, "# snapshot 2026-11-27 source celestrak.org\n");
+        File.SetLastWriteTimeUtc(r.Cache, Start.UtcDateTime.AddHours(3)); // the file time is ahead of the clock
+        Assert.AreEqual(UpdateOutcome.Updated, (await r.Updater.UpdateAsync()).Outcome);
+        Assert.AreEqual(3, r.Handler.Calls);
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public async Task RefusalHoldSurvivesARestart()
+    {
+        var r = new Rig(script: false);
+        r.Handler.Respond = (_, _) => Task.FromResult(StubHandler.Text("denied", "text/plain", HttpStatusCode.TooManyRequests));
+        Assert.AreEqual(UpdateFailure.ServerRefused, (await r.Updater.UpdateAsync()).Failure);
+        Assert.IsTrue(File.Exists(r.Cache + ".hold"), "the next allowed time is saved");
+
+        var again = new TleUpdater(r.Handler, r.Cache, () => r.Catalog.ActiveNorads, r.Time, _ => { }); // a new process
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.AreEqual(UpdateOutcome.TooSoon, (await again.UpdateAsync()).Outcome);
+        }
+
+        Assert.AreEqual(1, r.Handler.Calls, "a restart does not bypass the two-hour hold");
+        r.Time.Advance(TimeSpan.FromHours(2) + TimeSpan.FromSeconds(1));
+        var later = new TleUpdater(r.Handler, r.Cache, () => r.Catalog.ActiveNorads, r.Time, _ => { });
+        _ = await later.UpdateAsync();
+        Assert.AreEqual(2, r.Handler.Calls, "allowed again after two hours");
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public async Task AbsurdSavedHoldIsIgnored()
+    {
+        var r = new Rig();
+        File.WriteAllText(r.Cache + ".hold", Start.AddHours(10).UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        var u = new TleUpdater(r.Handler, r.Cache, () => r.Catalog.ActiveNorads, r.Time, _ => { });
+        Assert.AreEqual(UpdateOutcome.Updated, (await u.UpdateAsync()).Outcome, "a hold longer than two hours can only come from a changed clock");
+        File.WriteAllText(r.Cache + ".hold", "not a time");
+        File.Delete(r.Cache);
+        r.Time.Advance(TimeSpan.FromHours(3));
+        Assert.AreEqual(UpdateOutcome.Updated, (await new TleUpdater(r.Handler, r.Cache, () => r.Catalog.ActiveNorads, r.Time, _ => { }).UpdateAsync()).Outcome);
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public async Task FailureAfterTheFirstRequestHoldsTwoHours()
+    {
+        var r = new Rig(script: false);
+        int n = 0;
+        r.Handler.Respond = (req, _) => ++n == 1 ? Task.FromResult(StubHandler.Text(BodyFor(req.RequestUri!))) : throw new HttpRequestException("gone");
+        UpdateResult res = await r.Updater.UpdateAsync();
+        Assert.AreEqual(UpdateFailure.NoNetwork, res.Failure);
+        Assert.IsTrue(res.AfterFirstRequest);
+        Assert.AreEqual(2, r.Handler.Calls);
+        r.Time.Advance(TimeSpan.FromMinutes(5));
+        Assert.AreEqual(UpdateOutcome.TooSoon, (await r.Updater.UpdateAsync()).Outcome, "not the one-minute retry");
+        r.Time.Advance(TimeSpan.FromMinutes(116));
+        _ = await r.Updater.UpdateAsync();
+        Assert.AreEqual(3, r.Handler.Calls);
+
+        var first = new Rig(script: false);
+        first.Handler.Respond = (_, _) => throw new HttpRequestException("no network");
+        Assert.IsFalse((await first.Updater.UpdateAsync()).AfterFirstRequest);
+        first.Time.Advance(TimeSpan.FromSeconds(61));
+        _ = await first.Updater.UpdateAsync();
+        Assert.AreEqual(2, first.Handler.Calls, "a first request that never reached the site may retry after a minute");
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public async Task FutureDatedDownloadIsIgnored()
+    {
+        var r = new Rig(script: false);
+        r.Handler.Respond = (req, _) =>
+        {
+            TleData d = TleSnapshot.Load(Path.Combine(SatTestData.Dir, "tle-snapshot.txt"), Path.Combine(r.Dir, "none"), _ => { });
+            string body = string.Concat(d.Records.Select(x => x.Name + "\n" + SatTestData.WithEpoch(x.Line1, "26335.50000000") + "\n" + x.Line2 + "\n")); // 8 days ahead
+            return Task.FromResult(StubHandler.Text(body));
+        };
+        Assert.AreEqual(UpdateFailure.NoUsableData, (await r.Updater.UpdateAsync()).Failure);
+        Assert.IsFalse(File.Exists(r.Cache));
+    }
 }
