@@ -329,6 +329,15 @@ TEST(DecoderOutput, CleanTextRules) {
     EXPECT_EQ(cleanText("L\xE2\x80\x8E\xE2\x81\xA6R", 100), "LR") << "U+200E, U+2066";
     EXPECT_EQ(cleanText("a\xE2\x80\x8B" "b\xE2\x80\x8D" "c\xE2\x81\xA0" "d\xEF\xBB\xBF" "e\xD8\x9C" "f", 100), "abcdef")
         << "U+200B, U+200D, U+2060, U+FEFF, U+061C (review M-d)";
+    EXPECT_EQ(cleanText("a\xC2\xAD" "b\xE1\xA0\x8E" "c\xE2\x81\xA2" "d\xE2\x81\xA3" "e\xE2\x81\xA4" "f\xE2\x81\xA1" "g", 100), "abcdefg")
+        << "U+00AD, U+180E, U+2061-2064";
+    EXPECT_EQ(cleanText("a\xEF\xBF\xB9" "b\xEF\xBF\xBA" "c\xEF\xBF\xBB" "d", 100), "abcd") << "U+FFF9-FFFB";
+    EXPECT_EQ(cleanText("a\xF3\xA0\x80\x80" "b\xF3\xA0\x81\x81" "c\xF3\xA0\x81\xBF" "d", 100), "abcd")
+        << "tag characters U+E0000, U+E0041, U+E007F";
+    EXPECT_EQ(cleanText("a\xEF\xB8\x80" "b\xEF\xB8\x8F" "c\xF3\xA0\x84\x80" "d\xF3\xA0\x87\xAF" "e", 100), "abcde")
+        << "variation selectors U+FE00, U+FE0F, U+E0100, U+E01EF";
+    EXPECT_EQ(cleanText("a\xEF\xB8\xA0" "b\xF3\xA0\x82\x80" "c\xF3\xA0\x87\xB0" "d", 100), "a\xEF\xB8\xA0" "b\xF3\xA0\x82\x80" "c\xF3\xA0\x87\xB0" "d")
+        << "neighbours kept: U+FE20, U+E0080, U+E01F0";
     EXPECT_EQ(cleanText("a\xE2\x80\xA8" "b\xE2\x80\xA9" "c", 100), "a b c") << "U+2028/2029 become a space (ruling M4)";
     EXPECT_EQ(cleanText("a\x7f\x01" "b\xC2\x85" "c", 100), "abc") << "DEL, C0 and C1 (U+0085)";
     EXPECT_EQ(cleanText("  a    b  ", 100), "a b");

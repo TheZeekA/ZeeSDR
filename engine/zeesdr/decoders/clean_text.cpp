@@ -66,8 +66,13 @@ void appendUtf8(std::string& out, uint32_t cp) {
 
 bool isBidiControl(uint32_t cp) {
     // ... and invisible characters: zero-width space/joiners, word joiner, BOM, Arabic letter mark (review M-d)
+    // Also the rest of the invisible format characters (general category Cf): soft hyphen, Mongolian vowel separator,
+    // invisible operators U+2061-2064, interlinear annotation marks; the tag characters (invisible text smuggling) and the
+    // variation selectors.
     return cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069) ||
-           (cp >= 0x200B && cp <= 0x200D) || cp == 0x2060 || cp == 0xFEFF || cp == 0x061C;
+           (cp >= 0x200B && cp <= 0x200D) || cp == 0x2060 || cp == 0xFEFF || cp == 0x061C || cp == 0x00AD || cp == 0x180E ||
+           (cp >= 0x2061 && cp <= 0x2064) || (cp >= 0xFFF9 && cp <= 0xFFFB) || (cp >= 0xE0000 && cp <= 0xE007F) ||
+           (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xE0100 && cp <= 0xE01EF);
 }
 
 }  // namespace
