@@ -271,6 +271,7 @@ private:
                             { "durationS", los - aos },
                             { "inProgress", pa.inProgress },
                             { "daylight", pa.daylight } });
+            if (pa.endsAtScanEnd) arr.back()["truncated"] = true;  // `los` is where the scan ended, not a real set (a satellite that never sets)
         }
         r = { { "passes", arr } };
         std::string note = oldNote;

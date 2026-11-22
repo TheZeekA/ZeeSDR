@@ -11,6 +11,8 @@ namespace zeesdr::orbit {
 
 constexpr double kMaxPassWindowHours = 72.0;
 constexpr size_t kMaxPassesPerCall = 200;
+// The coarse scan looks every 20 s, so a pass that is above the minimum height for less than 20 s in total (only possible
+// when minElevation is near 0, at the very edge of visibility) can be missed. Passes of 20 s or more are always found.
 constexpr double kPassScanStepSeconds = 20.0;
 
 struct Pass {
@@ -18,6 +20,7 @@ struct Pass {
     double maxElDeg = 0;
     double aosAzDeg = 0, losAzDeg = 0, tcaAzDeg = 0;
     bool inProgress = false;   // already above the minimum height at the start of the window (aos is then the window start)
+    bool endsAtScanEnd = false;  // still above when the scan ended: losUnix is the end of the scan (about 45 minutes past the window), not a real set (a geostationary satellite)
     bool daylight = false;     // the Sun is above the observer's horizon at the time of the highest point
     double durationS() const { return losUnix - aosUnix; }
 };

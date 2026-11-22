@@ -159,6 +159,7 @@ PassResult findPasses(const Satellite& sat, const Observer& obs, const PassQuery
     if (above && !res.truncated && !s.stopped) {
         // still above when the scan ended (only the hard stop 45 minutes past the window can do this): close it there
         finish(t);
+        res.passes.back().endsAtScanEnd = true;
     }
     res.propagationFailed = s.failed;
     return res;

@@ -110,7 +110,7 @@
 |---|---|---|
 | `load` | `{"text": "<TLE lines>", "maxSats": 64}` (text ≤ 256 KiB) | `{"accepted": n, "rejected": m, "newest": "<epoch ISO>", "oldest": "<epoch ISO>", "ids": [norad,...]}`; replaces the in-memory set when at least one satellite was accepted (accepted 0 changes nothing and adds `"unchanged": true`); the text is not kept after parsing |
 | `setObserver` | `{"lat": deg, "lon": deg, "altM": 0}` | `{}`; out of range is refused with a message |
-| `passes` | `{"ids": [..≤32], "from": "<ISO UTC>", "hours": 1..72, "minElevation": 0..60}` | `{"passes": [{"id","aos","los","tca","maxEl","aosAz","losAz","tcaAz","durationS"}, ...]}` (≤ 200, sorted by AOS); a pass already in progress at `from` has `aos` = `from` and `inProgress: true` |
+| `passes` | `{"ids": [..≤32], "from": "<ISO UTC>", "hours": 1..72, "minElevation": 0..60}` | `{"passes": [{"id","aos","los","tca","maxEl","aosAz","losAz","tcaAz","durationS"}, ...]}` (≤ 200, sorted by AOS); a pass already in progress at `from` has `aos` = `from` and `inProgress: true`; a pass of a satellite that never sets ends at the scan end and carries `truncated: true`; `capped: true` and `note` may be added |
 | `look` | `{"id", "time": "<ISO UTC>", "downlinkHz": f}` | `{"az","el","rangeKm","rangeRateKmS","dopplerHz","sunlit": bool}` (`dopplerHz` is the shift to add to `downlinkHz`, zero when `downlinkHz` is 0) |
 | `track` | `{"id","from","to","stepS": 5..60}` | `{"points": [[tOffsetS, az, el], ...]}` (≤ 720 points) |
 | `info` | `{}` | `{"count", "newest", "oldest", "algorithm": "SGP4"}` |
@@ -142,7 +142,7 @@ Errors are `{"error": "<plain sentence>"}` with the usual engine status. Time st
 **Files:** `engine/zeesdr/orbit/{frames,passes}.{h,cpp}`; tests `orbit_passes_test.cpp`.
 
 - [ ] TEME to ECEF through GMST (polar motion and nutation ignored: tens of metres, far below the accuracy that matters), WGS-84 observer geodetic to ECEF, topocentric south-east-zenith to azimuth, elevation and range; range rate from the relative velocity (including Earth's rotation), Doppler `f * (-rangeRate / c)`.
-- [ ] Pass finder: coarse scan at 20 s steps over the window (never more than 72 h), bisection to 1 s on the horizon crossing at `minElevation`, golden-section for the time of closest approach; a pass in progress at the window start is clipped and flagged; cap 200 passes; a satellite that cannot be propagated yields no passes and a note.
+- [ ] Pass finder: coarse scan at 20 s steps over the window (never more than 72 h; a pass shorter than 20 s above `minElevation` can be missed, documented), bisection to 1 s on the horizon crossing at `minElevation`, golden-section for the time of closest approach; a pass in progress at the window start is clipped and flagged; cap 200 passes; a satellite that cannot be propagated yields no passes and a note.
 - [ ] Sunlit flag from a low-precision Sun vector (the user wants to know "daylight pass" for Meteor visible channels); documented as approximate.
 - [ ] Tests (synthetic analytic orbits built from a hand-made TLE): `Look.EquatorialOverheadIsNinetyDegrees`, `Passes.CircularEquatorialDurationMatchesClosedForm`, `Passes.MaxElevationMatchesGeometry`, `Passes.InProgressClippedAndFlagged`, `Passes.NoPassBelowMinElevation`, `Doppler.SignFlipsAtClosestApproach`, `Doppler.MatchesNumericalDerivativeOfRange`, `Doppler.ZeroDownlinkGivesZero`, `Passes.WindowCappedAt72Hours`, `Passes.CapAt200`, `Sun.DaylightFlagMatchesKnownNoonAndMidnight`. All run in milliseconds; the heaviest (a 72 h window) has a timeout and no timing assertion.
 - **Feasibility:** analytic geometry is verifiable exactly; real-sky agreement is the [HW] check (Review Focus 2).
@@ -270,7 +270,10 @@ use the plan's literals 1e-5 km and 1e-8 km/s. The full set passes, so no near-e
   begins inside the window is reported whole (followed up to 45 minutes past the window end). Passes of several satellites
   are merged, sorted by AOS and capped at 200 in total. `durationS` is `los - aos` in seconds. `hours` 1..72 (a number),
   `minElevation` 0..60 (default 10), `ids` at most 32 whole numbers, all of which must be loaded; a repeated id is computed
-  once. When the 200-pass cap cuts the list the result carries `"capped": true` and a `note`. Orbit data older than the model
+  once. A pass whose satellite had not set when the scan ended (a geostationary one, followed 45 minutes past the window)
+  has `"truncated": true` (present only then) and its `los`/`durationS` are the scan end, not a real set. The 20 s coarse
+  scan can miss a pass that stays above `minElevation` for under 20 s in all (only near `minElevation` 0, at the very edge
+  of visibility). When the 200-pass cap cuts the list the result carries `"capped": true` and a `note`. Orbit data older than the model
   allows (resonant orbits such as geostationary ones: more than 60 days from the epoch; all others: about 19 years) gives
   no passes for that satellite and a `note` sentence "Satellite N: orbit data too old for this satellite." One call stops
   after 5 seconds and returns what it has with a note ("Stopped early: ...").

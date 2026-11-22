@@ -447,3 +447,17 @@ TEST(Passes, ShouldStopEndsTheScanEarly) {
     EXPECT_FALSE(full.stopped);
     EXPECT_LT(res.passes.size(), full.passes.size());
 }
+
+TEST(Passes, SatelliteThatNeverSetsIsFlaggedAsEndingAtTheScanEnd) {
+    const Satellite geo = equatorialSat(1.0027, 0.1);
+    const double from = epochUnix() + 86400.0;
+    const PassResult r = passesFor(geo, underSat(geo, from), from, 2.0, 5.0);
+    ASSERT_EQ(r.passes.size(), 1u);
+    EXPECT_TRUE(r.passes[0].inProgress);
+    EXPECT_TRUE(r.passes[0].endsAtScanEnd);
+    EXPECT_NEAR(r.passes[0].losUnix, from + 2.0 * 3600.0 + 45.0 * 60.0, 25.0) << "los is the scan end, not a set";
+    // an ordinary pass is a real set
+    const PassResult leo = passesFor(equatorialSat(), makeObserver(0.0, 0.0, 0.0), epochUnix(), 24.0, 10.0);
+    ASSERT_FALSE(leo.passes.empty());
+    for (const Pass& p : leo.passes) EXPECT_FALSE(p.endsAtScanEnd);
+}
