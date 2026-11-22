@@ -14,6 +14,8 @@ internal sealed class FakeSatelliteRadio : ISatelliteRadio
 
     public bool IsFileSource { get; set; }
 
+    public string? SelectedVfoName { get; set; } = "Radio";
+
     public double TunedHz { get; set; } = 100_000_000;
 
     public double LowHz { get; set; } = 144_000_000;

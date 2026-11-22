@@ -365,6 +365,53 @@ public class SatellitePassActionsTests
     }
 
     [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void ImpossibleShiftStopsWithoutTuning()
+    {
+        using var r = new Rig();
+        r.Predictor.LookFunc = (_, _, _) => new LookResult(180, 30, 900, -3, double.NaN, false);
+        r.Follower.Start(25544, Nominal, r.Now.AddMinutes(10));
+        r.Advance(1);
+        Assert.AreEqual(DopplerState.Off, r.Follower.State);
+        Assert.AreEqual(0, r.Radio.Tunes.Length);
+
+        r.Predictor.LookFunc = (_, _, _) => new LookResult(180, 30, 900, -3, 400_000, false);
+        r.Follower.Start(25544, Nominal, r.Now.AddMinutes(10));
+        r.Advance(1);
+        Assert.AreEqual(DopplerState.Off, r.Follower.State, "a shift beyond 150 kHz is a bad answer, not a Doppler shift");
+        Assert.AreEqual(0, r.Radio.Tunes.Length);
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void ChangedReceiverPausesInsteadOfTuningAnother()
+    {
+        using var r = new Rig();
+        r.Follower.Start(25544, Nominal, r.Now.AddMinutes(10));
+        r.Advance(2);
+        int before = r.Radio.Tunes.Length;
+
+        r.Radio.SelectedVfoName = "Radio 2";
+        r.Advance(2);
+
+        Assert.AreEqual(DopplerState.Paused, r.Follower.State);
+        Assert.AreEqual(before, r.Radio.Tunes.Length, "no tune on a receiver the session did not start on");
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
+    public void LateEchoWithinWindowOrOfPresetTuneIsNotAManualRetune()
+    {
+        using var r = new Rig();
+        r.Radio.Echo = false;
+        r.Follower.Start(25544, Nominal, r.Now.AddMinutes(10), [145_799_000]);
+        r.Advance(12); // 3 s of ticks, more than the 8 targets the old window kept
+        r.Radio.UserTunes(Nominal); // the first target's echo arrives late
+        Assert.AreEqual(DopplerState.Following, r.Follower.State);
+        r.Radio.UserTunes(145_799_000); // the preset's own tune arrives late
+        Assert.AreEqual(DopplerState.Following, r.Follower.State);
+        r.Radio.UserTunes(146_500_000);
+        Assert.AreEqual(DopplerState.Paused, r.Follower.State);
+    }
+
+    [TestMethod, Timeout(30000, CooperativeCancellation = true)]
     public void EveryActionStringHasHelpText()
     {
         string[] keys =

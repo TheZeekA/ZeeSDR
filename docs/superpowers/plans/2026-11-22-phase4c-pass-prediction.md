@@ -311,3 +311,9 @@ Each frequency below was read from the SatNOGS DB public API (`https://db.satnog
 | 7530 | AO-7 | mode B transponder 145.925 to 145.975 MHz USB (centre 145.950) | AMSAT status: many daily reports |
 
 Left out because they could not be confirmed as working: **AO-91** (AMSAT status shows only a handful of reports) and **AO-95** (not on the AMSAT status page; SatNOGS data from 2019). Retired list: NOAA 15, 18 and 19 (APT ended in 2025, as ranked in the 4a plan). The 80 kbps Meteor mode is not decoded by ZeeSDR (4b), and the catalog says so. The owner's [HW] listening still confirms each downlink; the catalog's `verifiedOn` dates are 2026-11-22.
+
+## Appendix: Lane S Task 9 handoff notes (2026-11-22)
+
+- **Task 10 (pass reminder) was skipped.** It is a stretch task. It needs no background process, but it was not required and no time was left for it. Nothing else depends on it.
+- **Owner [HW] item: Doppler moves only the selected receiver's VFO.** A decoder has its own VFO (ISS APRS and SSTV decoders, Meteor), and it may not follow the corrected frequency. Check on a real ISS pass that the APRS or SSTV decoder stays on the signal; if not, the follower needs to move the decoder's VFO too.
+- Doppler is pinned to the receiver that was selected when it started; a different selected receiver pauses it. It never re-centres the tuner: a target outside the band stops it with a sentence.

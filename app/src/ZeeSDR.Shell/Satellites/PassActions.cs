@@ -235,6 +235,7 @@ public sealed class PassActions : ObservableObject, IDisposable
         {
             follower.Stop(); // a new tune replaces any earlier session
             bool presetApplied = false;
+            double presetTuned = 0;
             if (plan.PresetId is { } presetId)
             {
                 string? problem = await radio.ApplyPresetAsync(presetId).ConfigureAwait(true);
@@ -243,7 +244,9 @@ public sealed class PassActions : ObservableObject, IDisposable
                     return TuneOutcome.Refused;
                 }
 
-                presetApplied = problem is null; // a missing preset is not fatal: the mode is set from the catalog instead
+                presetApplied = problem is null;
+                presetTuned = radio.TunedHz; // a late VFO event of the preset's own tune is not a manual retune
+                // a missing preset is not fatal: the mode is set from the catalog instead
             }
 
             if (!presetApplied)
@@ -282,7 +285,7 @@ public sealed class PassActions : ObservableObject, IDisposable
             string freq = FrequencyText.Toolbar(plan.Hz, UiFormat.Culture);
             if (followDoppler)
             {
-                follower.Start(row.Pass.Norad, plan.Hz, row.Pass.LosUtc);
+                follower.Start(row.Pass.Norad, plan.Hz, row.Pass.LosUtc, presetTuned > 0 ? [presetTuned] : null);
                 Status = TextTemplate.Fill(text(HelpKeys.SatellitesTuneDoneDoppler), ("freq", freq));
             }
             else

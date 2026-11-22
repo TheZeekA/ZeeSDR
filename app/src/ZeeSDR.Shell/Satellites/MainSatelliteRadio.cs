@@ -6,15 +6,22 @@ using ZeeSDR.Shell.ViewModels;
 
 namespace ZeeSDR.Shell.Satellites;
 
-/// <summary>The real <see cref="ISatelliteRadio"/>: the main view-model's selected radio, the engine's exact tune and the preset picker.</summary>
+/// <summary>
+/// The real <see cref="ISatelliteRadio"/>: the main view-model's selected radio, the engine's exact tune and the preset picker.
+/// The Doppler timer reads from a pool thread, so everything it reads comes from an immutable snapshot taken on the UI thread
+/// whenever the main view-model changes (never from the view-model's own lists).
+/// </summary>
 public sealed class MainSatelliteRadio : ISatelliteRadio
 {
     private const string FileSourceName = "File";
+
+    private sealed record Snapshot(bool Running, bool File, string? Vfo, double CentreHz, double BandHz, double TunedHz);
 
     private readonly MainViewModel main;
     private readonly IEngineClient engine;
     private readonly Func<PresetPickerViewModel?> picker;
     private readonly Func<PresetCatalog?> presets;
+    private volatile Snapshot snap;
     private double lastTuned;
 
     public MainSatelliteRadio(MainViewModel main, IEngineClient engine, Func<PresetPickerViewModel?> picker, Func<PresetCatalog?> presets)
@@ -23,31 +30,35 @@ public sealed class MainSatelliteRadio : ISatelliteRadio
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.picker = picker ?? throw new ArgumentNullException(nameof(picker));
         this.presets = presets ?? throw new ArgumentNullException(nameof(presets));
-        lastTuned = main.TunedHz;
+        snap = Take();
+        lastTuned = snap.TunedHz;
         main.PropertyChanged += OnMainChanged;
+        main.VfoUpdated += OnVfoUpdated;
     }
 
     /// <inheritdoc/>
     public event Action<double>? TunedHzChanged;
 
     /// <inheritdoc/>
-    public bool IsRunning => main.RunState == RunState.Running;
+    public bool IsRunning => snap.Running;
 
     /// <inheritdoc/>
-    public bool IsFileSource => string.Equals(main.SelectedSource, FileSourceName, StringComparison.Ordinal);
+    public bool IsFileSource => snap.File;
 
     /// <inheritdoc/>
-    public double TunedHz => main.TunedHz;
+    public string? SelectedVfoName => snap.Vfo;
+
+    /// <inheritdoc/>
+    public double TunedHz => snap.TunedHz;
 
     /// <inheritdoc/>
     public bool TryGetTunableRange(out double lowHz, out double highHz)
     {
-        double band = main.BandHz;
-        double centre = main.CentreHz;
-        if (band > 0 && double.IsFinite(band) && double.IsFinite(centre))
+        Snapshot s = snap;
+        if (s.BandHz > 0 && double.IsFinite(s.BandHz) && double.IsFinite(s.CentreHz))
         {
-            lowHz = centre - (band / 2);
-            highHz = centre + (band / 2);
+            lowHz = s.CentreHz - (s.BandHz / 2);
+            highHz = s.CentreHz + (s.BandHz / 2);
             return true;
         }
 
@@ -65,7 +76,14 @@ public sealed class MainSatelliteRadio : ISatelliteRadio
     }
 
     /// <inheritdoc/>
-    public Task<EngineResult> TuneExactAsync(double hz) => engine.TuneVfoExactAsync(main.SelectedVfo?.Name, hz);
+    public Task<EngineResult> TuneExactAsync(double hz)
+    {
+        // A null or empty VFO name would make the engine retune the tuner's centre: refuse instead.
+        string? vfo = snap.Vfo;
+        return string.IsNullOrEmpty(vfo)
+            ? Task.FromResult(new EngineResult(EngineStatus.NotFound, "There is no radio to tune."))
+            : engine.TuneVfoExactAsync(vfo, hz);
+    }
 
     /// <inheritdoc/>
     public async Task<string?> ApplyPresetAsync(string presetId)
@@ -83,13 +101,25 @@ public sealed class MainSatelliteRadio : ISatelliteRadio
     public void OfferDecoder(string decoderModule) => main.Decoders.ShowOffer(decoderModule);
 
     /// <summary>Stops listening to the main view-model (the window is closing).</summary>
-    public void Detach() => main.PropertyChanged -= OnMainChanged;
-
-    private void OnMainChanged(object? sender, PropertyChangedEventArgs e)
+    public void Detach()
     {
-        if (e.PropertyName == nameof(MainViewModel.TunedHz) && main.TunedHz != lastTuned)
+        main.PropertyChanged -= OnMainChanged;
+        main.VfoUpdated -= OnVfoUpdated;
+    }
+
+    private Snapshot Take() => new(main.RunState == RunState.Running, string.Equals(main.SelectedSource, FileSourceName, StringComparison.Ordinal),
+        main.SelectedVfo?.Name, main.CentreHz, main.BandHz, main.TunedHz);
+
+    private void OnVfoUpdated(string name, VfoState? state) => Refresh();
+
+    private void OnMainChanged(object? sender, PropertyChangedEventArgs e) => Refresh();
+
+    private void Refresh()
+    {
+        snap = Take(); // UI thread
+        if (snap.TunedHz != lastTuned)
         {
-            lastTuned = main.TunedHz;
+            lastTuned = snap.TunedHz;
             TunedHzChanged?.Invoke(lastTuned);
         }
     }

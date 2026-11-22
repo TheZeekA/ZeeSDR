@@ -14,6 +14,9 @@ public interface ISatelliteRadio
     /// <summary>True while the source is a recording, which cannot follow a satellite.</summary>
     bool IsFileSource { get; }
 
+    /// <summary>The name of the selected receiver's VFO (a snapshot that is safe to read from any thread), or null.</summary>
+    string? SelectedVfoName { get; }
+
     /// <summary>The selected VFO's frequency in Hz (the centre plus its offset).</summary>
     double TunedHz { get; }
 
@@ -65,7 +68,8 @@ public sealed class DopplerFollower : IDisposable
     /// <summary>The update rate: 4 Hz (at most about 25 Hz of staleness at VHF and UHF, below a channel's tolerance).</summary>
     public static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(250);
 
-    private const int RecentTargets = 8;
+    private static readonly TimeSpan RecentWindow = TimeSpan.FromSeconds(5);
+    private const double MaxShiftHz = 150_000; // far beyond any real Doppler at the bands used: a bad answer must not move the radio
     private const double OwnToleranceHz = 1.5;
 
     private readonly ISatellitePredictor predictor;
@@ -74,7 +78,8 @@ public sealed class DopplerFollower : IDisposable
     private readonly Func<string, string> text;
     private readonly Action<string> log;
     private readonly object gate = new();
-    private readonly List<double> recent = [];
+    private readonly List<(double Hz, DateTime At, bool Sticky)> recent = [];
+    private string? pinnedVfo;
     private ITimer? timer;
     private int pending;
     private int session;
@@ -151,7 +156,7 @@ public sealed class DopplerFollower : IDisposable
     public bool IsActive => State != DopplerState.Off;
 
     /// <summary>Starts a session on <paramref name="satelliteNorad"/> around <paramref name="nominal"/> Hz until <paramref name="los"/>. A running session is replaced.</summary>
-    public void Start(int satelliteNorad, double nominal, DateTime los)
+    public void Start(int satelliteNorad, double nominal, DateTime los, IReadOnlyList<double>? alsoOurs = null)
     {
         if (disposed || !double.IsFinite(nominal) || nominal <= 0)
         {
@@ -167,7 +172,14 @@ public sealed class DopplerFollower : IDisposable
             seenAbove = false;
             shiftHz = 0;
             recent.Clear();
-            recent.Add(nominal); // a late event of the tune that came just before is ours
+            DateTime t0 = time.GetUtcNow().UtcDateTime;
+            recent.Add((nominal, t0, true)); // a late event of the tune that came just before is ours (and of a preset's)
+            foreach (double h in alsoOurs ?? [])
+            {
+                recent.Add((h, t0, true));
+            }
+
+            pinnedVfo = radio.SelectedVfoName;
             session++;
             state = DopplerState.Waiting;
             status = text(HelpKeys.SatellitesDopplerWaiting);
@@ -192,6 +204,7 @@ public sealed class DopplerFollower : IDisposable
             }
 
             recent.Clear();
+            pinnedVfo = radio.SelectedVfoName;
             session++;
             state = DopplerState.Waiting;
             status = text(HelpKeys.SatellitesDopplerWaiting);
@@ -232,6 +245,7 @@ public sealed class DopplerFollower : IDisposable
             int id;
             double nom;
             DateTime los;
+            string? pin;
             lock (gate)
             {
                 if (disposed || state is DopplerState.Off or DopplerState.Paused)
@@ -243,6 +257,7 @@ public sealed class DopplerFollower : IDisposable
                 id = norad;
                 nom = nominalHz;
                 los = losUtc;
+                pin = pinnedVfo;
             }
 
             DateTime now = time.GetUtcNow().UtcDateTime;
@@ -255,6 +270,12 @@ public sealed class DopplerFollower : IDisposable
             if (!radio.IsRunning || radio.IsFileSource)
             {
                 StopWith(text(HelpKeys.SatellitesDopplerRadioStopped), logIt: true, mySession);
+                return;
+            }
+
+            if (radio.SelectedVfoName is not { } current || !string.Equals(current, pin, StringComparison.Ordinal))
+            {
+                PauseForSession(mySession); // the selected receiver changed: never tune a different one
                 return;
             }
 
@@ -283,6 +304,12 @@ public sealed class DopplerFollower : IDisposable
             }
 
             double target = nom + l.DopplerHz;
+            if (!double.IsFinite(target) || Math.Abs(l.DopplerHz) > MaxShiftHz)
+            {
+                StopWith(TextTemplate.Fill(text(HelpKeys.SatellitesDopplerFailed), ("reason", "the orbit data gave an impossible shift")), logIt: true, mySession);
+                return;
+            }
+
             if (!radio.TryGetTunableRange(out double low, out double high) || target < low || target > high)
             {
                 StopWith(text(HelpKeys.SatellitesDopplerOutOfBand), logIt: true, mySession);
@@ -328,7 +355,7 @@ public sealed class DopplerFollower : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            StopWith(TextTemplate.Fill(text(HelpKeys.SatellitesDopplerFailed), ("reason", "unexpected problem")), logIt: true);
+            StopWith(TextTemplate.Fill(text(HelpKeys.SatellitesDopplerFailed), ("reason", ex.GetType().Name)), logIt: true);
         }
         finally
         {
@@ -346,9 +373,10 @@ public sealed class DopplerFollower : IDisposable
                 return;
             }
 
-            foreach (double r in recent)
+            DateTime nowUtc = time.GetUtcNow().UtcDateTime;
+            foreach ((double r, DateTime at, bool sticky) in recent)
             {
-                if (Math.Abs(r - hz) <= OwnToleranceHz)
+                if ((sticky || nowUtc - at <= RecentWindow) && Math.Abs(r - hz) <= OwnToleranceHz)
                 {
                     return; // this service's own move
                 }
@@ -366,6 +394,25 @@ public sealed class DopplerFollower : IDisposable
         {
             RaiseChanged();
         }
+    }
+
+    private void PauseForSession(int mySession)
+    {
+        lock (gate)
+        {
+            if (disposed || session != mySession || state is not (DopplerState.Following or DopplerState.Waiting))
+            {
+                return;
+            }
+
+            StopTimerLocked();
+            session++;
+            state = DopplerState.Paused;
+            shiftHz = 0;
+            status = text(HelpKeys.SatellitesDopplerPaused);
+        }
+
+        RaiseChanged();
     }
 
     private void StopWith(string sentence, bool logIt, int? onlySession = null)
@@ -399,11 +446,9 @@ public sealed class DopplerFollower : IDisposable
 
     private void AddRecentLocked(double target)
     {
-        recent.Add(target);
-        if (recent.Count > RecentTargets)
-        {
-            recent.RemoveAt(0);
-        }
+        DateTime at = time.GetUtcNow().UtcDateTime;
+        recent.RemoveAll(r => !r.Sticky && at - r.At > RecentWindow);
+        recent.Add((target, at, false));
     }
 
     private void StartTimerLocked()

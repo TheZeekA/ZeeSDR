@@ -533,6 +533,35 @@ public class DecodersViewModelTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void NoticeShownBeforeDecoderWithNotice()
+    {
+        // Phase 4c: Tune and start only offers the APRS decoder; the first-use notice still comes before it is turned on.
+        using MainRig rig = Rig(TestContext, newDecoders: true);
+        var dialogs = new FakeDialogs(true);
+        rig.Main.Decoders.Dialogs = dialogs;
+        var radio = new ZeeSDR.Shell.Satellites.MainSatelliteRadio(rig.Main, rig.Engine, () => null, () => null);
+        try
+        {
+            radio.OfferDecoder("aprs_decoder");
+
+            ShellNotification n = rig.Main.Notifications.Visible.Single(x => x.Id == DecodersViewModel.OfferNotificationId);
+            DecoderCardViewModel card = rig.Main.Decoders.Cards.Single(c => c.Info.Module == "aprs_decoder");
+            Assert.IsFalse(card.IsOn, "offered, not turned on");
+            Assert.AreEqual(0, dialogs.AprsShown, "no notice until the user presses Turn on");
+            Assert.AreEqual(0, rig.Engine.Calls.Count(c => c.StartsWith("EnableInstanceAsync", StringComparison.Ordinal)));
+
+            rig.Complete(n.Actions.Single().Execute());
+
+            Assert.AreEqual(1, dialogs.AprsShown, "the APRS notice came first");
+            Assert.IsTrue(card.IsOn);
+        }
+        finally
+        {
+            radio.Detach();
+        }
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void PresetOfferWhileRunningSaysNoStart()
     {
         using MainRig rig = Rig(TestContext);
