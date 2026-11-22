@@ -113,3 +113,4 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ZeeSDREngineConfig.cmake"
         DESTINATION lib/cmake/ZeeSDREngine COMPONENT engine)
 
 add_subdirectory(net)
+add_subdirectory(orbit)
