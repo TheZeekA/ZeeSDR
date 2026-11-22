@@ -164,7 +164,7 @@ private:
             oldest = orb::formatIsoUtc(lo);
         }
         const int accepted = static_cast<int>(fresh.size());
-        {
+        if (accepted > 0) {  // a load that accepts nothing (a garbage or empty body) changes nothing: the previous set stays
             std::lock_guard<std::mutex> lk(mtx);
             sats = std::move(fresh);
             newestIso = newest;
@@ -172,6 +172,7 @@ private:
         }
         flog::info("Satellite Predictor: loaded {0} orbits, {1} rejected", accepted, rejected);  // counts only
         r = { { "accepted", accepted }, { "rejected", rejected }, { "newest", newest }, { "oldest", oldest }, { "ids", ids } };
+        if (accepted == 0) r["unchanged"] = true;
         return ZSE_OK;
     }
 
@@ -222,6 +223,7 @@ private:
             Entry e;
             const int64_t id = j.get<int64_t>();
             if (id < 0 || id > 999999999 || !findSat(static_cast<int32_t>(id), e)) return refuse("One of the satellites is not loaded.");
+            if (std::any_of(chosen.begin(), chosen.end(), [&](const Entry& c) { return c.id == e.id; })) continue;  // the same satellite twice: once
             chosen.push_back(e);
         }
 
@@ -250,7 +252,8 @@ private:
             for (const orb::Pass& pa : res.passes) items.push_back({ e.id, pa });
         }
         std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.pass.aosUnix < b.pass.aosUnix; });
-        if (items.size() > orb::kMaxPassesPerCall) items.resize(orb::kMaxPassesPerCall);
+        const bool capped = items.size() > orb::kMaxPassesPerCall;
+        if (capped) items.resize(orb::kMaxPassesPerCall);
         json arr = json::array();
         for (const Item& it : items) {
             const orb::Pass& pa = it.pass;
@@ -272,6 +275,10 @@ private:
         r = { { "passes", arr } };
         std::string note = oldNote;
         if (failed) note += " Some times could not be calculated for at least one satellite.";
+        if (capped) {
+            r["capped"] = true;
+            note += " Only the first 200 passes are shown: ask for a shorter time or fewer satellites to see the rest.";
+        }
         if (stopped) note += " Stopped early: the calculation took too long, so some passes may be missing.";
         if (!note.empty()) r["note"] = note.substr(1);
         return ZSE_OK;

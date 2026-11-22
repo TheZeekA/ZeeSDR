@@ -108,7 +108,7 @@
 
 | Method | Params | Result |
 |---|---|---|
-| `load` | `{"text": "<TLE lines>", "maxSats": 64}` (text ≤ 256 KiB) | `{"accepted": n, "rejected": m, "newest": "<epoch ISO>", "oldest": "<epoch ISO>", "ids": [norad,...]}`; replaces the in-memory set; the text is not kept after parsing |
+| `load` | `{"text": "<TLE lines>", "maxSats": 64}` (text ≤ 256 KiB) | `{"accepted": n, "rejected": m, "newest": "<epoch ISO>", "oldest": "<epoch ISO>", "ids": [norad,...]}`; replaces the in-memory set when at least one satellite was accepted (accepted 0 changes nothing and adds `"unchanged": true`); the text is not kept after parsing |
 | `setObserver` | `{"lat": deg, "lon": deg, "altM": 0}` | `{}`; out of range is refused with a message |
 | `passes` | `{"ids": [..≤32], "from": "<ISO UTC>", "hours": 1..72, "minElevation": 0..60}` | `{"passes": [{"id","aos","los","tca","maxEl","aosAz","losAz","tcaAz","durationS"}, ...]}` (≤ 200, sorted by AOS); a pass already in progress at `from` has `aos` = `from` and `inProgress: true` |
 | `look` | `{"id", "time": "<ISO UTC>", "downlinkHz": f}` | `{"az","el","rangeKm","rangeRateKmS","dopplerHz","sunlit": bool}` (`dopplerHz` is the shift to add to `downlinkHz`, zero when `downlinkHz` is 0) |
@@ -269,11 +269,17 @@ use the plan's literals 1e-5 km and 1e-8 km/s. The full set passes, so no near-e
 - `passes`: `aos`/`los`/`tca` are rounded to the nearest second; a pass in progress has `aos` exactly `from`. A pass that
   begins inside the window is reported whole (followed up to 45 minutes past the window end). Passes of several satellites
   are merged, sorted by AOS and capped at 200 in total. `durationS` is `los - aos` in seconds. `hours` 1..72 (a number),
-  `minElevation` 0..60 (default 10), `ids` at most 32 whole numbers, all of which must be loaded.
+  `minElevation` 0..60 (default 10), `ids` at most 32 whole numbers, all of which must be loaded; a repeated id is computed
+  once. When the 200-pass cap cuts the list the result carries `"capped": true` and a `note`. Orbit data older than the model
+  allows (resonant orbits such as geostationary ones: more than 60 days from the epoch; all others: about 19 years) gives
+  no passes for that satellite and a `note` sentence "Satellite N: orbit data too old for this satellite." One call stops
+  after 5 seconds and returns what it has with a note ("Stopped early: ...").
 - `look.dopplerHz` is `downlinkHz * (-rangeRate / c)`; `downlinkHz` is 0..1e11 (0 or absent gives 0).
 - `track`: `stepS` a whole number 5..60, span at most 6 hours and at most 720 points (721 refused).
 - `load`: `maxSats` a whole number 1..64 (default 64); records beyond it and duplicate catalogue numbers (the newer epoch
-  wins) count as rejected; the set is replaced even when nothing was accepted (an empty text empties it).
+  wins) count as rejected; the set is replaced only when at least one record was accepted: a load that accepts nothing
+  (empty text, garbage body) keeps the previous set and answers `accepted: 0`, the `rejected` count and `"unchanged": true`
+  (so a bad download changes nothing, as Task 6 relies on).
 - **A disabled module answers `zse_call`.** The module registers its methods in its constructor, as every ZeeSDR module
   does, and the instance exists while switched off. The shell does not need to enable it (Task 7 note: no enable step).
 - Time: a call may take longer than the registry's 100 ms guideline: `passes` over 32 satellites and 72 hours took 0.20 s

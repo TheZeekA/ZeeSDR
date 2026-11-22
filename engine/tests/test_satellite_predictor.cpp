@@ -126,11 +126,16 @@ TEST(SatPredictor, LoadCountsAcceptedAndRejected) {
     EXPECT_EQ(r["accepted"], 2);
     EXPECT_EQ(r["rejected"], 1);
     EXPECT_EQ(info()["count"], 2);
-    // an empty text replaces the set with nothing, without error
+    // a load that accepts nothing (empty, garbage, only bad lines) changes nothing: the previous set stays
     ASSERT_EQ(loadText("", &r), ZSE_OK);
     EXPECT_EQ(r["accepted"], 0);
-    EXPECT_EQ(r["newest"], "");
-    EXPECT_EQ(info()["count"], 0);
+    EXPECT_EQ(r["unchanged"], true);
+    EXPECT_EQ(info()["count"], 2);
+    ASSERT_EQ(loadText("garbage\n1 12345U nonsense\nmore garbage\n", &r), ZSE_OK);
+    EXPECT_EQ(r["accepted"], 0);
+    EXPECT_GE(r["rejected"].get<int>(), 1);
+    EXPECT_EQ(info()["count"], 2);
+    EXPECT_EQ(info()["newest"], "2026-04-10T00:00:00Z");
     ASSERT_EQ(loadText(kSatText), ZSE_OK);  // leave a usable set
 }
 
@@ -238,6 +243,14 @@ TEST(SatPredictor, ResultSizesBounded) {
     printf("[   INFO   ] passes over 32 satellites and 72 h (debug build): %.2f s, %zu passes\n", secs, p["passes"].size());
     EXPECT_LE(p["passes"].size(), 200u);
     EXPECT_GE(p["passes"].size(), 150u) << "32 satellites at about 13 passes a day for 3 days is far more than 200: capped";
+    EXPECT_EQ(p["capped"], true) << "the 200-pass cap is reported";
+    EXPECT_NE(p["note"].get<std::string>().find("200"), std::string::npos);
+    // the same satellite listed twice is computed once
+    json one = call("passes", {{"ids", json::array({91000})}, {"from", kFrom}, {"hours", 24}, {"minElevation", 5}}, &s);
+    json dup = call("passes", {{"ids", json::array({91000, 91000, 91000})}, {"from", kFrom}, {"hours", 24}, {"minElevation", 5}}, &s);
+    ASSERT_EQ(s, ZSE_OK);
+    EXPECT_EQ(one["passes"], dup["passes"]);
+    EXPECT_FALSE(one.contains("capped"));
     for (size_t i = 1; i < p["passes"].size(); i++) EXPECT_LE(p["passes"][i - 1]["aos"].get<std::string>(), p["passes"][i]["aos"].get<std::string>());
     // 33 satellites: refused; a satellite that is not loaded: refused
     ids.push_back(91032);
