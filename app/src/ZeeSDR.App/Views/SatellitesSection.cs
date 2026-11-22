@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using ZeeSDR.App.Controls;
 using ZeeSDR.App.Services;
 using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.ViewModels;
@@ -30,6 +31,7 @@ public sealed class SatellitesSection : UserControl
     private readonly TextBlock empty = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel satellites = new() { Spacing = 8 };
     private readonly StackPanel passes = new() { Spacing = 6 };
+    private readonly SkyTrackView sky;
     private readonly List<(PassRowViewModel Row, PropertyChangedEventHandler Handler)> subscriptions = [];
     private bool rebuildQueued;
     private bool syncingCity;
@@ -37,6 +39,7 @@ public sealed class SatellitesSection : UserControl
     public SatellitesSection(SatellitesViewModel vm)
     {
         this.vm = vm ?? throw new ArgumentNullException(nameof(vm));
+        sky = new SkyTrackView(vm);
         var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
         double caption = TextScale.Caption;
         foreach (TextBlock t in new[] { banner, notice, updateStatus, empty, locationError })
@@ -109,6 +112,7 @@ public sealed class SatellitesSection : UserControl
                 Heading(vm.Text(HelpKeys.SatellitesPassesTitle)),
                 empty,
                 passes,
+                sky,
             },
         };
 

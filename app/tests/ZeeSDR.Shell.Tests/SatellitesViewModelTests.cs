@@ -446,4 +446,22 @@ public class SatellitesViewModelTests
         Assert.AreEqual("2026-11-22T08:00:00Z", EngineSatellitePredictor.Iso(Start.UtcDateTime));
         Assert.IsTrue(CultureSafetyTests.Under("tr-TR", () => EngineSatellitePredictor.TryParseIso("2026-11-22T08:00:00Z", out _)));
     }
+
+    [TestMethod, Timeout(60000, CooperativeCancellation = true)]
+    public void SelectingAPassLoadsItsSkyTrack()
+    {
+        using var r = new Rig();
+        r.Predictor.PassesFunc = Fixed();
+        r.Predictor.TrackFunc = (_, _, _, _) => [new TrackPoint(0, 200, 0), new TrackPoint(300, 300, 62), new TrackPoint(600, 20, 0)];
+        r.Show(TestContext.CancellationToken);
+        Assert.IsFalse(r.Vm.Sky.HasPass);
+        r.Vm.SelectedPass = r.Vm.Passes.First(p => p.Pass.Norad == 25544);
+        Bounded.Wait(() => r.Vm.Sky.Model.HasTrack, TimeSpan.FromSeconds(20), "the track", TestContext.CancellationToken);
+        Assert.AreEqual(1, r.Predictor.Count("track"));
+        StringAssert.StartsWith(r.Vm.Sky.Summary, "Rises in the south");
+        StringAssert.Contains(r.Vm.Sky.Summary, "peaks at 62 degrees");
+
+        r.Vm.SelectedPass = null;
+        Bounded.Wait(() => !r.Vm.Sky.HasPass, TimeSpan.FromSeconds(20), "the cleared view", TestContext.CancellationToken);
+    }
 }

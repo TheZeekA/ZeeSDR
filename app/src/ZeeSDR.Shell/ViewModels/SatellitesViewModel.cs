@@ -173,6 +173,8 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
         this.time = time ?? throw new ArgumentNullException(nameof(time));
         this.log = log ?? (_ => { });
         helpOverride = help;
+        Sky = new SkyTrackViewModel(predictor, Text, d => ClockText(d, time.GetUtcNow()), time);
+        SelectedPassChanged += p => _ = Sky.LoadAsync(p);
         updater.TrialLoad ??= TrialAsync;
         settings.Changed += OnSettingsChanged;
         SetLocationCommand = new RelayCommand(SetLocationFromText);
@@ -200,6 +202,9 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
     public ObservableCollection<SatelliteRowViewModel> Satellites { get; } = [];
 
     public ObservableCollection<PassRowViewModel> Passes { get; } = [];
+
+    /// <summary>The sky view of the selected pass (Phase 4c Task 8).</summary>
+    public SkyTrackViewModel Sky { get; }
 
     /// <summary>The nearest cities (nearest first) once a location is typed, else the whole list, New Zealand first.</summary>
     public IReadOnlyList<CityChoice> Cities { get; private set; } = [];
@@ -500,6 +505,7 @@ public sealed class SatellitesViewModel : ObservableObject, IDisposable
 
         DateTimeOffset now = time.GetUtcNow();
         bool ended = false;
+        Sky.Tick();
         foreach (PassRowViewModel row in Passes.ToList())
         {
             if (now.UtcDateTime >= row.Pass.LosUtc)
