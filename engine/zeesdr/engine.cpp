@@ -486,6 +486,7 @@ const BundledModule kBundledModules[] = {
     {"iq_exporter.dll", "iq_exporter", "IQ Exporter", true},
     {"sstv_decoder.dll", "sstv_decoder", "SSTV Decoder", false},
     {"aprs_decoder.dll", "aprs_decoder", "APRS Decoder", false},
+    {"satellite_predictor.dll", "satellite_predictor", "Satellite Predictor", false},
 };
 
 // Modules whose instances always start off at launch (Phase 4a ruling B2): Engine::init rewrites their "enabled" to

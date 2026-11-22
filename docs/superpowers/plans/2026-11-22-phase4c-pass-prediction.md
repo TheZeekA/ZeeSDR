@@ -247,3 +247,41 @@ Errors are `{"error": "<plain sentence>"}` with the usual engine status. Time st
 - **Doppler fights the user.** Mitigated by pause on manual retune, nominal-plus-shift targets (no accumulation), and no Doppler for Meteor by default.
 - **Test CPU load:** all engine tests are millisecond pure functions; the only long-running test is the fake-clock Doppler soak, bounded and fast; ctest `-j 2` throughout.
 - **Scope creep:** maps, rotators, SatNOGS, other decoders and a multi-VFO Doppler are listed out (D12). If Lane S runs long, drop Task 10 first, then Task 8's moving marker.
+
+---
+
+## Appendix: Lane N notes (Tasks 1 to 3, 2026-11-22)
+
+**Result.** SGP4 and SDP4 both match the published verification set (33 records, about 680 rows): worst difference 4e-6 km
+and 1.8e-9 km/s (record 23333, mean motion 0.073 rev/day), most rows at the 5e-9 rounding of the printed vectors; the tests
+use the plan's literals 1e-5 km and 1e-8 km/s. The full set passes, so no near-earth-only fallback and no period limit in
+`load`. Written from the published equations (source note in `sgp4.h`); no third-party code copied, so no
+`licenses/third-party.json` row is needed (the test vectors are test data and are not shipped; `test-data/orbit/README.md`).
+
+**Method contract: deviations and additions for Lane S.**
+- Errors: the engine's method registry nulls the result on an error, so the plain sentence travels in `zse_last_error()`
+  with status `ZSE_ERR_REJECTED`, not as `{"error": ...}` in the result body. Out-of-range, wrong-type, missing, oversize,
+  unknown-id and bad-time inputs are all refused this way and change nothing.
+- Additive result fields (Lane S may ignore them): each pass has `inProgress` (always present, a bool) and `daylight`
+  (the Sun is above the observer's horizon at the highest point); `look` has `sunElDeg`; `passes` may carry a `note`.
+- `sunlit` in `look` means "the Sun is above the observer's horizon" (daylight where the user is, the thing a Meteor
+  visible-channel pass needs), not "the satellite is outside Earth's shadow". Low-precision Sun, good to about 0.01 degree.
+- `passes`: `aos`/`los`/`tca` are rounded to the nearest second; a pass in progress has `aos` exactly `from`. A pass that
+  begins inside the window is reported whole (followed up to 45 minutes past the window end). Passes of several satellites
+  are merged, sorted by AOS and capped at 200 in total. `durationS` is `los - aos` in seconds. `hours` 1..72 (a number),
+  `minElevation` 0..60 (default 10), `ids` at most 32 whole numbers, all of which must be loaded.
+- `look.dopplerHz` is `downlinkHz * (-rangeRate / c)`; `downlinkHz` is 0..1e11 (0 or absent gives 0).
+- `track`: `stepS` a whole number 5..60, span at most 6 hours and at most 720 points (721 refused).
+- `load`: `maxSats` a whole number 1..64 (default 64); records beyond it and duplicate catalogue numbers (the newer epoch
+  wins) count as rejected; the set is replaced even when nothing was accepted (an empty text empties it).
+- **A disabled module answers `zse_call`.** The module registers its methods in its constructor, as every ZeeSDR module
+  does, and the instance exists while switched off. The shell does not need to enable it (Task 7 note: no enable step).
+- Time: a call may take longer than the registry's 100 ms guideline: `passes` over 32 satellites and 72 hours took 0.20 s
+  in a Debug build here (about 13 000 propagations each); the shell should call it from a background task, as Task 7 says.
+  `zse_call` holds the engine's API mutex for that time; DSP threads never take it.
+- Observer and orbits are memory only; the module logs one line with counts ("loaded N orbits, M rejected") and never the
+  place or any TLE text (`SatPredictor.NeverLogsLocationOrTle`).
+
+**Not done / left for later.** Polar motion, nutation and leap seconds are ignored (documented, far below TLE accuracy).
+Real-sky agreement (the [HW] ISS check) is still the owner's. The review, bug-hunt and security pass over
+`engine/zeesdr/orbit/` named in Task 3 is for the controller to run.

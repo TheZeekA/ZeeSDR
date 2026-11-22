@@ -220,7 +220,7 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
         std::ifstream f(configFile);
         ASSERT_NO_THROW(f >> conf);
     }
-    EXPECT_EQ(conf["modules"], nlohmann::json({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll", "recorder.dll", "scanner.dll", "rigctl_server.dll", "pager_decoder.dll", "vor_receiver.dll", "meteor_demodulator.dll", "network_sink.dll", "signal_finder.dll", "iq_exporter.dll", "sstv_decoder.dll", "aprs_decoder.dll"}));
+    EXPECT_EQ(conf["modules"], nlohmann::json({"file_source.dll", "rtl_sdr_source.dll", "radio.dll", "audio_sink.dll", "rtl_tcp_source.dll", "recorder.dll", "scanner.dll", "rigctl_server.dll", "pager_decoder.dll", "vor_receiver.dll", "meteor_demodulator.dll", "network_sink.dll", "signal_finder.dll", "iq_exporter.dll", "sstv_decoder.dll", "aprs_decoder.dll", "satellite_predictor.dll"}));
     // Migration step turns string instances into {module, enabled}
     EXPECT_EQ(conf["moduleInstances"]["Radio"]["module"], "radio");
     EXPECT_EQ(conf["moduleInstances"]["Radio"]["enabled"], true);
@@ -239,7 +239,7 @@ TEST(Engine, InitWritesConfigShutdownAndRejectsSecondInit) {
 TEST(EngineInit, ModuleListIncludesSignalFinder) {
     const auto def = zeesdr::config::defaultConfig();
     ASSERT_TRUE(def["modules"].is_array());
-    EXPECT_EQ(def["modules"][def["modules"].size() - 4], "signal_finder.dll");  // the IQ exporter (3c), the SSTV and APRS decoders (4b) are bundled after it
+    EXPECT_EQ(def["modules"][def["modules"].size() - 5], "signal_finder.dll");  // the IQ exporter (3c), the SSTV and APRS decoders (4b) and the Satellite Predictor (4c) are bundled after it
     EXPECT_EQ(def["moduleInstances"]["Signal Finder"]["module"], "signal_finder");
     EXPECT_EQ(def["moduleInstances"]["Signal Finder"]["enabled"], false);
 }
@@ -251,4 +251,17 @@ TEST(EngineInit, ModuleListIncludesMeteor) {
     EXPECT_NE(std::find(def["modules"].begin(), def["modules"].end(), nlohmann::json("meteor_demodulator.dll")), def["modules"].end());
     EXPECT_EQ(def["moduleInstances"]["Meteor Decoder"]["module"], "meteor_demodulator");
     EXPECT_EQ(def["moduleInstances"]["Meteor Decoder"]["enabled"], false);
+}
+
+// Phase 4c: the Satellite Predictor is a bundled module, listed last and off by default (it has no thread, VFO or DSP block)
+TEST(EngineInit, ModuleListIncludesSatellitePredictor) {
+    const auto def = zeesdr::config::defaultConfig();
+    ASSERT_TRUE(def["modules"].is_array());
+    EXPECT_EQ(def["modules"].back(), "satellite_predictor.dll");
+    EXPECT_EQ(def["moduleInstances"]["Satellite Predictor"]["module"], "satellite_predictor");
+    EXPECT_EQ(def["moduleInstances"]["Satellite Predictor"]["enabled"], false);
+    bool bundledOff = false;
+    for (const auto& b : zeesdr::config::bundledModules())
+        if (b.module == "satellite_predictor") bundledOff = !b.enabledByDefault && b.file == "satellite_predictor.dll";
+    EXPECT_TRUE(bundledOff);
 }

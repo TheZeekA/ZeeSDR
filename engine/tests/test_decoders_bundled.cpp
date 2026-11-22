@@ -36,8 +36,8 @@ VfoState vfo(const char* name, bool selectable = true) {
 
 TEST(Decoders, BundledDisabledByDefault) {
     // Every bundled decoder row is off by default; every other bundled module is on
-    // (the Signal Finder, Phase 5a, is bundled off too, but it is no decoder: the next test pins that)
-    for (const auto& b : config::bundledModules()) EXPECT_EQ(b.enabledByDefault, !isDecoder(b.module) && b.module != "signal_finder") << b.module;
+    // (the Signal Finder, Phase 5a, and the Satellite Predictor, Phase 4c, are bundled off too, but they are no decoders: the next test pins that)
+    for (const auto& b : config::bundledModules()) EXPECT_EQ(b.enabledByDefault, !isDecoder(b.module) && b.module != "signal_finder" && b.module != "satellite_predictor") << b.module;
     // A fresh config: the row's instance exists, disabled, and its file is loaded
     const auto list = withFakeDecoder();
     json fresh = config::defaultConfigWith(list);

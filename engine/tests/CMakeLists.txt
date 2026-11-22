@@ -72,7 +72,7 @@ target_compile_features(zeesdr_test_support PUBLIC cxx_std_20)
 # ZEESDR_MODULES_DIR (engine/CMakeLists.txt). The engine loads the modules named in its default config and skips
 # those not built. Kept apart from zeesdr_abi_tests, whose engine deliberately runs without modules.
 add_executable(zeesdr_module_tests module_env.cpp test_file_source.cpp test_radio_golden.cpp test_audio_sink.cpp test_rtl_sdr.cpp
-    test_module_schemas.cpp test_instances.cpp test_core_iq.cpp test_rtl_tcp.cpp test_rtl_tcp_source.cpp test_abi_v3.cpp test_scanner.cpp test_recorder.cpp test_rigctl_server.cpp test_pager.cpp test_vor.cpp test_receivers.cpp test_network_sink.cpp test_signal_finder.cpp test_iq_exporter.cpp test_meteor_module.cpp test_sstv.cpp test_aprs.cpp
+    test_module_schemas.cpp test_instances.cpp test_core_iq.cpp test_rtl_tcp.cpp test_rtl_tcp_source.cpp test_abi_v3.cpp test_scanner.cpp test_recorder.cpp test_rigctl_server.cpp test_pager.cpp test_vor.cpp test_receivers.cpp test_network_sink.cpp test_signal_finder.cpp test_iq_exporter.cpp test_meteor_module.cpp test_sstv.cpp test_aprs.cpp test_satellite_predictor.cpp
     ${LRPT_SRC_DIR}/lrpt/viterbi.cpp ${LRPT_SRC_DIR}/lrpt/sync.cpp ${LRPT_SRC_DIR}/lrpt/derand.cpp ${LRPT_SRC_DIR}/lrpt/rs.cpp
     ${LRPT_SRC_DIR}/lrpt/cadu.cpp ${LRPT_SRC_DIR}/lrpt/mpdu.cpp ${LRPT_SRC_DIR}/lrpt/jpeg_dct.cpp ${LRPT_SRC_DIR}/lrpt/msumr.cpp
     ../sdrpp/source_modules/rtl_tcp_source/src/bounded_tcp.cpp ../sdrpp/decoder_modules/pager_decoder/src/pocsag/pocsag.cpp)
@@ -88,7 +88,7 @@ target_include_directories(zeesdr_module_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DI
     ${CMAKE_CURRENT_SOURCE_DIR}/../zeesdr_modules/sstv_decoder/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../zeesdr_modules/aprs_decoder/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../sdrpp/decoder_modules/vor_receiver/src)
-target_link_libraries(zeesdr_module_tests PRIVATE zeesdr_core zeesdr_net zeesdr_test_support GTest::gtest GTest::gtest_main ws2_32)
+target_link_libraries(zeesdr_module_tests PRIVATE zeesdr_core zeesdr_net zeesdr_orbit zeesdr_test_support GTest::gtest GTest::gtest_main ws2_32)
 target_compile_definitions(zeesdr_module_tests PRIVATE ZEESDR_TEST_MODULES_DIR="${ZEESDR_MODULES_DIR}"
     ZEESDR_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../test-data")
 foreach(m IN LISTS ZEESDR_MODULE_TARGETS)

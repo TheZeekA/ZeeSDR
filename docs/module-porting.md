@@ -372,3 +372,14 @@ that reads the FFT instead of the IQ stream:
   module is only the thread, the settings and the JSON. A readout named `seq` is a doorbell: the shell fetches the list with
   the `signals` method when it changes.
 - Unlike a decoder it is not in `kDecoderModules`: what the user chose (on or off) survives a restart.
+
+The Satellite Predictor (`engine/zeesdr_modules/satellite_predictor`, instance "Satellite Predictor", bundled off, Phase 4c)
+is ZeeSDR's own module and wraps a pure library, `engine/zeesdr/orbit/` (static `zeesdr_orbit`: TLE parser, SGP4/SDP4, frames,
+look angles, Doppler, pass finder; no network, files, threads or clock):
+- It has no VFO, no DSP block, no thread and no setting rows. The constructor registers its `zse_call` methods (`load`,
+  `setObserver`, `passes`, `look`, `track`, `info`), so they answer even while the instance is switched off; the shell does
+  not have to enable it first.
+- It keeps the loaded orbits and the observer's place in memory only; the TLE text is not kept after parsing, and neither it
+  nor the place is ever logged (log lines carry counts only). Every input is bounded (text at most 256 KiB, `maxSats` at most
+  64, at most 32 ids, 1 to 72 hours, at most 200 passes, at most 720 track points, strict `YYYY-MM-DDTHH:MM:SSZ` times).
+- Like the Signal Finder it is not in `kDecoderModules`.
