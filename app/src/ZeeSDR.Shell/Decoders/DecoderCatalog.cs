@@ -21,7 +21,7 @@ public static class DecoderCatalog
         new("meteor_demodulator", "Meteor Decoder", "Meteor", "meteor", false, null, Experimental: true), // no preset until a real pass works (4b Q2)
         new("vor_receiver", "VOR Receiver", "VOR", "vor", false, "vor-beacons"),
         new("sstv_decoder", "SSTV Decoder", "SSTV", "sstv", false, "iss-sstv"),
-        new("aprs_decoder", "APRS Decoder", "APRS", "aprs", NeedsNotice: true, PresetId: "aprs-nz"),
+        new("aprs_decoder", "APRS Decoder", "APRS", "aprs", NeedsNotice: true, PresetId: "aprs"),
     ];
 
     /// <summary>The entry of a module, or null.</summary>

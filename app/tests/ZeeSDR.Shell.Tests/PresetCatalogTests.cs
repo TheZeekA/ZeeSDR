@@ -16,7 +16,7 @@ public class PresetCatalogTests
     private static readonly string[] ShippedOrder =
     [
         "fm-broadcast", "airband", "vor-beacons", "marine-vhf", "ham-2m-70cm", "hf-ham-ssb", "shortwave-broadcast", "pmr446-frs",
-        "pagers", "iss-sstv", "aprs-nz",
+        "pagers", "iss-sstv", "aprs",
     ];
 
     internal static PresetCatalog LoadShipped()
@@ -126,7 +126,7 @@ public class PresetCatalogTests
             ["pmr446-frs"] = ("NFM", 12_500, 6_250, "none", null),     // 12.5 kHz channels, 6.25 kHz raster
             ["pagers"] = ("NFM", 12_500, 12_500, "none", null),
             ["iss-sstv"] = ("NFM", 12_500, 12_500, "none", null),      // 145.800 MHz, 12.5 kHz raster
-            ["aprs-nz"] = ("NFM", 12_500, 12_500, "none", null),       // 144.575 MHz, 12.5 kHz raster
+            ["aprs"] = ("NFM", 12_500, 12_500, "none", null),       // 12.5 kHz raster; the channel depends on the region
         };
         PresetCatalog c = LoadShipped();
         var problems = new List<string>();
@@ -273,7 +273,7 @@ public class PresetCatalogTests
         {
             ["fm-broadcast"] = "off", ["airband"] = "light", ["shortwave-broadcast"] = "medium", ["hf-ham-ssb"] = "medium",
             ["marine-vhf"] = "light", ["ham-2m-70cm"] = "light", ["pmr446-frs"] = "light",
-            ["vor-beacons"] = null, ["pagers"] = null, ["iss-sstv"] = null, ["aprs-nz"] = null,
+            ["vor-beacons"] = null, ["pagers"] = null, ["iss-sstv"] = null, ["aprs"] = null,
         };
         foreach ((string id, string? level) in expected)
         {
@@ -313,13 +313,17 @@ public class PresetCatalogTests
         Refused(Json(",\"wizard\":\"no\""), "wizard must be true or false");
         PresetCatalog c = LoadShipped();
         string[] outOfWizard = [.. c.All.Where(p => !p.InWizard).Select(p => p.Id)];
-        CollectionAssert.AreEqual((string[])["iss-sstv", "aprs-nz"], outOfWizard);
+        CollectionAssert.AreEqual((string[])["iss-sstv", "aprs"], outOfWizard);
         Assert.AreEqual("sstv_decoder", c.Get("iss-sstv")!.Decoder);
-        Assert.AreEqual("aprs_decoder", c.Get("aprs-nz")!.Decoder);
+        Assert.AreEqual("aprs_decoder", c.Get("aprs")!.Decoder);
         Assert.AreEqual(145_800_000, c.Get("iss-sstv")!.TuneHz!.Default);
-        Assert.AreEqual(144_575_000, c.Get("aprs-nz")!.TuneHz!.Default);
+        Assert.AreEqual(144_800_000, c.Get("aprs")!.TuneHz!.Default);
+        Assert.AreEqual(144_390_000, c.Get("aprs")!.TuneHz!.For("US"), "North America");
+        Assert.AreEqual(144_575_000, c.Get("aprs")!.TuneHz!.For("NZ"), "New Zealand");
+        Assert.AreEqual(145_175_000, c.Get("aprs")!.TuneHz!.For("AU"), "Australia");
+        Assert.AreEqual(144_800_000, c.Get("aprs")!.TuneHz!.For("DE"), "Europe");
         Assert.IsNull(c.All.FirstOrDefault(p => p.Decoder == "meteor_demodulator"), "no weather-satellite preset until a real pass works");
-        StringAssert.Contains(c.Get("iss-sstv")!.Note, "ARISS or AMSAT-NZ");
+        StringAssert.Contains(c.Get("iss-sstv")!.Note, "ARISS or AMSAT");
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]

@@ -1,0 +1,20 @@
+{
+  "schema": "zeesdr-preset/1",
+  "id": "aprs",
+  "order": 100,
+  "label": "Amateur positions and messages (APRS)",
+  "description": "Positions and short messages that radio amateurs broadcast on the 2 m band. The channel depends on your country (144.390 MHz in North America, 144.800 MHz in Europe, 144.575 MHz in New Zealand, and so on).",
+  "rangesHz": [[144000000, 148000000]],
+  "tuneHz": { "default": 144800000, "regions": {
+    "US": 144390000, "CA": 144390000, "MX": 144390000, "AR": 144390000, "CO": 144390000, "CL": 144390000,
+    "ID": 144390000, "MY": 144390000, "SG": 144390000, "TH": 144390000,
+    "NZ": 144575000, "CN": 144640000, "TW": 144640000, "JP": 144660000,
+    "UY": 144930000, "PA": 144930000, "AU": 145175000, "BR": 145570000 } },
+  "mode": "NFM",
+  "bandwidthHz": 12500,
+  "stepHz": 12500,
+  "deemphasis": "none",
+  "decoder": "aprs_decoder",
+  "wizard": false,
+  "note": "APRS uses a different channel in different countries; this tunes the usual one for your region. If you hear nothing, look up your country's APRS frequency and retune. APRS is busy in cities and quiet in the country. Turn on the APRS decoder to see what it hears. It reads one packet at a time and keeps nothing once you turn it off."
+}

@@ -12,5 +12,5 @@
   "deemphasis": "none",
   "decoder": "sstv_decoder",
   "wizard": false,
-  "note": "ISS picture events: pictures are sent only during announced events, usually a few days a year. Look up the dates on the ARISS or AMSAT-NZ websites, then turn on the SSTV decoder a few minutes before a pass."
+  "note": "ISS picture events: pictures are sent only during announced events, usually a few days a year. Look up the dates on the ARISS or AMSAT websites, then turn on the SSTV decoder a few minutes before a pass."
 }

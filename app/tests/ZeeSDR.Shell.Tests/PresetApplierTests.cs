@@ -293,7 +293,7 @@ public class PresetApplierTests
         PresetResult sstv = rig.Apply("iss-sstv");
         Assert.AreEqual(PresetOutcome.Applied, sstv.Outcome, sstv.Message);
         Assert.AreEqual("sstv_decoder", sstv.OfferDecoder);
-        PresetResult aprs = rig.Apply("aprs-nz");
+        PresetResult aprs = rig.Apply("aprs");
         Assert.AreEqual(PresetOutcome.Applied, aprs.Outcome, aprs.Message);
         Assert.AreEqual("aprs_decoder", aprs.OfferDecoder);
         Assert.AreEqual(0, rig.Engine.CountCalls("EnableInstanceAsync"), "a preset only offers a decoder: " + string.Join(" | ", rig.Sent()));

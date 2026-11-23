@@ -232,7 +232,7 @@ public class DecodersViewModelTests
         StringAssert.Contains(sstv.HelpText, "145.800 MHz");
 
         DecoderCardViewModel aprs = d.Card(Aprs)!;
-        Assert.AreEqual("Shows the positions and short messages that amateur radio operators broadcast on 144.575 MHz.", aprs.Summary);
+        Assert.AreEqual("Shows the positions and short messages that amateur radio operators broadcast on the APRS channel for their country (144.390 MHz in North America, 144.800 MHz in Europe, 144.575 MHz in New Zealand).", aprs.Summary);
         Assert.IsNull(aprs.Badge);
         StringAssert.Contains(aprs.HelpText, "a ham radio system that broadcasts positions and short messages");
         StringAssert.Contains(aprs.HelpText, "can't be copied or saved");
@@ -242,7 +242,7 @@ public class DecodersViewModelTests
         Assert.AreEqual(0, rig.Engine.CountCalls("EnableInstanceAsync"), "showing cards turns nothing on");
         Assert.AreEqual("sstv_decoder", DecoderCatalog.ByInstance("SSTV Decoder")!.Module);
         Assert.AreEqual("iss-sstv", DecoderCatalog.ByModule("sstv_decoder")!.PresetId);
-        Assert.AreEqual("aprs-nz", DecoderCatalog.ByModule("aprs_decoder")!.PresetId);
+        Assert.AreEqual("aprs", DecoderCatalog.ByModule("aprs_decoder")!.PresetId);
         Assert.IsNull(DecoderCatalog.ByModule("meteor_demodulator")!.PresetId, "no weather-satellite preset (owner ruling)");
     }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ZeeSDR-own APRS decoder module (Phase 4b Task 8): the positions and short messages that amateur radio operators
-// broadcast on 144.575 MHz (New Zealand's national APRS frequency) as 1200 baud AFSK packets.
+// broadcast on the 2 m band (144.390 MHz in North America, 144.800 MHz in Europe, 144.575 MHz in New Zealand) as 1200 baud AFSK packets.
 //
 // Chain: VFO (12.5 kHz, 24 kS/s, locked) -> FM discriminator -> sink thread: AFSK demodulator -> HDLC framing and CRC
 // -> AX.25 -> APRS parser -> a sensitive "messages" table plus an "activity" log. The decoding is plain code
