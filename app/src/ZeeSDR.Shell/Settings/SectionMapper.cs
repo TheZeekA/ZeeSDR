@@ -137,6 +137,12 @@ public static class SectionMapper
             return null;
         }
 
+        // The Satellite Predictor is a calculation engine for the Satellites section, not something to set: no card of its own.
+        if (owner == "Satellite Predictor")
+        {
+            return null;
+        }
+
         // The recorder's settings sit under its Recordings list (P8).
         return owner == "Recorder" ? SectionIds.Recorder : SectionIds.OwnerPrefix + owner;
     }

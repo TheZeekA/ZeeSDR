@@ -133,6 +133,14 @@ public class SectionMapperTests
     }
 
     [TestMethod, Timeout(10000, CooperativeCancellation = true)]
+    public void SatellitePredictorHasNoCardOfItsOwn()
+    {
+        // beta.15 owner trial: the predictor's two read-only rows made a technical "Satellite Predictor" card beside Satellites.
+        SettingDescriptor row = TierFilterTests.Get("Scanner", "stepHz") with { Id = new SettingId("Satellite Predictor", "orbitCount") };
+        Assert.IsNull(SectionMapper.Map(row, Ctx("File")));
+    }
+
+    [TestMethod, Timeout(10000, CooperativeCancellation = true)]
     public void OnlySelectedRadioInRadioSection()
     {
         // 3c receivers: with several radios, only the selected one's settings are in the Radio section.
