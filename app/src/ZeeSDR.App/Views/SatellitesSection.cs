@@ -32,6 +32,8 @@ public sealed class SatellitesSection : UserControl
     private readonly StackPanel satellites = new() { Spacing = 8 };
     private readonly StackPanel passes = new() { Spacing = 6 };
     private readonly SkyTrackView sky;
+    private SatellitePassActions? actionsView;
+    private readonly StackPanel details = new() { Spacing = 8, Margin = new Thickness(0, 2, 0, 6) };
     private readonly List<(PassRowViewModel Row, PropertyChangedEventHandler Handler)> subscriptions = [];
     private readonly Dictionary<PassRowViewModel, Button> passButtons = [];
     private bool rebuildQueued;
@@ -113,14 +115,19 @@ public sealed class SatellitesSection : UserControl
                 Heading(vm.Text(HelpKeys.SatellitesPassesTitle)),
                 empty,
                 passes,
-                sky,
             },
         };
         if (vm.Actions is { } pa)
         {
-            var panel = (StackPanel)Content;
-            panel.Children.Add(Heading(vm.Text(HelpKeys.SatellitesTuneTitle)));
-            panel.Children.Add(new SatellitePassActions(pa, vm.Text));
+            actionsView = new SatellitePassActions(pa, vm.Text);
+        }
+
+        // The selected pass's sky plot and Tune and start sit directly under that pass, so a click visibly opens them.
+        details.Children.Add(sky);
+        if (actionsView is not null)
+        {
+            details.Children.Add(Heading(vm.Text(HelpKeys.SatellitesTuneTitle)));
+            details.Children.Add(actionsView);
         }
 
         latitude.TextChanged += (_, _) =>
@@ -306,14 +313,7 @@ public sealed class SatellitesSection : UserControl
                 {
                     vm.SelectedPass = captured;
                     ShowSelection();
-                    // The sky plot and the Tune and start buttons sit below the list; scroll to them so the click visibly does something.
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (!UiLifetime.IsClosed)
-                        {
-                            sky.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.1 });
-                        }
-                    });
+
                 }
             };
             PropertyChangedEventHandler handler = (_, e) =>
@@ -344,5 +344,19 @@ public sealed class SatellitesSection : UserControl
             b.BorderThickness = new Thickness(on ? 3 : 1);
             b.BorderBrush = (Brush)Application.Current.Resources[on ? "AccentFillColorDefaultBrush" : "ControlStrokeColorDefaultBrush"];
         }
+
+        // Details go right under the selected pass, or at the end of the list while none is selected.
+        passes.Children.Remove(details);
+        int at = passes.Children.Count;
+        if (vm.SelectedPass is { } sel && passButtons.TryGetValue(sel, out Button? selButton))
+        {
+            int i = passes.Children.IndexOf(selButton);
+            if (i >= 0)
+            {
+                at = i + 1;
+            }
+        }
+
+        passes.Children.Insert(at, details);
     }
 }
