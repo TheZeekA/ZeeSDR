@@ -43,4 +43,17 @@ struct ChipSlot {
 };
 std::vector<ChipSlot> placeChips(const std::vector<ChipBox>& chips, float left, float right, float gap, int rows);
 
+// The same placement into caller-owned storage: with `scratch` and `out` kept between calls it allocates nothing once
+// their capacity has grown (the renderer places the bookmark chips every frame).
+struct ChipPlacerScratch {
+    struct Span {
+        float x0, x1;
+        int row;
+    };
+    std::vector<size_t> order;
+    std::vector<Span> spans;
+};
+void placeChips(const std::vector<ChipBox>& chips, float left, float right, float gap, int rows, ChipPlacerScratch& scratch,
+                std::vector<ChipSlot>& out);
+
 }  // namespace zsr

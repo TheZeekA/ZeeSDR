@@ -80,7 +80,8 @@ void TextLayer::release() {
     brush_.Reset();
     dc_.Reset();
     dwrite_.Reset();
-    placed_ = PlacedRects{};
+    // Reset in place: the vectors keep their capacity, so a steady frame allocates nothing.
+    placed_.vfoChip = placed_.hoverCard = placed_.tuneButton = Rect{};
 }
 
 HRESULT TextLayer::bindTarget(ID3D11Texture2D* backbuffer) {
@@ -370,9 +371,12 @@ void TextLayer::drawBookmarkChips(const TextFrame& f) {
     // out again only the placed ones to draw them (the layout cache is an LRU, so its pointers are not kept).
     const float maxText = std::min(kMaxBookmarkChipDip * s, wf.w) - 12.0f * s;  // at most 160 DIP, trimmed
     const float gap = 2.0f * s;
-    std::vector<size_t> inView;
-    std::vector<ChipBox> boxes;
-    std::vector<float> heights;
+    std::vector<size_t>& inView = chipInView_;
+    std::vector<ChipBox>& boxes = chipBoxes_;
+    std::vector<float>& heights = chipHeights_;
+    inView.clear();
+    boxes.clear();
+    heights.clear();
     for (size_t i = 0; i < f.bookmarkChips.size(); ++i) {
         const TextFrame::Chip& c = f.bookmarkChips[i];
         if (c.text.empty() || !finite(c.x) || c.x < wf.x || c.x > wf.right()) continue;
@@ -388,7 +392,8 @@ void TextLayer::drawBookmarkChips(const TextFrame& f) {
     const float rowH = heights.empty() ? 0.0f : *std::max_element(heights.begin(), heights.end());
     const float room = wf.h - 4.0f * s;
     const int rows = room >= 2 * rowH + gap ? 2 : (room >= rowH ? 1 : 0);
-    const std::vector<ChipSlot> slots = placeChips(boxes, wf.x, wf.right(), gap, rows);
+    std::vector<ChipSlot>& slots = chipSlots_;
+    placeChips(boxes, wf.x, wf.right(), gap, rows, chipScratch_, slots);
     for (size_t k = 0; k < inView.size(); ++k) {
         if (slots[k].row < 0) continue;
         const TextFrame::Chip& c = f.bookmarkChips[inView[k]];
@@ -416,7 +421,8 @@ void TextLayer::drawCrosshair(const TextFrame& f) {
     // The readout card: 12 DIP right of and below the cursor, flipped to stay inside the target.
     const float padX = 8.0f * s, padY = 5.0f * s, off = 12.0f * s;
     const float maxCard = std::min(kMaxCardDip * s, targetW_);  // at most 260 DIP, lines trimmed
-    std::vector<IDWriteTextLayout*> ls;
+    std::vector<IDWriteTextLayout*>& ls = readoutLayouts_;
+    ls.clear();
     float w = 0, h = 0;
     for (const std::string& line : f.readoutLines) {
         IDWriteTextLayout* l = layoutFor(line, Font::Mono, Fit::Trim, maxCard - 2 * padX);

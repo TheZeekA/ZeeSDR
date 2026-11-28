@@ -129,3 +129,26 @@ TEST(Layout, ChipPlacementSkipsNonFiniteAndHonoursZeroRows) {
     for (const ChipSlot& slot : placeChips(chips, 0.0f, 640.0f, 2.0f, 0)) EXPECT_EQ(slot.row, -1);
     EXPECT_TRUE(placeChips({}, 0.0f, 640.0f, 2.0f, 2).empty());
 }
+
+// The scratch overload (used every frame by the renderer) agrees with the plain one, also when the same scratch is
+// reused for different inputs, and identical chips keep list order (the in-place sort breaks ties by index).
+TEST(Layout, ChipPlacementWithReusedScratchMatchesAndKeepsIndexOrderForTies) {
+    ChipPlacerScratch scratch;
+    std::vector<ChipSlot> out;
+    const std::vector<ChipBox> a = {{130.0f, 40.0f, 0}, {100.0f, 40.0f, 0}, {115.0f, 40.0f, 0}, {400.0f, 40.0f, 0}};
+    const std::vector<ChipBox> b = {{200.0f, 40.0f, 3}, {200.0f, 40.0f, 3}, {200.0f, 40.0f, 3}, {50.0f, 30.0f, 7}};
+    for (const std::vector<ChipBox>* in : {&a, &b, &a}) {
+        placeChips(*in, 0.0f, 640.0f, 2.0f, 2, scratch, out);
+        const std::vector<ChipSlot> ref = placeChips(*in, 0.0f, 640.0f, 2.0f, 2);
+        ASSERT_EQ(out.size(), ref.size());
+        for (size_t i = 0; i < ref.size(); ++i) {
+            EXPECT_EQ(out[i].row, ref[i].row);
+            EXPECT_FLOAT_EQ(out[i].x, ref[i].x);
+        }
+    }
+    placeChips(b, 0.0f, 640.0f, 2.0f, 2, scratch, out);
+    EXPECT_EQ(out[3].row, 0);
+    EXPECT_EQ(out[0].row, 0) << "the first of three identical chips takes row 0";
+    EXPECT_EQ(out[1].row, 1);
+    EXPECT_EQ(out[2].row, -1);
+}

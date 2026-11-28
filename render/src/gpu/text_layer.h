@@ -160,6 +160,13 @@ private:
     std::unordered_map<std::string, std::list<Entry>::iterator> index_;
     std::string keyScratch_;  // layoutFor's lookup key, reused so a cache hit allocates nothing
     PlacedRects placed_;
+    // drawBookmarkChips' and drawCrosshair's working storage, kept so a steady frame allocates nothing.
+    std::vector<size_t> chipInView_;
+    std::vector<ChipBox> chipBoxes_;
+    std::vector<float> chipHeights_;
+    std::vector<ChipSlot> chipSlots_;
+    ChipPlacerScratch chipScratch_;
+    std::vector<IDWriteTextLayout*> readoutLayouts_;
 };
 
 }  // namespace zsr::gpu

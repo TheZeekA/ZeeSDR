@@ -31,36 +31,45 @@ Layout computeLayout(int widthPx, int heightPx, float dpiScale, float split, boo
 
 namespace zsr {
 
-std::vector<ChipSlot> placeChips(const std::vector<ChipBox>& chips, float left, float right, float gap, int rows) {
-    std::vector<ChipSlot> out(chips.size(), ChipSlot{-1, 0.0f});
+void placeChips(const std::vector<ChipBox>& chips, float left, float right, float gap, int rows, ChipPlacerScratch& scratch,
+                std::vector<ChipSlot>& out) {
+    out.assign(chips.size(), ChipSlot{-1, 0.0f});
     // Chips that cannot be placed (non-finite centre or width, no width) are left out before sorting, so the order is a
     // strict weak ordering (review M7).
-    std::vector<size_t> order;
+    std::vector<size_t>& order = scratch.order;
+    order.clear();
     for (size_t i = 0; i < chips.size(); ++i)
         if (std::isfinite(chips[i].centerX) && std::isfinite(chips[i].width) && chips[i].width > 0.0f) order.push_back(i);
-    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+    // The index is the last tie-break, which gives the order a stable sort would, in place (std::stable_sort allocates a
+    // temporary buffer).
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
         if (chips[a].priority != chips[b].priority) return chips[a].priority > chips[b].priority;
-        return chips[a].centerX < chips[b].centerX;
+        if (chips[a].centerX != chips[b].centerX) return chips[a].centerX < chips[b].centerX;
+        return a < b;
     });
-    struct Span {
-        float x0, x1;
-    };
-    std::vector<std::vector<Span>> placed(static_cast<size_t>(std::max(rows, 0)));
+    std::vector<ChipPlacerScratch::Span>& placed = scratch.spans;  // every row's spans, tagged with the row
+    placed.clear();
+    const int nRows = std::max(rows, 0);
     for (size_t i : order) {
         const ChipBox& c = chips[i];
         if (!(c.width > 0.0f) || c.width > right - left || !std::isfinite(c.centerX)) continue;
         const float x = std::clamp(c.centerX - c.width / 2, left, right - c.width);
-        for (size_t k = 0; k < placed.size(); ++k) {
-            const bool free = std::none_of(placed[k].begin(), placed[k].end(), [&](const Span& s) {
-                return x < s.x1 + gap && x + c.width + gap > s.x0;
+        for (int k = 0; k < nRows; ++k) {
+            const bool free = std::none_of(placed.begin(), placed.end(), [&](const ChipPlacerScratch::Span& sp) {
+                return sp.row == k && x < sp.x1 + gap && x + c.width + gap > sp.x0;
             });
             if (!free) continue;
-            placed[k].push_back({x, x + c.width});
-            out[i] = {static_cast<int>(k), x};
+            placed.push_back({x, x + c.width, k});
+            out[i] = {k, x};
             break;
         }
     }
-    return out;
 }
 
+std::vector<ChipSlot> placeChips(const std::vector<ChipBox>& chips, float left, float right, float gap, int rows) {
+    ChipPlacerScratch scratch;
+    std::vector<ChipSlot> out;
+    placeChips(chips, left, right, gap, rows, scratch, out);
+    return out;
+}
 }  // namespace zsr
