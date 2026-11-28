@@ -543,3 +543,61 @@ TEST(Aprs, SourcesNeverLog) {
     }
     EXPECT_GE(files, 5) << "main.cpp, afsk.h, hdlc.h, ax25.h, aprs_parse.h";
 }
+
+namespace {
+// The audio resampled by `ratio` (> 1 stretches it): baud rate and both tones move together, as a transmitter or a
+// receiver whose clock or deviation is off by a few percent does.
+std::vector<float> stretched(const std::vector<float>& a, double ratio) {
+    std::vector<float> b;
+    b.reserve(static_cast<size_t>(static_cast<double>(a.size()) * ratio) + 2);
+    for (double pos = 0; pos + 1 < static_cast<double>(a.size()); pos += 1.0 / ratio) {
+        const size_t i = static_cast<size_t>(pos);
+        const double f = pos - static_cast<double>(i);
+        b.push_back(static_cast<float>(a[i] * (1 - f) + a[i + 1] * f));
+    }
+    return b;
+}
+}  // namespace
+
+// A busy channel: 40 different packets, each from a transmitter with its own clock error (up to +-1000 ppm, a cheap
+// crystal) over noise at about 12 dB below the tone. The decoder must get nearly all of them and never invent one.
+TEST(Afsk, ManyPacketsOverANoisyChannelMostDecode) {
+    std::mt19937 rng(2026);
+    std::uniform_real_distribution<double> ppm(-1000.0, 1000.0);
+    int heard = 0, wrong = 0;
+    constexpr int kPackets = 40;
+    for (int i = 0; i < kPackets; i++) {
+        const std::string info = "!4903.50N/07201.75W-Test packet " + std::to_string(i);
+        const auto audio = aprstest::packet("APRS", "ZL0TST-" + std::to_string(1 + i % 9), i % 3 ? std::vector<std::string>{ "WIDE1-1" } : std::vector<std::string>{},
+                                            info, ppm(rng), 0.09, 100 + static_cast<unsigned>(i));
+        const Heard h = decode(audio);
+        for (const auto& f : h.frames) (f.info == info ? heard : wrong)++;
+    }
+    EXPECT_GE(heard, 38) << "packets decoded out of " << kPackets;
+    EXPECT_EQ(wrong, 0) << "the CRC lets no corrupted packet through";
+}
+
+// Tones and baud rate off together by up to 2 % (a receiver or transmitter with the wrong deviation). A skew of 3 % is
+// beyond what the demodulator follows today (measured: 0.97 and 1.03 give nothing), so it is not claimed here.
+TEST(Afsk, TonesAndBaudRateAFewPercentOffStillDecode) {
+    const std::string info = "!4903.50N/07201.75W-skew";
+    for (double ratio : { 0.98, 0.99, 1.01, 1.02 }) {
+        const auto base = aprstest::packet("APRS", "N0CALL", { "WIDE1-1" }, info, 0, 0.0, 5);
+        const Heard h = decode(stretched(base, ratio));
+        EXPECT_EQ(h.frames.size(), 1u) << "stretch " << ratio;
+    }
+}
+
+// Packets with the shortest preamble and gap an AX.25 sender may use (one flag, a few ms of silence), one straight after
+// the other: both decode.
+TEST(Afsk, BackToBackPacketsWithShortPreambles) {
+    std::vector<float> audio;
+    for (int i = 0; i < 4; i++) {
+        const std::string info = ">back to back " + std::to_string(i);
+        const auto a = aprstest::afsk(aprstest::hdlcBits(aprstest::frameBytes("APRS", "ZL0TST", {}, info), 4, 1), 0, 0.5, 1.0, 5, 0.0, 1);
+        audio.insert(audio.end(), a.begin(), a.end());
+    }
+    const Heard h = decode(audio);
+    ASSERT_EQ(h.frames.size(), 4u) << "bad CRC " << h.stats.badCrc;
+    for (size_t i = 0; i < 4; i++) EXPECT_EQ(h.frames[i].info, ">back to back " + std::to_string(i));
+}

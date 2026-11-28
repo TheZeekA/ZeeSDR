@@ -463,3 +463,37 @@ TEST(Lint, SstvOwnerClean) {
     for (const auto& e : zeesdr::lintOwner(kOwner, descs)) ADD_FAILURE() << e.key << ": " << e.message;
     for (const auto& d : descs) EXPECT_EQ(d.tier, zeesdr::Tier::Advanced) << d.key;
 }
+
+// A noisy channel (noise about a fifth of the signal's amplitude) and a short drop-out inside the picture: the picture
+// still comes out whole and recognisable, the lines being placed by their own sync pulses.
+TEST(Sstv, NoisyChannelAndShortDropOutStillGiveThePicture) {
+    const sstvtest::Img card = sstvtest::testCard(320, 240);
+    std::vector<float> a = sstvtest::robot36(card, 240);
+    std::mt19937 rng(99);
+    std::normal_distribution<float> g(0.f, 0.08f);
+    for (auto& s : a) s += g(rng);
+    // 120 ms of silence (a fade) in the middle of the picture
+    const size_t mid = a.size() / 2;
+    for (size_t i = mid; i < mid + 12000 * 120 / 1000 && i < a.size(); i++) a[i] = g(rng);
+    const Result r = decode(a);
+    ASSERT_EQ(r.started.size(), 1u);
+    EXPECT_EQ(r.started[0], "Robot 36");
+    EXPECT_EQ(r.rows, 480) << "all 240 lines, doubled";
+    // the top quarter, away from the fade, is close to the card despite the noise
+    EXPECT_LT(cardError(r, card, 2, 0, 100), 25.0);
+}
+
+// A picture that begins after other signals: 20 s of noise with a steady tone, then a PD120 header.
+TEST(Sstv, PictureAfterJunkIsStillFound) {
+    std::mt19937 rng(5);
+    std::normal_distribution<float> g(0.f, 0.15f);
+    std::vector<float> a(12000 * 20);
+    for (size_t i = 0; i < a.size(); i++) a[i] = g(rng) + 0.3f * std::sin(2 * 3.14159265 * 1500.0 * static_cast<double>(i) / 12000.0);
+    const sstvtest::Img card = sstvtest::testCard(640, 496);
+    const std::vector<float> pic = sstvtest::pd120(card, 40);
+    a.insert(a.end(), pic.begin(), pic.end());
+    const Result r = decode(a);
+    ASSERT_EQ(r.started.size(), 1u) << "exactly one picture, none from the junk";
+    EXPECT_EQ(r.started[0], "PD120");
+    EXPECT_GE(r.rows, 36);
+}
