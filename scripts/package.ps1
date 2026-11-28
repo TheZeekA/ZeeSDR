@@ -1,8 +1,8 @@
-﻿# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds a ZeeSDR release: Release build (native + app), a self-contained `dotnet publish` (the .NET runtime, the
 # Windows App SDK runtime and the VC++ runtime all ship app-local), a portable zip and, when Inno Setup 6 is
 # installed, the installer. The published app must pass its own --self-test before anything is zipped.
-#   scripts/package.ps1 [-Version 0.1.0] [-NoBuild] [-NoNative] [-NoSelfTest] [-NoInstaller] [-NoSourceZip] [-AllowDirty] [-Adapter warp]
+#   scripts/package.ps1 [-Version 0.2.0] [-NoBuild] [-NoNative] [-NoSelfTest] [-NoInstaller] [-NoSourceZip] [-AllowDirty] [-Adapter warp]
 # Output (repo out/):
 #   out/ZeeSDR-<ver>-win-x64/                 the published app folder (what the zip and the installer contain)
 #   out/ZeeSDR-<ver>-win-x64-portable.zip      holds source/ (both source zips + README-SOURCE.txt), checked by scripts/check-source-bundle.ps1
@@ -14,7 +14,7 @@
 [CmdletBinding()]
 param(
     # SemVer: 1.2.3 or 1.2.3-rc.1. The file version (Major.Minor.Patch.0) drops the pre-release label.
-    [string]$Version = '0.1.0',
+    [string]$Version = '0.2.0',
     # Skip scripts/build-app.ps1 (use the existing build/all-x64-release and app build).
     [switch]$NoBuild,
     # Build only the app, not the native superbuild (CI builds that itself, with its own vcpkg setup).

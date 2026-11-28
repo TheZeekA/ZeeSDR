@@ -7,7 +7,7 @@
 # zeesdr_render.dll never imports zeesdr_core.dll: it only compiles against the C layout of fft_ring.h through
 # $<COMPILE_ONLY:zeesdr::abi> (test Render.NoForbiddenImports).
 cmake_minimum_required(VERSION 3.28)
-project(zeesdr_render VERSION 0.1.0 LANGUAGES C CXX)
+project(zeesdr_render VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

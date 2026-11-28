@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.28)
 project(zeesdr_install_consumer LANGUAGES C CXX)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)  # no C++20 modules (see engine/CMakeLists.txt)
 
-find_package(ZeeSDREngine 0.1.0 CONFIG REQUIRED)
+find_package(ZeeSDREngine 0.2.0 CONFIG REQUIRED)
 
 # C11: zse_abi_version() and the zse_fft_ring layout from the C headers alone.
 add_executable(zeesdr_consumer_c main.c)

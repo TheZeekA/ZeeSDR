@@ -7,7 +7,7 @@
 # nlohmann-json (P2). render/ still configures standalone against an installed ZeeSDREngine 0.1 package with its own
 # manifest (render/CMakePresets.json); CI builds both paths.
 cmake_minimum_required(VERSION 3.28)
-project(zeesdr VERSION 0.1.0 LANGUAGES C CXX)
+project(zeesdr VERSION 0.2.0 LANGUAGES C CXX)
 
 # One output dir: zeesdr_core.dll, zeesdr_render.dll, the vcpkg DLLs and every test executable sit together.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)

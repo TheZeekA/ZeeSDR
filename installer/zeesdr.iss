@@ -1,14 +1,14 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ; ZeeSDR installer (Inno Setup 6). Built by scripts/package.ps1, which passes the defines below:
-;   ISCC /DAppVersion=0.1.0 /DAppFileVersion=0.1.0.0 /DAppSourceDir=<out\ZeeSDR-0.1.0-win-x64> /DOutputDir=<out> [/DSourceInfo=<SOURCE.txt>] zeesdr.iss
+;   ISCC /DAppVersion=0.2.0 /DAppFileVersion=0.2.0.0 /DAppSourceDir=<out\ZeeSDR-0.2.0-win-x64> /DOutputDir=<out> [/DSourceInfo=<SOURCE.txt>] zeesdr.iss
 ; Per-machine (Program Files, needs admin): the WinUSB driver helper (zeesdr-driver-helper.exe) runs elevated, so it
 ; must live in a folder only administrators can write to (Phase 1d plan, R10). Unsigned for now (design spec, section 3).
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 #ifndef AppFileVersion
-  #define AppFileVersion "0.1.0.0"
+  #define AppFileVersion "0.2.0.0"
 #endif
 #ifndef AppSourceDir
   #define AppSourceDir "..\out\ZeeSDR-" + AppVersion + "-win-x64"

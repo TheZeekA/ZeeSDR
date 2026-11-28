@@ -64,7 +64,7 @@ owner hardware checklist.
 ## Packaging a release
 
 ```powershell
-scripts/package.ps1 -Version 0.1.0   # Release build, self-contained publish, self-test, zip and installer
+scripts/package.ps1 -Version 0.2.0   # Release build, self-contained publish, self-test, zip and installer
 ```
 
 It writes `out/ZeeSDR-<ver>-win-x64/` (the app folder: .NET, Windows App SDK and VC++ runtimes included),

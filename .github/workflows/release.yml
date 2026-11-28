@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to package (e.g. 0.1.0); a draft release is only made for tag pushes'
+        description: 'Version to package (e.g. 0.2.0); a draft release is only made for tag pushes'
         required: true
-        default: '0.1.0'
+        default: '0.2.0'
 
 permissions:
   contents: read
