@@ -66,6 +66,7 @@ $overlay = Join-Path $repo 'engine\vcpkg-ports'
 if (-not $NoVcpkgDownloads) {
     foreach ($root in 'engine', 'render') {
         Write-Host "  vcpkg install --only-downloads ($root)"
+        Write-Host "    (vcpkg prints 'CMake Error ... cannot be executed in Download Mode' for ports: expected, as configure is skipped on purpose once the archive is fetched; a missing archive is caught by the SHA-512 check below.)"
         $scratch = Join-Path ([IO.Path]::GetTempPath()) ("zeesdr-vcpkg-dl-" + [Guid]::NewGuid().ToString('N'))
         & $vcpkgExe install --only-downloads --triplet x64-windows "--x-manifest-root=$(Join-Path $repo $root)" `
             "--x-install-root=$scratch" "--overlay-ports=$overlay" 2>&1 | ForEach-Object { Write-Host "    $_" }

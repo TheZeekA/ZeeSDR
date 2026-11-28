@@ -83,6 +83,24 @@ public sealed class SatellitesSection : UserControl
         var clear = new Button { Content = vm.Text(HelpKeys.SatellitesClearLocation), Command = vm.ClearLocationCommand };
         AutomationProperties.SetAutomationId(clear, AutomationIds.SatellitesClearLocation);
 
+        // The two buttons share the row and their labels wrap, so neither sticks out at 200% text.
+        foreach (Button b in new[] { setLocation, clear })
+        {
+            b.Content = new TextBlock { Text = (string)b.Content, TextWrapping = TextWrapping.Wrap };
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+        }
+
+        var locationButtons = new Grid { ColumnSpacing = 8 };
+        locationButtons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        locationButtons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        locationButtons.Children.Add(setLocation);
+        Grid.SetColumn(clear, 1);
+        locationButtons.Children.Add(clear);
+
+        // The retired-satellites sentence comes from the bundled satellite data file (an allowlisted translation input).
+        TextBlock retiredNote = Caption(vm.RetiredNote, secondary);
+        AutomationProperties.SetAutomationId(retiredNote, AutomationIds.SatellitesRetiredNote);
+
         var coords = new Grid { ColumnSpacing = 8 };
         coords.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         coords.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -100,7 +118,7 @@ public sealed class SatellitesSection : UserControl
                 Caption(vm.Glossary, secondary),
                 Heading(vm.Text(HelpKeys.SatellitesLocationTitle)),
                 coords,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { setLocation, clear } },
+                locationButtons,
                 locationError,
                 cityBox,
                 Caption(vm.Privacy, secondary),
@@ -111,7 +129,7 @@ public sealed class SatellitesSection : UserControl
                 updateStatus,
                 Heading(vm.Text(HelpKeys.SatellitesListTitle)),
                 satellites,
-                Caption(vm.RetiredNote, secondary),
+                retiredNote,
                 Heading(vm.Text(HelpKeys.SatellitesPassesTitle)),
                 empty,
                 passes,

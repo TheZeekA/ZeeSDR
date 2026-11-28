@@ -324,6 +324,8 @@ public class SatellitesViewModelTests
             FakeSatellitePredictor.Pass(25544, from, TimeSpan.FromMinutes(50), TimeSpan.FromMinutes(9), 40),
         ];
         r.Show(TestContext.CancellationToken);
+        Bounded.Wait(() => r.Vm.Passes.Count >= 2, TimeSpan.FromSeconds(20), "both passes listed", TestContext.CancellationToken);
+        Bounded.Wait(() => r.Vm.Passes[0].IsDaylight, TimeSpan.FromSeconds(20), "the daylight answer", TestContext.CancellationToken);
         Assert.IsTrue(r.Vm.Passes[0].IsDaylight);
         CollectionAssert.Contains(r.Vm.Passes[0].Chips.ToArray(), "Daylight");
         Assert.IsFalse(r.Vm.Passes[1].IsDaylight);

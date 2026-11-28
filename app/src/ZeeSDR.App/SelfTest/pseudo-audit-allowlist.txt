@@ -13,3 +13,8 @@ DecoderCard:*  # a decoder module's title and summary (engine module metadata)
 ConnectionTool:*  # a network tool module's title (engine module metadata)
 BookmarkStarterOffer  # the titles of the shipped station lists (stationlists/*.json)
 AboutEmail  # the author's e-mail address
+Setting:APRS Decoder/status  # the same, for the APRS decoder
+Setting:Meteor Decoder/status  # the same, for the Meteor decoder
+Setting:SSTV Decoder/status  # the same, for the SSTV decoder
+SatellitesList  # the satellite catalogue rows: names and notes come from the bundled satellite data file (translated with that data in 5b)
+SatellitesRetiredNote  # the retired-satellites sentence, from the same satellite data file

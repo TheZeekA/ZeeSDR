@@ -220,6 +220,7 @@ public static class AutomationIds
     public const string SatellitesUpdate = "SatellitesUpdate";
     public const string SatellitesUpdateStatus = "SatellitesUpdateStatus";
     public const string SatellitesEmpty = "SatellitesEmpty";
+    public const string SatellitesRetiredNote = "SatellitesRetiredNote";
     public const string SatellitesList = "SatellitesList";
     public const string SatellitesPasses = "SatellitesPasses";
     public const string SatelliteUpdateDialog = "SatelliteUpdateDialog";
