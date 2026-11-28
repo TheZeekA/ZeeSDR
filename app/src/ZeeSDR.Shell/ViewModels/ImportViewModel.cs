@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Import;
 using ZeeSDR.Shell.Settings;
 
@@ -13,9 +14,9 @@ namespace ZeeSDR.Shell.ViewModels;
 public sealed class ImportViewModel : ObservableObject
 {
     /// <summary>Shown when the chosen folder has no <c>config.json</c>.</summary>
-    public const string NotSdrppText = "This folder doesn't look like SDR++ — it has no config.json";
+    public static string NotSdrppText => ShellText.Get(HelpKeys.ImpNotSdrpp);
 
-    private const string NothingText = "Nothing to import";
+    private static string NothingText => ShellText.Get(HelpKeys.ImpNothing);
 
     private readonly SdrppImporter importer;
     private readonly ImportApplier applier;
@@ -259,7 +260,7 @@ public sealed class ImportViewModel : ObservableObject
         // anything touches the disk.
         if (!LocalFilePath.TryNormalizeFolder(FolderPath, out string folder, out string? invalid))
         {
-            Show(null, invalid ?? "Choose your SDR++ folder first.");
+            Show(null, invalid ?? ShellText.Get(HelpKeys.ImpChooseFolder));
             return;
         }
 
@@ -272,7 +273,7 @@ public sealed class ImportViewModel : ObservableObject
             {
                 // An offline mapped drive can stall each file access for minutes: give up, and drop the late result.
                 _ = read.ContinueWith(r => _ = r.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-                Show(null, $"The folder didn't answer within {PreviewTimeout.TotalSeconds:0} seconds. If it's on a network or removable drive, copy it to this PC and try again.");
+                Show(null, ShellText.Fill(HelpKeys.ImpFolderSlow, ("seconds", PreviewTimeout.TotalSeconds.ToString("0", System.Globalization.CultureInfo.InvariantCulture))));
                 return;
             }
 
@@ -290,7 +291,7 @@ public sealed class ImportViewModel : ObservableObject
         catch (Exception e)
 #pragma warning restore CA1031
         {
-            Show(null, "ZeeSDR couldn't read this folder: " + e.Message);
+            Show(null, ShellText.Fill(HelpKeys.ImpFolderUnreadable, ("reason", e.Message)));
         }
         finally
         {
@@ -316,7 +317,7 @@ public sealed class ImportViewModel : ObservableObject
         SourceSummary = Settings(source, "source setting");
         AudioSummary = Settings(audio, "audio setting");
         DisplaySummary = Settings(display, "display setting");
-        BookmarksSummary = marks == 0 ? NothingText : $"{ImportApplier.Plural(marks, "bookmark")} in {ImportApplier.Plural(lists, "list")}";
+        BookmarksSummary = marks == 0 ? NothingText : ShellText.Fill(HelpKeys.ImpBookmarksSummary, ("bookmarks", ImportApplier.Plural(marks, "bookmark")), ("lists", ImportApplier.Plural(lists, "list")));
         BandPlansSummary = Settings(plans, "band plan");
         IncludeRadio = radio > 0;
         IncludeSource = source > 0;
@@ -344,7 +345,7 @@ public sealed class ImportViewModel : ObservableObject
         catch (Exception e)
 #pragma warning restore CA1031
         {
-            Report = new ImportReport(0, 0, ["The import stopped: " + e.Message]);
+            Report = new ImportReport(0, 0, [ShellText.Fill(HelpKeys.ImpStopped, ("reason", e.Message))]);
         }
         finally
         {

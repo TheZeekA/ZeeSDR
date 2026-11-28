@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Collections.Frozen;
+using ZeeSDR.Shell.Help;
 
 namespace ZeeSDR.Shell.Settings;
 
@@ -11,15 +12,15 @@ namespace ZeeSDR.Shell.Settings;
 /// </summary>
 public static class LocalFilePath
 {
-    public const string NotFullPath = "Type the full path of a file on this computer, like C:\\Recordings\\radio.wav.";
-    public const string NetworkPath = "ZeeSDR can only open files on this computer's own drives. Copy the file to this computer first.";
-    public const string ReservedName = "That name is reserved by Windows. Choose another file.";
-    public const string Missing = "There's no file at that path. Check the name, or choose Browse….";
-    public const string Slow = "ZeeSDR couldn't check that file in time. Please try again.";
+    public static string NotFullPath => ShellText.Get(HelpKeys.PathNotFullPath);
+    public static string NetworkPath => ShellText.Get(HelpKeys.PathNetworkPath);
+    public static string ReservedName => ShellText.Get(HelpKeys.PathReservedName);
+    public static string Missing => ShellText.Get(HelpKeys.PathMissing);
+    public static string Slow => ShellText.Get(HelpKeys.PathSlow);
 
-    public const string NotFullFolder = "Type the full path of a folder on this computer, like C:\\Users\\you\\Downloads\\sdrpp_windows_x64.";
-    public const string NetworkFolder = "ZeeSDR can only read folders on this computer's own drives. Copy the folder to this computer first.";
-    public const string ReservedFolderName = "That name is reserved by Windows. Choose another folder.";
+    public static string NotFullFolder => ShellText.Get(HelpKeys.PathNotFullFolder);
+    public static string NetworkFolder => ShellText.Get(HelpKeys.PathNetworkFolder);
+    public static string ReservedFolderName => ShellText.Get(HelpKeys.PathReservedFolderName);
 
     /// <summary>The longest path accepted (characters).</summary>
     public const int MaxLength = 1024;
@@ -69,7 +70,7 @@ public static class LocalFilePath
         string[] wanted = [.. extensions.Select(e => e.Trim()).Where(e => e.Length > 0 && e != "*" && e != ".*").Select(e => e.StartsWith('.') ? e : "." + e)];
         if (wanted.Length > 0 && !wanted.Contains(Path.GetExtension(s), StringComparer.OrdinalIgnoreCase))
         {
-            error = "This needs a " + string.Join(" or ", wanted) + " file.";
+            error = ShellText.Fill(HelpKeys.PathNeedsExtension, ("types", string.Join(ShellText.Get(HelpKeys.PathOr), wanted)));
             return false;
         }
 

@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Import;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.Waterfall;
@@ -21,7 +22,7 @@ public static class SdrppFrequencyManagerFormat
     {
         using JsonDocument doc = JsonDocument.Parse(text, BookmarkFiles.JsonOptions);
         ListBuilder b = Parse(doc.RootElement, fallbackListName, BookmarkFiles.MaxBookmarks)
-            ?? throw new BookmarkFileException("This file has no SDR++ bookmark lists.");
+            ?? throw new BookmarkFileException(ShellText.Get(HelpKeys.BmNoSdrppLists));
         return b.Build();
     }
 

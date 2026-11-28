@@ -36,10 +36,10 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     public static readonly TimeSpan FileCheckTimeout = TimeSpan.FromSeconds(3);
 
     private const string Refresh = "refresh";
-    private const string NothingFound = "Nothing found — press Refresh";
-    private const string NothingAvailable = "Nothing available";
-    private const string PickerFailed = "ZeeSDR couldn't open the file chooser. Please try again.";
-    private const string ActionFailed = "That didn't work. Please try again.";
+    private static string NothingFound => ShellText.Get(HelpKeys.SettingNothingFound);
+    private static string NothingAvailable => ShellText.Get(HelpKeys.SettingNothingAvailable);
+    private static string PickerFailed => ShellText.Get(HelpKeys.SettingPickerFailed);
+    private static string ActionFailed => ShellText.Get(HelpKeys.SettingActionFailed);
 
     private static readonly JsonElement NullValue = Parse("null");
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -487,7 +487,7 @@ public sealed class SettingViewModel : ObservableObject, IDisposable
     {
         if (json is null)
         {
-            Error = "This value can't be used.";
+            Error = ShellText.Get(HelpKeys.SettingValueUnusable);
             Show(EngineValue);
             return;
         }

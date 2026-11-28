@@ -281,7 +281,7 @@ public sealed class AppDisplayBackend : ISettingBackend
 
         if (next.MinDb >= next.MaxDb)
         {
-            return new EngineResult(EngineStatus.OutOfRange, "The lowest level must be below the highest level.");
+            return new EngineResult(EngineStatus.OutOfRange, ShellText.Get(HelpKeys.SettingLevelOrder));
         }
 
         store.Update(a => a.Display = next);

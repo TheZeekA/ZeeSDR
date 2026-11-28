@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.Text;
@@ -690,7 +691,7 @@ public sealed class PaletteProvider
         EngineResult r = await main.TuneAsync(hz).ConfigureAwait(true);
         if (!r.Ok)
         {
-            main.Status.PostMessage($"ZeeSDR couldn't tune to {what}: {main.TuneFailureText(r)}", StatusPriority.Warning, TimeSpan.FromSeconds(8));
+            main.Status.PostMessage(ShellText.Fill(HelpKeys.MsgCantTuneTo, ("what", what), ("reason", main.TuneFailureText(r))), StatusPriority.Warning, TimeSpan.FromSeconds(8));
         }
     }
 

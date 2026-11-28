@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Storage;
 
 namespace ZeeSDR.Shell.Bookmarks;
@@ -44,8 +45,7 @@ public static class BookmarkFiles
 
     internal static readonly JsonDocumentOptions JsonOptions = new() { MaxDepth = MaxDepth };
 
-    private const string Unknown =
-        "This file isn't a bookmark list ZeeSDR knows. It reads ZeeSDR lists, SDR++ frequency manager files and CSV files.";
+    private static string Unknown => ShellText.Get(HelpKeys.BmUnknownFile);
 
     /// <summary>The format of a file from its name and contents, or null when it is none ZeeSDR reads.</summary>
     public static BookmarkFileFormat? Detect(string fileName, ReadOnlySpan<byte> head)
@@ -101,7 +101,7 @@ public static class BookmarkFiles
             var info = new FileInfo(path);
             if (!info.Exists)
             {
-                throw new BookmarkFileException("ZeeSDR couldn't find that file.");
+                throw new BookmarkFileException(ShellText.Get(HelpKeys.BmNotFound));
             }
 
             if (info.Length > MaxFileBytes)
@@ -127,13 +127,13 @@ public static class BookmarkFiles
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
                                       or System.Security.SecurityException)
         {
-            throw new BookmarkFileException("ZeeSDR couldn't read that file. Is it open in another program?");
+            throw new BookmarkFileException(ShellText.Get(HelpKeys.BmUnreadable));
         }
 
         bool csv = Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase);
         if (IsWideText(bytes))
         {
-            throw new BookmarkFileException(csv ? "Save the file as UTF-8 CSV and try again." : "Save the file as UTF-8 and try again.");
+            throw new BookmarkFileException(ShellText.Get(csv ? HelpKeys.BmSaveUtf8Csv : HelpKeys.BmSaveUtf8));
         }
 
         int skip = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
@@ -145,7 +145,7 @@ public static class BookmarkFiles
         }
         catch (DecoderFallbackException)
         {
-            throw new BookmarkFileException(csv ? "Save the file as UTF-8 CSV and try again." : "Save the file as UTF-8 and try again.");
+            throw new BookmarkFileException(ShellText.Get(csv ? HelpKeys.BmSaveUtf8Csv : HelpKeys.BmSaveUtf8));
         }
 
         return Parse(text, format, fallbackListName);
@@ -176,13 +176,13 @@ public static class BookmarkFiles
         }
         catch (JsonException)
         {
-            throw new BookmarkFileException("This file is damaged or isn't valid JSON, so nothing was imported.");
+            throw new BookmarkFileException(ShellText.Get(HelpKeys.BmDamaged));
         }
 #pragma warning disable CA1031 // An untrusted file: whatever is wrong with it, the user gets one plain sentence.
         catch (Exception)
 #pragma warning restore CA1031
         {
-            throw new BookmarkFileException("ZeeSDR couldn't read the bookmarks in this file.");
+            throw new BookmarkFileException(ShellText.Get(HelpKeys.BmUnreadableBookmarks));
         }
     }
 
@@ -200,7 +200,7 @@ public static class BookmarkFiles
     }
 
     private static string TooLarge =>
-        string.Create(CultureInfo.InvariantCulture, $"This file is too large to be a bookmark list (more than {MaxFileBytes >> 20} MB).");
+        ShellText.Fill(HelpKeys.BmTooLarge, ("mb", (MaxFileBytes >> 20).ToString(CultureInfo.InvariantCulture)));
 
     /// <summary>UTF-16 or UTF-32 text: a BOM, or NUL bytes in the first kilobyte.</summary>
     private static bool IsWideText(byte[] b)
@@ -317,20 +317,17 @@ internal sealed class ListBuilder(string fallbackListName, int maxBookmarks = Bo
         var warnings = new List<string>();
         if (BadModes > 0)
         {
-            warnings.Add(string.Create(CultureInfo.InvariantCulture,
-                $"{BadModes} bookmark(s) had a mode ZeeSDR doesn't know; they keep the radio's mode."));
+            warnings.Add(ShellText.Fill(HelpKeys.BmBadModes, ("n", BadModes.ToString(CultureInfo.InvariantCulture))));
         }
 
         if (Capped)
         {
-            warnings.Add(string.Create(CultureInfo.InvariantCulture,
-                $"This file has more than {maxBookmarks} bookmarks; only the first {maxBookmarks} were read."));
+            warnings.Add(ShellText.Fill(HelpKeys.BmCapped, ("max", maxBookmarks.ToString(CultureInfo.InvariantCulture))));
         }
 
         if (ListsCapped)
         {
-            warnings.Add(string.Create(CultureInfo.InvariantCulture,
-                $"This file has more than {BookmarkFiles.MaxLists} lists; the rest were skipped."));
+            warnings.Add(ShellText.Fill(HelpKeys.BmListsCapped, ("max", BookmarkFiles.MaxLists.ToString(CultureInfo.InvariantCulture))));
         }
 
         return new BookmarkImport(lists.Select(e => new BookmarkList(e.Name, e.Shown, e.Items.ToArray(), e.Color)).ToArray(), warnings, Skipped);

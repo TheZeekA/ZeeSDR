@@ -2,6 +2,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Storage;
 using ZeeSDR.Shell.Waterfall;
 
@@ -32,14 +33,14 @@ public static class ZeeSdrListFormat
         if (root.ValueKind != JsonValueKind.Object
             || !root.TryGetProperty("schema", out JsonElement s) || s.ValueKind != JsonValueKind.String || s.GetString() != Schema)
         {
-            throw new BookmarkFileException("This file isn't a ZeeSDR bookmark list.");
+            throw new BookmarkFileException(ShellText.Get(HelpKeys.BmNotZeeSdrList));
         }
 
         var b = new ListBuilder(fallbackListName);
         var meta = new Dictionary<string, (string? Description, List<string> Regions)>(StringComparer.OrdinalIgnoreCase);
         if (!root.TryGetProperty("lists", out JsonElement lists) || lists.ValueKind != JsonValueKind.Array)
         {
-            throw new BookmarkFileException("This ZeeSDR bookmark file has no lists.");
+            throw new BookmarkFileException(ShellText.Get(HelpKeys.BmZeeSdrNoLists));
         }
 
         foreach (JsonElement le in lists.EnumerateArray())

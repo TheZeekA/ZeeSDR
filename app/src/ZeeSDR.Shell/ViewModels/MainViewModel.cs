@@ -50,8 +50,8 @@ public sealed record StartupResult(bool Ok, string Title, string Message);
 /// </remarks>
 public sealed class MainViewModel : ObservableObject, IDisposable
 {
-    public const string BusyMessage = "The radio engine is busy…";
-    private const string FrequencyHint = "Type a frequency like 100.3 or 7074k";
+    public static string BusyMessage => ShellText.Get(HelpKeys.MsgEngineBusy);
+    private static string FrequencyHint => ShellText.Get(HelpKeys.MsgFrequencyHint);
     private const string FileSource = "File";
     private const string RtlSdrSource = "RTL-SDR";
     private const string SourcePrefix = "source.";
@@ -484,7 +484,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         EngineResult init = await engine.InitAsync(o.EngineConfigDir, o.ModulesDir).ConfigureAwait(true);
         if (!init.Ok)
         {
-            return new StartupResult(false, "The radio engine didn't start", string.IsNullOrEmpty(init.Message) ? init.Status.ToString() : init.Message);
+            return new StartupResult(false, ShellText.Get(HelpKeys.MsgEngineDidntStart), string.IsNullOrEmpty(init.Message) ? init.Status.ToString() : init.Message);
         }
 
         try
@@ -495,7 +495,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex)
 #pragma warning restore CA1031
         {
-            return new StartupResult(false, "ZeeSDR couldn't read the radio's settings", ex.Message);
+            return new StartupResult(false, ShellText.Get(HelpKeys.MsgSettingsUnreadable), ex.Message);
         }
 
         // Push the saved (or default) display now, so the renderer does not show its dark defaults while the source loads.
@@ -515,7 +515,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
             else
             {
-                Status.PostMessage($"There is no source called \"{wanted}\".", StatusPriority.Warning, MessageTime);
+                Status.PostMessage(ShellText.Fill(HelpKeys.MsgNoSuchSource, ("source", wanted)), StatusPriority.Warning, MessageTime);
             }
         }
 
@@ -551,7 +551,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 }
 
                 // Opening a device can take seconds; the picker is disabled meanwhile, so say what is happening.
-                string progress = $"Switching to {name}…";
+                string progress = ShellText.Fill(HelpKeys.MsgSwitchingTo, ("name", name));
                 Status.PostMessage(progress, StatusPriority.Info, null);
                 try
                 {
@@ -712,7 +712,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             tierEditingUntil = DateTimeOffset.MinValue;
             FollowTier();
-            Status.PostMessage("ZeeSDR couldn't change the view: " + r.Message, StatusPriority.Warning, MessageTime);
+            Status.PostMessage(ShellText.Fill(HelpKeys.MsgViewChangeFailed, ("reason", r.Message)), StatusPriority.Warning, MessageTime);
             return;
         }
 
@@ -889,7 +889,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     internal Task<EngineResult> SetVfoSettingAsync(string key, string json) =>
         vfos.Selected is { } v
             ? engine.SetValueAsync(v.Name, key, json)
-            : Task.FromResult(new EngineResult(EngineStatus.NotFound, "There is no radio to tune."));
+            : Task.FromResult(new EngineResult(EngineStatus.NotFound, ShellText.Get(HelpKeys.MsgNoRadioToTune)));
 
     /// <summary>What to tell the user when a tune failed.</summary>
     internal string TuneFailureText(EngineResult r)
@@ -898,13 +898,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             if (effectiveSampleRateHz is { } band)
             {
-                return $"This recording covers {FrequencyText.Short(centreHz - band / 2, UiFormat.Culture)}–{FrequencyText.Short(centreHz + band / 2, UiFormat.Culture)}";
+                return ShellText.Fill(HelpKeys.MsgRecordingCovers, ("low", FrequencyText.Short(centreHz - band / 2, UiFormat.Culture)), ("high", FrequencyText.Short(centreHz + band / 2, UiFormat.Culture)));
             }
 
-            return $"This recording covers only the frequencies around {FrequencyText.Short(centreHz, UiFormat.Culture)}";
+            return ShellText.Fill(HelpKeys.MsgRecordingCoversAround, ("freq", FrequencyText.Short(centreHz, UiFormat.Culture)));
         }
 
-        return string.IsNullOrEmpty(r.Message) ? "ZeeSDR couldn't tune there." : r.Message;
+        return string.IsNullOrEmpty(r.Message) ? ShellText.Get(HelpKeys.MsgTuneFailed) : r.Message;
     }
 
     private static string Write(Action<Utf8JsonWriter> write)
@@ -1031,7 +1031,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private async Task StartCoreAsync()
     {
-        string source = SelectedSource ?? "the radio";
+        string source = SelectedSource ?? ShellText.Get(HelpKeys.MsgTheRadio);
         RunState = RunState.Starting;
         EngineResult r = await engine.StartAsync().ConfigureAwait(true);
         if (r.Ok)
@@ -1050,17 +1050,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             RunState = RunState.Stopped;
         }
 
+        string startFailedTitle = ShellText.Fill(HelpKeys.MsgStartFailedTitle, ("source", source));
         if (source == RtlSdrSource && ShowDriverSetup is { } showDriver && await RtlNeedsDriverWithinAsync().ConfigureAwait(true))
         {
-            Notifications.Show(new ShellNotification(StartFailedId, NotificationSeverity.Error, $"Couldn't start {source}",
+            Notifications.Show(new ShellNotification(StartFailedId, NotificationSeverity.Error, startFailedTitle,
                 Help.Text(HelpKeys.DriverStartFailedNeedsDriver),
-                [new NotificationAction("Install driver…", showDriver), new NotificationAction("Try again", StartOnlyAsync)]));
+                [new NotificationAction(ShellText.Get(HelpKeys.MsgInstallDriver), showDriver), new NotificationAction(ShellText.Get(HelpKeys.MsgTryAgain), StartOnlyAsync)]));
             return;
         }
 
-        Notifications.Show(new ShellNotification(StartFailedId, NotificationSeverity.Error, $"Couldn't start {source}",
-            string.IsNullOrEmpty(r.Message) ? "The radio engine refused to start." : r.Message,
-            [new NotificationAction("Try again", StartOnlyAsync)]));
+        Notifications.Show(new ShellNotification(StartFailedId, NotificationSeverity.Error, startFailedTitle,
+            string.IsNullOrEmpty(r.Message) ? ShellText.Get(HelpKeys.MsgEngineRefusedStart) : r.Message,
+            [new NotificationAction(ShellText.Get(HelpKeys.MsgTryAgain), StartOnlyAsync)]));
     }
 
     /// <summary>
@@ -1120,7 +1121,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             RunState = RunState.Running;
         }
 
-        Status.PostMessage("ZeeSDR couldn't stop the radio: " + r.Message, StatusPriority.Warning, MessageTime);
+        Status.PostMessage(ShellText.Fill(HelpKeys.MsgStopFailed, ("reason", r.Message)), StatusPriority.Warning, MessageTime);
     }
 
     /// <summary>Selects <paramref name="name"/> in the engine (the source is not running) and follows the new centre.</summary>
@@ -1129,7 +1130,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         EngineResult r = await engine.SelectSourceAsync(name).ConfigureAwait(true);
         if (!r.Ok)
         {
-            Status.PostMessage($"ZeeSDR couldn't switch to {name}: {r.Message}", StatusPriority.Warning, MessageTime);
+            Status.PostMessage(ShellText.Fill(HelpKeys.MsgSwitchFailed, ("name", name), ("reason", r.Message)), StatusPriority.Warning, MessageTime);
             return;
         }
 
@@ -1153,14 +1154,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         EngineResult f = await engine.SetValueAsync(owner, "float32", "false").ConfigureAwait(true);
         if (!f.Ok)
         {
-            Status.PostMessage($"ZeeSDR couldn't open the recording: {f.Message}", StatusPriority.Warning, MessageTime);
+            Status.PostMessage(ShellText.Fill(HelpKeys.MsgOpenRecordingFailed, ("reason", f.Message)), StatusPriority.Warning, MessageTime);
             return;
         }
 
         EngineResult p = await engine.SetValueAsync(owner, "path", JsonString(path)).ConfigureAwait(true);
         if (!p.Ok)
         {
-            Status.PostMessage($"ZeeSDR couldn't open the recording: {p.Message}", StatusPriority.Warning, MessageTime);
+            Status.PostMessage(ShellText.Fill(HelpKeys.MsgOpenRecordingFailed, ("reason", p.Message)), StatusPriority.Warning, MessageTime);
         }
     }
 
@@ -1542,9 +1543,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OnSettingsSaveFailed(string message) => ShowSaveFailed(SettingsSaveFailedId, "Settings not saved", message);
+    private void OnSettingsSaveFailed(string message) => ShowSaveFailed(SettingsSaveFailedId, ShellText.Get(HelpKeys.MsgSettingsNotSaved), message);
 
-    private void OnBookmarksSaveFailed(string message) => ShowSaveFailed(BookmarksSaveFailedId, "Bookmarks not saved", message);
+    private void OnBookmarksSaveFailed(string message) => ShowSaveFailed(BookmarksSaveFailedId, ShellText.Get(HelpKeys.MsgBookmarksNotSaved), message);
 
     /// <summary>
     /// A store couldn't write its file (full disk, a locked or read-only folder). The stores raise this once per failure
@@ -1560,7 +1561,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
 
             Notifications.Show(new ShellNotification(id, NotificationSeverity.Warning, title,
-                message + " Check that the disk isn't full and that no other program has the file open.", []));
+                ShellText.Fill(HelpKeys.MsgSaveFailedAdvice, ("reason", message)), []));
             Status.PostMessage(title + ": " + message, StatusPriority.Warning, MessageTime);
         });
 
@@ -1843,12 +1844,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void OnDeviceLost(EngineEvent e)
     {
-        string message = TryPayload(e.PayloadJson, out JsonElement p) && Str(p, "message") is { Length: > 0 } m ? m : "The device stopped responding.";
+        string message = TryPayload(e.PayloadJson, out JsonElement p) && Str(p, "message") is { Length: > 0 } m ? m : ShellText.Get(HelpKeys.MsgDeviceStopped);
         if (e.Owner.StartsWith(SinkPrefix, StringComparison.Ordinal))
         {
             var device = new SettingId(e.Owner, "device");
-            Notifications.Show(new ShellNotification(AudioOutputId, NotificationSeverity.Informational, "Can't play sound on this output", message,
-                [new NotificationAction("Audio settings", () =>
+            Notifications.Show(new ShellNotification(AudioOutputId, NotificationSeverity.Informational, ShellText.Get(HelpKeys.MsgNoSoundOutput), message,
+                [new NotificationAction(ShellText.Get(HelpKeys.MsgAudioSettings), () =>
                 {
                     Panel.Reveal(device);
                     return Task.CompletedTask;
@@ -1861,9 +1862,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             RunState = RunState.Stopped;
         }
 
-        Notifications.Show(new ShellNotification(DeviceLostId, NotificationSeverity.Warning, $"{e.Owner} disconnected", message,
-            [new NotificationAction("Start again", StartOnlyAsync)]));
-        deviceLostMessage = $"{e.Owner} disconnected. Plug it back in, then press Start.";
+        Notifications.Show(new ShellNotification(DeviceLostId, NotificationSeverity.Warning, ShellText.Fill(HelpKeys.MsgDeviceDisconnected, ("device", e.Owner)), message,
+            [new NotificationAction(ShellText.Get(HelpKeys.MsgStartAgain), StartOnlyAsync)]));
+        deviceLostMessage = ShellText.Fill(HelpKeys.MsgDeviceDisconnectedPlugBack, ("device", e.Owner));
         Status.SetSticky(deviceLostMessage, StatusPriority.Warning); // comes back after later messages until a start succeeds
     }
 

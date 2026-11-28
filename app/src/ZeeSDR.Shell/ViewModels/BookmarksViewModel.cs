@@ -311,7 +311,7 @@ public sealed class BookmarksViewModel : ObservableObject, IDisposable
         EngineResult r = await owner.TuneAsync(b.FrequencyHz).ConfigureAwait(true);
         if (!r.Ok)
         {
-            owner.Status.PostMessage($"ZeeSDR couldn't tune to {b.Name}: {owner.TuneFailureText(r)}", StatusPriority.Warning, TimeSpan.FromSeconds(8));
+            owner.Status.PostMessage(ShellText.Fill(HelpKeys.MsgCantTuneTo, ("what", b.Name), ("reason", owner.TuneFailureText(r))), StatusPriority.Warning, TimeSpan.FromSeconds(8));
             return;
         }
 
@@ -331,7 +331,7 @@ public sealed class BookmarksViewModel : ObservableObject, IDisposable
     {
         if (!r.Ok)
         {
-            owner?.Status.PostMessage($"ZeeSDR couldn't fully apply {b.Name}: {r.Message}", StatusPriority.Info, TimeSpan.FromSeconds(8));
+            owner?.Status.PostMessage(ShellText.Fill(HelpKeys.MsgCantFullyApply, ("name", b.Name), ("reason", r.Message)), StatusPriority.Info, TimeSpan.FromSeconds(8));
         }
     }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Globalization;
 using System.Text;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Engine;
 using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Settings;
@@ -101,12 +102,12 @@ public sealed class ImportApplier
         // 1. The source: stop the radio first (a source can't change while it runs); it is not restarted.
         if (sel.Source && p.Source is { } source)
         {
-            progress?.Report($"Switching to {source}…");
+            progress?.Report(ShellText.Fill(HelpKeys.ImpSwitchingTo, ("source", source)));
             await SelectSourceAsync(source, run).ConfigureAwait(true);
         }
 
         // 2. Core and source settings.
-        progress?.Report("Applying settings…");
+        progress?.Report(ShellText.Get(HelpKeys.ImpApplyingSettings));
         foreach (ImportOp op in p.Ops)
         {
             bool now = op.Category switch
@@ -128,7 +129,7 @@ public sealed class ImportApplier
             // The radio always ends in the demodulator SDR++ had selected or, failing that, in the user's own mode (read
             // first): never in whichever demodulator happened to be applied last. Without the user's mode to go back to,
             // the per-demodulator settings are skipped.
-            progress?.Report("Applying radio settings…");
+            progress?.Report(ShellText.Get(HelpKeys.ImpApplyingRadio));
             List<IGrouping<string, ImportOp>> groups = [.. p.Ops.Where(o => o.Category == ImportCategory.Radio && o.Demod is not null).GroupBy(o => o.Demod!)];
             string? userMode = null;
             if (groups.Count > 0)
@@ -139,7 +140,7 @@ public sealed class ImportApplier
                 {
                     foreach (ImportOp op in groups.SelectMany(g => g))
                     {
-                        run.Skip($"Couldn't import {op.From}: ZeeSDR couldn't read the current radio mode to put it back afterwards ({(now.Ok ? "no mode" : Why(now))}).");
+                        run.Skip(ShellText.Fill(HelpKeys.ImpModeUnreadable, ("item", op.From), ("reason", now.Ok ? ShellText.Get(HelpKeys.ImpNoMode) : Why(now))));
                     }
 
                     groups.Clear();
@@ -154,7 +155,7 @@ public sealed class ImportApplier
                 {
                     foreach (ImportOp op in group)
                     {
-                        run.Skip($"Couldn't import {op.From}: the radio couldn't switch to {group.Key} ({Why(m)}).");
+                        run.Skip(ShellText.Fill(HelpKeys.ImpCantSwitchMode, ("item", op.From), ("mode", group.Key), ("reason", Why(m))));
                     }
 
                     continue;
@@ -172,7 +173,7 @@ public sealed class ImportApplier
             if (p.RadioMode.Length > 0)
             {
                 EngineResult r = await engine.SetValueAsync(RadioOwner, "mode", MainViewModel.JsonString(p.RadioMode)).ConfigureAwait(true);
-                Count(r, run, $"the radio mode {p.RadioMode}");
+                Count(r, run, ShellText.Fill(HelpKeys.ImpWhatRadioMode, ("mode", p.RadioMode)));
                 intended = r.Ok;
             }
 
@@ -181,11 +182,11 @@ public sealed class ImportApplier
                 EngineResult back = await engine.SetValueAsync(RadioOwner, "mode", userMode).ConfigureAwait(true);
                 if (back.Ok)
                 {
-                    run.Lines.Add($"The radio mode was put back to {ModeName(userMode)}.");
+                    run.Lines.Add(ShellText.Fill(HelpKeys.ImpModePutBack, ("mode", ModeName(userMode) ?? "")));
                 }
                 else
                 {
-                    run.Skip($"Couldn't put the radio mode back to {ModeName(userMode)}: {Why(back)}");
+                    run.Skip(ShellText.Fill(HelpKeys.ImpCantPutBack, ("mode", ModeName(userMode) ?? ""), ("reason", Why(back))));
                 }
             }
         }
@@ -202,20 +203,20 @@ public sealed class ImportApplier
         // 6. The centre frequency.
         if (sel.Radio && p.CenterHz is double hz)
         {
-            progress?.Report("Tuning…");
-            Count(await engine.TuneVfoAsync(null, hz).ConfigureAwait(true), run, "the frequency");
+            progress?.Report(ShellText.Get(HelpKeys.ImpTuning));
+            Count(await engine.TuneVfoAsync(null, hz).ConfigureAwait(true), run, ShellText.Get(HelpKeys.ImpWhatFrequency));
         }
 
         // 7. Palettes and band plans, written as new files.
         if (sel.Display && p.Palettes.Count > 0)
         {
-            progress?.Report("Adding colour schemes…");
+            progress?.Report(ShellText.Get(HelpKeys.ImpAddingSchemes));
             await ImportPalettesAsync(p, run).ConfigureAwait(true);
         }
 
         if (sel.BandPlans && p.BandPlans.Count > 0)
         {
-            progress?.Report("Adding band plans…");
+            progress?.Report(ShellText.Get(HelpKeys.ImpAddingBandPlans));
             await ImportBandPlansAsync(p, run).ConfigureAwait(true);
         }
 
@@ -230,7 +231,7 @@ public sealed class ImportApplier
             int count = bookmarks.MergeImported(p.Bookmarks);
             run.Applied += count;
             run.Bookmarks += count;
-            run.Lines.Add($"Added {Plural(count, "bookmark")} in {Plural(p.Bookmarks.Count, "list")} (ones you already had were kept).");
+            run.Lines.Add(ShellText.Fill(HelpKeys.ImpBookmarksAdded, ("bookmarks", Plural(count, "bookmark")), ("lists", Plural(p.Bookmarks.Count, "list"))));
         }
 
         if (AfterApply is { } after)
@@ -243,11 +244,11 @@ public sealed class ImportApplier
             catch (Exception e)
 #pragma warning restore CA1031
             {
-                run.Lines.Add("The window couldn't show everything that was imported: " + e.Message);
+                run.Lines.Add(ShellText.Fill(HelpKeys.ImpWindowIncomplete, ("reason", e.Message)));
             }
         }
 
-        progress?.Report("Done");
+        progress?.Report(ShellText.Get(HelpKeys.ImpDone));
         return new ImportReport(run.Applied, run.Skipped, [.. run.Lines])
         {
             Bookmarks = run.Bookmarks,
@@ -256,8 +257,24 @@ public sealed class ImportApplier
         };
     }
 
-    internal static string Plural(int n, string what) =>
-        n.ToString(CultureInfo.InvariantCulture) + " " + what + (n == 1 ? "" : "s");
+    /// <summary>"1 setting", "2 settings": the noun phrases come from the pack (one and many forms), so another language can differ.</summary>
+    internal static string Plural(int n, string what)
+    {
+        (string one, string many) = what switch
+        {
+            "setting" => (HelpKeys.ImportCountSettingOne, HelpKeys.ImportCountSettingMany),
+            "bookmark" => (HelpKeys.ImportCountBookmarkOne, HelpKeys.ImportCountBookmarkMany),
+            "colour scheme" => (HelpKeys.ImportCountSchemeOne, HelpKeys.ImportCountSchemeMany),
+            "band plan" => (HelpKeys.ImportCountBandPlanOne, HelpKeys.ImportCountBandPlanMany),
+            "list" => (HelpKeys.ImpCountListOne, HelpKeys.ImpCountListMany),
+            "radio setting" => (HelpKeys.ImpCountRadioSettingOne, HelpKeys.ImpCountRadioSettingMany),
+            "source setting" => (HelpKeys.ImpCountSourceSettingOne, HelpKeys.ImpCountSourceSettingMany),
+            "audio setting" => (HelpKeys.ImpCountAudioSettingOne, HelpKeys.ImpCountAudioSettingMany),
+            "display setting" => (HelpKeys.ImpCountDisplaySettingOne, HelpKeys.ImpCountDisplaySettingMany),
+            _ => (HelpKeys.ImportCountItemOne, HelpKeys.ImportCountItemMany),
+        };
+        return ShellText.Fill(n == 1 ? one : many, ("n", n.ToString(CultureInfo.InvariantCulture)));
+    }
 
     private static string Why(EngineResult r) => string.IsNullOrEmpty(r.Message) ? r.Status.ToString() : r.Message;
 
@@ -290,7 +307,7 @@ public sealed class ImportApplier
         }
         else
         {
-            run.Skip($"Couldn't import {what}: {Why(r)}");
+            run.Skip(ShellText.Fill(HelpKeys.ImpCouldntImport, ("what", what), ("reason", Why(r))));
         }
     }
 
@@ -368,14 +385,14 @@ public sealed class ImportApplier
             EngineResult stop = await engine.StopAsync().ConfigureAwait(true);
             if (!stop.Ok)
             {
-                run.Skip($"Couldn't switch to {source}: the radio didn't stop ({Why(stop)}).");
+                run.Skip(ShellText.Fill(HelpKeys.ImpCantSwitchSource, ("source", source), ("reason", Why(stop))));
                 return;
             }
 
-            run.Lines.Add("The radio was stopped for the import. Press Start when you're ready.");
+            run.Lines.Add(ShellText.Get(HelpKeys.ImpRadioStopped));
         }
 
-        Count(await engine.SelectSourceAsync(source).ConfigureAwait(true), run, $"the source {source}");
+        Count(await engine.SelectSourceAsync(source).ConfigureAwait(true), run, ShellText.Fill(HelpKeys.ImpWhatSource, ("source", source)));
     }
 
     private async Task SetAsync(ImportOp op, Run run)
@@ -383,7 +400,7 @@ public sealed class ImportApplier
         if (Connections.NetworkOwners.IsNetworkOwner(op.Target.Owner) || op.Target.Key == Connections.LanGuard.Key)
         {
             // Ruling I2: an import never turns on, opens to the network or points a network tool anywhere.
-            run.Skip($"Didn't import {op.From}: network connections are only turned on by you, in Connections.");
+            run.Skip(ShellText.Fill(HelpKeys.ImpNetworkOnlyByYou, ("item", op.From)));
             return;
         }
 
@@ -394,7 +411,7 @@ public sealed class ImportApplier
         }
         else
         {
-            run.Skip($"Couldn't import {op.From}: {Why(r)}");
+            run.Skip(ShellText.Fill(HelpKeys.ImpCouldntImport, ("what", op.From), ("reason", Why(r))));
         }
     }
 
@@ -404,26 +421,26 @@ public sealed class ImportApplier
         {
             if (waterfall.PaletteNames.Contains(name, StringComparer.Ordinal))
             {
-                run.Lines.Add($"The colour scheme {name} is already there, so it was kept as it is.");
+                run.Lines.Add(ShellText.Fill(HelpKeys.ImpSchemeKept, ("name", name)));
                 continue;
             }
 
             if (waterfall.ImportPalette(json) < 0)
             {
-                run.Skip($"Couldn't add the colour scheme {name}: the display refused it.");
+                run.Skip(ShellText.Fill(HelpKeys.ImpSchemeRefused, ("name", name)));
                 continue;
             }
 
             string dir = paths.PalettesDir;
             if (await Task.Run(() => WriteNew(dir, name, json)).ConfigureAwait(true) is null)
             {
-                run.Skip($"The colour scheme {name} is shown now, but couldn't be saved for next time.");
+                run.Skip(ShellText.Fill(HelpKeys.ImpSchemeNotSaved, ("name", name)));
                 continue;
             }
 
             run.Applied++;
             run.ColourSchemes++;
-            run.Lines.Add($"Added the colour scheme {name}.");
+            run.Lines.Add(ShellText.Fill(HelpKeys.ImpSchemeAdded, ("name", name)));
         }
     }
 
@@ -435,20 +452,20 @@ public sealed class ImportApplier
         {
             if (string.Equals(bands.RawJson(name), json, StringComparison.Ordinal))
             {
-                run.Lines.Add($"The band plan {name} is already there, so it was kept as it is.");
+                run.Lines.Add(ShellText.Fill(HelpKeys.ImpPlanKept, ("name", name)));
                 continue;
             }
 
             if (await Task.Run(() => WriteNew(dir, name, json)).ConfigureAwait(true) is null)
             {
-                run.Skip($"Couldn't save the band plan {name}.");
+                run.Skip(ShellText.Fill(HelpKeys.ImpPlanNotSaved, ("name", name)));
                 continue;
             }
 
             any = true;
             run.Applied++;
             run.BandPlans++;
-            run.Lines.Add($"Added the band plan {name}.");
+            run.Lines.Add(ShellText.Fill(HelpKeys.ImpPlanAdded, ("name", name)));
         }
 
         if (any)
@@ -478,7 +495,7 @@ public sealed class ImportApplier
         }
         else if (patch.BandPlan is { } missing)
         {
-            run.Lines.Add($"The band plan {missing} wasn't imported, so it wasn't selected. Tick Band plans to import it.");
+            run.Lines.Add(ShellText.Fill(HelpKeys.ImpPlanNotImported, ("name", missing)));
         }
 
         if (patch.BandStrip is bool strip)
@@ -493,7 +510,7 @@ public sealed class ImportApplier
 
         store.Update(a => a.Display = next);
         run.Applied++;
-        run.Lines.Add("Applied the waterfall settings.");
+        run.Lines.Add(ShellText.Get(HelpKeys.ImpWaterfallApplied));
     }
 
     /// <summary>The running totals of one apply.</summary>

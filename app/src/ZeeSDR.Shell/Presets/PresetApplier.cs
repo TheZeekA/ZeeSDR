@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using ZeeSDR.Shell.Engine;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Settings;
 using ZeeSDR.Shell.Text;
@@ -79,14 +80,14 @@ public sealed class PresetApplier
             bool done = await WaitForMainAsync(() => !main.IsSourceSwitching, SwitchWait).ConfigureAwait(true);
             if (!done)
             {
-                return Failed("The radio is still switching sources. Try again in a moment.");
+                return Failed(ShellText.Get(HelpKeys.PresetMsgStillSwitching));
             }
         }
 
         string? radio = main.SelectedVfo?.Name ?? main.Sync.RadioInstances.Order(StringComparer.Ordinal).FirstOrDefault();
         if (radio is null)
         {
-            return Failed("There is no radio to set up.");
+            return Failed(ShellText.Get(HelpKeys.PresetMsgNoRadio));
         }
 
         Log?.Invoke($"presets: {p.Id}: applying; {State(radio)}");
@@ -110,7 +111,7 @@ public sealed class PresetApplier
                 return Failed(r);
             }
 
-            applied.Add($"changed the mode to {mode}");
+            applied.Add(ShellText.Fill(HelpKeys.PresetDoneMode, ("mode", mode)));
 
             // Visibility arrives with the value change, so once the catalog shows the mode, visibility is current too.
             modeConfirmed = await WaitForCatalogAsync(() => ModeIs(radio, mode), ModeWait).ConfigureAwait(true);
@@ -132,13 +133,13 @@ public sealed class PresetApplier
                 EngineResult r = await engine.SetValueAsync(radio, "bandwidth", MainViewModel.JsonNumber(bw)).ConfigureAwait(true);
                 if (r.Ok)
                 {
-                    applied.Add("set the bandwidth");
+                    applied.Add(ShellText.Get(HelpKeys.PresetDoneBandwidth));
                 }
                 else
                 {
                     // Owner bug (0.2.0-beta.2): Airport beacons asked AM for 25 kHz (AM allows 15) and the whole preset
                     // stopped: no tune, no decoder offer. The bandwidth is a refinement; the rest still applies.
-                    bandwidthRefused = string.IsNullOrEmpty(r.Message) ? "the radio refused it" : r.Message;
+                    bandwidthRefused = string.IsNullOrEmpty(r.Message) ? ShellText.Get(HelpKeys.PresetRadioRefused) : r.Message;
                     Log?.Invoke($"presets: {p.Id}: the bandwidth {bw} was refused: {bandwidthRefused}");
                 }
             }
@@ -149,27 +150,27 @@ public sealed class PresetApplier
             EngineResult r = await engine.SetValueAsync(radio, "snapInterval", MainViewModel.JsonNumber(step.For(Region))).ConfigureAwait(true);
             if (!r.Ok)
             {
-                return FailedAfter(applied, "the tuning step", r);
+                return FailedAfter(applied, ShellText.Get(HelpKeys.PresetWhatStep), r);
             }
 
-            applied.Add("set the tuning step");
+            applied.Add(ShellText.Get(HelpKeys.PresetDoneStep));
         }
 
         if (p.Deemphasis is { } de)
         {
             if (!modeConfirmed)
             {
-                skipped.Add("de-emphasis");
+                skipped.Add(ShellText.Get(HelpKeys.PresetSkipDeemphasis));
             }
             else if (IsVisible(radio, "deemphasis"))
             {
                 EngineResult r = await engine.SetValueAsync(radio, "deemphasis", MainViewModel.JsonString(de.For(Region))).ConfigureAwait(true);
                 if (!r.Ok)
                 {
-                    return FailedAfter(applied, "the de-emphasis", r);
+                    return FailedAfter(applied, ShellText.Get(HelpKeys.PresetWhatDeemphasis), r);
                 }
 
-                applied.Add("set the de-emphasis");
+                applied.Add(ShellText.Get(HelpKeys.PresetDoneDeemphasis));
             }
         }
 
@@ -177,17 +178,17 @@ public sealed class PresetApplier
         {
             if (!modeConfirmed)
             {
-                skipped.Add("RDS setting");
+                skipped.Add(ShellText.Get(HelpKeys.PresetSkipRds));
             }
             else if (IsVisible(radio, "rds"))
             {
                 EngineResult r = await engine.SetValueAsync(radio, "rds", rds ? "true" : "false").ConfigureAwait(true);
                 if (!r.Ok)
                 {
-                    return FailedAfter(applied, "RDS decoding", r);
+                    return FailedAfter(applied, ShellText.Get(HelpKeys.PresetWhatRds), r);
                 }
 
-                applied.Add(rds ? "turned on RDS" : "turned off RDS");
+                applied.Add(ShellText.Get(rds ? HelpKeys.PresetDoneRdsOn : HelpKeys.PresetDoneRdsOff));
             }
         }
 
@@ -200,13 +201,13 @@ public sealed class PresetApplier
 
         string skipNote = skipped.Count == 0
             ? ""
-            : $" The radio didn't confirm the new mode, so the {Join(skipped)} {(skipped.Count == 1 ? "was" : "were")} left as before.";
+            : " " + ShellText.Fill(skipped.Count == 1 ? HelpKeys.PresetSkipNoteOne : HelpKeys.PresetSkipNoteMany, ("things", Join(skipped)));
         if (bandwidthRefused is not null)
         {
-            skipNote += $" The bandwidth was left as before ({bandwidthRefused}).";
+            skipNote += " " + ShellText.Fill(HelpKeys.PresetBandwidthLeft, ("reason", bandwidthRefused));
         }
 
-        var result = new PresetResult(PresetOutcome.Applied, $"Set up for {p.Label}.{skipNote}") { OfferDecoder = p.Decoder };
+        var result = new PresetResult(PresetOutcome.Applied, ShellText.Fill(HelpKeys.PresetSetUpFor, ("label", p.Label)) + skipNote) { OfferDecoder = p.Decoder };
         if (p.TuneHz is { } tune && !p.Covers(main.TunedHz, Region))
         {
             double hz = tune.For(Region);
@@ -216,9 +217,9 @@ public sealed class PresetApplier
                 string where = FrequencyText.Short(hz, UiFormat.Culture);
                 result = r.Status == EngineStatus.Rejected && main.CenterLocked
                     ? new PresetResult(PresetOutcome.AppliedNotTuned,
-                        $"Set up for {p.Label}. This recording can't be tuned to {where}; the other settings were applied.{skipNote}")
+                        ShellText.Fill(HelpKeys.PresetNotTunedRecording, ("label", p.Label), ("where", where)) + skipNote)
                     : new PresetResult(PresetOutcome.AppliedNotTuned,
-                        $"Set up for {p.Label}, but it couldn't be tuned to {where}: {(string.IsNullOrEmpty(r.Message) ? "the radio refused" : r.Message)}{skipNote}");
+                        ShellText.Fill(HelpKeys.PresetNotTuned, ("label", p.Label), ("where", where), ("reason", string.IsNullOrEmpty(r.Message) ? ShellText.Get(HelpKeys.PresetRadioRefusedShort) : r.Message)) + skipNote);
             }
         }
 
@@ -315,24 +316,24 @@ public sealed class PresetApplier
     private static PresetResult Failed(string message) => new(PresetOutcome.Failed, message);
 
     private static PresetResult Failed(EngineResult r) =>
-        Failed(string.IsNullOrEmpty(r.Message) ? "The radio refused a setting of this preset." : r.Message);
+        Failed(string.IsNullOrEmpty(r.Message) ? ShellText.Get(HelpKeys.PresetSettingRefused) : r.Message);
 
     /// <summary>A failure after some settings already changed: says what was applied, then what failed and why.</summary>
     private static PresetResult FailedAfter(List<string> done, string what, EngineResult r)
     {
-        string why = string.IsNullOrEmpty(r.Message) ? "the radio refused it" : r.Message;
+        string why = string.IsNullOrEmpty(r.Message) ? ShellText.Get(HelpKeys.PresetRadioRefused) : r.Message;
         if (done.Count == 0)
         {
-            return Failed($"Couldn't set {what}: {why}");
+            return Failed(ShellText.Fill(HelpKeys.PresetCantSet, ("what", what), ("why", why)));
         }
 
         string applied = Join(done);
-        return Failed($"{char.ToUpperInvariant(applied[0])}{applied[1..]}, but couldn't set {what}: {why}");
+        return Failed(ShellText.Fill(HelpKeys.PresetDoneButCantSet, ("done", $"{char.ToUpperInvariant(applied[0])}{applied[1..]}"), ("what", what), ("why", why)));
     }
 
     /// <summary>"a", "a and b", "a, b and c".</summary>
     private static string Join(List<string> parts) =>
-        parts.Count == 1 ? parts[0] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
+        parts.Count == 1 ? parts[0] : ShellText.Fill(HelpKeys.JoinAnd, ("list", string.Join(", ", parts.Take(parts.Count - 1))), ("last", parts[^1]));
 
     private bool ModeIs(string radio, string mode)
     {

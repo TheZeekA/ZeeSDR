@@ -57,7 +57,7 @@ public sealed class PresetPickerViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>The result <see cref="ApplyAsync"/> gives while another apply is still running.</summary>
-    public const string BusyMessage = "Another preset is still being applied. Please try again in a moment.";
+    public static string BusyMessage => ShellText.Get(HelpKeys.PresetBusy);
 
     /// <summary>Raised after a user's pick was applied (any outcome but a Custom pick, which does nothing).</summary>
     public event Action<PresetResult>? Applied;

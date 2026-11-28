@@ -263,8 +263,8 @@ public sealed class Coach : IDisposable
         main.Notifications.Show(new ShellNotification(NothingReceivedNotificationId, NotificationSeverity.Informational,
             help.Text(HelpKeys.CoachNothingTitle), string.Join("\n", help.Lines(HelpKeys.CoachChecklistSteps)),
             [
-                new NotificationAction("Choose a preset", () => ChoosePreset?.Invoke() ?? Task.CompletedTask),
-                new NotificationAction("Don't show this again", () =>
+                new NotificationAction(help.Text(HelpKeys.CoachChoosePreset), () => ChoosePreset?.Invoke() ?? Task.CompletedTask),
+                new NotificationAction(help.Text(HelpKeys.CoachDontShowAgain), () =>
                 {
                     Mute(CoachRules.NothingReceived);
                     main.Notifications.Dismiss(NothingReceivedNotificationId);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Globalization;
 using System.Text.Json;
+using ZeeSDR.Shell.Help;
 using ZeeSDR.Shell.Bookmarks;
 using ZeeSDR.Shell.Palette;
 using ZeeSDR.Shell.Settings;
@@ -27,7 +28,7 @@ public class SdrppImporter
     public const int MaxColormapFiles = 64;
 
     /// <summary>The warning for a folder without <c>config.json</c>.</summary>
-    public const string NotSdrppWarning = "This folder has no config.json, so it isn't an SDR++ settings folder.";
+    public static string NotSdrppWarning => ShellText.Get(HelpKeys.SdrppWarnNotSdrpp);
 
     public virtual ImportPlan Read(string folder, ImportTargets targets)
     {
@@ -111,7 +112,7 @@ public class SdrppImporter
                     return NotSdrpp();
                 }
 
-                Warn($"ZeeSDR stopped reading this folder early ({e.GetType().Name}).");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn01, ("error", F(e.GetType().Name))));
             }
 
             var patch = new DisplayPrefsPatch(paletteName, minDb, maxDb, bandPlanWanted, bandStrip);
@@ -199,6 +200,8 @@ public class SdrppImporter
             ReadPaths = [.. readPaths],
         };
 
+        private static string F(object? v) => Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "";
+
         private void Warn(string message)
         {
             if (warnings.Count < MaxWarnings && warned.Add(message))
@@ -206,7 +209,7 @@ public class SdrppImporter
                 warnings.Add(message);
                 if (warnings.Count == MaxWarnings)
                 {
-                    warnings.Add("There were more problems; only the first ones are listed.");
+                    warnings.Add(ShellText.Get(HelpKeys.SdrppWarnMore));
                 }
             }
         }
@@ -222,7 +225,7 @@ public class SdrppImporter
                 {
                     if (warnLink)
                     {
-                        Warn("skipped a link: " + Name(rel));
+                        Warn(ShellText.Fill(HelpKeys.SdrppWarnLink, ("name", Name(rel))));
                     }
 
                     return Kind.Link;
@@ -236,7 +239,7 @@ public class SdrppImporter
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                Warn($"{Name(rel)} couldn't be read ({e.GetType().Name}).");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn02, ("name", F(Name(rel))), ("error", F(e.GetType().Name))));
                 return Kind.Missing;
             }
         }
@@ -247,7 +250,7 @@ public class SdrppImporter
             string full = Path.GetFullPath(Path.Combine(root, rel));
             if (!ContainedFile.IsInside(root, full))
             {
-                Warn($"skipped {Show(rel)}: it is outside the folder.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn03, ("name", F(Show(rel)))));
                 return null;
             }
 
@@ -266,7 +269,7 @@ public class SdrppImporter
 
             if (kind == Kind.Directory)
             {
-                Warn($"{Name(rel)} is a folder, not a file, so it was skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn04, ("name", F(Name(rel)))));
                 return;
             }
 
@@ -278,7 +281,7 @@ public class SdrppImporter
 
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                Warn($"{Name(rel)} doesn't hold SDR++ settings, so it was skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn05, ("name", F(Name(rel)))));
                 return;
             }
 
@@ -290,7 +293,7 @@ public class SdrppImporter
             catch (Exception e)
 #pragma warning restore CA1031
             {
-                Warn($"{Name(rel)} couldn't be imported ({e.GetType().Name}).");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn06, ("name", F(Name(rel))), ("error", F(e.GetType().Name))));
             }
         }
 
@@ -307,7 +310,7 @@ public class SdrppImporter
             }
             catch (JsonException)
             {
-                Warn($"{Name(rel)} isn't valid JSON (or is nested too deeply), so it was skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn07, ("name", F(Name(rel)))));
                 return null;
             }
         }
@@ -324,7 +327,7 @@ public class SdrppImporter
                 using FileStream? fs = ContainedFile.OpenRead(rootFinal, full, rel);
                 if (fs is null)
                 {
-                    Warn("skipped a link: " + Name(rel));
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarnLink, ("name", Name(rel))));
                     return null;
                 }
 
@@ -332,11 +335,11 @@ public class SdrppImporter
             }
             catch (InvalidDataException)
             {
-                Warn($"{Name(rel)} is larger than 4 MB, so it was skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn08, ("name", F(Name(rel)))));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
             {
-                Warn($"{Name(rel)} couldn't be read ({e.GetType().Name}).");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn02, ("name", F(Name(rel))), ("error", F(e.GetType().Name))));
             }
 
             return null;
@@ -353,7 +356,7 @@ public class SdrppImporter
                 return true;
             }
 
-            Warn($"{from}: ZeeSDR has no matching setting, so it was skipped.");
+            Warn(ShellText.Fill(HelpKeys.SdrppWarn09, ("from", F(from))));
             return false;
         }
 
@@ -382,7 +385,7 @@ public class SdrppImporter
                     }
                     else
                     {
-                        Warn($"{from} isn't on or off, so it was skipped.");
+                        Warn(ShellText.Fill(HelpKeys.SdrppWarn10, ("from", F(from))));
                     }
 
                     break;
@@ -395,7 +398,7 @@ public class SdrppImporter
                     }
                     else
                     {
-                        Warn($"{from} isn't a number, so it was skipped.");
+                        Warn(ShellText.Fill(HelpKeys.SdrppWarn11, ("from", F(from))));
                     }
 
                     break;
@@ -406,7 +409,7 @@ public class SdrppImporter
                     }
                     else
                     {
-                        Warn($"{from} isn't text, so it was skipped.");
+                        Warn(ShellText.Fill(HelpKeys.SdrppWarn12, ("from", F(from))));
                     }
 
                     break;
@@ -430,7 +433,7 @@ public class SdrppImporter
             }
             else
             {
-                Warn($"{from} is \"{Show(value)}\", which ZeeSDR doesn't offer, so it was skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn13, ("from", F(from)), ("name", F(Show(value)))));
             }
         }
 
@@ -446,7 +449,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn("config.json frequency isn't a usable frequency, so it was skipped.");
+                    Warn(ShellText.Get(HelpKeys.SdrppWarn14));
                 }
             }
 
@@ -459,7 +462,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn("config.json fftSize isn't a whole number, so it was skipped.");
+                    Warn(ShellText.Get(HelpKeys.SdrppWarn15));
                 }
             }
 
@@ -468,7 +471,7 @@ public class SdrppImporter
                 var id = new SettingId(core, "fft.rate");
                 if (Num(rate) is not double r)
                 {
-                    Warn("config.json fftRate isn't a number, so it was skipped.");
+                    Warn(ShellText.Get(HelpKeys.SdrppWarn16));
                 }
                 else if (Target(id, "config.json fftRate", out SettingDescriptor d))
                 {
@@ -485,7 +488,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn("config.json fftWindow isn't a window ZeeSDR knows, so it was skipped.");
+                    Warn(ShellText.Get(HelpKeys.SdrppWarn17));
                 }
             }
 
@@ -497,7 +500,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn("config.json centerTuning isn't on or off, so it was skipped.");
+                    Warn(ShellText.Get(HelpKeys.SdrppWarn18));
                 }
             }
 
@@ -509,7 +512,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn($"config.json source \"{Show(Str(src) ?? "?")}\" isn't one ZeeSDR has, so it was skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarnSource, ("name", Show(Str(src) ?? "?"))));
                 }
             }
 
@@ -518,7 +521,7 @@ public class SdrppImporter
                 colorMap = Str(map);
                 if (colorMap is null)
                 {
-                    Warn("config.json colorMap isn't text, so it was skipped.");
+                    Warn(ShellText.Get(HelpKeys.SdrppWarn19));
                 }
             }
 
@@ -535,7 +538,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn("config.json min and max aren't a usable range, so the waterfall levels were skipped.");
+                    Warn(ShellText.Get(HelpKeys.SdrppWarn20));
                 }
             }
 
@@ -544,7 +547,7 @@ public class SdrppImporter
                 bandPlanWanted = Str(plan);
                 if (bandPlanWanted is null)
                 {
-                    Warn("config.json bandPlan isn't text, so it was skipped.");
+                    Warn(ShellText.Get(HelpKeys.SdrppWarn21));
                 }
             }
 
@@ -553,7 +556,7 @@ public class SdrppImporter
                 bandStrip = Bool(strip);
                 if (bandStrip is null)
                 {
-                    Warn("config.json bandPlanEnabled isn't on or off, so it was skipped.");
+                    Warn(ShellText.Get(HelpKeys.SdrppWarn22));
                 }
             }
         }
@@ -562,7 +565,7 @@ public class SdrppImporter
         {
             if (!Prop(c, SdrppMaps.RadioOwner, out JsonElement radio) || radio.ValueKind != JsonValueKind.Object)
             {
-                Warn("radio_config.json has no settings for the radio, so it was skipped.");
+                Warn(ShellText.Get(HelpKeys.SdrppWarn23));
                 return;
             }
 
@@ -581,7 +584,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn("radio_config.json selectedDemodId isn't a mode ZeeSDR has, so it was skipped.");
+                    Warn(ShellText.Get(HelpKeys.SdrppWarn24));
                 }
             }
 
@@ -594,7 +597,7 @@ public class SdrppImporter
 
                 if (block.ValueKind != JsonValueKind.Object || !Offered(demod))
                 {
-                    Warn($"radio_config.json Radio.{demod} can't be imported, so it was skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn25, ("demod", F(demod))));
                     continue;
                 }
 
@@ -617,7 +620,7 @@ public class SdrppImporter
                     }
                     else
                     {
-                        Warn($"{from} has a value ZeeSDR doesn't know, so it was skipped.");
+                        Warn(ShellText.Fill(HelpKeys.SdrppWarn26, ("from", F(from))));
                     }
                 }
             }
@@ -629,7 +632,7 @@ public class SdrppImporter
             const string owner = SdrppMaps.RtlOwner;
             if (!Prop(c, "device", out JsonElement dev) || Str(dev) is not string device)
             {
-                Warn($"{file} has no selected device, so it was skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn27, ("file", F(file))));
                 return;
             }
 
@@ -642,13 +645,13 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn($"{file}: the device \"{Show(device)}\" isn't one ZeeSDR can see now, so ZeeSDR keeps its own choice. Its other settings are still imported.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn28, ("file", F(file)), ("name", F(Show(device)))));
                 }
             }
 
             if (!Prop(c, "devices", out JsonElement devices) || !Prop(devices, device, out JsonElement s) || s.ValueKind != JsonValueKind.Object)
             {
-                Warn($"{file} has no settings for the selected device, so they were skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn29, ("file", F(file))));
                 return;
             }
 
@@ -660,7 +663,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn($"{file} sampleRate isn't a whole number, so it was skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn30, ("file", F(file))));
                 }
             }
 
@@ -672,7 +675,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn($"{file} directSampling isn't 0, 1 or 2, so it was skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn31, ("file", F(file))));
                 }
             }
 
@@ -692,7 +695,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn($"{file} tunerAgc isn't on or off, so it was skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn32, ("file", F(file))));
                 }
             }
 
@@ -715,7 +718,7 @@ public class SdrppImporter
                     return;
                 }
 
-                Warn($"{file} gainDb isn't a number, so it was skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn33, ("file", F(file))));
             }
 
             if (Prop(s, "gain", out JsonElement gain))
@@ -729,7 +732,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn($"{file} gain isn't a step of the RTL-SDR's gain table, so it was skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn34, ("file", F(file))));
                 }
             }
         }
@@ -740,13 +743,13 @@ public class SdrppImporter
             const string owner = SdrppMaps.AudioOwner;
             if (!Prop(c, "Radio", out JsonElement radio) || radio.ValueKind != JsonValueKind.Object)
             {
-                Warn($"{file} has no settings for the radio's audio, so it was skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn35, ("file", F(file))));
                 return;
             }
 
             if (!Prop(radio, "device", out JsonElement dev) || Str(dev) is not string device)
             {
-                Warn($"{file} has no selected output, so it was skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn36, ("file", F(file))));
                 return;
             }
 
@@ -759,7 +762,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn($"{file}: the output \"{Show(device)}\" isn't one ZeeSDR can see now, so ZeeSDR keeps its own choice.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn37, ("file", F(file)), ("name", F(Show(device)))));
                 }
             }
 
@@ -776,7 +779,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn($"{file} sample rate isn't a whole number, so it was skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn38, ("file", F(file))));
                 }
             }
         }
@@ -786,29 +789,29 @@ public class SdrppImporter
             const string file = BookmarksConfig;
             if (SdrppFrequencyManagerFormat.Parse(c, "Imported", BookmarkStore.MaxShown) is not { } b)
             {
-                Warn($"{file} has no bookmark lists, so it was skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn39, ("file", F(file))));
                 return;
             }
 
             bookmarks.AddRange(b.Build().Lists);
             if (b.ListsCapped)
             {
-                Warn($"{file} has more than {MaxLists} lists; the rest were skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn40, ("file", F(file)), ("MaxLists", F(MaxLists))));
             }
 
             if (b.Capped)
             {
-                Warn($"{file} has more than {BookmarkStore.MaxShown} bookmarks; only the first {BookmarkStore.MaxShown} were imported.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn41, ("file", F(file)), ("v1", F(BookmarkStore.MaxShown))));
             }
 
             if (b.Skipped > 0)
             {
-                Warn($"{file}: {b.Skipped} bookmark(s) had no usable frequency and were skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn42, ("file", F(file)), ("v1", F(b.Skipped))));
             }
 
             if (b.BadLists > 0)
             {
-                Warn($"{file}: {b.BadLists} list(s) weren't bookmark lists and were skipped.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn43, ("file", F(file)), ("v1", F(b.BadLists))));
             }
         }
 
@@ -846,7 +849,7 @@ public class SdrppImporter
 
             if (!ContainedFile.IsPlainDirectory(rootFinal, dir, relDir))
             {
-                Warn("skipped a link: " + Name(relDir));
+                Warn(ShellText.Fill(HelpKeys.SdrppWarnLink, ("name", Name(relDir))));
                 return [];
             }
 
@@ -868,14 +871,14 @@ public class SdrppImporter
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
-                Warn($"{Name(relDir)} couldn't be read ({e.GetType().Name}).");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn02, ("name", F(Name(relDir))), ("error", F(e.GetType().Name))));
                 return [];
             }
 
             found.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
             if (found.Count > max)
             {
-                Warn($"{Name(relDir)} has more than {max} {what}; only the first {max} were read.");
+                Warn(ShellText.Fill(HelpKeys.SdrppWarn44, ("name", F(Name(relDir))), ("max", F(max)), ("what", F(what))));
             }
 
             var result = new List<string>();
@@ -884,7 +887,7 @@ public class SdrppImporter
                 string rel = Path.Combine(relDir, name);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                 {
-                    Warn("skipped a link: " + Name(rel));
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarnLink, ("name", Name(rel))));
                 }
                 else
                 {
@@ -908,7 +911,7 @@ public class SdrppImporter
                 budget -= text.Length;
                 if (budget < 0)
                 {
-                    Warn($"{Name(relDir)} holds too much; the band plans from {Name(Path.GetFileName(rel))} on were skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn45, ("name", F(Name(relDir))), ("name1", F(Name(Path.GetFileName(rel))))));
                     return;
                 }
 
@@ -924,7 +927,7 @@ public class SdrppImporter
 
                 if (bandPlans.Any(p => p.Name.Equals(plan!.Name, StringComparison.OrdinalIgnoreCase)))
                 {
-                    Warn($"{Name(rel)}: another file already has a band plan called \"{Show(plan!.Name)}\", so it was skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn46, ("name", F(Name(rel))), ("name1", F(Show(plan!.Name)))));
                     continue;
                 }
 
@@ -945,7 +948,7 @@ public class SdrppImporter
 
                 if (name.Length > MaxPaletteNameLength || name.Trim().Length == 0)
                 {
-                    Warn($"{Name(rel)}: the colour scheme's name is too long or empty, so it was skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn47, ("name", F(Name(rel)))));
                     return;
                 }
 
@@ -966,7 +969,7 @@ public class SdrppImporter
                 }
                 else
                 {
-                    Warn($"config.json colorMap \"{Show(colorMap)}\" wasn't found in res\\colormaps, so the waterfall keeps its colours.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn48, ("name", F(Show(colorMap)))));
                 }
             }
 
@@ -976,7 +979,7 @@ public class SdrppImporter
                     ?? bandPlans.Select(p => p.Name).FirstOrDefault(n => n.Equals(wanted, StringComparison.OrdinalIgnoreCase));
                 if (found is null)
                 {
-                    Warn($"config.json bandPlan \"{Show(wanted)}\" isn't available, so it was skipped.");
+                    Warn(ShellText.Fill(HelpKeys.SdrppWarn49, ("name", F(Show(wanted)))));
                 }
 
                 bandPlanWanted = found;
