@@ -80,8 +80,7 @@ void TextLayer::release() {
     brush_.Reset();
     dc_.Reset();
     dwrite_.Reset();
-    // Reset in place: the vectors keep their capacity, so a steady frame allocates nothing.
-    placed_.vfoChip = placed_.hoverCard = placed_.tuneButton = Rect{};
+    placed_ = PlacedRects{};
 }
 
 HRESULT TextLayer::bindTarget(ID3D11Texture2D* backbuffer) {
@@ -238,7 +237,8 @@ void TextLayer::card(const Rect& r, float radius, uint32_t fill, float fillAlpha
 // ---- Drawing ------------------------------------------------------------------------------------------------------
 
 HRESULT TextLayer::draw(const TextFrame& f) {
-    placed_ = PlacedRects{};
+    // Reset in place: the vectors keep their capacity, so a steady frame allocates nothing.
+    placed_.vfoChip = placed_.hoverCard = placed_.tuneButton = Rect{};
     placed_.bookmarkChips.assign(f.bookmarkChips.size(), Rect{});
     placed_.vfoChips.assign(f.vfoChips.size(), Rect{});  // ABI v3: index-aligned with the VFO list
     if (!ready()) return S_OK;
