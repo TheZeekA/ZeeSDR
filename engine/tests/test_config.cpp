@@ -39,6 +39,18 @@ fs::path tempDir(const char* tag) {
     return p;
 }
 
+// Polls `pred` until it is true or `limit` has passed. A wall-clock deadline, not an iteration count: sleep_for(10 ms)
+// lasts 15 ms or much more on a loaded machine, so a counted loop silently gets several times shorter or longer.
+template <class Pred>
+bool waitUntil(Pred pred, std::chrono::milliseconds limit = std::chrono::seconds(30)) {
+    const auto end = std::chrono::steady_clock::now() + limit;
+    while (!pred()) {
+        if (std::chrono::steady_clock::now() >= end) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+
 std::string u8(const fs::path& p) {
     std::u8string s = p.u8string();
     return std::string(s.begin(), s.end());
@@ -168,7 +180,7 @@ TEST(ConfigManagerSave, LoadOfDirectoryReleasesLock) {
         cm->release();
         *acquired = true;
     }).detach();
-    for (int i = 0; i < 500 && !*acquired; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    waitUntil([&] { return acquired->load(); });
     EXPECT_TRUE(*acquired) << "load() returned with the config mutex held";
     std::error_code ec;
     fs::remove_all(dir, ec);
@@ -207,11 +219,8 @@ TEST(ConfigManagerSave, FailedSaveIsRetriedByAutosave) {
     EXPECT_FALSE(fs::exists(parent / "config.json"));
     fs::remove(parent);
     fs::create_directories(parent);
-    bool saved = false;
-    for (int i = 0; i < 1000 && !saved; i++) {
-        saved = fs::exists(parent / "config.json");
-        if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    const bool saved = waitUntil([&] { return fs::exists(parent / "config.json"); });
+
     cm.disableAutoSave();
     EXPECT_TRUE(saved) << "the failed save was not retried";
     std::error_code ec;
@@ -257,17 +266,21 @@ TEST(ConfigManagerSave, PersistentFailureLogsOnceAndBacksOff) {
         cm.release(true);
         cm.enableAutoSave();
         std::vector<long long> t;
-        for (int i = 0; i < 1500 && t.size() < 4; i++) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        waitUntil([&] {
             auto all = zsdrSaveAttemptTimesMs();
             t.assign(all.begin() + before, all.end());
-        }
+            return t.size() >= 4;
+        });
         ASSERT_GE(t.size(), 4u) << "expected several retries";
-        EXPECT_GT(t[3] - t[2], t[1] - t[0] + 1000) << "retry gaps did not grow";
+        // Lower bounds only: load can stretch a gap but never shorten it, so these cannot flake the way comparing one
+        // measured gap with another did. The back-off is 1, 2, 4 s (50 ms of slack for the clock).
+        EXPECT_GE(t[1] - t[0], 950) << "first retry came too early";
+        EXPECT_GE(t[2] - t[1], 1950) << "second retry gap did not double";
+        EXPECT_GE(t[3] - t[2], 3950) << "third retry gap did not double again";
         EXPECT_EQ(g_saveErrors.load(), 1) << "only the first failure may be logged";
         fs::remove(parent);  // recovery is logged once
         fs::create_directories(parent);
-        for (int i = 0; i < 1500 && !fs::exists(parent / "config.json"); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        waitUntil([&] { return fs::exists(parent / "config.json"); });
         EXPECT_TRUE(fs::exists(parent / "config.json"));
         cm.disableAutoSave();
     }

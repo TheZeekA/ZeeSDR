@@ -77,12 +77,31 @@ nlohmann::json signals() {
     return j.is_object() ? j : nlohmann::json::object();
 }
 
+// The "_test" method exists only in Debug builds (a Release engine has no test hooks, by design), so the Release run of
+// this suite checks everything it can through the public methods and skips what needs a hook.
+bool hooksPresent() {
+    static const bool present = [] {
+        zse_status s = ZSE_OK;
+        call("_test", nlohmann::json::object(), &s);
+        return s == ZSE_OK;
+    }();
+    return present;
+}
+
 nlohmann::json testHook(const nlohmann::json& p = nlohmann::json::object()) {
+    if (!hooksPresent()) return nlohmann::json::object();
     zse_status s;
     auto j = call("_test", p, &s);
     EXPECT_EQ(s, ZSE_OK) << zse_last_error();
     return j.is_object() ? j : nlohmann::json::object();
 }
+
+// The worker-thread count (hooks only); without hooks, nothing is checked.
+void expectWorkers(int n, const char* why = "") {
+    if (hooksPresent()) EXPECT_EQ(testHook().value("threads", -1), n) << why;
+}
+#define REQUIRE_HOOKS() \
+    if (!hooksPresent()) GTEST_SKIP() << "needs the Debug-only \"_test\" method of the module"
 
 std::string telState() {
     std::string buf(1024, '\0');
@@ -154,9 +173,11 @@ TEST(SignalFinder, DisabledStartsNothing) {
     REQUIRE_ENGINE();
     Fixture fx;
     EXPECT_FALSE(enabledInList());
-    auto t = testHook();
-    EXPECT_EQ(t.value("threads", -1), 0);
-    EXPECT_EQ(t.value("runningBlocks", -1), 0);
+    if (hooksPresent()) {
+        auto t = testHook();
+        EXPECT_EQ(t.value("threads", -1), 0);
+        EXPECT_EQ(t.value("runningBlocks", -1), 0);
+    }
     EXPECT_EQ(telState(), "off");
     auto s = signals();
     EXPECT_EQ(s["seq"], 0);
@@ -164,12 +185,12 @@ TEST(SignalFinder, DisabledStartsNothing) {
     EXPECT_TRUE(s["signals"].empty());
     fx.enable();
     EXPECT_TRUE(enabledInList());
-    EXPECT_EQ(testHook().value("threads", -1), 1);
+    expectWorkers(1);
     EXPECT_NE(telState(), "off");
     EXPECT_EQ(zse_enable_instance(kOwner, 1), ZSE_OK) << "enabling twice is fine";
-    EXPECT_EQ(testHook().value("threads", -1), 1) << "idempotent: still one worker";
+    expectWorkers(1, "idempotent: still one worker");
     ASSERT_EQ(zse_enable_instance(kOwner, 0), ZSE_OK);
-    EXPECT_EQ(testHook().value("threads", -1), 0);
+    expectWorkers(0);
     EXPECT_EQ(zse_enable_instance(kOwner, 0), ZSE_OK) << "disabling twice is fine";
     EXPECT_EQ(telState(), "off");
     EXPECT_TRUE(signals()["signals"].empty());
@@ -206,6 +227,7 @@ TEST(SignalFinder, FindsCarrierInFile) {
 
 TEST(SignalFinder, RetuneResets) {
     REQUIRE_ENGINE();
+    REQUIRE_HOOKS();
     Fixture fx;
     fx.enable();
     fx.start();
@@ -225,6 +247,7 @@ TEST(SignalFinder, RetuneResets) {
 
 TEST(SignalFinder, PausedWithoutFrames) {
     REQUIRE_ENGINE();
+    REQUIRE_HOOKS();
     Fixture fx;
     fx.enable();
     fx.start();
@@ -255,7 +278,7 @@ TEST(SignalFinder, EnabledPersistsAcrossInit) {
     // Polled, not asserted at once: the instance's enabled flag and its worker settle on the engine's post-init pass, which a
     // loaded machine can delay (this test failed once under a full ctest -j 2 and passed 5/5 alone)
     EXPECT_TRUE(waitUntil([&] { return enabledInList(); }, 10s));
-    EXPECT_TRUE(waitUntil([&] { return testHook().value("threads", -1) == 1; }, 10s));
+    if (hooksPresent()) EXPECT_TRUE(waitUntil([&] { return testHook().value("threads", -1) == 1; }, 10s));
     ASSERT_EQ(zse_select_source("File"), ZSE_OK);
     ASSERT_EQ(zse_set_value("source.File", "float32", "false"), ZSE_OK);
     ASSERT_EQ(zse_set_value("source.File", "path", nlohmann::json(u8(recording())).dump().c_str()), ZSE_OK);
@@ -278,7 +301,7 @@ TEST(SignalFinder, ToggleWhileStreamingNoDeadlock) {
         ASSERT_EQ(zse_enable_instance(kOwner, 0), ZSE_OK) << zse_last_error();
         if (i % 3 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(rng() % 100));
     }
-    EXPECT_EQ(testHook().value("threads", -1), 0);
+    expectWorkers(0);
     EXPECT_EQ(telState(), "off");
 }
 
@@ -293,9 +316,9 @@ TEST(SignalFinder, DeleteWhileRunningHardRule) {
     call("signals", {}, &s);
     EXPECT_NE(s, ZSE_OK) << "the instance is gone";
     ASSERT_EQ(zse_create_instance("signal_finder", kOwner), ZSE_OK) << zse_last_error();
-    EXPECT_EQ(testHook().value("threads", -1) >= 0, true);
+    if (hooksPresent()) EXPECT_GE(testHook().value("threads", -1), 0);
     EXPECT_EQ(zse_enable_instance(kOwner, 0), ZSE_OK);
-    EXPECT_EQ(testHook().value("threads", -1), 0);
+    expectWorkers(0);
 }
 
 TEST(SignalFinder, SettingsValidated) {

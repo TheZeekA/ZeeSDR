@@ -526,7 +526,13 @@ TEST(Recorder, RateChangeRollsOverAtOnce) {
     EXPECT_EQ(parts[0].rate, 1024000u);
     EXPECT_EQ(parts[1].rate, 512000u);
     EXPECT_EQ(parts[2].rate, 1024000u);
-    EXPECT_NEAR(static_cast<double>(framesOf(parts[0])) / parts[0].rate, before, 0.35) << "part 1 holds the time before the change";
+    // Part 1 holds the time before the change. The wall clock here and the recorder's sample clock only agree to within
+    // the scheduling latency of the start and of the rate change, which is unbounded on a loaded machine, so this is
+    // not a tight NEAR. What it must still prove is that the rollover happened at once and not at the next 2 s tick (a
+    // tick-aligned rollover would make part 1 about 2 s long, however fast the machine is) and that part 1 is not empty.
+    const double part1 = static_cast<double>(framesOf(parts[0])) / parts[0].rate;
+    EXPECT_GT(part1, 0.25) << "part 1 holds the time before the change";
+    EXPECT_LT(part1, std::min(before + 0.75, 1.9)) << "the rollover waited for the 2 s tick instead of happening at once";
 }
 
 // I2: a folder around 240 characters deep, rolling over to part 2 (both names past MAX_PATH).
