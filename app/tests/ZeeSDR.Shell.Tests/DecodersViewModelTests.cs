@@ -217,7 +217,7 @@ public class DecodersViewModelTests
 
         DecoderCardViewModel meteor = d.Card("Meteor Decoder")!;
         Assert.AreEqual("Weather satellite pictures", meteor.Title);
-        Assert.AreEqual("Turns the signal of a passing Russian Meteor-M weather satellite into a picture of the clouds below it.", meteor.Summary);
+        Assert.AreEqual("Experimental. Turns the 72 000 symbols-a-second LRPT signal of a passing Russian Meteor-M weather satellite into a picture of the clouds below it.", meteor.Summary);
         StringAssert.StartsWith(meteor.Badge, "Experimental", "the card stays Experimental until a real pass works");
         StringAssert.Contains(meteor.HelpText, "No picture is normal on a low pass");
         StringAssert.Contains(meteor.HelpText, "pass-prediction website");

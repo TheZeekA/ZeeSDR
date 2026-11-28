@@ -122,7 +122,7 @@ std::vector<SettingDescriptor> makeDescriptors() {
 
     auto rate = base("symbolRate", "Signal speed", SettingType::Enum);
     rate.options = { { "72000", "72 000 (usual)", "72 000 symbols a second: the standard Meteor-M picture signal." },
-                     { "80000", "80 000 (not fully supported yet)",
+                     { "80000", "80 000 (not decoded)",
                        "80 000 symbols a second. Some newer satellites use it with a different frame layout (interleaved) that "
                        "ZeeSDR does not decode yet." } };
     rate.defaultValue = "72000";

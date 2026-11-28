@@ -194,6 +194,14 @@ Squelch and the other radio controls sit right beside it.
 - **Recorder.** Record (Ctrl+R) the sound or the raw radio signal into a recordings folder; the status bar shows the
   time and size. Sound plays in Windows; an IQ recording plays back in ZeeSDR itself.
 - **Scanner.** Sweeps a band range, or steps through a bookmark list, and stops when it hears something.
+- **Weather-satellite pictures (Meteor LRPT) — experimental.** Decodes only the 72 000 symbols-a-second signal (not the 80 000
+  one some newer satellites use), and has been checked with generated test signals only, not yet with a real pass.
+- **ISS pictures (SSTV) and APRS positions** (a table of what amateurs broadcast on your country's channel, kept in memory
+  only). Both have been tested with generated signals; neither is confirmed on real traffic yet.
+- **Satellites.** Tell it your location once and it lists the passes of satellites you can listen to, from orbit data
+  bundled with the app; **Update satellite data** (opt-in, one button) downloads fresh data from celestrak.org. Passes are
+  predictions, and they drift as the data ages. **Tune and start** can follow the Doppler shift while a satellite passes
+  (it moves the selected VFO only; not yet confirmed on a real pass).
 - **Airport beacon compass (VOR).** Tune a VOR beacon and the decoder shows the radial, the direction from the beacon to
   you, as a compass.
 - **Pager decoder (POCSAG).** Auto-detects the speed. Pager messages are private, so ZeeSDR explains the law first,
@@ -290,7 +298,7 @@ in a dongle?*
 | Finding signals | **Signal Finder** with chips, list and snapping | Scanner module |
 | Noise reduction | **Reduce hiss &amp; static**: hiss reducer, crackle remover, treble cut, whistle remover | IF noise reduction, high-pass and low-pass |
 | rigctl | Server, off by default, loopback-only, **confirm-to-allow-LAN** guard | Server and client |
-| Decoders | POCSAG pagers, VOR compass | POCSAG, M17, Meteor, VOR, weather satellites, and several experimental ones |
+| Decoders | POCSAG pagers, VOR compass, ISS pictures (SSTV), APRS, Meteor LRPT (experimental, 72k only) | POCSAG, M17, Meteor, VOR, weather satellites, and several experimental ones |
 | Server mode | Not yet | SDR++ server and client |
 | Licence | GPLv3 | GPLv3 |
 
@@ -331,9 +339,9 @@ What exists is above. Here is what does **not** exist yet.
 
 - **Only the RTL-SDR is supported today.** Support for other radios (the engine inherits SDR++'s source modules) is
   planned but not started; the owner can test an RTL-SDR only. Nothing else is claimed to work.
-- **Weather-satellite pictures** (Meteor) are not decoded yet, so there is no weather-satellite preset.
+- **Weather-satellite pictures** are experimental: Meteor LRPT at 72 000 symbols a second only, not confirmed on a real pass, and there is no weather-satellite preset.
 - **ADS-B aircraft positions** are not decoded. For those, use a dedicated tool such as dump1090 or readsb with your RTL-SDR (close ZeeSDR first).
-- **More decoders** (FLEX pagers, M17, a constellation view, pass prediction) are planned.
+- **More decoders** (FLEX pagers, M17, a constellation view) are planned.
 - **A first real translation**, an ARM64 build, a code-signed installer, MSIX and winget packaging are planned.
 - **Other platforms** (Linux, macOS) are not planned.
 
@@ -341,12 +349,14 @@ The detailed plan and what each phase delivered is in [docs/superpowers/plans/RO
 
 ## Privacy
 
-ZeeSDR has no accounts, no analytics, no telemetry and no update check. Searching the app and engine source for network
+ZeeSDR has no accounts, no analytics, no telemetry and no automatic update check. Searching the app and engine source for network
 code finds only these things, all started by you:
 
 - the **rtl_tcp** source, which connects to the host you type;
 - the **rigctl server** and **IQ exporter**, which are off by default and listen on this computer only until you confirm
   "Allow other computers";
+- the **Update satellite data** button in the Satellites section, which connects to celestrak.org (HTTPS, no personal data
+  sent) only when you press it and confirm;
 - links in the About box and the driver dialog (the project page, the licence, SDR++, Zadig) that open your browser only
   when you click them.
 
